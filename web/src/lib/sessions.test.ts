@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest'
+import { ago, sessionTitle, sortSessions, type DeviceSession } from './sessions'
+
+const s = (id: string, updated: number, ended?: number): DeviceSession => ({
+  id,
+  device: 'https://a',
+  project: 'tofu',
+  title: '',
+  created_at: 0,
+  updated_at: updated,
+  ended_at: ended,
+  state: ended ? 'ended' : 'idle',
+  agents: [],
+})
+
+describe('sessions', () => {
+  it('puts live first, newest first', () => {
+    const { live, history } = sortSessions([s('old', 1), s('gone', 5, 9), s('new', 3), s('gone2', 6, 7)])
+    expect(live.map((x) => x.id)).toEqual(['new', 'old'])
+    expect(history.map((x) => x.id)).toEqual(['gone', 'gone2'])
+  })
+
+  it('titles untitled sessions by project and agents', () => {
+    const x = s('a', 1)
+    expect(sessionTitle(x)).toBe('tofu')
+    x.agents = [{ kind: 'claude' }, { kind: 'agy' }, { kind: 'claude' }] as DeviceSession['agents']
+    expect(sessionTitle(x)).toBe('tofu · cc + agy')
+    x.title = 'Backend'
+    expect(sessionTitle(x)).toBe('Backend')
+  })
+
+  it('formats ages', () => {
+    expect(ago(100, 130)).toBe('now')
+    expect(ago(0, 125)).toBe('2m')
+    expect(ago(0, 7300)).toBe('2h')
+    expect(ago(0, 200000)).toBe('2d')
+  })
+})

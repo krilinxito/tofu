@@ -1,0 +1,299 @@
+<script lang="ts">
+  import { untrack } from 'svelte'
+  import { app, type Dev } from '../state.svelte'
+  import { kindLabel, kindShort } from '../sessions'
+  import type { Project } from '../types'
+  import Icon from './Icon.svelte'
+  import type { IconName } from '../icons'
+
+  // New session: device → project → agents → title (DESIGN §13.3). The
+  // session runs on the chosen device; any paired client can open it.
+
+  let deviceURL = $state(app.devices.find((d) => d.online)?.url ?? app.devices[0]?.url ?? '')
+  let projectID = $state('')
+  let kinds = $state<string[]>([])
+  let title = $state('')
+  let projects = $state<Project[] | null>(null)
+  let busy = $state(false)
+  let error = $state('')
+
+  const dev = $derived(app.dev(deviceURL))
+  const available = $derived(dev?.info?.agents ?? [])
+
+  $effect(() => {
+    const d = dev
+    projects = null
+    error = ''
+    if (!d || untrack(() => d.online) === false) return
+    untrack(() => app.loadProjects(d, true))
+      .then((ps) => {
+        if (dev !== d) return
+        projects = ps
+        projectID = defaultProject(d, ps)
+      })
+      .catch((e) => (error = e.message))
+  })
+  // Default agent: Claude Code if the device has it.
+  $effect(() => {
+    const a = available
+    untrack(() => {
+      const keep = kinds.filter((k) => a.includes(k))
+      if (!keep.length && a.length) kinds = [a.includes('claude') ? 'claude' : a[0]]
+      else if (keep.length !== kinds.length) kinds = keep
+    })
+  })
+
+  function defaultProject(d: Dev, ps: Project[]): string {
+    const recent = [...d.sessions].sort((a, b) => b.updated_at - a.updated_at)[0]?.project
+    if (recent && ps.some((p) => p.id === recent)) return recent
+    return ps.find((p) => p.id !== 'scratch')?.id ?? ps[0]?.id ?? ''
+  }
+
+  function toggle(k: string) {
+    kinds = kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k]
+  }
+
+  function osIcon(d: Dev): IconName {
+    const tags = d.info?.tags ?? []
+    if (tags.includes('laptop') || d.info?.os === 'darwin') return 'laptop'
+    if (tags.includes('phone')) return 'smartphone'
+    return 'monitor'
+  }
+
+  async function start() {
+    if (!dev || !projectID || !kinds.length) return
+    busy = true
+    error = ''
+    try {
+      const [first, ...rest] = kinds
+      const { session, warning } = await dev.api.createSession(projectID, title.trim(), first)
+      for (const k of rest) await dev.api.addAgent(session.id, k)
+      await app.refreshDev(dev)
+      app.route = { name: 'session', device: dev.url, id: session.id }
+      if (warning) alert(warning)
+      app.sheet = null
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      busy = false
+    }
+  }
+
+  function onkey(e: KeyboardEvent) {
+    if (e.key === 'Escape') app.sheet = null
+  }
+</script>
+
+<svelte:window onkeydown={onkey} />
+
+<div class="scrim" role="presentation" onclick={() => (app.sheet = null)}></div>
+<div class="sheet" role="dialog" aria-label="New session">
+  <header>
+    <h2 class="title">New session</h2>
+    <button class="btn icon" title="Close" onclick={() => (app.sheet = null)}><Icon name="x" /></button>
+  </header>
+
+  <div class="body scroll">
+    <section>
+      <span class="label">Runs on</span>
+      <div class="options">
+        {#each app.devices as d (d.url)}
+          <button
+            class="opt"
+            class:sel={d.url === deviceURL}
+            disabled={d.online === false}
+            onclick={() => (deviceURL = d.url)}
+          >
+            <Icon name={osIcon(d)} size={17} />
+            <span class="opt-main">
+              <span>{d.name || d.url}</span>
+              <span class="muted small">
+                {d.online === false ? d.error : [d.url === location.origin ? 'this device' : '', ...(d.info?.tags ?? [])].filter(Boolean).join(' · ') || d.info?.os || ''}
+              </span>
+            </span>
+            {#if d.url === deviceURL}<Icon name="check" size={16} />{/if}
+          </button>
+        {/each}
+      </div>
+    </section>
+
+    <section>
+      <span class="label">Project</span>
+      {#if !projects}
+        <p class="muted small">{dev?.online === false ? 'Device offline' : 'Loading…'}</p>
+      {:else}
+        <div class="options">
+          {#each projects as p (p.id)}
+            <button class="opt" class:sel={p.id === projectID} onclick={() => (projectID = p.id)}>
+              <Icon name={p.vcs ? 'git-branch' : 'folder'} size={16} />
+              <span class="opt-main">
+                <span>{p.name}</span>
+                <span class="muted small mono path">{p.root}</span>
+              </span>
+              {#if p.id === projectID}<Icon name="check" size={16} />{/if}
+            </button>
+          {/each}
+        </div>
+      {/if}
+    </section>
+
+    <section>
+      <span class="label">Agents</span>
+      <div class="chips">
+        {#each available as k (k)}
+          <button class="chip" class:sel={kinds.includes(k)} onclick={() => toggle(k)}>
+            <span class="mono">{kindShort[k] ?? k}</span>{kindLabel[k] ?? k}
+          </button>
+        {/each}
+      </div>
+    </section>
+
+    <section>
+      <input class="field" placeholder="Title (optional)" bind:value={title} onkeydown={(e) => e.key === 'Enter' && start()} />
+    </section>
+
+    {#if error}<p class="error">{error}</p>{/if}
+  </div>
+
+  <footer>
+    <button class="btn primary" disabled={busy || !projectID || !kinds.length || !dev} onclick={start}>
+      {busy ? 'Starting…' : 'Start'}
+    </button>
+  </footer>
+</div>
+
+<style>
+  .scrim {
+    position: fixed;
+    inset: 0;
+    background: #0003;
+    z-index: 20;
+  }
+  .sheet {
+    position: fixed;
+    z-index: 21;
+    top: 8vh;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(520px, calc(100vw - 24px));
+    max-height: 84vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg-raise);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+  }
+  @media (max-width: 760px) {
+    .sheet {
+      top: auto;
+      bottom: 0;
+      width: 100vw;
+      max-height: 92dvh;
+      border-radius: 14px 14px 0 0;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+  }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 12px 4px 20px;
+  }
+  h2 {
+    margin: 0;
+    font-size: 20px;
+  }
+  .body {
+    padding: 4px 20px 8px;
+  }
+  section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 16px;
+  }
+  .options {
+    display: flex;
+    flex-direction: column;
+  }
+  .opt {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--r);
+    background: none;
+    text-align: left;
+    color: var(--fg-soft);
+  }
+  .opt:hover:not(:disabled) {
+    background: var(--bg-hover);
+  }
+  .opt.sel {
+    color: var(--fg);
+    background: var(--accent-soft);
+  }
+  .opt.sel :global(svg:last-child) {
+    color: var(--accent);
+  }
+  .opt:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  .opt-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .small {
+    font-size: 12px;
+  }
+  .path {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .chip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 32px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: none;
+    color: var(--fg-soft);
+  }
+  .chip .mono {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .chip.sel {
+    border-color: var(--accent);
+    background: var(--accent-soft);
+    color: var(--fg);
+  }
+  .chip.sel .mono {
+    color: var(--accent);
+  }
+  .error {
+    color: var(--red);
+    font-size: 13px;
+  }
+  footer {
+    display: flex;
+    justify-content: flex-end;
+    padding: 12px 20px 18px;
+  }
+  footer .btn {
+    height: 34px;
+    padding: 0 20px;
+  }
+</style>

@@ -47,7 +47,7 @@ func TestIsNotFound(t *testing.T) {
 
 func TestConf(t *testing.T) {
 	c := confFor("tmux")
-	for _, want := range []string{"history-limit 50000", "window-size latest", "mouse on", "escape-time 10", "tmux-256color"} {
+	for _, want := range []string{"history-limit 50000", "window-size latest", "mouse on", "escape-time 10", "status off", "tmux-256color"} {
 		if !strings.Contains(c, want) {
 			t.Errorf("tmux conf missing %q", want)
 		}

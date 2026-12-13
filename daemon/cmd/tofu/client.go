@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/store"
+	"github.com/krilinxito/tofu/daemon/internal/tailnet"
 )
 
 type client struct {
@@ -294,6 +296,42 @@ func runProject(args []string) error {
 	return fmt.Errorf("unknown project command %q", args[0])
 }
 
+// runPair prints the link that pairs a browser or phone with this daemon
+// (§12 S4). The token travels in the URL fragment, which is never sent to
+// a server.
+func runPair(args []string) error {
+	if len(args) > 0 {
+		return errors.New("usage: tofu pair")
+	}
+	e, err := loadEnv()
+	if err != nil {
+		return err
+	}
+	t, err := e.auth.Ensure()
+	if err != nil {
+		return err
+	}
+	frag := "#pair=" + t + "&name=" + url.QueryEscape(e.cfg.Device.Name)
+	self, ok := tailnet.Status(context.Background())
+	fmt.Println("Open on this computer:")
+	fmt.Println("  " + e.cfg.APIURL() + "/" + frag)
+	if ok {
+		fmt.Println("Open on your phone or another device (needs `tailscale serve --bg " + port(e.cfg.Listen) + "` once):")
+		fmt.Println("  " + self.URL() + "/" + frag)
+	} else {
+		fmt.Println("Tailscale isn't running, so there's no remote link yet.")
+	}
+	fmt.Fprintln(os.Stderr, "The link contains this device's token: share it only with your own devices.")
+	return nil
+}
+
+func port(listen string) string {
+	if i := strings.LastIndex(listen, ":"); i >= 0 {
+		return listen[i+1:]
+	}
+	return listen
+}
+
 func runToken(args []string) error {
 	e, err := loadEnv()
 	if err != nil {
@@ -312,6 +350,6 @@ func runToken(args []string) error {
 		return err
 	}
 	fmt.Println(t)
-	fmt.Fprintf(os.Stderr, "debug page: %s/#token=%s\n", e.cfg.APIURL(), t)
+	fmt.Fprintf(os.Stderr, "pair a browser with: tofu pair\n")
 	return nil
 }

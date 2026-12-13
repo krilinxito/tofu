@@ -1,0 +1,182 @@
+/* Tofu: calm surfaces, dividers instead of boxes, one accent (the cat's eyes). DESIGN §13.0 */
+
+:root {
+  --bg: #faf7f0;
+  --bg-side: #f3eee3;
+  --bg-raise: #fffdf8;
+  --bg-hover: #ebe4d6;
+  --bg-active: #e4dccb;
+  --fg: #2b2722;
+  --fg-soft: #5c554b;
+  --muted: #958c7e;
+  --line: #e5ddcd;
+  --accent: #3f86d1;
+  --accent-soft: #3f86d11f;
+  --amber: #c98a1b;
+  --red: #c4574a;
+  --green: #5f9a63;
+  --shadow: 0 10px 40px #3a2f1f1f, 0 1px 3px #3a2f1f14;
+  --term-bg: #fbf8f2;
+  --term-fg: #2b2722;
+
+  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', sans-serif;
+  --font-title: 'Iowan Old Style', 'Charter', 'Georgia', 'Cambria', serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', ui-monospace, Consolas, monospace;
+
+  --r: 8px;
+  --side-w: 256px;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #232323;
+    --bg-side: #1c1c1c;
+    --bg-raise: #2b2b2b;
+    --bg-hover: #2f2f2f;
+    --bg-active: #383838;
+    --fg: #e9e7e4;
+    --fg-soft: #bdbab5;
+    --muted: #8c8a87;
+    --line: #333333;
+    --accent: #6aa9ea;
+    --accent-soft: #6aa9ea24;
+    --amber: #e0a943;
+    --red: #e07a6c;
+    --green: #86bb88;
+    --shadow: 0 10px 40px #0007, 0 1px 3px #0005;
+    --term-bg: #1f1f1f;
+    --term-fg: #e2e0dc;
+    color-scheme: dark;
+  }
+}
+:root[data-theme='dark'] {
+  --bg: #232323;
+  --bg-side: #1c1c1c;
+  --bg-raise: #2b2b2b;
+  --bg-hover: #2f2f2f;
+  --bg-active: #383838;
+  --fg: #e9e7e4;
+  --fg-soft: #bdbab5;
+  --muted: #8c8a87;
+  --line: #333333;
+  --accent: #6aa9ea;
+  --accent-soft: #6aa9ea24;
+  --amber: #e0a943;
+  --red: #e07a6c;
+  --green: #86bb88;
+  --shadow: 0 10px 40px #0007, 0 1px 3px #0005;
+  --term-bg: #1f1f1f;
+  --term-fg: #e2e0dc;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  font: 14px/1.45 var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+#app {
+  height: 100%;
+}
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+button {
+  cursor: pointer;
+}
+::selection {
+  background: var(--accent-soft);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Quiet icon/text button used across the app. */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--fg-soft);
+  white-space: nowrap;
+}
+.btn:hover {
+  background: var(--bg-hover);
+  color: var(--fg);
+}
+.btn.icon {
+  width: 30px;
+  padding: 0;
+  justify-content: center;
+}
+.btn.primary {
+  background: var(--fg);
+  color: var(--bg);
+}
+.btn.primary:hover {
+  opacity: 0.88;
+  background: var(--fg);
+  color: var(--bg);
+}
+.btn.primary:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.btn.danger:hover {
+  color: var(--red);
+}
+
+.field {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--bg-raise);
+  outline: none;
+}
+.field:focus {
+  border-color: var(--accent);
+}
+
+.muted {
+  color: var(--muted);
+}
+.mono {
+  font-family: var(--font-mono);
+}
+.title {
+  font-family: var(--font-title);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+.label {
+  font-size: 11.5px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+}
+
+.scroll {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line) transparent;
+}

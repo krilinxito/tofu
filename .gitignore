@@ -14,3 +14,5 @@ node_modules/
 *.tofu.bak
 .claude/settings.local.json
 .DS_Store
+/daemon/internal/api/ui/*
+!/daemon/internal/api/ui/.gitkeep

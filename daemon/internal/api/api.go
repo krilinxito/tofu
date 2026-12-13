@@ -6,10 +6,12 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"runtime"
+	"strings"
 
 	"github.com/coder/websocket"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
@@ -25,6 +27,7 @@ type Server struct {
 	Auth       *auth.Store
 	OwnerLogin string
 	Device     DeviceInfo
+	Origins    OriginPolicy
 	// Ctx ends PTY bridges when the daemon shuts down.
 	Ctx context.Context
 	// Attach serves a PTY bridge; replaced in tests.
@@ -38,10 +41,14 @@ type DeviceInfo struct {
 	Tags    []string `json:"tags"`
 	Mux     string   `json:"mux"`
 	Agents  []string `json:"agents"`
+	URL     string   `json:"url"` // tailnet https address, "" if unknown
 }
 
-//go:embed devui
-var devUI embed.FS
+// ui holds the built web app (web/dist, copied by scripts/build). Only a
+// .gitkeep is committed, so a daemon built without the web app serves a hint.
+//
+//go:embed all:ui
+var uiFS embed.FS
 
 func (s *Server) Handler() http.Handler {
 	if s.Ctx == nil {
@@ -58,6 +65,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET "+v1+"/projects", s.listProjects)
 	api.HandleFunc("POST "+v1+"/projects", s.addProject)
 	api.HandleFunc("DELETE "+v1+"/projects/{p}", s.removeProject)
+	api.HandleFunc("GET "+v1+"/projects/{p}/tree", s.tree)
+	api.HandleFunc("GET "+v1+"/projects/{p}/file", s.file)
 
 	api.HandleFunc("GET "+v1+"/sessions", s.listSessions)
 	api.HandleFunc("POST "+v1+"/sessions", s.createSession)
@@ -79,12 +88,32 @@ func (s *Server) Handler() http.Handler {
 	})
 
 	root := http.NewServeMux()
-	root.Handle("/api/", auth.Middleware(s.Auth, s.OwnerLogin, api))
-	// The Phase 1 debug page holds no data; everything it shows comes from
-	// the authenticated API. Replaced by the web/ app in Phase 2.
-	ui, _ := fs.Sub(devUI, "devui")
-	root.Handle("/", http.FileServerFS(ui))
+	root.Handle("/api/", s.Origins.cors(auth.Middleware(s.Auth, s.OwnerLogin, api)))
+	// The web app holds no data; everything it shows comes from the
+	// authenticated API.
+	root.Handle("/", uiHandler())
 	return securityHeaders(root)
+}
+
+func uiHandler() http.Handler {
+	ui, _ := fs.Sub(uiFS, "ui")
+	if _, err := fs.Stat(ui, "index.html"); err != nil {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			io.WriteString(w, `<!doctype html><title>Tofu</title><p style="font:16px system-ui;margin:3em">`+
+				`The web app isn't built into this daemon. Run <code>scripts/build.sh</code>, or <code>pnpm dev</code> in <code>web/</code>.`)
+		})
+	}
+	files := http.FileServerFS(ui)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// Hashed assets are immutable; index.html must always be fresh.
+		if strings.HasPrefix(r.URL.Path, "/assets/") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		files.ServeHTTP(w, r)
+	})
 }
 
 func securityHeaders(next http.Handler) http.Handler {
@@ -138,6 +167,12 @@ func writeFail(w http.ResponseWriter, err error) {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.Is(err, errs.Conflict):
 		writeErr(w, http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, errs.Forbidden):
+		code := "forbidden"
+		if strings.Contains(err.Error(), "secret file") {
+			code = "secret_file"
+		}
+		writeErr(w, http.StatusForbidden, code, err.Error())
 	default:
 		slog.Error("api", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())

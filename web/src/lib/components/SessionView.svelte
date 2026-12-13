@@ -1,0 +1,433 @@
+<script lang="ts">
+  import { app } from '../state.svelte'
+  import { ROW } from '../keys'
+  import { ago, kindLabel, kindShort, sessionTitle, stateLabel } from '../sessions'
+  import type { Agent } from '../types'
+  import Dot from './Dot.svelte'
+  import Files from './Files.svelte'
+  import Icon from './Icon.svelte'
+  import TerminalPane from './TerminalPane.svelte'
+
+  let { device, id }: { device: string; id: string } = $props()
+
+  const dev = $derived(app.dev(device))
+  const s = $derived(app.session(device, id))
+  const agents = $derived((s?.agents ?? []).filter((a) => a.state !== 'ended'))
+  const ended = $derived(!!s?.ended_at)
+
+  let tab = $state('')
+  let showFiles = $state(false)
+  let addOpen = $state(false)
+  let editing = $state(false)
+  let title = $state('')
+  let ctrl = $state(false)
+  let error = $state('')
+  let panes: Record<string, TerminalPane> = $state({})
+
+  // Keep the phone tab on a live agent.
+  $effect(() => {
+    if (!agents.some((a) => a.id === tab)) tab = agents[0]?.id ?? ''
+  })
+
+  async function act(f: () => Promise<unknown>) {
+    error = ''
+    try {
+      await f()
+      if (dev) await app.refreshDev(dev)
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  const addAgent = (kind: string) => {
+    addOpen = false
+    act(async () => {
+      const a = await dev!.api.addAgent(s!.id, kind)
+      tab = a.id
+    })
+  }
+  const stopAgent = (a: Agent) => {
+    if (confirm(`Stop ${kindLabel[a.kind] ?? a.kind}? Its process is closed.`)) act(() => dev!.api.killAgent(s!.id, a.id))
+  }
+  const endSession = () => {
+    if (confirm('End this session? All its agents are stopped.')) act(() => dev!.api.endSession(s!.id))
+  }
+  const deleteSession = () =>
+    act(async () => {
+      await dev!.api.deleteSession(s!.id)
+      app.route = { name: 'home' }
+    })
+  function startEdit() {
+    title = s?.title ?? ''
+    editing = true
+  }
+  function saveTitle() {
+    editing = false
+    if (s && title.trim() !== s.title) act(() => dev!.api.renameSession(s!.id, title.trim()))
+  }
+  function press(seq: string | undefined) {
+    if (seq === undefined) {
+      ctrl = !ctrl
+      return
+    }
+    panes[tab]?.send(seq)
+    panes[tab]?.focus()
+  }
+</script>
+
+{#if !dev || !s}
+  <div class="gone muted">
+    {dev?.online === false ? `${dev.name} is unreachable` : 'Loading…'}
+  </div>
+{:else}
+  <section class="session">
+    <header>
+      {#if app.narrow}
+        <button class="btn icon" title="Back" onclick={() => (app.route = { name: 'home' })}>
+          <Icon name="arrow-left" size={18} />
+        </button>
+      {/if}
+      <div class="head">
+        {#if editing}
+          <!-- svelte-ignore a11y_autofocus -->
+          <input
+            class="title-input title"
+            bind:value={title}
+            autofocus
+            placeholder="Untitled"
+            onblur={saveTitle}
+            onkeydown={(e) => {
+              if (e.key === 'Enter') saveTitle()
+              if (e.key === 'Escape') editing = false
+            }}
+          />
+        {:else}
+          <button class="name title" onclick={startEdit} title="Rename">{sessionTitle(s)}</button>
+        {/if}
+        <span class="sub muted">{s.project}{app.devices.length > 1 || app.narrow ? ` · ${dev.name}` : ''}</span>
+      </div>
+      <span class="grow"></span>
+      <button class="btn icon" class:on={showFiles} title="Files" onclick={() => (showFiles = !showFiles)}>
+        <Icon name="folder" />
+      </button>
+      {#if !ended}
+        <div class="menu-wrap">
+          <button class="btn icon" title="Add agent" onclick={() => (addOpen = !addOpen)}>
+            <Icon name="plus" />
+          </button>
+          {#if addOpen}
+            <div class="menu" role="menu">
+              {#each dev.info?.agents ?? [] as k (k)}
+                <button role="menuitem" onclick={() => addAgent(k)}>
+                  <span class="mono kind">{kindShort[k] ?? k}</span>{kindLabel[k] ?? k}
+                </button>
+              {/each}
+            </div>
+          {/if}
+        </div>
+        <button class="btn icon danger" title="End session" onclick={endSession}><Icon name="square" size={15} /></button>
+      {:else}
+        <button class="btn icon danger" title="Delete from history" onclick={deleteSession}>
+          <Icon name="trash-2" />
+        </button>
+      {/if}
+    </header>
+
+    {#if error}<p class="error">{error}</p>{/if}
+
+    <div class="body">
+      <div class="agents">
+        {#if ended}
+          <div class="gone">
+            <p class="muted">Ended {ago(s.ended_at ?? 0)} ago</p>
+            <p class="muted small">
+              {s.agents.map((a) => kindLabel[a.kind] ?? a.kind).join(', ') || 'No agents'}
+            </p>
+          </div>
+        {:else if agents.length === 0}
+          <div class="gone">
+            <p class="muted">No agents running</p>
+            <div class="starts">
+              {#each dev.info?.agents ?? [] as k (k)}
+                <button class="btn" onclick={() => addAgent(k)}><Icon name="plus" size={14} />{kindLabel[k] ?? k}</button>
+              {/each}
+            </div>
+          </div>
+        {:else}
+          {#if app.narrow && agents.length > 1}
+            <div class="tabs">
+              {#each agents as a (a.id)}
+                <button class:active={tab === a.id} onclick={() => (tab = a.id)}>
+                  <Dot state={a.state} attention={a.attention} />{kindLabel[a.kind] ?? a.kind}
+                </button>
+              {/each}
+            </div>
+          {/if}
+          <div class="panes">
+            {#each agents as a (a.id)}
+              {@const visible = !app.narrow || tab === a.id}
+              <div class="agent" class:hidden={!visible}>
+                {#if !app.narrow}
+                  <div class="agent-head">
+                    <Dot state={a.state} attention={a.attention} />
+                    <span>{kindLabel[a.kind] ?? a.kind}</span>
+                    <span class="muted small">{stateLabel[a.state]}</span>
+                    <span class="grow"></span>
+                    <button class="btn icon small-btn" title="Stop agent" onclick={() => stopAgent(a)}>
+                      <Icon name="x" size={14} />
+                    </button>
+                  </div>
+                  <!-- Subagents (name + status dot) appear here from Phase 3 (DESIGN §13.1). -->
+                {/if}
+                <TerminalPane
+                  bind:this={panes[a.id]}
+                  bind:ctrl
+                  api={dev.api}
+                  session={s.id}
+                  agent={a.id}
+                  {visible}
+                />
+              </div>
+            {/each}
+          </div>
+          {#if app.narrow}
+            <div class="keyrow">
+              {#each ROW as k (k.label)}
+                <button
+                  title={k.title}
+                  class:on={k.seq === undefined && ctrl}
+                  onpointerdown={(e) => e.preventDefault()}
+                  onclick={() => press(k.seq)}>{k.label}</button
+                >
+              {/each}
+            </div>
+          {/if}
+        {/if}
+      </div>
+
+      {#if showFiles}
+        <aside class="files" class:full={app.narrow}>
+          <Files api={dev.api} project={s.project} layout="stack" onclose={() => (showFiles = false)} />
+        </aside>
+      {/if}
+    </div>
+  </section>
+{/if}
+
+<style>
+  .session {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    min-width: 0;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    height: 52px;
+    padding: 0 10px 0 16px;
+    border-bottom: 1px solid var(--line);
+    flex: none;
+  }
+  .head {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    min-width: 0;
+  }
+  .name,
+  .title-input {
+    font-size: 17px;
+    border: 0;
+    background: none;
+    padding: 2px 0;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 50vw;
+    text-align: left;
+  }
+  .title-input {
+    outline: none;
+    border-bottom: 1px solid var(--accent);
+  }
+  .sub {
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+  .grow {
+    flex: 1;
+  }
+  .on {
+    color: var(--fg);
+    background: var(--bg-hover);
+  }
+  .menu-wrap {
+    position: relative;
+  }
+  .menu {
+    position: absolute;
+    right: 0;
+    top: 36px;
+    z-index: 10;
+    min-width: 190px;
+    padding: 4px;
+    background: var(--bg-raise);
+    border-radius: 10px;
+    box-shadow: var(--shadow);
+  }
+  .menu button {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    text-align: left;
+  }
+  .menu button:hover {
+    background: var(--bg-hover);
+  }
+  .kind {
+    width: 26px;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .error {
+    margin: 0;
+    padding: 6px 16px;
+    font-size: 13px;
+    color: var(--red);
+    border-bottom: 1px solid var(--line);
+  }
+  .body {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    position: relative;
+  }
+  .agents {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .panes {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+  }
+  .agent {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .agent + .agent {
+    border-left: 1px solid var(--line);
+  }
+  .agent.hidden {
+    display: none;
+  }
+  .agent-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    height: 34px;
+    padding: 0 6px 0 14px;
+    font-size: 13px;
+    border-bottom: 1px solid var(--line);
+    background: var(--term-bg);
+  }
+  .small {
+    font-size: 12px;
+  }
+  .small-btn {
+    width: 24px;
+    height: 24px;
+  }
+  .tabs {
+    display: flex;
+    gap: 2px;
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--line);
+    overflow-x: auto;
+  }
+  .tabs button {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 12px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--fg-soft);
+    white-space: nowrap;
+  }
+  .tabs button.active {
+    background: var(--bg-active);
+    color: var(--fg);
+  }
+  .keyrow {
+    display: flex;
+    gap: 4px;
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--line);
+    background: var(--bg-side);
+    overflow-x: auto;
+    scrollbar-width: none;
+    flex: none;
+  }
+  .keyrow button {
+    flex: 1 0 auto;
+    min-width: 38px;
+    height: 36px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 7px;
+    background: var(--bg-raise);
+    color: var(--fg);
+    font-family: var(--font-mono);
+    font-size: 13px;
+    box-shadow: 0 1px 0 var(--line);
+  }
+  .keyrow button.on {
+    background: var(--accent);
+    color: #fff;
+  }
+  .files {
+    width: 360px;
+    flex: none;
+    border-left: 1px solid var(--line);
+    background: var(--bg);
+    min-height: 0;
+  }
+  .files.full {
+    position: absolute;
+    inset: 0;
+    width: auto;
+    z-index: 5;
+    border: 0;
+  }
+  .gone {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 100%;
+  }
+  .gone p {
+    margin: 0;
+  }
+  .starts {
+    display: flex;
+    gap: 6px;
+    margin-top: 10px;
+  }
+</style>

@@ -246,6 +246,7 @@ set -g history-limit 50000
 set -g window-size latest
 set -g mouse on
 set -g escape-time 10
+set -g status off          # one window per session; the UI names each pane
 set -g default-terminal "tmux-256color"   # tmux; psmux sets TERM=xterm-256color itself
 ```
 
@@ -501,12 +502,17 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 
 - **S1.** Daemon binds **127.0.0.1 only**. Remote access exclusively through `tailscale serve --bg 47800`.
 - **S2.** **Token on every request.** A random 256-bit token in `%APPDATA%\tofu\token` (mode 0600 / user-only ACL). `Authorization: Bearer <token>` required for all non-internal endpoints, including loopback (agents and other local processes can reach loopback).
-- **S3.** Remote requests additionally require `Tailscale-User-Login` == `config.owner_login`. (Serve strips spoofed identity headers from incoming tailnet traffic; identity headers aren't set for tagged devices.)
-- **S4.** **Pairing.** Desktop app shows a QR / copyable string `tofu://pair?url=https://pc.<tailnet>.ts.net&token=...`; phone stores it in app storage. Tokens can be rotated (`tofu token rotate`).
+- **S3.** Remote requests additionally require `Tailscale-User-Login` == `config.owner_login`. (Serve strips spoofed identity headers from incoming tailnet traffic; identity headers aren't set for tagged devices.) If `owner_login` is unset, the daemon uses the login this device is signed in to Tailscale with (`tailscale status --json`); with neither, every remote request is refused.
+- **S4.** **Pairing.** `tofu pair` and Settings → Pair show a link + QR `https://pc.<tailnet>.ts.net/#pair=<token>&name=<device>` (the token
+  is in the fragment, so it never reaches a server or log). Opening it stores `{name, url, token}` in that client; the Android
+  app (Phase 10) accepts the same link as `tofu://pair?url=…&token=…`. Tokens can be rotated (`tofu token rotate`).
 - **S5.** File API paths are resolved and MUST stay inside a registered project root (reject `..`, symlinks escaping root, UNC paths).
 - **S6.** Secrets: files matching `.env*`, `*.pem`, `*.key` open with values masked; reveal per value.
 - **S7.** `/internal/*` accepts loopback only and never with identity headers.
 - **S8.** No agent credential files are ever read (`~/.claude/.credentials*`, `~/.gemini/**/oauth*`, etc. are on a deny list for the file API too).
+- **S10.** **CORS** (ADR 0005): the API answers cross-origin requests only from allowed origins: the daemon's own,
+  `https://*.ts.net`, `http://127.0.0.1:*`/`http://localhost:*` (dev), plus `config.cors_origins`. No cookies are used, so
+  CORS never carries credentials; every call still needs the bearer token. WebSocket `OriginPatterns` use the same list.
 - **S9.** Tauri CSP `connect-src`: `'self' http://127.0.0.1:47800 ws://127.0.0.1:47800 https://*.ts.net wss://*.ts.net`.
 
 ---
@@ -539,9 +545,14 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - Reader view MUST work without the terminal; terminal uses the canvas/DOM renderer if WebGL fails.
 - `visualViewport` handling so the keyboard never covers the input.
 
-### 13.3 Multi-daemon client
-- Client keeps a list of daemons `{name, url, token}`; desktop seeds it with `127.0.0.1` + `tailscale status --json` peers (via a Tauri command); phone via pairing.
-- Each daemon has its own `/events` socket; the store merges by `(device, sessionId)`.
+### 13.3 Multi-daemon client (ADR 0005)
+- Client keeps a list of daemons `{name, url, token}` in local storage. From Phase 2 the **browser** app does this too:
+  the daemon that served the page is added automatically; others are added by pairing link. From Phase 7 the desktop app
+  also seeds it from `tailscale status --json` peers (via a Tauri command).
+- "New session" starts with a **device picker** (online paired devices, with tags), then that device's projects, then one
+  or more agents. The session runs on the chosen device; any client can open it.
+- Until `/events` (Phase 3) the client polls each daemon's `/sessions` every 3 s; the store merges by `(device, sessionId)`.
+- Cross-device calls go straight from the browser to each daemon (CORS, §12 S10).
 
 ---
 
@@ -572,6 +583,11 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 
 ## 16. Files and editor
 
+Phase 2 ships the read-only part (tree + preview); Phase 6 adds viewers, watcher and editor.
+
+- API: `GET /projects/{p}/tree?path=<rel>` lists one level (`name, path, type, size, mtime`); `GET /projects/{p}/file?path=<rel>`
+  returns raw bytes (`Range`, `Last-Modified`). Paths are relative with `/`; the path guard (S5, S8) runs on every call.
+- Secret files (S6) are refused with `403 secret_file` until Phase 6 adds masking.
 - Tree: lazy listing, ignores `.git`, `node_modules`, `.venv`, `dist`, `target` by default (configurable).
 - Watcher: fsnotify on project roots (recursive emulation), debounced 200 ms, emits `file.changed`.
 - Viewers chosen by extension/MIME; files > 20 MB stream only (no editor).
@@ -633,8 +649,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 ## 21. Configuration (`%APPDATA%\tofu\config.toml`, `~/.config/tofu/config.toml`)
 
 ```toml
-owner_login = "you@example.com"     # Tailscale login allowed remotely
+owner_login = "you@example.com"     # Tailscale login allowed remotely; default: this device's Tailscale login
 listen = "127.0.0.1:47800"
+cors_origins = []                   # extra browser origins allowed to call the API (S10)
 
 [device]
 name = "pc"
@@ -705,11 +722,11 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 |---|---|---|
 | **0. Validate** | Install psmux, Git Bash default shell, Tailscale. Run `claude` and `agy` in psmux. Go through §8.2 checklist. | Both agents usable in psmux; attach/detach from 2 terminals; agents survive closing all terminals; checklist results recorded in `docs/decisions/0001-psmux.md`. |
 | **1. Daemon core** | config, store, mux backend (psmux + tmux), session registry, REST sessions, PTY bridge WS, token auth. | `tofu new` + `tofu ls` work; browser page with xterm.js attaches to a session; daemon restart keeps agents and re-discovers them. |
-| **2. Web UI v1 + remote** | Svelte app: devices, projects (add folder, clone from GitHub URL, new repo via `git`/`gh`), sessions with mixed agents, terminal panes; `tailscale serve`; pairing. | From the phone's browser: open a PC session, type, see output; reconnect after backgrounding. |
+| **2. Web UI v1 + remote** | Svelte app (§13.0 look, tofu-cat logo): multi-daemon client with device picker, projects (add folder; clone/new repo later), sessions with mixed agents, terminal panes, read-only file tree + preview (§16); CORS; `tailscale serve`; pairing link + QR. | From the phone's browser: open a PC session, type, see output; reconnect after backgrounding; browse the project's files; start a session choosing the device. |
 | **3. Integrations + state** | First: capture real hook + statusline payloads (and sample transcripts) for both agents into `docs/samples/` (scrubbed) and resolve §9 [VERIFY]s. Then `tofu integrate`, `tofu hook`, `tofu statusline`, state machine, live subagent tracking (§9.5), `/events` WS, attention. | Fixtures committed; states change live for both agents (working → needs_input → idle) in the UI within 1 s; subagents of both appear and finish under their agent. |
 | **4. Notifications + power** | ntfy, keep-awake per OS. | Phone notification when an agent needs input; laptop doesn't sleep while an agent works (lid closed, AC). |
 | **5. Reader view** | transcript parsers (Claude, then agy, incl. subagent transcripts) from fixtures, phone reader UI, input + key actions, resume ended agents. | Full session usable from phone without opening the terminal for normal prompts. |
-| **6. Files** | tree, viewers, watcher, editor with ETag. | View a new screenshot, a PDF and an audio waveform from the phone; edit `.env` safely. |
+| **6. Files** | viewers (md, pdf, image, audio waveform, video, code), watcher, secret masking, editor with ETag. | View a new screenshot, a PDF and an audio waveform from the phone; edit `.env` safely. |
 | **7. Desktop app** | Tauri desktop wrap, multi-daemon client, `tailscale status` discovery. | Laptop app shows PC + laptop sessions in one list. |
 | **8. Worktrees + usage/limits** | worktree endpoints, usage samples, soft/hard limits, quota panel. | A hard limit interrupts a running agent and blocks new input from Tofu. |
 | **9. Board + restore** | `.tofu/` cards/roadmap UI, start-from-card, `tofu init`, `tofu restore`. | Card created on PC → visible on laptop after git pull → session started from it. |
@@ -770,6 +787,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.4.1:** Phase 2 scope: device picker + browser multi-daemon client (ADR 0005, S10 CORS), pairing link in URL fragment, read-only file tree pulled forward from Phase 6. `owner_login` defaults to the device's own Tailscale login (S3). The web UI uses hash routes (`#/s/<device>/<session>`) so deep links and the phone's back button work. psmux/tmux status bar off.
 - **v0.4:** Model Project → Session → Agent → Subagent (ADR 0004): sessions are chats that can mix agents; projects managed in the UI/CLI with a Scratch project; 30-day history retention; subagent tracking planned (§9.5).
 - **v0.3.3:** Visual direction (§13.0): minimal, Rex + Claude app references, cream light / grey dark, tofu-cat logo.
 - **v0.3.2:** Phase 1. One multiplexer session per agent session, targeted by name (ADR 0002). WebSocket token via subprotocol (ADR 0003). Go 1.26+.

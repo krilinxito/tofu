@@ -266,3 +266,81 @@ func TestPTYWebSocket(t *testing.T) {
 		t.Fatalf("%v %q %v", typ, data, err)
 	}
 }
+
+func TestFileEndpoints(t *testing.T) {
+	e := newEnv(t)
+	root := filepath.Join(e.dir, "proj")
+	os.MkdirAll(filepath.Join(root, "src"), 0o755)
+	os.WriteFile(filepath.Join(root, "src", "main.go"), []byte("package main\n"), 0o644)
+	os.WriteFile(filepath.Join(root, ".env"), []byte("TOKEN=x\n"), 0o644)
+	var p store.Project
+	e.do(t, "POST", "/projects", map[string]string{"root": root}, &p)
+
+	var tree struct {
+		Entries []struct {
+			Name, Path, Type string
+			Secret           bool
+		}
+	}
+	if c := e.do(t, "GET", "/projects/"+p.ID+"/tree", nil, &tree); c != 200 || len(tree.Entries) != 2 || tree.Entries[0].Name != "src" || !tree.Entries[1].Secret {
+		t.Fatalf("tree %d %+v", c, tree)
+	}
+	if c := e.do(t, "GET", "/projects/"+p.ID+"/tree?path=src", nil, &tree); c != 200 || tree.Entries[0].Path != "src/main.go" {
+		t.Fatalf("subtree %d %+v", c, tree)
+	}
+	req, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/projects/"+p.ID+"/file?path=src/main.go", nil)
+	req.Header.Set("Authorization", "Bearer "+e.token)
+	res, _ := http.DefaultClient.Do(req)
+	body := new(bytes.Buffer)
+	body.ReadFrom(res.Body)
+	res.Body.Close()
+	if res.StatusCode != 200 || body.String() != "package main\n" {
+		t.Fatalf("file %d %q", res.StatusCode, body.String())
+	}
+	var errBody map[string]map[string]string
+	if c := e.do(t, "GET", "/projects/"+p.ID+"/file?path=.env", nil, &errBody); c != 403 || errBody["error"]["code"] != "secret_file" {
+		t.Fatalf("secret %d %v", c, errBody)
+	}
+	for _, bad := range []string{"../", "..%2F..%2Fwindows", "%2Fetc%2Fpasswd", "C:%2FWindows"} {
+		if c := e.do(t, "GET", "/projects/"+p.ID+"/tree?path="+bad, nil, nil); c != 400 {
+			t.Errorf("tree path %q: %d", bad, c)
+		}
+	}
+	if c := e.do(t, "GET", "/projects/nope/tree", nil, nil); c != 404 {
+		t.Fatalf("unknown project %d", c)
+	}
+}
+
+func TestCrossOriginFromTailnet(t *testing.T) {
+	e := newEnv(t)
+	req, _ := http.NewRequest("GET", e.srv.URL+"/api/v1/sessions", nil)
+	req.Header.Set("Authorization", "Bearer "+e.token)
+	req.Header.Set("Origin", "https://laptop.tail0000.ts.net")
+	res, _ := http.DefaultClient.Do(req)
+	res.Body.Close()
+	if res.StatusCode != 200 || res.Header.Get("Access-Control-Allow-Origin") != "https://laptop.tail0000.ts.net" {
+		t.Fatalf("%d %v", res.StatusCode, res.Header)
+	}
+	// Preflight passes without a token.
+	pre, _ := http.NewRequest("OPTIONS", e.srv.URL+"/api/v1/sessions", nil)
+	pre.Header.Set("Origin", "https://laptop.tail0000.ts.net")
+	pre.Header.Set("Access-Control-Request-Method", "POST")
+	pre.Header.Set("Access-Control-Request-Headers", "authorization,content-type")
+	res, _ = http.DefaultClient.Do(pre)
+	res.Body.Close()
+	if res.StatusCode != 204 {
+		t.Fatalf("preflight %d", res.StatusCode)
+	}
+	// WebSocket from a tailnet page is accepted.
+	var c created
+	e.do(t, "POST", "/sessions", map[string]string{"project": "scratch", "agent": "shell"}, &c)
+	url := "ws" + strings.TrimPrefix(e.srv.URL, "http") + "/api/v1/sessions/" + c.Session.ID + "/agents/" + c.Session.Agents[0].ID + "/pty"
+	conn, _, err := websocket.Dial(context.Background(), url, &websocket.DialOptions{
+		Subprotocols: []string{"tofu", "tofu.token." + e.token},
+		HTTPHeader:   http.Header{"Origin": {"https://laptop.tail0000.ts.net"}},
+	})
+	if err != nil {
+		t.Fatalf("tailnet ws: %v", err)
+	}
+	conn.CloseNow()
+}

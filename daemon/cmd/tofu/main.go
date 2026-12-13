@@ -25,7 +25,8 @@ Usage:
   tofu project add <path> [--slug S]       register a folder as a project
   tofu project rm <slug>                   unregister (never deletes files)
 
-  tofu token [rotate]                      print the API token and debug page URL, or rotate it
+  tofu pair                                print the link that pairs a browser or phone
+  tofu token [rotate]                      print the API token, or rotate it
   tofu version
 
 Sessions and agents accept a full id or its last 6 characters.
@@ -57,6 +58,8 @@ func main() {
 		err = runAttach(args)
 	case "token":
 		err = runToken(args)
+	case "pair":
+		err = runPair(args)
 	case "version", "--version", "-v":
 		fmt.Println("tofu", Version)
 	case "help", "--help", "-h":

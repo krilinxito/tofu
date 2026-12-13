@@ -20,6 +20,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/store"
+	"github.com/krilinxito/tofu/daemon/internal/tailnet"
 )
 
 // defaultCommands are the launch commands per agent ("" = pane shell).
@@ -103,9 +104,23 @@ func runDaemon(args []string) error {
 	}
 	go reg.Watch(ctx, 2*time.Second, e.cfg.Retention())
 
+	// Remote access (§12 S3) is limited to owner_login; by default that's the
+	// Tailscale login this device is signed in with.
+	owner := e.cfg.OwnerLogin
+	self, hasTS := tailnet.Status(ctx)
+	if owner == "" && hasTS && self.Login != "" {
+		owner = self.Login
+		slog.Info("owner_login not set; using this device's Tailscale login")
+	}
+	if owner == "" {
+		slog.Warn("no owner_login and no Tailscale login: remote (tailnet) requests will be refused")
+	}
 	srv := &api.Server{
-		Registry: reg, Projects: projects, Auth: e.auth, OwnerLogin: e.cfg.OwnerLogin, Ctx: ctx,
-		Device: api.DeviceInfo{Name: e.cfg.Device.Name, Version: Version, Tags: e.cfg.Device.Tags, Mux: mx.Name(), Agents: agents},
+		Registry: reg, Projects: projects, Auth: e.auth, OwnerLogin: owner, Ctx: ctx,
+		Origins: api.OriginPolicy{Extra: e.cfg.CORSOrigins},
+		Device: api.DeviceInfo{
+			Name: e.cfg.Device.Name, Version: Version, Tags: e.cfg.Device.Tags, Mux: mx.Name(), Agents: agents, URL: self.URL(),
+		},
 	}
 	ln, err := net.Listen("tcp", e.cfg.Listen)
 	if err != nil {

@@ -63,6 +63,9 @@ func confFor(name string) string {
 	b.WriteString("set -g window-size latest\n")
 	b.WriteString("set -g mouse on\n")
 	b.WriteString("set -g escape-time 10\n")
+	// One window per session and the UI names each pane, so the status bar
+	// only adds noise (DESIGN §13.0).
+	b.WriteString("set -g status off\n")
 	if name == "tmux" {
 		b.WriteString("set -g default-terminal \"tmux-256color\"\n")
 	}

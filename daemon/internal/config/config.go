@@ -23,6 +23,8 @@ type Config struct {
 	Projects   []Project        `toml:"projects"`
 	Sessions   Sessions         `toml:"sessions"`
 	Agents     map[string]Agent `toml:"agents"`
+	// CORSOrigins are extra browser origins allowed to call the API (§12 S10).
+	CORSOrigins []string `toml:"cors_origins"`
 }
 
 type Device struct {

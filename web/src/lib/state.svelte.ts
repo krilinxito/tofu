@@ -1,0 +1,172 @@
+import { ApiError, Daemon, type Paired } from './api'
+import { loadPaired, parseFragment, savePaired, upsert } from './pairing'
+import { fromHash, toHash, type Route } from './route'
+import { sortSessions, type DeviceSession } from './sessions'
+import type { DeviceInfo, Project } from './types'
+
+export interface Dev {
+  url: string
+  name: string
+  api: Daemon
+  online: boolean | null // null = not checked yet
+  error: string
+  info: DeviceInfo | null
+  sessions: DeviceSession[]
+  projects: Project[] | null
+}
+
+export type { Route }
+
+export type Theme = 'system' | 'light' | 'dark'
+
+const POLL_MS = 3000 // until /events in Phase 3 (DESIGN §13.3)
+
+function makeDev(p: Paired): Dev {
+  return { url: p.url, name: p.name, api: new Daemon(p), online: null, error: '', info: null, sessions: [], projects: null }
+}
+
+class App {
+  devices = $state<Dev[]>([])
+  #route = $state<Route>({ name: 'home' })
+  get route(): Route {
+    return this.#route
+  }
+  /** Navigating pushes a history entry, so the phone's back button works. */
+  set route(r: Route) {
+    this.#route = r
+    const h = toHash(r)
+    if (h !== location.hash) history.pushState(null, '', h || location.pathname + location.search)
+  }
+  sheet = $state<null | 'new'>(null)
+  theme = $state<Theme>((localStorage.getItem('tofu.theme') as Theme) || 'system')
+  /** Bumped on visibility/online changes so terminals reconnect. */
+  wake = $state(0)
+  /** Phone-sized layout (DESIGN §13.2). */
+  narrow = $state(matchMedia('(max-width: 760px)').matches)
+
+  sessions = $derived(sortSessions(this.devices.flatMap((d) => d.sessions)))
+
+  #timer = 0
+  #busy = new Set<string>()
+
+  start() {
+    let paired = loadPaired()
+    const f = parseFragment(location.hash)
+    if (f) {
+      // The daemon that served this page: its origin is its API address.
+      paired = upsert(paired, { url: location.origin, token: f.token, name: f.name })
+      savePaired(paired)
+      history.replaceState(null, '', location.pathname + location.search)
+    }
+    this.#route = fromHash(location.hash)
+    window.addEventListener('popstate', () => (this.#route = fromHash(location.hash)))
+    this.devices = paired.map(makeDev)
+    this.applyTheme()
+    this.refresh()
+    this.#timer = window.setInterval(() => !document.hidden && this.refresh(), POLL_MS)
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) this.wakeUp()
+    })
+    window.addEventListener('online', () => this.wakeUp())
+    const mq = matchMedia('(max-width: 760px)')
+    mq.addEventListener('change', () => (this.narrow = mq.matches))
+  }
+
+  wakeUp() {
+    this.wake++
+    this.refresh()
+  }
+
+  dev(url: string | undefined): Dev | undefined {
+    return this.devices.find((d) => d.url === url)
+  }
+
+  session(device: string, id: string): DeviceSession | undefined {
+    // Accepts the full id or the CLI's short form (its last 6 characters).
+    const ref = id.toLowerCase()
+    return this.dev(device)?.sessions.find((s) => s.id === id || (ref.length >= 6 && s.id.toLowerCase().endsWith(ref)))
+  }
+
+  async refresh() {
+    await Promise.all(this.devices.map((d) => this.refreshDev(d)))
+  }
+
+  async refreshDev(d: Dev) {
+    if (this.#busy.has(d.url)) return
+    this.#busy.add(d.url)
+    const ctl = new AbortController()
+    const t = setTimeout(() => ctl.abort(), 8000)
+    try {
+      if (!d.info) {
+        d.info = await d.api.device(ctl.signal)
+        if (d.info.name && d.info.name !== d.name) this.rename(d, d.info.name)
+      }
+      const xs = await d.api.sessions(ctl.signal)
+      d.sessions = xs.map((s) => ({ ...s, device: d.url }))
+      d.online = true
+      d.error = ''
+    } catch (e) {
+      d.online = false
+      d.error = e instanceof ApiError && e.status === 401 ? 'Token rejected: pair again' : 'Unreachable'
+      d.info = e instanceof ApiError ? d.info : null
+    } finally {
+      clearTimeout(t)
+      this.#busy.delete(d.url)
+    }
+  }
+
+  async loadProjects(d: Dev, force = false) {
+    if (!force && d.projects) return d.projects
+    d.projects = await d.api.projects()
+    return d.projects
+  }
+
+  pair(p: Paired) {
+    const list = upsert(this.paired(), p)
+    savePaired(list)
+    const existing = this.dev(p.url)
+    if (existing) {
+      existing.api = new Daemon(p)
+      existing.info = null
+    } else this.devices.push(makeDev(p))
+    this.refresh()
+  }
+
+  unpair(url: string) {
+    savePaired(this.paired().filter((p) => p.url !== url))
+    this.devices = this.devices.filter((d) => d.url !== url)
+    if (this.route.name === 'session' && this.route.device === url) this.route = { name: 'home' }
+  }
+
+  paired(): Paired[] {
+    return this.devices.map((d) => d.api.dev)
+  }
+
+  private rename(d: Dev, name: string) {
+    d.name = name
+    savePaired(this.paired().map((p) => (p.url === d.url ? { ...p, name } : p)))
+  }
+
+  setTheme(t: Theme) {
+    this.theme = t
+    localStorage.setItem('tofu.theme', t)
+    this.applyTheme()
+  }
+
+  applyTheme() {
+    const root = document.documentElement
+    if (this.theme === 'system') root.removeAttribute('data-theme')
+    else root.dataset.theme = this.theme
+  }
+
+  /** Whether the dark palette is in effect right now. */
+  isDark(): boolean {
+    return this.theme === 'dark' || (this.theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches)
+  }
+
+  stop() {
+    clearInterval(this.#timer)
+  }
+}
+
+export const app = new App()

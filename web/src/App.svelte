@@ -1,0 +1,73 @@
+<script lang="ts">
+  import { onMount } from 'svelte'
+  import { app } from './lib/state.svelte'
+  import Home from './lib/components/Home.svelte'
+  import NewSession from './lib/components/NewSession.svelte'
+  import Projects from './lib/components/Projects.svelte'
+  import SessionView from './lib/components/SessionView.svelte'
+  import Settings from './lib/components/Settings.svelte'
+  import Sidebar from './lib/components/Sidebar.svelte'
+
+  onMount(() => {
+    app.start()
+    // Keep the layout above the on-screen keyboard (DESIGN §13.2).
+    const vv = window.visualViewport
+    const fit = () => document.documentElement.style.setProperty('--vh', `${vv?.height ?? innerHeight}px`)
+    fit()
+    vv?.addEventListener('resize', fit)
+    return () => {
+      vv?.removeEventListener('resize', fit)
+      app.stop()
+    }
+  })
+
+  // On a phone the list is its own screen; elsewhere it's a sidebar.
+  const showSide = $derived(!app.narrow || app.route.name === 'home')
+  const showMain = $derived(!app.narrow || app.route.name !== 'home' || app.devices.length === 0)
+</script>
+
+<div class="app" class:narrow={app.narrow}>
+  {#if showSide && app.devices.length > 0}
+    <Sidebar />
+  {/if}
+  {#if showMain}
+    <main>
+      {#if app.route.name === 'session'}
+        {#key app.route.device + app.route.id}
+          <SessionView device={app.route.device} id={app.route.id} />
+        {/key}
+      {:else if app.route.name === 'projects'}
+        <Projects device={app.route.device} project={app.route.project} />
+      {:else if app.route.name === 'settings'}
+        <Settings />
+      {:else}
+        <Home />
+      {/if}
+    </main>
+  {/if}
+</div>
+
+{#if app.sheet === 'new'}
+  <NewSession />
+{/if}
+
+<style>
+  .app {
+    display: grid;
+    grid-template-columns: var(--side-w) 1fr;
+    height: var(--vh, 100dvh);
+    overflow: hidden;
+  }
+  .app:has(> :only-child) {
+    grid-template-columns: 1fr;
+  }
+  .app.narrow {
+    grid-template-columns: 1fr;
+  }
+  main {
+    min-width: 0;
+    min-height: 0;
+    height: 100%;
+    overflow: hidden;
+  }
+</style>

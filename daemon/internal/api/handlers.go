@@ -7,6 +7,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
+	"github.com/krilinxito/tofu/daemon/internal/files"
 	"github.com/krilinxito/tofu/daemon/internal/session"
 )
 
@@ -43,6 +44,30 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
+	p, err := s.Projects.Get(r.Context(), r.PathValue("p"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	es, err := files.List(p.Root, r.URL.Query().Get("path"), r.URL.Query().Get("all") == "1")
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"entries": es})
+}
+
+func (s *Server) file(w http.ResponseWriter, r *http.Request) {
+	p, err := s.Projects.Get(r.Context(), r.PathValue("p"))
+	if err == nil {
+		err = files.Serve(w, r, p.Root, r.URL.Query().Get("path"))
+	}
+	if err != nil {
+		writeFail(w, err)
+	}
 }
 
 // --- sessions ---
@@ -208,8 +233,10 @@ func (s *Server) pty(w http.ResponseWriter, r *http.Request) {
 		writeFail(w, err)
 		return
 	}
-	// Same-origin is enforced by websocket.Accept (no OriginPatterns).
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{auth.WSProtocol}})
+	// Same-origin plus the allowed origins (§12 S10) are enforced by Accept.
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
+		Subprotocols: []string{auth.WSProtocol}, OriginPatterns: s.Origins.WSPatterns(),
+	})
 	if err != nil {
 		return // Accept already wrote the response
 	}

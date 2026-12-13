@@ -8,4 +8,5 @@ var (
 	NotFound   = errors.New("not found")   // 404
 	BadRequest = errors.New("bad request") // 400
 	Conflict   = errors.New("conflict")    // 409
+	Forbidden  = errors.New("forbidden")   // 403
 )
