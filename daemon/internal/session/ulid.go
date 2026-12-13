@@ -36,9 +36,9 @@ func NewULID(t time.Time) string {
 	return string(out[:])
 }
 
-// SID6 is the short id used in multiplexer names: the last 6 (random)
+// Short is the 6-char id used in multiplexer names and the CLI: the last 6 (random)
 // characters of the ULID, lowercased.
-func SID6(id string) string {
+func Short(id string) string {
 	if len(id) < 6 {
 		return strings.ToLower(id)
 	}

@@ -1,0 +1,224 @@
+package api
+
+import (
+	"log/slog"
+	"net/http"
+	"strconv"
+
+	"github.com/coder/websocket"
+	"github.com/krilinxito/tofu/daemon/internal/auth"
+	"github.com/krilinxito/tofu/daemon/internal/session"
+)
+
+// --- projects ---
+
+func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
+	ps, err := s.Projects.List(r.Context())
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"projects": nonNil(ps)})
+}
+
+func (s *Server) addProject(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Root string `json:"root"`
+		Slug string `json:"slug"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	p, err := s.Projects.Add(r.Context(), body.Root, body.Slug)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, p)
+}
+
+func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {
+	if err := s.Projects.Remove(r.Context(), r.PathValue("p")); err != nil {
+		writeFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- sessions ---
+
+func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
+	all := r.URL.Query().Get("all") == "1"
+	vs, err := s.Registry.List(r.Context(), r.URL.Query().Get("project"), all)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"sessions": nonNil(vs), "untracked": s.Registry.Untracked()})
+}
+
+func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
+	var o session.CreateOpts
+	if !readJSON(w, r, &o) {
+		return
+	}
+	v, err := s.Registry.Create(r.Context(), o)
+	if err != nil {
+		if v.ID == "" {
+			writeFail(w, err)
+			return
+		}
+		// The session exists but its first agent failed: report both.
+		slog.Warn("first agent failed", "session", v.ID, "err", err)
+		writeJSON(w, http.StatusCreated, map[string]any{"session": v, "warning": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{"session": v})
+}
+
+func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Registry.Get(r.Context(), r.PathValue("s"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) patchSession(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Title *string `json:"title"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	var (
+		v   session.View
+		err error
+	)
+	if body.Title != nil {
+		v, err = s.Registry.SetTitle(r.Context(), r.PathValue("s"), *body.Title)
+	} else {
+		v, err = s.Registry.Get(r.Context(), r.PathValue("s"))
+	}
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) endSession(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Registry.End(r.Context(), r.PathValue("s"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
+	if err := s.Registry.Delete(r.Context(), r.PathValue("s")); err != nil {
+		writeFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// --- agents ---
+
+func (s *Server) addAgent(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Kind string `json:"kind"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	a, err := s.Registry.AddAgent(r.Context(), r.PathValue("s"), body.Kind)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, a)
+}
+
+func (s *Server) getAgent(w http.ResponseWriter, r *http.Request) {
+	a, err := s.Registry.Agent(r.Context(), r.PathValue("s"), r.PathValue("a"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) killAgent(w http.ResponseWriter, r *http.Request) {
+	a, err := s.Registry.KillAgent(r.Context(), r.PathValue("s"), r.PathValue("a"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) input(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Text   string `json:"text"`
+		Submit bool   `json:"submit"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if err := s.Registry.Input(r.Context(), r.PathValue("s"), r.PathValue("a"), body.Text, body.Submit); err != nil {
+		writeFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) keys(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Keys []string `json:"keys"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if err := s.Registry.Keys(r.Context(), r.PathValue("s"), r.PathValue("a"), body.Keys); err != nil {
+		writeFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) screen(w http.ResponseWriter, r *http.Request) {
+	lines, _ := strconv.Atoi(r.URL.Query().Get("lines"))
+	if lines <= 0 || lines > 50000 {
+		lines = 200
+	}
+	text, err := s.Registry.Screen(r.Context(), r.PathValue("s"), r.PathValue("a"), lines)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"text": text})
+}
+
+func (s *Server) pty(w http.ResponseWriter, r *http.Request) {
+	a, argv, err := s.Registry.AttachCommand(r.Context(), r.PathValue("s"), r.PathValue("a"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	// Same-origin is enforced by websocket.Accept (no OriginPatterns).
+	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{auth.WSProtocol}})
+	if err != nil {
+		return // Accept already wrote the response
+	}
+	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
+	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
+	slog.Info("pty attach", "agent", a.ID, "mux", a.MuxSession)
+	// Serve ends when the client goes away or the daemon stops.
+	if err := s.Attach(s.Ctx, conn, argv, cols, rows); err != nil {
+		slog.Warn("pty bridge", "agent", a.ID, "err", err)
+	}
+	slog.Info("pty detach", "agent", a.ID)
+}

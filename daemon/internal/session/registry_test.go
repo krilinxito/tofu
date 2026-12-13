@@ -8,27 +8,33 @@ import (
 	"testing"
 	"time"
 
+	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
-func setup(t *testing.T) (*Registry, *mux.Fake, *store.Store) {
+var ctx = context.Background()
+
+type clock struct{ t time.Time }
+
+func (c *clock) now() time.Time { return c.t }
+
+func setup(t *testing.T) (*Registry, *mux.Fake, *store.Store, *clock) {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "tofu.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	st.UpsertProject(context.Background(), store.Project{ID: "proj", Root: `C:\code\proj`})
+	st.UpsertProject(ctx, store.Project{ID: "proj", Root: `C:\code\proj`, Source: store.SourceAPI})
 	f := mux.NewFake()
+	c := &clock{t: time.Unix(1797140000, 0)}
 	r := New(Deps{
 		Store: st, Mux: f, Device: "pc", APIURL: "http://127.0.0.1:47800",
-		Commands: map[string]string{"claude": "claude", "shell": ""},
+		Commands: map[string]string{"claude": "claude", "agy": "agy", "shell": ""}, Now: c.now,
 	})
-	return r, f, st
+	return r, f, st, c
 }
-
-var ctx = context.Background()
 
 func TestULID(t *testing.T) {
 	re := regexp.MustCompile(`^[0-9A-HJKMNP-TV-Z]{26}$`)
@@ -40,73 +46,149 @@ func TestULID(t *testing.T) {
 	if NewULID(at.Add(time.Millisecond))[:10] <= a[:10] {
 		t.Fatal("not time-sortable")
 	}
-	if SID6("01JF00000000000000000ABCDE") != "0abcde" {
-		t.Fatal(SID6("01JF00000000000000000ABCDE"))
+	if Short("01JF00000000000000000ABCDE") != "0abcde" {
+		t.Fatal(Short("01JF00000000000000000ABCDE"))
 	}
 }
 
-func TestCreate(t *testing.T) {
-	r, f, _ := setup(t)
-	x, err := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude", Title: "t"})
+// A mixed session: Claude on the backend, agy on the frontend.
+func TestMixedSession(t *testing.T) {
+	r, f, _, _ := setup(t)
+	v, err := r.Create(ctx, CreateOpts{Project: "proj", Title: "auth rework", Agent: "claude"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sid := SID6(x.ID)
-	if x.MuxSession != "tofu-proj-"+sid || x.MuxWindow != "claude-"+sid || x.State != StateStarting || x.MuxPane == "" {
-		t.Fatalf("%+v", x)
+	agy, err := r.AddAgent(ctx, v.ID, "agy")
+	if err != nil {
+		t.Fatal(err)
 	}
-	p, ok := f.Get(x.MuxSession)
-	if !ok {
-		t.Fatal("no mux session")
+	v, _ = r.Get(ctx, v.ID)
+	if len(v.Agents) != 2 || v.Agents[0].Kind != "claude" || v.Agents[1].Kind != "agy" || v.State != StateStarting || v.Title != "auth rework" {
+		t.Fatalf("%+v", v)
 	}
-	o := p.Opts
-	if o.Command != "claude" || o.Cwd != `C:\code\proj` || o.Env["TOFU_SESSION_ID"] != x.ID ||
-		o.Env["TOFU_DEVICE"] != "pc" || o.Env["TOFU_PROJECT"] != "proj" || o.Env["TOFU_API"] != "http://127.0.0.1:47800" {
-		t.Fatalf("opts %+v", o)
-	}
-	got, err := r.Get(ctx, sid)
-	if err != nil || got.ID != x.ID {
-		t.Fatalf("get by sid6: %v", err)
-	}
-	if got, err := r.Get(ctx, x.ID); err != nil || got.ID != x.ID {
-		t.Fatalf("get by id: %v", err)
-	}
-}
-
-func TestCreateRejects(t *testing.T) {
-	r, _, _ := setup(t)
-	for _, o := range []CreateOpts{{Project: "proj", Agent: "agy"}, {Project: "nope", Agent: "claude"}} {
-		if _, err := r.Create(ctx, o); !errors.Is(err, ErrBadRequest) {
-			t.Errorf("%+v: %v", o, err)
+	for _, a := range v.Agents {
+		p, ok := f.Get(a.MuxSession)
+		if !ok {
+			t.Fatalf("no mux session for %s", a.Kind)
+		}
+		o := p.Opts
+		if a.MuxSession != "tofu-proj-"+Short(a.ID) || o.Window != a.Kind+"-"+Short(a.ID) || o.Command != a.Kind ||
+			o.Cwd != `C:\code\proj` || o.Env["TOFU_SESSION_ID"] != v.ID || o.Env["TOFU_AGENT_ID"] != a.ID ||
+			o.Env["TOFU_PROJECT"] != "proj" || o.Env["TOFU_DEVICE"] != "pc" || o.Env["TOFU_API"] != "http://127.0.0.1:47800" {
+			t.Fatalf("%s: agent %+v opts %+v", a.Kind, a, o)
 		}
 	}
+	// Resolve by short ids.
+	if got, err := r.Get(ctx, Short(v.ID)); err != nil || got.ID != v.ID {
+		t.Fatalf("session by short id: %v", err)
+	}
+	if got, err := r.Agent(ctx, v.ID, Short(agy.ID)); err != nil || got.ID != agy.ID {
+		t.Fatalf("agent by short id: %v", err)
+	}
+	// An agent of another session isn't reachable through this one.
+	other, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
+	if _, err := r.Agent(ctx, v.ID, other.Agents[0].ID); !errors.Is(err, errs.NotFound) {
+		t.Fatalf("cross-session agent: %v", err)
+	}
 }
 
-func TestCreateMuxFailureMarksError(t *testing.T) {
-	r, f, _ := setup(t)
+func TestCreateValidation(t *testing.T) {
+	r, _, _, _ := setup(t)
+	if _, err := r.Create(ctx, CreateOpts{Project: "nope", Agent: "claude"}); !errors.Is(err, errs.BadRequest) {
+		t.Fatal(err)
+	}
+	if _, err := r.Create(ctx, CreateOpts{Project: "proj", Agent: "vim"}); !errors.Is(err, errs.BadRequest) {
+		t.Fatal(err)
+	}
+	if list, _ := r.List(ctx, "", true); len(list) != 0 {
+		t.Fatal("rejected create left a session behind")
+	}
+	v, err := r.Create(ctx, CreateOpts{Project: "proj"})
+	if err != nil || v.State != StateEmpty || len(v.Agents) != 0 {
+		t.Fatalf("empty session: %+v %v", v, err)
+	}
+	if _, err := r.AddAgent(ctx, v.ID, "vim"); !errors.Is(err, errs.BadRequest) {
+		t.Fatal(err)
+	}
+}
+
+func TestAgentStartFailure(t *testing.T) {
+	r, f, _, _ := setup(t)
 	f.Fail = errors.New("boom")
-	x, err := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
-	if err == nil || x.State != StateError || x.EndedAt == 0 {
-		t.Fatalf("%+v %v", x, err)
+	v, err := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
+	if err == nil || len(v.Agents) != 1 || v.Agents[0].State != StateError || v.State != StateEnded {
+		t.Fatalf("%+v %v", v, err)
+	}
+}
+
+func TestLifecycleEndReopenDelete(t *testing.T) {
+	r, f, _, c := setup(t)
+	v, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
+	r.AddAgent(ctx, v.ID, "agy")
+
+	if err := r.Delete(ctx, v.ID); !errors.Is(err, errs.Conflict) {
+		t.Fatal("deleting a live session must be refused")
+	}
+	// Killing one agent keeps the session live.
+	if _, err := r.KillAgent(ctx, v.ID, v.Agents[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := r.Get(ctx, v.ID); g.EndedAt != 0 || g.Agents[0].State != StateEnded {
+		t.Fatalf("after one kill: %+v", g)
+	}
+	c.t = c.t.Add(time.Minute)
+	e, err := r.End(ctx, v.ID)
+	if err != nil || e.State != StateEnded || e.EndedAt != c.t.Unix() {
+		t.Fatalf("end: %+v %v", e, err)
+	}
+	for _, a := range e.Agents {
+		if _, ok := f.Get(a.MuxSession); ok || a.EndedAt == 0 {
+			t.Fatalf("agent still running after end: %+v", a)
+		}
+	}
+	if err := r.Input(ctx, v.ID, e.Agents[1].ID, "x", false); !errors.Is(err, errs.Conflict) {
+		t.Fatal("input to an ended agent must be refused")
+	}
+	// Adding an agent reopens it.
+	if _, err := r.AddAgent(ctx, v.ID, "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if g, _ := r.Get(ctx, v.ID); g.EndedAt != 0 || len(g.Agents) != 3 {
+		t.Fatalf("reopen: %+v", g)
+	}
+	r.End(ctx, v.ID)
+	if err := r.Delete(ctx, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Get(ctx, v.ID); !errors.Is(err, errs.NotFound) {
+		t.Fatal("deleted session still there")
+	}
+}
+
+func TestEndEmptySession(t *testing.T) {
+	r, _, _, _ := setup(t)
+	v, _ := r.Create(ctx, CreateOpts{Project: "proj"})
+	if e, err := r.End(ctx, v.ID); err != nil || e.State != StateEnded {
+		t.Fatalf("%+v %v", e, err)
 	}
 }
 
 func TestInputKeysScreen(t *testing.T) {
-	r, f, _ := setup(t)
-	x, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
-	if err := r.Input(ctx, x.ID, "hello; $x", true); err != nil {
+	r, f, _, _ := setup(t)
+	v, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
+	a := v.Agents[0]
+	if err := r.Input(ctx, v.ID, a.ID, "hello; $x", true); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Keys(ctx, x.ID, []string{"Escape", "C-c"}); err != nil {
+	if err := r.Keys(ctx, v.ID, a.ID, []string{"Escape", "C-c"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := r.Keys(ctx, x.ID, []string{"C-x"}); !errors.Is(err, ErrBadRequest) {
-		t.Fatal("C-x should be refused")
+	for _, bad := range [][]string{{"C-x"}, {"Escape", "rm -rf /"}, {}} {
+		if err := r.Keys(ctx, v.ID, a.ID, bad); !errors.Is(err, errs.BadRequest) {
+			t.Errorf("keys %v should be refused: %v", bad, err)
+		}
 	}
-	if err := r.Keys(ctx, x.ID, []string{"Escape", "rm -rf /"}); !errors.Is(err, ErrBadRequest) {
-		t.Fatal("arbitrary text as key should be refused")
-	}
-	p, _ := f.Get(x.MuxSession)
+	p, _ := f.Get(a.MuxSession)
 	want := []string{"text:hello; $x", "key:Enter", "key:Escape", "key:C-c"}
 	if len(p.Input) != len(want) {
 		t.Fatalf("%v", p.Input)
@@ -116,103 +198,137 @@ func TestInputKeysScreen(t *testing.T) {
 			t.Fatalf("%v", p.Input)
 		}
 	}
-	if s, err := r.Screen(ctx, x.ID, 10); err != nil || s == "" {
+	if s, err := r.Screen(ctx, v.ID, a.ID, 10); err != nil || s == "" {
 		t.Fatal(err)
+	}
+	if _, argv, err := r.AttachCommand(ctx, v.ID, Short(a.ID)); err != nil || argv[1] != a.MuxSession {
+		t.Fatalf("%v %v", argv, err)
 	}
 }
 
-func TestKill(t *testing.T) {
-	r, f, _ := setup(t)
-	x, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
-	k, err := r.Kill(ctx, x.ID)
-	if err != nil || k.State != StateEnded || k.EndedAt == 0 {
-		t.Fatalf("%+v %v", k, err)
+func TestSummaryState(t *testing.T) {
+	x := store.Session{}
+	ag := func(states ...string) []store.Agent {
+		var out []store.Agent
+		for _, s := range states {
+			out = append(out, store.Agent{State: s})
+		}
+		return out
 	}
-	if _, ok := f.Get(x.MuxSession); ok {
-		t.Fatal("mux session still there")
+	cases := []struct {
+		agents []store.Agent
+		want   string
+	}{
+		{nil, StateEmpty},
+		{ag(StateIdle, StateWorking), StateWorking},
+		{ag(StateWorking, StateNeedsInput, StateError), StateNeedsInput},
+		{ag("some_future_state"), StateStarting},
+		{[]store.Agent{{State: StateEnded, EndedAt: 1}, {State: StateIdle}}, StateIdle},
 	}
-	if _, err := r.Kill(ctx, x.ID); err != nil {
-		t.Fatal("second kill should be a no-op")
+	for _, c := range cases {
+		if got := summaryState(x, c.agents); got != c.want {
+			t.Errorf("%v: got %s want %s", c.agents, got, c.want)
+		}
 	}
-	if err := r.Input(ctx, x.ID, "x", false); !errors.Is(err, ErrSessionGone) {
-		t.Fatal(err)
-	}
-}
-
-func TestReconcileEndsVanished(t *testing.T) {
-	r, f, _ := setup(t)
-	a, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
-	b, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
-	f.Remove(a.MuxSession) // agent exited, window closed
-	if err := r.Reconcile(ctx); err != nil {
-		t.Fatal(err)
-	}
-	ga, _ := r.Get(ctx, a.ID)
-	gb, _ := r.Get(ctx, b.ID)
-	if ga.State != StateEnded || gb.State != StateStarting {
-		t.Fatalf("a=%s b=%s", ga.State, gb.State)
+	if summaryState(store.Session{EndedAt: 1}, ag(StateIdle)) != StateEnded {
+		t.Error("ended session")
 	}
 }
 
-func TestReconcileDeadPaneEnds(t *testing.T) {
-	r, f, _ := setup(t)
-	a, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
-	p, _ := f.Get(a.MuxSession)
-	p.Pane.Dead = true
-	f.Add(p.Pane)
+func TestReconcileEndsVanishedAgentsAndSessions(t *testing.T) {
+	r, f, _, _ := setup(t)
+	v, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
+	r.AddAgent(ctx, v.ID, "agy")
+	v, _ = r.Get(ctx, v.ID)
+
+	f.Remove(v.Agents[0].MuxSession) // claude exited
 	r.Reconcile(ctx)
-	if g, _ := r.Get(ctx, a.ID); g.State != StateEnded {
-		t.Fatal(g.State)
+	g, _ := r.Get(ctx, v.ID)
+	if g.Agents[0].State != StateEnded || g.Agents[1].State != StateStarting || g.EndedAt != 0 {
+		t.Fatalf("one gone: %+v", g)
+	}
+	p, _ := f.Get(v.Agents[1].MuxSession)
+	p.Pane.Dead = true
+	f.Add(p.Pane) // agy's pane is dead
+	r.Reconcile(ctx)
+	if g, _ := r.Get(ctx, v.ID); g.EndedAt == 0 || g.State != StateEnded {
+		t.Fatalf("all gone: %+v", g)
 	}
 }
 
-// Daemon restart: the store keeps sessions, the multiplexer keeps panes,
-// and pane IDs may have changed (server restart).
+// Daemon restart: the store keeps agents, the multiplexer keeps panes, and
+// pane IDs may have changed.
 func TestReconcileAfterRestartRelinks(t *testing.T) {
-	r, f, st := setup(t)
-	a, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
+	r, f, st, _ := setup(t)
+	v, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
 	f.Renumber()
 	r2 := New(Deps{Store: st, Mux: f, Commands: map[string]string{"claude": "claude"}})
 	if err := r2.Reconcile(ctx); err != nil {
 		t.Fatal(err)
 	}
-	g, _ := r2.Get(ctx, a.ID)
-	p, _ := f.Get(a.MuxSession)
-	if g.MuxPane != p.PaneID || g.EndedAt != 0 {
+	g, _ := r2.Get(ctx, v.ID)
+	p, _ := f.Get(g.Agents[0].MuxSession)
+	if g.Agents[0].MuxPane != p.PaneID || g.EndedAt != 0 {
 		t.Fatalf("not re-linked: %+v vs %s", g, p.PaneID)
 	}
 }
 
-func TestReconcileRevivesWronglyEnded(t *testing.T) {
-	r, f, _ := setup(t)
-	a, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
-	p, _ := f.Get(a.MuxSession)
-	f.Remove(a.MuxSession)
-	r.Reconcile(ctx) // e.g. server briefly unreachable but listed as empty
+func TestReconcileRevivesAgentAndSession(t *testing.T) {
+	r, f, _, _ := setup(t)
+	v, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
+	p, _ := f.Get(v.Agents[0].MuxSession)
+	f.Remove(p.SessionName)
+	r.Reconcile(ctx)
+	if g, _ := r.Get(ctx, v.ID); g.EndedAt == 0 {
+		t.Fatal("should have ended")
+	}
 	f.Add(p.Pane)
 	r.Reconcile(ctx)
-	if g, _ := r.Get(ctx, a.ID); g.EndedAt != 0 || g.MuxPane != p.PaneID {
+	if g, _ := r.Get(ctx, v.ID); g.EndedAt != 0 || g.Agents[0].EndedAt != 0 {
 		t.Fatalf("not revived: %+v", g)
 	}
 }
 
-func TestReconcileUntrackedAndErrors(t *testing.T) {
-	r, f, _ := setup(t)
+func TestReconcileUntrackedAndMuxErrors(t *testing.T) {
+	r, f, _, _ := setup(t)
 	r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
-	f.Add(mux.Pane{SessionName: "mine", WindowName: "bash", PaneID: "%99", CurrentCommand: "bash"})
+	f.Add(mux.Pane{SessionName: "mine", WindowName: "bash", PaneID: "%1", CurrentCommand: "bash"})
 	r.Reconcile(ctx)
-	u := r.Untracked()
-	if len(u) != 1 || u[0].MuxSession != "mine" || u[0].Pane != "%99" {
+	if u := r.Untracked(); len(u) != 1 || u[0].MuxSession != "mine" {
 		t.Fatalf("%+v", u)
 	}
-	// A failing multiplexer must not end anything.
 	f.Fail = errors.New("psmux crashed")
 	if err := r.Reconcile(ctx); err == nil {
 		t.Fatal("want error")
 	}
 	f.Fail = nil
-	live, _ := r.List(ctx, "", false)
-	if len(live) != 1 {
-		t.Fatalf("sessions ended on mux error: %+v", live)
+	if live, _ := r.List(ctx, "", false); len(live) != 1 || live[0].State == StateEnded {
+		t.Fatalf("ended on mux error: %+v", live)
+	}
+}
+
+func TestPrune(t *testing.T) {
+	r, _, _, c := setup(t)
+	old, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
+	r.End(ctx, old.ID)
+	c.t = c.t.Add(20 * 24 * time.Hour)
+	recent, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
+	r.End(ctx, recent.ID)
+	live, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
+	c.t = c.t.Add(11 * 24 * time.Hour) // old ended 31 days ago, recent 11
+
+	if n, _ := r.Prune(ctx, 0); n != 0 {
+		t.Fatal("retention 0 must keep everything")
+	}
+	if n, err := r.Prune(ctx, 30); err != nil || n != 1 {
+		t.Fatalf("pruned %d %v", n, err)
+	}
+	if _, err := r.Get(ctx, old.ID); !errors.Is(err, errs.NotFound) {
+		t.Fatal("old session should be pruned")
+	}
+	for _, id := range []string{recent.ID, live.ID} {
+		if _, err := r.Get(ctx, id); err != nil {
+			t.Fatalf("%s should stay: %v", id, err)
+		}
 	}
 }

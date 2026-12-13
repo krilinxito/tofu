@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.3 (formal spec, ready for Phase 0). Living document: change it as decisions change.
+> **Status:** v0.4 (Phase 1 done). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -250,10 +250,10 @@ set -g default-terminal "tmux-256color"   # tmux; psmux sets TERM=xterm-256color
 ```
 
 ### 8.4 Naming and discovery
-- **Session per agent session** (ADR 0002): `tofu-<projectSlug>-<sid6>`, one window `<agent>-<sid6>` (e.g. `claude-a1b2c3`). `sid6` = last 6 chars of the ULID, lowercased. Utility panes (lazygit, shells) are sessions too.
+- **Multiplexer session per agent** (ADR 0002): `tofu-<projectSlug>-<aid6>`, one window `<kind>-<aid6>` (e.g. `claude-a1b2c3`). `aid6` = last 6 chars of the agent's ULID, lowercased. Shells and lazygit are agents of kind `shell`.
 - Every agent window is created with env vars:
-  - `TOFU_SESSION_ID=<ulid>`, `TOFU_DEVICE=<deviceName>`, `TOFU_PROJECT=<slug>`, `TOFU_API=http://127.0.0.1:47800`.
-- On daemon start and every 2 s: `ListPanes` → reconcile; multiplexer sessions re-link to stored sessions by session name (reviving one wrongly marked ended); stored sessions with no multiplexer session (or a dead pane) become `ended`; unknown panes are shown as "untracked". If listing fails, nothing changes.
+  - `TOFU_SESSION_ID=<session ulid>`, `TOFU_AGENT_ID=<agent ulid>`, `TOFU_DEVICE=<deviceName>`, `TOFU_PROJECT=<slug>`, `TOFU_API=http://127.0.0.1:47800`.
+- On daemon start and every 2 s: `ListPanes` → reconcile; multiplexer sessions re-link to stored agents by multiplexer session name (reviving one wrongly marked ended); stored agents with no multiplexer session (or a dead pane) become `ended` (and their session, once all its agents have); unknown panes are shown as "untracked". If listing fails, nothing changes.
 
 ### 8.5 Fallback backend
 If psmux fails Phase 0, implement `native` backend: the daemon owns ConPTYs directly (Tofu becomes the multiplexer). Trade-off: sessions die when the daemon restarts. Not built unless needed.
@@ -322,11 +322,44 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 
 `tofu integrate` records the user's previous statusline command and passes it via `--chain`, so the user's own status line keeps working.
 
+### 9.5 Subagents (Phase 3 live status, Phase 5 transcripts)
+
+| | Claude Code | agy |
+|---|---|---|
+| Start / stop | `SubagentStart` / `SubagentStop` hooks (agent id + type) [VERIFY]; `PreToolUse` on the subagent tool gives the task description [VERIFY] | statusline `subagents[]`, `task_count` [VERIFY shape] |
+| Transcript | per-subagent JSONL next to the parent transcript [VERIFY path] | [VERIFY] |
+
+Subagents are read-only in Tofu: no terminal, no input. Unknown or missing fields degrade to "a subagent is running".
+
 ---
 
 ## 10. State and data model
 
-### 10.1 Session state machine
+### 10.0 Model (ADR 0004)
+
+```
+Project      folder on this host (usually a git/GitHub repo; non-git allowed, shown as unversioned)
+ └─ Session  one piece of work, shown like a chat; holds one or more agents, possibly mixed (claude + agy)
+     └─ Agent      one agent process (claude | agy | shell) in its own multiplexer session (ADR 0002); attachable
+         └─ Subagent   spawned inside an agent's process; read-only: type, task, status, duration, transcript
+```
+
+- **Projects** live in SQLite, managed from the UI/CLI (`POST /projects`, `tofu project add`). `config.toml` `[[projects]]`
+  are imported at start (source `config`). A built-in **Scratch** project (`<data dir>/scratch`) holds quick chats; every
+  session belongs to a project. Removing a project only unregisters it (and its session history); files are never touched.
+- **Sessions** are live while any agent runs. When the last agent ends, the session ends (history); adding an agent to an
+  ended session reopens it. Ended sessions are pruned after `sessions.retention_days` (default 30, 0 = keep). Pruning and
+  manual delete remove only Tofu's rows, never the agents' own transcripts.
+- **Agents** keep a pointer to the agent's own conversation (`agent_session_id`, `transcript_path`, from Phase 3), so ended
+  agents can be resumed (`claude --resume <id>`; agy [VERIFY]). Conversations stay on the host that ran them (§19).
+- **Subagents** come from hooks/statusline (Phase 3) and transcripts (Phase 5); see §9.5.
+- Tofu never coordinates agents with each other (§20). Several agents in one session share the project folder and
+  `AGENTS.md`; the user directs each (e.g. one on frontend, one on backend).
+
+### 10.1 Agent state machine
+
+States belong to **agents**. A session shows the most urgent state of its agents
+(needs_input > error > auth_required > over_limit > working > idle > starting > ended).
 
 ```
 starting ──► idle ◄──────────────► working
@@ -353,27 +386,46 @@ starting ──► idle ◄──────────────► working
 ### 10.2 SQLite schema (per host, `%LOCALAPPDATA%\tofu\tofu.db`, `~/.local/share/tofu/tofu.db`)
 
 ```sql
-CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, root TEXT NOT NULL, created_at INTEGER);
+CREATE TABLE projects (
+  id TEXT PRIMARY KEY,                -- slug
+  name TEXT, root TEXT NOT NULL,
+  source TEXT NOT NULL,               -- builtin | config | api
+  vcs TEXT NOT NULL DEFAULT '',       -- git | '' (unversioned)
+  remote TEXT NOT NULL DEFAULT '',    -- origin URL, credentials stripped
+  created_at INTEGER
+);
 CREATE TABLE sessions (
-  id TEXT PRIMARY KEY,               -- ULID = TOFU_SESSION_ID
-  project_id TEXT REFERENCES projects(id),
-  agent TEXT NOT NULL,               -- claude | agy | shell
-  title TEXT, state TEXT NOT NULL, attention INTEGER DEFAULT 0,
+  id TEXT PRIMARY KEY,                -- ULID = TOFU_SESSION_ID
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT, created_at INTEGER, updated_at INTEGER, ended_at INTEGER
+);
+CREATE TABLE agents (
+  id TEXT PRIMARY KEY,                -- ULID = TOFU_AGENT_ID
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                 -- claude | agy | shell
+  state TEXT NOT NULL, attention INTEGER DEFAULT 0,
   mux_session TEXT, mux_window TEXT, mux_pane TEXT,
-  agent_session_id TEXT,             -- Claude session_id / agy conversationId
+  agent_session_id TEXT,              -- Claude session_id / agy conversationId
   transcript_path TEXT, cwd TEXT, worktree TEXT, branch TEXT,
   soft_limit_usd REAL, hard_limit_usd REAL,
   created_at INTEGER, updated_at INTEGER, ended_at INTEGER
 );
-CREATE TABLE events (id INTEGER PRIMARY KEY, session_id TEXT, ts INTEGER, kind TEXT, payload TEXT);
+CREATE TABLE subagents (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  id TEXT NOT NULL,                   -- the agent's own subagent id
+  type TEXT, description TEXT, state TEXT, transcript_path TEXT,
+  started_at INTEGER, ended_at INTEGER,
+  PRIMARY KEY (agent_id, id)
+);
+CREATE TABLE events (id INTEGER PRIMARY KEY, agent_id TEXT, ts INTEGER, kind TEXT, payload TEXT);
 CREATE TABLE usage_samples (
-  session_id TEXT, ts INTEGER, cost_usd REAL, cost_estimated INTEGER,
+  agent_id TEXT, ts INTEGER, cost_usd REAL, cost_estimated INTEGER,
   input_tokens INTEGER, output_tokens INTEGER, ctx_used_pct REAL, model TEXT
 );
 CREATE TABLE account_quota (agent TEXT, bucket TEXT, ts INTEGER, used_pct REAL, resets_at INTEGER);
 ```
 
-Retention: `events` 30 days, `usage_samples` downsampled to 1/min after 24 h.
+Retention: ended sessions (with their agents, subagents, events, usage) after `sessions.retention_days` (30); `events` 30 days; `usage_samples` downsampled to 1/min after 24 h.
 
 ### 10.3 Project state in the repo (`.tofu/`, synced with git)
 
@@ -415,16 +467,20 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | Method & path | Purpose |
 |---|---|
 | `GET /device` | name, os, version, tags, agents installed (+versions), MCP server names, power/battery, online peers seen |
-| `GET /projects` · `POST /projects` · `DELETE /projects/{p}` | registered project roots |
-| `GET /sessions?project=` | list with state, usage summary |
-| `POST /sessions` | `{project, agent, title?, worktree?: {branch}, prompt?, limits?}` → creates window, returns session |
-| `GET /sessions/{s}` · `DELETE /sessions/{s}` | detail · kill window |
-| `POST /sessions/{s}/input` | `{text, submit: true}` → `send-keys -l` + Enter |
-| `POST /sessions/{s}/keys` | `{keys: ["Escape"]}` (allow-listed key names) |
-| `POST /sessions/{s}/interrupt` | sends adapter interrupt keys |
-| `PATCH /sessions/{s}` | `{title?, soft_limit_usd?, hard_limit_usd?}` |
-| `GET /sessions/{s}/transcript?after=<cursor>` | parsed messages page |
-| `GET /sessions/{s}/screen?lines=200` | `capture-pane` text (fallback view) |
+| `GET /projects` · `POST /projects` `{root, slug?}` · `DELETE /projects/{p}` | registered projects; delete refuses builtin/config projects and projects with live sessions; never touches files |
+| `GET /sessions?project=&all=1` | sessions with their agents (live only unless `all=1`) |
+| `POST /sessions` | `{project, title?, agent?}` → session (+ first agent if given) |
+| `GET /sessions/{s}` · `PATCH /sessions/{s}` `{title}` | detail · rename |
+| `POST /sessions/{s}/end` | kill all its agents; session becomes history |
+| `DELETE /sessions/{s}` | delete an ended session from history (409 if live) |
+| `POST /sessions/{s}/agents` | `{kind, worktree?, prompt?, limits?}` → add an agent (reopens an ended session) |
+| `GET /sessions/{s}/agents/{a}` · `DELETE …/agents/{a}` | detail · kill that agent's multiplexer session |
+| `PATCH /sessions/{s}/agents/{a}` | `{soft_limit_usd?, hard_limit_usd?}` |
+| `POST …/agents/{a}/input` | `{text, submit: true}` → `send-keys -l` + Enter |
+| `POST …/agents/{a}/keys` | `{keys: ["Escape"]}` (allow-listed key names) |
+| `POST …/agents/{a}/interrupt` | sends adapter interrupt keys |
+| `GET …/agents/{a}/transcript?after=<cursor>` | parsed messages page |
+| `GET …/agents/{a}/screen?lines=200` | `capture-pane` text (fallback view) |
 | `GET /projects/{p}/tree?path=` | directory listing |
 | `GET /projects/{p}/file?path=` | raw bytes, `Range` support (audio/video/pdf), `ETag` |
 | `PUT /projects/{p}/file?path=` | write with `If-Match` ETag (conflict → 409) |
@@ -436,7 +492,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 ### 11.2 WebSockets
 
 - WebSocket auth: subprotocols `tofu` + `tofu.token.<token>` (server selects `tofu`; same-origin enforced). ADR 0003.
-- `GET /sessions/{s}/pty?cols=&rows=` → PTY bridge. Server→client: **binary** frames (raw terminal bytes). Client→server: text JSON `{"t":"in","d":"..."}` or `{"t":"resize","cols":120,"rows":40}`. One attach client per WS; closing the WS kills only the attach client, never the agent.
+- `GET /sessions/{s}/agents/{a}/pty?cols=&rows=` → PTY bridge. Server→client: **binary** frames (raw terminal bytes). Client→server: text JSON `{"t":"in","d":"..."}` or `{"t":"resize","cols":120,"rows":40}`. One attach client per WS; closing the WS kills only the attach client, never the agent.
 - `GET /events` → JSON stream: `session.updated`, `session.created`, `session.ended`, `usage.updated`, `file.changed {project, path}`, `device.updated`, `limit.hit`. Server sends a full snapshot on connect, then deltas; client resyncs on reconnect.
 
 ---
@@ -457,10 +513,20 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 
 ## 13. Frontend
 
+### 13.0 Visual direction
+- **Clean and minimal.** No cards everywhere, no labels or helper text everywhere. Content and terminals get the space;
+  chrome stays quiet. Prefer whitespace, alignment and subtle dividers to boxes and borders. One accent colour, used sparingly.
+- **References:** Rex (Superlogical's terminal for coding agents) for layout and density; the Claude app for typography,
+  calm surfaces and softness.
+- **Light mode:** cream / warm off-white surfaces. **Dark mode:** neutral greys (not pure black, not blue-tinted).
+- **Logo:** a chibi white cat with blue eyes, shaped like a tofu cube. Used for the app icon, favicon and empty states.
+
 ### 13.1 Views
 - **Devices bar:** all known daemons, online/offline, attention counts.
-- **Sessions list:** grouped by device → project; state badge, attention dot, cost, context %, agent icon.
-- **Session view (desktop):** terminal (xterm.js) | reader toggle; side panel: usage, card, files.
+- **Projects:** folders on each device; versioned (git remote) or unversioned; add folder / clone / new repo (Phase 2).
+- **Sessions list (chats):** live first, then history; per session: title, project, agent icons with state dots, attention dot.
+- **Session view (desktop):** its agents as side-by-side terminal panes (Rex-like splits), terminal | reader toggle per agent;
+  a thin row of subagents (name + status dot) under each agent's header; side panel: usage, card, files.
 - **Session view (phone, default = reader):** chat-style messages from transcript, collapsed tool calls, diff blocks, "needs you" banner with quick actions (approve = sends the right keys, see [VERIFY] per agent), input box, "open terminal" button.
 - **Files:** tree + viewer (md, pdf, image, audio waveform, video, text/code) + CodeMirror editor.
 - **Board:** kanban per project (todo/doing/review/done) + roadmap; "start session from card".
@@ -583,6 +649,9 @@ server_name = "tofu"
 slug = "tofu"
 root = 'C:\Users\you\code\tofu'
 
+[sessions]
+retention_days = 30                 # ended sessions kept in history; 0 = forever
+
 [limits]
 default_soft_usd = 2.0
 default_hard_usd = 5.0
@@ -614,9 +683,12 @@ enabled = true
 | `tofu doctor` | checks: mux binary + version, Git Bash path, agents + versions, integrations, Tailscale, port, token, config |
 | `tofu hook <agent>` | (called by agents) forward hook stdin to daemon |
 | `tofu statusline <agent> [--chain CMD]` | (called by agents) forward statusline, print line |
-| `tofu new <project> <agent> [--worktree BRANCH] [--prompt TEXT]` | create session from the terminal |
-| `tofu ls` | list sessions on this host |
-| `tofu attach <session>` | attach in the current terminal (wraps `psmux attach`) |
+| `tofu new <project> [agent] [--title T]` | new session (+ first agent) |
+| `tofu add <session> <agent>` | add an agent to a session |
+| `tofu ls [-a]` | sessions and their agents (`-a`: include history) |
+| `tofu attach <agent>` | attach in the current terminal (agent id or 6-char aid) |
+| `tofu end <session>` · `tofu rm <session>` | end all agents · delete from history |
+| `tofu project add <path> [--slug S]` · `ls` · `rm <slug>` | manage projects |
 | `tofu pair` | print pairing string/QR |
 | `tofu token rotate` | new token |
 | `tofu init` | create `.tofu/` and `.gitattributes` in a repo |
@@ -633,10 +705,10 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 |---|---|---|
 | **0. Validate** | Install psmux, Git Bash default shell, Tailscale. Run `claude` and `agy` in psmux. Go through §8.2 checklist. | Both agents usable in psmux; attach/detach from 2 terminals; agents survive closing all terminals; checklist results recorded in `docs/decisions/0001-psmux.md`. |
 | **1. Daemon core** | config, store, mux backend (psmux + tmux), session registry, REST sessions, PTY bridge WS, token auth. | `tofu new` + `tofu ls` work; browser page with xterm.js attaches to a session; daemon restart keeps agents and re-discovers them. |
-| **2. Web UI v1 + remote** | Svelte app: devices, sessions, terminal; `tailscale serve`; pairing. | From the phone's browser: open a PC session, type, see output; reconnect after backgrounding. |
-| **3. Integrations + state** | First: capture real hook + statusline payloads (and sample transcripts) for both agents into `docs/samples/` (scrubbed) and resolve §9 [VERIFY]s. Then `tofu integrate`, `tofu hook`, `tofu statusline`, state machine, `/events` WS, attention. | Fixtures committed; states change live for both agents (working → needs_input → idle) in the UI within 1 s. |
+| **2. Web UI v1 + remote** | Svelte app: devices, projects (add folder, clone from GitHub URL, new repo via `git`/`gh`), sessions with mixed agents, terminal panes; `tailscale serve`; pairing. | From the phone's browser: open a PC session, type, see output; reconnect after backgrounding. |
+| **3. Integrations + state** | First: capture real hook + statusline payloads (and sample transcripts) for both agents into `docs/samples/` (scrubbed) and resolve §9 [VERIFY]s. Then `tofu integrate`, `tofu hook`, `tofu statusline`, state machine, live subagent tracking (§9.5), `/events` WS, attention. | Fixtures committed; states change live for both agents (working → needs_input → idle) in the UI within 1 s; subagents of both appear and finish under their agent. |
 | **4. Notifications + power** | ntfy, keep-awake per OS. | Phone notification when an agent needs input; laptop doesn't sleep while an agent works (lid closed, AC). |
-| **5. Reader view** | transcript parsers (Claude, then agy) from fixtures, phone reader UI, input + key actions. | Full session usable from phone without opening the terminal for normal prompts. |
+| **5. Reader view** | transcript parsers (Claude, then agy, incl. subagent transcripts) from fixtures, phone reader UI, input + key actions, resume ended agents. | Full session usable from phone without opening the terminal for normal prompts. |
 | **6. Files** | tree, viewers, watcher, editor with ETag. | View a new screenshot, a PDF and an audio waveform from the phone; edit `.env` safely. |
 | **7. Desktop app** | Tauri desktop wrap, multi-daemon client, `tailscale status` discovery. | Laptop app shows PC + laptop sessions in one list. |
 | **8. Worktrees + usage/limits** | worktree endpoints, usage samples, soft/hard limits, quota panel. | A hard limit interrupts a running agent and blocks new input from Tofu. |
@@ -698,6 +770,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.4:** Model Project → Session → Agent → Subagent (ADR 0004): sessions are chats that can mix agents; projects managed in the UI/CLI with a Scratch project; 30-day history retention; subagent tracking planned (§9.5).
+- **v0.3.3:** Visual direction (§13.0): minimal, Rex + Claude app references, cream light / grey dark, tofu-cat logo.
 - **v0.3.2:** Phase 1. One multiplexer session per agent session, targeted by name (ADR 0002). WebSocket token via subprotocol (ADR 0003). Go 1.26+.
 - **v0.3.1:** Phase 0 psmux checklist verified on psmux 3.4.0 (ADR 0001). Attach must `select-window` explicitly; `pane_dead_status` unreliable. Agent payload fixture capture moved from Phase 0 to the start of Phase 3 (Phase 1–2 don't consume them; capture with the real `tofu hook`/`tofu statusline`).
 - **v0.3:** Named **Tofu**. Windows-first (psmux + Git Bash), multi-OS via `mux.Backend`. Formal spec: repo layout, interfaces, adapters with real hook/statusline schemas, state machine, SQLite schema, `.tofu/` format, API, auth, CLI, config, phases with acceptance checks, compliance for both agents.

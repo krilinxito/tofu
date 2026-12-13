@@ -17,6 +17,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/auth"
 	"github.com/krilinxito/tofu/daemon/internal/config"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
+	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
@@ -73,10 +74,9 @@ func runDaemon(args []string) error {
 		return err
 	}
 	defer st.Close()
-	for _, p := range e.cfg.Projects {
-		if err := st.UpsertProject(ctx, store.Project{ID: p.Slug, Name: p.Slug, Root: p.Root, CreatedAt: time.Now().Unix()}); err != nil {
-			return err
-		}
+	projects := project.NewManager(st, filepath.Join(e.dataDir, "scratch"))
+	if err := projects.Bootstrap(ctx, e.cfg.Projects); err != nil {
+		return err
 	}
 	mx, err := e.backend()
 	if err != nil {
@@ -101,10 +101,10 @@ func runDaemon(args []string) error {
 	if err := reg.Reconcile(ctx); err != nil {
 		slog.Warn("initial reconcile", "err", err)
 	}
-	go reg.Watch(ctx, 2*time.Second)
+	go reg.Watch(ctx, 2*time.Second, e.cfg.Retention())
 
 	srv := &api.Server{
-		Registry: reg, Store: st, Auth: e.auth, OwnerLogin: e.cfg.OwnerLogin, Ctx: ctx,
+		Registry: reg, Projects: projects, Auth: e.auth, OwnerLogin: e.cfg.OwnerLogin, Ctx: ctx,
 		Device: api.DeviceInfo{Name: e.cfg.Device.Name, Version: Version, Tags: e.cfg.Device.Tags, Mux: mx.Name(), Agents: agents},
 	}
 	ln, err := net.Listen("tcp", e.cfg.Listen)
@@ -119,7 +119,7 @@ func runDaemon(args []string) error {
 		hs.Shutdown(sctx)
 	}()
 	slog.Info("tofu daemon", "version", Version, "listen", e.cfg.Listen, "mux", mx.Name(),
-		"projects", len(e.cfg.Projects), "config", e.confDir, "data", e.dataDir)
+		"retention_days", e.cfg.Retention(), "config", e.confDir, "data", e.dataDir)
 	if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

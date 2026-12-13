@@ -27,6 +27,9 @@ func TestMissingFileGivesDefaults(t *testing.T) {
 	if !c.AgentEnabled("claude") {
 		t.Fatal("agents enabled by default")
 	}
+	if c.Retention() != DefaultRetentionDays {
+		t.Fatal("default retention")
+	}
 }
 
 func TestParse(t *testing.T) {
@@ -67,6 +70,7 @@ func TestValidation(t *testing.T) {
 		"bad backend":    "[mux]\nbackend = \"screen\"",
 		"bad slug":       "[[projects]]\nslug = \"My Proj\"\nroot = '" + root + "'",
 		"relative root":  "[[projects]]\nslug = \"a\"\nroot = \"rel/dir\"",
+		"neg retention":  "[sessions]\nretention_days = -1",
 		"dup slug":       "[[projects]]\nslug = \"a\"\nroot = '" + root + "'\n[[projects]]\nslug = \"a\"\nroot = '" + root + "'",
 	}
 	for name, body := range cases {
@@ -97,5 +101,12 @@ func TestDirOverrides(t *testing.T) {
 	}
 	if d, _ := DataDir(); d != "Y" {
 		t.Fatal(d)
+	}
+}
+
+func TestRetentionZeroMeansForever(t *testing.T) {
+	c, err := LoadFile(writeConf(t, "[sessions]\nretention_days = 0"))
+	if err != nil || c.Retention() != 0 {
+		t.Fatalf("%v %v", c, err)
 	}
 }

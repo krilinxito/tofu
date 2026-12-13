@@ -21,6 +21,7 @@ type Config struct {
 	Device     Device           `toml:"device"`
 	Mux        Mux              `toml:"mux"`
 	Projects   []Project        `toml:"projects"`
+	Sessions   Sessions         `toml:"sessions"`
 	Agents     map[string]Agent `toml:"agents"`
 }
 
@@ -33,6 +34,22 @@ type Mux struct {
 	Backend    string `toml:"backend"` // auto | psmux | tmux
 	Binary     string `toml:"binary"`
 	ServerName string `toml:"server_name"`
+}
+
+type Sessions struct {
+	// RetentionDays keeps ended sessions in history; 0 = forever.
+	// Nil (unset) means DefaultRetentionDays.
+	RetentionDays *int `toml:"retention_days"`
+}
+
+const DefaultRetentionDays = 30
+
+// Retention returns the effective history retention in days (0 = forever).
+func (c *Config) Retention() int {
+	if c.Sessions.RetentionDays == nil {
+		return DefaultRetentionDays
+	}
+	return *c.Sessions.RetentionDays
 }
 
 type Project struct {
@@ -106,6 +123,9 @@ func (c *Config) validate() error {
 	case "auto", "psmux", "tmux":
 	default:
 		return fmt.Errorf("mux.backend %q: want auto, psmux or tmux", c.Mux.Backend)
+	}
+	if c.Sessions.RetentionDays != nil && *c.Sessions.RetentionDays < 0 {
+		return fmt.Errorf("sessions.retention_days must be >= 0")
 	}
 	seen := map[string]bool{}
 	for _, p := range c.Projects {

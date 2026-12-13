@@ -12,12 +12,23 @@ var Version = "dev"
 const usage = `tofu: run coding agents in parallel and control them from anywhere
 
 Usage:
-  tofu daemon                         run the daemon (foreground)
-  tofu new <project> <agent> [title]  start a session (agent: claude | agy | shell)
-  tofu ls [-a]                        list sessions on this host (-a: include ended)
-  tofu attach <session>               attach this terminal (session: id or 6-char sid)
-  tofu token [rotate]                 print the API token and debug page URL, or rotate it
+  tofu daemon                              run the daemon (foreground)
+
+  tofu new <project> [agent] [--title T]   start a session, optionally with its first agent
+  tofu add <session> <agent>               add an agent to a session (claude | agy | shell)
+  tofu ls [-a]                             sessions and their agents (-a: include history)
+  tofu attach <agent>                      attach this terminal to an agent
+  tofu end <session>                       stop all of a session's agents
+  tofu rm <session>                        delete an ended session from history
+
+  tofu project ls
+  tofu project add <path> [--slug S]       register a folder as a project
+  tofu project rm <slug>                   unregister (never deletes files)
+
+  tofu token [rotate]                      print the API token and debug page URL, or rotate it
   tofu version
+
+Sessions and agents accept a full id or its last 6 characters.
 `
 
 func main() {
@@ -32,8 +43,16 @@ func main() {
 		err = runDaemon(args)
 	case "new":
 		err = runNew(args)
+	case "add":
+		err = runAdd(args)
 	case "ls":
 		err = runLs(args)
+	case "end":
+		err = runEnd(args)
+	case "rm":
+		err = runRm(args)
+	case "project":
+		err = runProject(args)
 	case "attach":
 		err = runAttach(args)
 	case "token":

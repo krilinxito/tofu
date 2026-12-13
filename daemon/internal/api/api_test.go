@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
+	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
@@ -21,6 +23,7 @@ type env struct {
 	srv      *httptest.Server
 	token    string
 	fake     *mux.Fake
+	dir      string
 	attached chan []string
 }
 
@@ -32,17 +35,20 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	st.UpsertProject(context.Background(), store.Project{ID: "proj", Root: dir})
+	pm := project.NewManager(st, filepath.Join(dir, "scratch"))
+	if err := pm.Bootstrap(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
 	f := mux.NewFake()
 	as := auth.NewStore(filepath.Join(dir, "token"))
 	tok, err := as.Ensure()
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := &env{token: tok, fake: f, attached: make(chan []string, 1)}
+	e := &env{token: tok, fake: f, dir: dir, attached: make(chan []string, 1)}
 	s := &Server{
-		Registry: session.New(session.Deps{Store: st, Mux: f, Commands: map[string]string{"claude": "claude", "shell": ""}}),
-		Store:    st, Auth: as, OwnerLogin: "me@example.com",
+		Registry: session.New(session.Deps{Store: st, Mux: f, Commands: map[string]string{"claude": "claude", "agy": "agy", "shell": ""}}),
+		Projects: pm, Auth: as, OwnerLogin: "me@example.com",
 		Device: DeviceInfo{Name: "pc", Mux: "fake"},
 		Attach: func(ctx context.Context, c *websocket.Conn, argv []string, cols, rows int) error {
 			e.attached <- argv
@@ -57,14 +63,11 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) do(t *testing.T, method, path string, body any, out any) int {
 	t.Helper()
-	var rd *bytes.Reader
+	var b []byte
 	if body != nil {
-		b, _ := json.Marshal(body)
-		rd = bytes.NewReader(b)
-	} else {
-		rd = bytes.NewReader(nil)
+		b, _ = json.Marshal(body)
 	}
-	req, _ := http.NewRequest(method, e.srv.URL+"/api/v1"+path, rd)
+	req, _ := http.NewRequest(method, e.srv.URL+"/api/v1"+path, bytes.NewReader(b))
 	req.Header.Set("Authorization", "Bearer "+e.token)
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -79,7 +82,7 @@ func (e *env) do(t *testing.T, method, path string, body any, out any) int {
 
 func TestRequiresToken(t *testing.T) {
 	e := newEnv(t)
-	for _, p := range []string{"/api/v1/sessions", "/api/v1/device", "/api/v1/nope"} {
+	for _, p := range []string{"/api/v1/sessions", "/api/v1/projects", "/api/v1/device", "/api/v1/nope"} {
 		res, err := http.Get(e.srv.URL + p)
 		if err != nil {
 			t.Fatal(err)
@@ -89,7 +92,6 @@ func TestRequiresToken(t *testing.T) {
 			t.Errorf("%s: %d", p, res.StatusCode)
 		}
 	}
-	// The debug page itself is public (it contains no data).
 	res, _ := http.Get(e.srv.URL + "/")
 	res.Body.Close()
 	if res.StatusCode != 200 || res.Header.Get("X-Frame-Options") != "DENY" {
@@ -97,88 +99,169 @@ func TestRequiresToken(t *testing.T) {
 	}
 }
 
-func TestSessionLifecycle(t *testing.T) {
+func TestProjects(t *testing.T) {
 	e := newEnv(t)
-	var dev DeviceInfo
-	if c := e.do(t, "GET", "/device", nil, &dev); c != 200 || dev.Name != "pc" || dev.OS == "" {
-		t.Fatalf("device %d %+v", c, dev)
+	var list struct{ Projects []store.Project }
+	e.do(t, "GET", "/projects", nil, &list)
+	if len(list.Projects) != 1 || list.Projects[0].ID != project.ScratchSlug {
+		t.Fatalf("%+v", list)
 	}
-	var created store.Session
-	if c := e.do(t, "POST", "/sessions", map[string]string{"project": "proj", "agent": "claude", "title": "x"}, &created); c != 201 {
-		t.Fatalf("create %d", c)
+	root := filepath.Join(e.dir, "My App")
+	os.MkdirAll(root, 0o755)
+	var p store.Project
+	if c := e.do(t, "POST", "/projects", map[string]string{"root": root}, &p); c != 201 || p.ID != "my-app" {
+		t.Fatalf("add %d %+v", c, p)
+	}
+	if c := e.do(t, "POST", "/projects", map[string]string{"root": "relative/path"}, nil); c != 400 {
+		t.Fatalf("relative %d", c)
+	}
+	if c := e.do(t, "POST", "/projects", map[string]string{"root": `\\server\share`}, nil); c != 400 {
+		t.Fatalf("unc %d", c)
+	}
+	if c := e.do(t, "DELETE", "/projects/scratch", nil, nil); c != 409 {
+		t.Fatalf("delete builtin %d", c)
+	}
+	if c := e.do(t, "DELETE", "/projects/my-app", nil, nil); c != 204 {
+		t.Fatalf("delete %d", c)
+	}
+	if _, err := os.Stat(root); err != nil {
+		t.Fatal("folder must survive project removal")
+	}
+	if c := e.do(t, "DELETE", "/projects/my-app", nil, nil); c != 404 {
+		t.Fatalf("delete again %d", c)
+	}
+}
+
+type created struct {
+	Session session.View `json:"session"`
+	Warning string       `json:"warning"`
+}
+
+func TestMixedSessionLifecycle(t *testing.T) {
+	e := newEnv(t)
+	var c created
+	if code := e.do(t, "POST", "/sessions", map[string]string{"project": "scratch", "agent": "claude", "title": "auth"}, &c); code != 201 || c.Warning != "" {
+		t.Fatalf("create %d %+v", code, c)
+	}
+	sid := c.Session.ID
+	var agy store.Agent
+	if code := e.do(t, "POST", "/sessions/"+sid+"/agents", map[string]string{"kind": "agy"}, &agy); code != 201 || agy.Kind != "agy" {
+		t.Fatalf("add agent %d %+v", code, agy)
+	}
+	var v session.View
+	e.do(t, "GET", "/sessions/"+sid, nil, &v)
+	if len(v.Agents) != 2 || v.Title != "auth" || v.State != "starting" {
+		t.Fatalf("view %+v", v)
 	}
 	var list struct {
-		Sessions  []store.Session     `json:"sessions"`
+		Sessions  []session.View      `json:"sessions"`
 		Untracked []session.Untracked `json:"untracked"`
 	}
-	e.do(t, "GET", "/sessions?project=proj", nil, &list)
-	if len(list.Sessions) != 1 || list.Sessions[0].ID != created.ID || list.Untracked == nil {
+	e.do(t, "GET", "/sessions?project=scratch", nil, &list)
+	if len(list.Sessions) != 1 || len(list.Sessions[0].Agents) != 2 || list.Untracked == nil {
 		t.Fatalf("list %+v", list)
 	}
-	if c := e.do(t, "PATCH", "/sessions/"+created.ID, map[string]string{"title": "renamed"}, &created); c != 200 || created.Title != "renamed" {
-		t.Fatalf("patch %d %+v", c, created)
+	claude := v.Agents[0]
+	ap := "/sessions/" + sid + "/agents/" + claude.ID
+	if code := e.do(t, "POST", ap+"/input", map[string]any{"text": "hi", "submit": true}, nil); code != 204 {
+		t.Fatalf("input %d", code)
 	}
-	if c := e.do(t, "POST", "/sessions/"+created.ID+"/input", map[string]any{"text": "hi", "submit": true}, nil); c != 204 {
-		t.Fatalf("input %d", c)
-	}
-	if c := e.do(t, "POST", "/sessions/"+created.ID+"/keys", map[string]any{"keys": []string{"Escape"}}, nil); c != 204 {
-		t.Fatalf("keys %d", c)
+	if code := e.do(t, "POST", ap+"/keys", map[string]any{"keys": []string{"Escape"}}, nil); code != 204 {
+		t.Fatalf("keys %d", code)
 	}
 	var errBody map[string]map[string]string
-	if c := e.do(t, "POST", "/sessions/"+created.ID+"/keys", map[string]any{"keys": []string{"C-x"}}, &errBody); c != 400 || errBody["error"]["code"] != "bad_request" {
-		t.Fatalf("bad key %d %v", c, errBody)
+	if code := e.do(t, "POST", ap+"/keys", map[string]any{"keys": []string{"C-x"}}, &errBody); code != 400 || errBody["error"]["code"] != "bad_request" {
+		t.Fatalf("bad key %d %v", code, errBody)
 	}
 	var scr map[string]string
-	if c := e.do(t, "GET", "/sessions/"+created.ID+"/screen?lines=5", nil, &scr); c != 200 || !strings.Contains(scr["text"], "text:hi") {
-		t.Fatalf("screen %d %v", c, scr)
+	if code := e.do(t, "GET", ap+"/screen?lines=5", nil, &scr); code != 200 || !strings.Contains(scr["text"], "text:hi") {
+		t.Fatalf("screen %d %v", code, scr)
 	}
-	if c := e.do(t, "DELETE", "/sessions/"+created.ID, nil, &created); c != 200 || created.State != "ended" {
-		t.Fatalf("delete %d %+v", c, created)
+	if code := e.do(t, "PATCH", "/sessions/"+sid, map[string]string{"title": "renamed"}, &v); code != 200 || v.Title != "renamed" {
+		t.Fatalf("patch %d", code)
 	}
-	if c := e.do(t, "POST", "/sessions/"+created.ID+"/input", map[string]any{"text": "hi"}, nil); c != 409 {
-		t.Fatalf("input after end %d", c)
+	if code := e.do(t, "DELETE", "/sessions/"+sid, nil, nil); code != 409 {
+		t.Fatalf("delete live %d", code)
 	}
-	if c := e.do(t, "GET", "/sessions/01NOPE00000000000000000000", nil, nil); c != 404 {
-		t.Fatalf("missing %d", c)
+	var killed store.Agent
+	if code := e.do(t, "DELETE", ap, nil, &killed); code != 200 || killed.State != "ended" {
+		t.Fatalf("kill agent %d %+v", code, killed)
 	}
-	if c := e.do(t, "POST", "/sessions", map[string]string{"project": "nope", "agent": "claude"}, nil); c != 400 {
-		t.Fatalf("bad project %d", c)
+	if code := e.do(t, "POST", ap+"/input", map[string]any{"text": "x"}, nil); code != 409 {
+		t.Fatalf("input to ended agent %d", code)
+	}
+	if code := e.do(t, "POST", "/sessions/"+sid+"/end", nil, &v); code != 200 || v.State != "ended" {
+		t.Fatalf("end %d %+v", code, v)
+	}
+	e.do(t, "GET", "/sessions", nil, &list)
+	if len(list.Sessions) != 0 {
+		t.Fatal("ended session listed without all=1")
+	}
+	e.do(t, "GET", "/sessions?all=1", nil, &list)
+	if len(list.Sessions) != 1 {
+		t.Fatal("history missing with all=1")
+	}
+	if code := e.do(t, "DELETE", "/sessions/"+sid, nil, nil); code != 204 {
+		t.Fatalf("delete %d", code)
+	}
+	if code := e.do(t, "GET", "/sessions/"+sid, nil, nil); code != 404 {
+		t.Fatalf("after delete %d", code)
+	}
+}
+
+func TestCreateErrors(t *testing.T) {
+	e := newEnv(t)
+	if code := e.do(t, "POST", "/sessions", map[string]string{"project": "nope", "agent": "claude"}, nil); code != 400 {
+		t.Fatalf("bad project %d", code)
+	}
+	if code := e.do(t, "POST", "/sessions", map[string]string{"project": "scratch", "agent": "vim"}, nil); code != 400 {
+		t.Fatalf("bad agent %d", code)
+	}
+	// The session is created even if its first agent can't start.
+	e.fake.Fail = context.DeadlineExceeded
+	var c created
+	if code := e.do(t, "POST", "/sessions", map[string]string{"project": "scratch", "agent": "claude"}, &c); code != 201 || c.Warning == "" || c.Session.State != "ended" {
+		t.Fatalf("failed agent %d %+v", code, c)
+	}
+	e.fake.Fail = nil
+	if code := e.do(t, "GET", "/sessions/01NOPE00000000000000000000", nil, nil); code != 404 {
+		t.Fatalf("missing %d", code)
+	}
+	if code := e.do(t, "GET", "/sessions/"+c.Session.ID+"/agents/zzzzzz", nil, nil); code != 404 {
+		t.Fatalf("missing agent %d", code)
 	}
 }
 
 func TestPTYWebSocket(t *testing.T) {
 	e := newEnv(t)
-	var s store.Session
-	e.do(t, "POST", "/sessions", map[string]string{"project": "proj", "agent": "shell"}, &s)
-	url := "ws" + strings.TrimPrefix(e.srv.URL, "http") + "/api/v1/sessions/" + s.ID + "/pty"
+	var c created
+	e.do(t, "POST", "/sessions", map[string]string{"project": "scratch", "agent": "shell"}, &c)
+	a := c.Session.Agents[0]
+	url := "ws" + strings.TrimPrefix(e.srv.URL, "http") + "/api/v1/sessions/" + c.Session.ID + "/agents/" + a.ID + "/pty"
 	ctx := context.Background()
 
-	// Wrong token in the subprotocol: rejected before upgrade.
 	_, res, err := websocket.Dial(ctx, url, &websocket.DialOptions{Subprotocols: []string{"tofu", "tofu.token.bad"}})
 	if err == nil || res == nil || res.StatusCode != 401 {
 		t.Fatalf("bad token: %v", err)
 	}
-
-	// Cross-origin page with a valid token: rejected (CSRF-style attach).
 	h := http.Header{"Origin": {"https://evil.example"}}
 	_, res, err = websocket.Dial(ctx, url, &websocket.DialOptions{Subprotocols: []string{"tofu", "tofu.token." + e.token}, HTTPHeader: h})
 	if err == nil || res == nil || res.StatusCode != 403 {
 		t.Fatalf("cross origin: %v", err)
 	}
-
-	c, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{Subprotocols: []string{"tofu", "tofu.token." + e.token}})
+	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{Subprotocols: []string{"tofu", "tofu.token." + e.token}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.CloseNow()
-	if c.Subprotocol() != "tofu" {
-		t.Fatalf("subprotocol %q (the token must never be echoed)", c.Subprotocol())
+	defer conn.CloseNow()
+	if conn.Subprotocol() != "tofu" {
+		t.Fatalf("subprotocol %q (the token must never be echoed)", conn.Subprotocol())
 	}
 	argv := <-e.attached
-	if argv[0] != "fake-attach" || argv[1] != s.MuxSession {
+	if argv[0] != "fake-attach" || argv[1] != a.MuxSession {
 		t.Fatalf("argv %v", argv)
 	}
-	typ, data, err := c.Read(ctx)
+	typ, data, err := conn.Read(ctx)
 	if err != nil || typ != websocket.MessageBinary || string(data) != "hello from pty" {
 		t.Fatalf("%v %q %v", typ, data, err)
 	}

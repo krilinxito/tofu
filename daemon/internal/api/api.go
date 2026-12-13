@@ -10,18 +10,18 @@ import (
 	"log/slog"
 	"net/http"
 	"runtime"
-	"strconv"
 
 	"github.com/coder/websocket"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
+	"github.com/krilinxito/tofu/daemon/internal/errs"
+	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/ptybridge"
 	"github.com/krilinxito/tofu/daemon/internal/session"
-	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
 type Server struct {
 	Registry   *session.Registry
-	Store      *store.Store
+	Projects   *project.Manager
 	Auth       *auth.Store
 	OwnerLogin string
 	Device     DeviceInfo
@@ -50,18 +50,30 @@ func (s *Server) Handler() http.Handler {
 	if s.Attach == nil {
 		s.Attach = ptybridge.Serve
 	}
+	const v1 = "/api/v1"
+	const agent = v1 + "/sessions/{s}/agents/{a}"
 	api := http.NewServeMux()
-	api.HandleFunc("GET /api/v1/device", s.device)
-	api.HandleFunc("GET /api/v1/projects", s.projects)
-	api.HandleFunc("GET /api/v1/sessions", s.listSessions)
-	api.HandleFunc("POST /api/v1/sessions", s.createSession)
-	api.HandleFunc("GET /api/v1/sessions/{s}", s.getSession)
-	api.HandleFunc("PATCH /api/v1/sessions/{s}", s.patchSession)
-	api.HandleFunc("DELETE /api/v1/sessions/{s}", s.deleteSession)
-	api.HandleFunc("POST /api/v1/sessions/{s}/input", s.input)
-	api.HandleFunc("POST /api/v1/sessions/{s}/keys", s.keys)
-	api.HandleFunc("GET /api/v1/sessions/{s}/screen", s.screen)
-	api.HandleFunc("GET /api/v1/sessions/{s}/pty", s.pty)
+	api.HandleFunc("GET "+v1+"/device", s.device)
+
+	api.HandleFunc("GET "+v1+"/projects", s.listProjects)
+	api.HandleFunc("POST "+v1+"/projects", s.addProject)
+	api.HandleFunc("DELETE "+v1+"/projects/{p}", s.removeProject)
+
+	api.HandleFunc("GET "+v1+"/sessions", s.listSessions)
+	api.HandleFunc("POST "+v1+"/sessions", s.createSession)
+	api.HandleFunc("GET "+v1+"/sessions/{s}", s.getSession)
+	api.HandleFunc("PATCH "+v1+"/sessions/{s}", s.patchSession)
+	api.HandleFunc("POST "+v1+"/sessions/{s}/end", s.endSession)
+	api.HandleFunc("DELETE "+v1+"/sessions/{s}", s.deleteSession)
+
+	api.HandleFunc("POST "+v1+"/sessions/{s}/agents", s.addAgent)
+	api.HandleFunc("GET "+agent, s.getAgent)
+	api.HandleFunc("DELETE "+agent, s.killAgent)
+	api.HandleFunc("POST "+agent+"/input", s.input)
+	api.HandleFunc("POST "+agent+"/keys", s.keys)
+	api.HandleFunc("GET "+agent+"/screen", s.screen)
+	api.HandleFunc("GET "+agent+"/pty", s.pty)
+
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
@@ -88,137 +100,6 @@ func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 	d := s.Device
 	d.OS = runtime.GOOS
 	writeJSON(w, http.StatusOK, d)
-}
-
-func (s *Server) projects(w http.ResponseWriter, r *http.Request) {
-	ps, err := s.Store.ListProjects(r.Context())
-	if err != nil {
-		writeFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"projects": nonNil(ps)})
-}
-
-func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {
-	all := r.URL.Query().Get("all") == "1"
-	xs, err := s.Registry.List(r.Context(), r.URL.Query().Get("project"), all)
-	if err != nil {
-		writeFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"sessions": nonNil(xs), "untracked": nonNil(s.Registry.Untracked())})
-}
-
-func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
-	var o session.CreateOpts
-	if !readJSON(w, r, &o) {
-		return
-	}
-	x, err := s.Registry.Create(r.Context(), o)
-	if err != nil {
-		writeFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, x)
-}
-
-func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
-	x, err := s.Registry.Get(r.Context(), r.PathValue("s"))
-	if err != nil {
-		writeFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, x)
-}
-
-func (s *Server) patchSession(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Title *string `json:"title"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	x, err := s.Registry.Get(r.Context(), r.PathValue("s"))
-	if err == nil && body.Title != nil {
-		x, err = s.Registry.SetTitle(r.Context(), x.ID, *body.Title)
-	}
-	if err != nil {
-		writeFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, x)
-}
-
-func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
-	x, err := s.Registry.Kill(r.Context(), r.PathValue("s"))
-	if err != nil {
-		writeFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, x)
-}
-
-func (s *Server) input(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Text   string `json:"text"`
-		Submit bool   `json:"submit"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	if err := s.Registry.Input(r.Context(), r.PathValue("s"), body.Text, body.Submit); err != nil {
-		writeFail(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) keys(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Keys []string `json:"keys"`
-	}
-	if !readJSON(w, r, &body) {
-		return
-	}
-	if err := s.Registry.Keys(r.Context(), r.PathValue("s"), body.Keys); err != nil {
-		writeFail(w, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
-}
-
-func (s *Server) screen(w http.ResponseWriter, r *http.Request) {
-	lines, _ := strconv.Atoi(r.URL.Query().Get("lines"))
-	if lines <= 0 || lines > 50000 {
-		lines = 200
-	}
-	text, err := s.Registry.Screen(r.Context(), r.PathValue("s"), lines)
-	if err != nil {
-		writeFail(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]string{"text": text})
-}
-
-func (s *Server) pty(w http.ResponseWriter, r *http.Request) {
-	x, argv, err := s.Registry.AttachCommand(r.Context(), r.PathValue("s"))
-	if err != nil {
-		writeFail(w, err)
-		return
-	}
-	// Same-origin is enforced by websocket.Accept (no OriginPatterns).
-	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{auth.WSProtocol}})
-	if err != nil {
-		return // Accept already wrote the response
-	}
-	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
-	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
-	slog.Info("pty attach", "session", x.ID, "mux", x.MuxSession)
-	// Serve ends when the client goes away or the daemon stops.
-	if err := s.Attach(s.Ctx, conn, argv, cols, rows); err != nil {
-		slog.Warn("pty bridge", "session", x.ID, "err", err)
-	}
-	slog.Info("pty detach", "session", x.ID)
 }
 
 // --- helpers ---
@@ -251,12 +132,12 @@ func writeErr(w http.ResponseWriter, status int, code, msg string) {
 
 func writeFail(w http.ResponseWriter, err error) {
 	switch {
-	case errors.Is(err, session.ErrNotFound):
+	case errors.Is(err, errs.NotFound):
 		writeErr(w, http.StatusNotFound, "not_found", err.Error())
-	case errors.Is(err, session.ErrBadRequest):
+	case errors.Is(err, errs.BadRequest):
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())
-	case errors.Is(err, session.ErrSessionGone):
-		writeErr(w, http.StatusConflict, "session_ended", err.Error())
+	case errors.Is(err, errs.Conflict):
+		writeErr(w, http.StatusConflict, "conflict", err.Error())
 	default:
 		slog.Error("api", "err", err)
 		writeErr(w, http.StatusInternalServerError, "internal", err.Error())

@@ -1,0 +1,105 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
+
+// Agent is one agent process (claude | agy | shell) inside a session.
+// Limits, worktree and the agent's own conversation id are stored but only
+// used from later phases.
+type Agent struct {
+	ID         string `json:"id"`
+	SessionID  string `json:"session"`
+	Kind       string `json:"kind"`
+	State      string `json:"state"`
+	Attention  bool   `json:"attention"`
+	MuxSession string `json:"mux_session"`
+	MuxWindow  string `json:"mux_window"`
+	MuxPane    string `json:"mux_pane"`
+	Cwd        string `json:"cwd"`
+	CreatedAt  int64  `json:"created_at"`
+	UpdatedAt  int64  `json:"updated_at"`
+	EndedAt    int64  `json:"ended_at,omitempty"`
+}
+
+const agentCols = `id, session_id, kind, state, COALESCE(attention,0),
+COALESCE(mux_session,''), COALESCE(mux_window,''), COALESCE(mux_pane,''), COALESCE(cwd,''),
+COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0)`
+
+func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
+	var a Agent
+	err := sc.Scan(&a.ID, &a.SessionID, &a.Kind, &a.State, &a.Attention,
+		&a.MuxSession, &a.MuxWindow, &a.MuxPane, &a.Cwd, &a.CreatedAt, &a.UpdatedAt, &a.EndedAt)
+	return a, err
+}
+
+func (s *Store) InsertAgent(ctx context.Context, a Agent) error {
+	_, err := s.db.ExecContext(ctx, `
+INSERT INTO agents (id, session_id, kind, state, attention, mux_session, mux_window, mux_pane, cwd, created_at, updated_at, ended_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0))`,
+		a.ID, a.SessionID, a.Kind, a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Cwd,
+		a.CreatedAt, a.UpdatedAt, a.EndedAt)
+	return err
+}
+
+// UpdateAgent writes the mutable fields of a.
+func (s *Store) UpdateAgent(ctx context.Context, a Agent) error {
+	res, err := s.db.ExecContext(ctx, `
+UPDATE agents SET state = ?, attention = ?, mux_session = ?, mux_window = ?, mux_pane = ?,
+  updated_at = ?, ended_at = NULLIF(?, 0) WHERE id = ?`,
+		a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.UpdatedAt, a.EndedAt, a.ID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) GetAgent(ctx context.Context, id string) (Agent, error) {
+	a, err := scanAgent(s.db.QueryRowContext(ctx, `SELECT `+agentCols+` FROM agents WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, ErrNotFound
+	}
+	return a, err
+}
+
+func (s *Store) queryAgents(ctx context.Context, where string, args ...any) ([]Agent, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+agentCols+` FROM agents WHERE `+where+` ORDER BY created_at, rowid`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Agent
+	for rows.Next() {
+		a, err := scanAgent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// ListAgents returns a session's agents, oldest first.
+func (s *Store) ListAgents(ctx context.Context, session string) ([]Agent, error) {
+	return s.queryAgents(ctx, `session_id = ?`, session)
+}
+
+// ListLiveAgents returns every agent that hasn't ended.
+func (s *Store) ListLiveAgents(ctx context.Context) ([]Agent, error) {
+	return s.queryAgents(ctx, `ended_at IS NULL`)
+}
+
+// FindAgentByMux returns the newest agent that used a multiplexer session name.
+func (s *Store) FindAgentByMux(ctx context.Context, name string) (Agent, error) {
+	a, err := scanAgent(s.db.QueryRowContext(ctx,
+		`SELECT `+agentCols+` FROM agents WHERE mux_session = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`, name))
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, ErrNotFound
+	}
+	return a, err
+}

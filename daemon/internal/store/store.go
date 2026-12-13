@@ -1,18 +1,19 @@
-// Package store persists projects and sessions in SQLite (DESIGN §10.2).
+// Package store persists projects, sessions and agents in SQLite (DESIGN §10.2).
 package store
 
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
+	"github.com/krilinxito/tofu/daemon/internal/errs"
 	_ "modernc.org/sqlite"
 )
 
-var ErrNotFound = errors.New("store: not found")
+// ErrNotFound is errs.NotFound, so callers can use either.
+var ErrNotFound = errs.NotFound
 
 type Store struct{ db *sql.DB }
 
@@ -37,25 +38,40 @@ func Open(path string) (*Store, error) {
 
 func (s *Store) Close() error { return s.db.Close() }
 
-// migrations are append-only; index i brings the schema to user_version i+1.
+// migrations are append-only once released; index i brings the schema to
+// user_version i+1. Migration 1 was rewritten for ADR 0004 before release.
 var migrations = []string{`
-CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, root TEXT NOT NULL, created_at INTEGER);
+CREATE TABLE projects (
+  id TEXT PRIMARY KEY, name TEXT, root TEXT NOT NULL,
+  source TEXT NOT NULL, vcs TEXT NOT NULL DEFAULT '', remote TEXT NOT NULL DEFAULT '',
+  created_at INTEGER
+);
 CREATE TABLE sessions (
   id TEXT PRIMARY KEY,
-  project_id TEXT REFERENCES projects(id),
-  agent TEXT NOT NULL,
-  title TEXT, state TEXT NOT NULL, attention INTEGER DEFAULT 0,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT, created_at INTEGER, updated_at INTEGER, ended_at INTEGER
+);
+CREATE INDEX sessions_project ON sessions(project_id);
+CREATE TABLE agents (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, state TEXT NOT NULL, attention INTEGER DEFAULT 0,
   mux_session TEXT, mux_window TEXT, mux_pane TEXT,
-  agent_session_id TEXT,
-  transcript_path TEXT, cwd TEXT, worktree TEXT, branch TEXT,
+  agent_session_id TEXT, transcript_path TEXT, cwd TEXT, worktree TEXT, branch TEXT,
   soft_limit_usd REAL, hard_limit_usd REAL,
   created_at INTEGER, updated_at INTEGER, ended_at INTEGER
 );
-CREATE INDEX sessions_project ON sessions(project_id);
-CREATE INDEX sessions_mux ON sessions(mux_session);
-CREATE TABLE events (id INTEGER PRIMARY KEY, session_id TEXT, ts INTEGER, kind TEXT, payload TEXT);
+CREATE INDEX agents_session ON agents(session_id);
+CREATE INDEX agents_mux ON agents(mux_session);
+CREATE TABLE subagents (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  id TEXT NOT NULL, type TEXT, description TEXT, state TEXT, transcript_path TEXT,
+  started_at INTEGER, ended_at INTEGER,
+  PRIMARY KEY (agent_id, id)
+);
+CREATE TABLE events (id INTEGER PRIMARY KEY, agent_id TEXT, ts INTEGER, kind TEXT, payload TEXT);
 CREATE TABLE usage_samples (
-  session_id TEXT, ts INTEGER, cost_usd REAL, cost_estimated INTEGER,
+  agent_id TEXT, ts INTEGER, cost_usd REAL, cost_estimated INTEGER,
   input_tokens INTEGER, output_tokens INTEGER, ctx_used_pct REAL, model TEXT
 );
 CREATE TABLE account_quota (agent TEXT, bucket TEXT, ts INTEGER, used_pct REAL, resets_at INTEGER);

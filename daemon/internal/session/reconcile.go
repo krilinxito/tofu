@@ -11,12 +11,11 @@ import (
 )
 
 // Reconcile makes the store match the multiplexer (DESIGN §8.4):
-//   - live sessions whose multiplexer session is gone (or whose pane is
-//     dead) become ended;
-//   - live sessions get their current pane IDs (they change when the
-//     multiplexer server restarts);
-//   - multiplexer sessions that match a stored session by name are
-//     re-linked, reviving it if it had been marked ended;
+//   - live agents whose multiplexer session is gone (or whose pane is dead)
+//     become ended, and so does their session once all its agents have;
+//   - live agents get their current pane IDs;
+//   - multiplexer sessions that match a stored agent by name are re-linked,
+//     reviving the agent (and its session) if it had been marked ended;
 //   - every other pane is reported as untracked.
 //
 // If the multiplexer can't be listed, nothing is changed.
@@ -28,32 +27,34 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	bySession := map[string]mux.Pane{}
+	byMux := map[string]mux.Pane{}
 	for _, p := range panes {
-		if _, ok := bySession[p.SessionName]; !ok { // first pane = the agent's
-			bySession[p.SessionName] = p
+		if _, ok := byMux[p.SessionName]; !ok { // first pane = the agent's
+			byMux[p.SessionName] = p
 		}
 	}
 
-	live, err := r.d.Store.ListSessions(ctx, "", false)
+	live, err := r.d.Store.ListLiveAgents(ctx)
 	if err != nil {
 		return err
 	}
 	claimed := map[string]bool{}
-	for _, x := range live {
-		p, ok := bySession[x.MuxSession]
+	touched := map[string]bool{}
+	for _, a := range live {
+		p, ok := byMux[a.MuxSession]
 		if ok {
-			claimed[x.MuxSession] = true
+			claimed[a.MuxSession] = true
 		}
 		switch {
 		case !ok || p.Dead:
-			r.markEnded(&x)
-		case p.PaneID != x.MuxPane:
-			x.MuxPane, x.UpdatedAt = p.PaneID, r.d.Now().Unix()
+			r.markEnded(&a)
+			touched[a.SessionID] = true
+		case p.PaneID != a.MuxPane:
+			a.MuxPane, a.UpdatedAt = p.PaneID, r.d.Now().Unix()
 		default:
 			continue
 		}
-		if err := r.d.Store.UpdateSession(ctx, x); err != nil {
+		if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
 			return err
 		}
 	}
@@ -64,17 +65,23 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 			continue
 		}
 		claimed[p.SessionName] = true
-		x, err := r.d.Store.FindByMuxSession(ctx, p.SessionName)
+		a, err := r.d.Store.FindAgentByMux(ctx, p.SessionName)
 		switch {
 		case err == nil:
-			slog.Info("re-linked session", "id", x.ID, "mux", p.SessionName)
-			x.State, x.EndedAt, x.MuxPane, x.UpdatedAt = StateStarting, 0, p.PaneID, r.d.Now().Unix()
-			if err := r.d.Store.UpdateSession(ctx, x); err != nil {
+			slog.Info("re-linked agent", "agent", a.ID, "session", a.SessionID, "mux", p.SessionName)
+			a.State, a.EndedAt, a.MuxPane, a.UpdatedAt = StateStarting, 0, p.PaneID, r.d.Now().Unix()
+			if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
 				return err
 			}
+			touched[a.SessionID] = true
 		case errors.Is(err, store.ErrNotFound):
 			untracked = append(untracked, Untracked{MuxSession: p.SessionName, Window: p.WindowName, Pane: p.PaneID, Command: p.CurrentCommand})
 		default:
+			return err
+		}
+	}
+	for id := range touched {
+		if err := r.syncSessionLocked(ctx, id); err != nil {
 			return err
 		}
 	}
@@ -84,11 +91,26 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 	return nil
 }
 
-// Watch reconciles every interval until ctx is done.
-func (r *Registry) Watch(ctx context.Context, every time.Duration) {
+func (r *Registry) Untracked() []Untracked {
+	r.umu.Lock()
+	defer r.umu.Unlock()
+	return append([]Untracked{}, r.untracked...)
+}
+
+// Watch reconciles every interval and prunes history hourly until ctx is done.
+func (r *Registry) Watch(ctx context.Context, every time.Duration, retentionDays int) {
 	t := time.NewTicker(every)
 	defer t.Stop()
+	lastPrune := time.Time{}
 	for {
+		if time.Since(lastPrune) > time.Hour {
+			lastPrune = time.Now()
+			if n, err := r.Prune(ctx, retentionDays); err != nil {
+				slog.Warn("prune", "err", err)
+			} else if n > 0 {
+				slog.Info("pruned ended sessions", "count", n, "retention_days", retentionDays)
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return

@@ -1,5 +1,6 @@
-// Package session keeps the session registry: it creates agent sessions in
-// the multiplexer and keeps SQLite in step with what the multiplexer has.
+// Package session keeps the registry of sessions and their agents
+// (DESIGN §10.0): it starts agents in the multiplexer and keeps SQLite in
+// step with what the multiplexer has.
 package session
 
 import (
@@ -10,23 +11,28 @@ import (
 	"sync"
 	"time"
 
+	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
-// States (DESIGN §10.1). Phase 1 only uses starting, error and ended;
+// Agent states (DESIGN §10.1). Phase 1 only uses starting, error and ended;
 // the rest are driven by hooks from Phase 3.
 const (
-	StateStarting = "starting"
-	StateError    = "error"
-	StateEnded    = "ended"
+	StateStarting     = "starting"
+	StateIdle         = "idle"
+	StateWorking      = "working"
+	StateNeedsInput   = "needs_input"
+	StateError        = "error"
+	StateAuthRequired = "auth_required"
+	StateOverLimit    = "over_limit"
+	StateEnded        = "ended"
+	// StateEmpty is a live session that has no agents yet.
+	StateEmpty = "empty"
 )
 
-var (
-	ErrNotFound    = errors.New("session not found")
-	ErrBadRequest  = errors.New("bad request")
-	ErrSessionGone = errors.New("session has ended")
-)
+// urgency orders states for a session's summary state (most urgent first).
+var urgency = []string{StateNeedsInput, StateError, StateAuthRequired, StateOverLimit, StateWorking, StateIdle, StateStarting}
 
 // Deps configures a Registry.
 type Deps struct {
@@ -34,7 +40,7 @@ type Deps struct {
 	Mux    mux.Backend
 	Device string
 	APIURL string
-	// Commands maps an enabled agent name to its launch command
+	// Commands maps an enabled agent kind to its launch command
 	// ("" = the pane's default shell).
 	Commands map[string]string
 	Now      func() time.Time
@@ -42,18 +48,25 @@ type Deps struct {
 
 type Registry struct {
 	d  Deps
-	mu sync.Mutex // serialises Create, Kill and Reconcile
+	mu sync.Mutex // serialises everything that changes sessions or agents
 
 	umu       sync.Mutex
 	untracked []Untracked
 }
 
-// Untracked is a pane on Tofu's multiplexer server that no session owns.
+// Untracked is a pane on Tofu's multiplexer server that no agent owns.
 type Untracked struct {
 	MuxSession string `json:"mux_session"`
 	Window     string `json:"window"`
 	Pane       string `json:"pane"`
 	Command    string `json:"command"`
+}
+
+// View is a session with its agents, as the API returns it.
+type View struct {
+	store.Session
+	State  string        `json:"state"`
+	Agents []store.Agent `json:"agents"`
 }
 
 func New(d Deps) *Registry {
@@ -63,213 +76,242 @@ func New(d Deps) *Registry {
 	return &Registry{d: d}
 }
 
-// MuxName is the multiplexer session name for a session (ADR 0002).
-func MuxName(project, id string) string { return "tofu-" + project + "-" + SID6(id) }
+// MuxName is the multiplexer session name for an agent (ADR 0002).
+func MuxName(project, agentID string) string { return "tofu-" + project + "-" + Short(agentID) }
 
 // WindowName is the window name inside it (DESIGN §8.4).
-func WindowName(agent, id string) string { return agent + "-" + SID6(id) }
+func WindowName(kind, agentID string) string { return kind + "-" + Short(agentID) }
+
+// --- sessions ---
 
 type CreateOpts struct {
 	Project string `json:"project"`
-	Agent   string `json:"agent"`
 	Title   string `json:"title,omitempty"`
+	Agent   string `json:"agent,omitempty"` // optional first agent
 }
 
-func (r *Registry) Create(ctx context.Context, o CreateOpts) (store.Session, error) {
-	cmd, ok := r.d.Commands[o.Agent]
-	if !ok {
-		return store.Session{}, fmt.Errorf("%w: unknown or disabled agent %q", ErrBadRequest, o.Agent)
-	}
-	proj, err := r.project(ctx, o.Project)
-	if err != nil {
-		return store.Session{}, err
-	}
-
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
-	now := r.d.Now()
-	id, err := r.freshID(ctx, proj.ID, now)
-	if err != nil {
-		return store.Session{}, err
-	}
-	x := store.Session{
-		ID: id, ProjectID: proj.ID, Agent: o.Agent, Title: o.Title, State: StateStarting,
-		MuxSession: MuxName(proj.ID, id), MuxWindow: WindowName(o.Agent, id), Cwd: proj.Root,
-		CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
-	}
-	if err := r.d.Store.InsertSession(ctx, x); err != nil {
-		return store.Session{}, err
-	}
-	pane, err := r.d.Mux.NewSession(ctx, mux.NewSessionOpts{
-		Session: x.MuxSession, Window: x.MuxWindow, Cwd: proj.Root, Command: cmd,
-		Env: map[string]string{
-			"TOFU_SESSION_ID": id, "TOFU_DEVICE": r.d.Device, "TOFU_PROJECT": proj.ID, "TOFU_API": r.d.APIURL,
-		},
-	})
-	if err != nil {
-		x.State, x.EndedAt = StateError, now.Unix()
-		r.d.Store.UpdateSession(ctx, x)
-		return x, fmt.Errorf("start %s in %s: %w", o.Agent, r.d.Mux.Name(), err)
-	}
-	x.MuxPane = pane.PaneID
-	if err := r.d.Store.UpdateSession(ctx, x); err != nil {
-		return x, err
-	}
-	return x, nil
-}
-
-func (r *Registry) project(ctx context.Context, slug string) (store.Project, error) {
-	ps, err := r.d.Store.ListProjects(ctx)
-	if err != nil {
-		return store.Project{}, err
-	}
-	for _, p := range ps {
-		if p.ID == slug {
-			return p, nil
-		}
-	}
-	return store.Project{}, fmt.Errorf("%w: unknown project %q (add it to config.toml)", ErrBadRequest, slug)
-}
-
-// freshID returns a ULID whose multiplexer name has never been used.
-func (r *Registry) freshID(ctx context.Context, project string, now time.Time) (string, error) {
-	for i := 0; i < 8; i++ {
-		id := NewULID(now)
-		if _, err := r.d.Store.FindByMuxSession(ctx, MuxName(project, id)); errors.Is(err, store.ErrNotFound) {
-			return id, nil
-		} else if err != nil {
-			return "", err
-		}
-	}
-	return "", errors.New("could not allocate a unique session id")
-}
-
-// Get resolves a full ULID or, for convenience in the CLI, a 6-char sid
-// of a live session.
-func (r *Registry) Get(ctx context.Context, ref string) (store.Session, error) {
-	if len(ref) == 6 {
-		live, err := r.d.Store.ListSessions(ctx, "", false)
-		if err != nil {
-			return store.Session{}, err
-		}
-		for _, x := range live {
-			if SID6(x.ID) == strings.ToLower(ref) {
-				return x, nil
-			}
-		}
-		return store.Session{}, ErrNotFound
-	}
-	x, err := r.d.Store.GetSession(ctx, strings.ToUpper(ref))
+// Create starts a session, plus its first agent if o.Agent is set. If the
+// agent fails to start, the session is still returned (ended) with the error.
+func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
+	proj, err := r.d.Store.GetProject(ctx, o.Project)
 	if errors.Is(err, store.ErrNotFound) {
-		return x, ErrNotFound
+		return View{}, fmt.Errorf("%w: unknown project %q", errs.BadRequest, o.Project)
+	} else if err != nil {
+		return View{}, err
 	}
-	return x, err
-}
-
-func (r *Registry) List(ctx context.Context, project string, includeEnded bool) ([]store.Session, error) {
-	return r.d.Store.ListSessions(ctx, project, includeEnded)
-}
-
-func (r *Registry) Untracked() []Untracked {
-	r.umu.Lock()
-	defer r.umu.Unlock()
-	return append([]Untracked(nil), r.untracked...)
-}
-
-// live returns a session that still has a pane.
-func (r *Registry) live(ctx context.Context, ref string) (store.Session, error) {
-	x, err := r.Get(ctx, ref)
-	if err != nil {
-		return x, err
+	if o.Agent != "" {
+		if err := r.checkKind(o.Agent); err != nil {
+			return View{}, err
+		}
 	}
-	if x.EndedAt != 0 || x.MuxPane == "" {
-		return x, ErrSessionGone
-	}
-	return x, nil
-}
-
-// Kill ends the session's multiplexer session (DELETE /sessions/{s}).
-func (r *Registry) Kill(ctx context.Context, ref string) (store.Session, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	x, err := r.Get(ctx, ref)
-	if err != nil || x.EndedAt != 0 {
-		return x, err
+	now := r.d.Now()
+	x := store.Session{ID: NewULID(now), ProjectID: proj.ID, Title: o.Title, CreatedAt: now.Unix(), UpdatedAt: now.Unix()}
+	if err := r.d.Store.InsertSession(ctx, x); err != nil {
+		return View{}, err
 	}
-	if err := r.d.Mux.KillSession(ctx, x.MuxSession); err != nil && !errors.Is(err, mux.ErrNotFound) {
-		return x, err
+	var addErr error
+	if o.Agent != "" {
+		_, addErr = r.addAgentLocked(ctx, x, proj, o.Agent)
 	}
-	r.markEnded(&x)
-	return x, r.d.Store.UpdateSession(ctx, x)
+	v, err := r.view(ctx, x.ID)
+	if err != nil {
+		return v, err
+	}
+	return v, addErr
 }
 
-func (r *Registry) SetTitle(ctx context.Context, ref, title string) (store.Session, error) {
-	x, err := r.Get(ctx, ref)
-	if err != nil {
-		return x, err
-	}
-	x.Title, x.UpdatedAt = title, r.d.Now().Unix()
-	return x, r.d.Store.UpdateSession(ctx, x)
-}
-
-// Input types text literally, then presses Enter if submit.
-func (r *Registry) Input(ctx context.Context, ref, text string, submit bool) error {
-	x, err := r.live(ctx, ref)
-	if err != nil {
-		return err
-	}
-	if err := r.d.Mux.SendText(ctx, x.MuxSession, text); err != nil {
-		return err
-	}
-	if submit {
-		return r.d.Mux.SendKeys(ctx, x.MuxSession, "Enter")
+func (r *Registry) checkKind(kind string) error {
+	if _, ok := r.d.Commands[kind]; !ok {
+		return fmt.Errorf("%w: unknown or disabled agent %q", errs.BadRequest, kind)
 	}
 	return nil
 }
 
-// AllowedKeys are the key names POST /sessions/{s}/keys accepts.
-var AllowedKeys = map[string]bool{
-	"Enter": true, "Escape": true, "Tab": true, "BTab": true, "BSpace": true, "DC": true, "Space": true,
-	"Up": true, "Down": true, "Left": true, "Right": true, "Home": true, "End": true, "PPage": true, "NPage": true,
-	"C-c": true, "C-d": true, "C-z": true, "C-l": true, "C-r": true, "C-o": true, "C-t": true,
-	"y": true, "n": true, "1": true, "2": true, "3": true,
+// resolveSession accepts a full ULID or the 6-char short id (live first).
+func (r *Registry) resolveSession(ctx context.Context, ref string) (store.Session, error) {
+	if len(ref) == 6 {
+		all, err := r.d.Store.ListSessions(ctx, "", true)
+		if err != nil {
+			return store.Session{}, err
+		}
+		var match *store.Session
+		for i, x := range all {
+			if Short(x.ID) == strings.ToLower(ref) && (match == nil || (match.EndedAt != 0 && x.EndedAt == 0)) {
+				match = &all[i]
+			}
+		}
+		if match == nil {
+			return store.Session{}, fmt.Errorf("%w: session %s", errs.NotFound, ref)
+		}
+		return *match, nil
+	}
+	x, err := r.d.Store.GetSession(ctx, strings.ToUpper(ref))
+	if errors.Is(err, store.ErrNotFound) {
+		return x, fmt.Errorf("%w: session %s", errs.NotFound, ref)
+	}
+	return x, err
 }
 
-func (r *Registry) Keys(ctx context.Context, ref string, keys []string) error {
-	if len(keys) == 0 {
-		return fmt.Errorf("%w: no keys", ErrBadRequest)
+func (r *Registry) view(ctx context.Context, id string) (View, error) {
+	x, err := r.d.Store.GetSession(ctx, id)
+	if err != nil {
+		return View{}, err
 	}
-	for _, k := range keys {
-		if !AllowedKeys[k] {
-			return fmt.Errorf("%w: key %q is not allowed", ErrBadRequest, k)
+	return r.viewOf(ctx, x)
+}
+
+func (r *Registry) viewOf(ctx context.Context, x store.Session) (View, error) {
+	agents, err := r.d.Store.ListAgents(ctx, x.ID)
+	if err != nil {
+		return View{}, err
+	}
+	if agents == nil {
+		agents = []store.Agent{}
+	}
+	return View{Session: x, Agents: agents, State: summaryState(x, agents)}, nil
+}
+
+func summaryState(x store.Session, agents []store.Agent) string {
+	if x.EndedAt != 0 {
+		return StateEnded
+	}
+	seen := map[string]bool{}
+	for _, a := range agents {
+		if a.EndedAt == 0 {
+			seen[a.State] = true
 		}
 	}
-	x, err := r.live(ctx, ref)
+	for _, s := range urgency {
+		if seen[s] {
+			return s
+		}
+	}
+	if len(seen) > 0 {
+		return StateStarting // unknown state names from later phases
+	}
+	return StateEmpty
+}
+
+func (r *Registry) Get(ctx context.Context, ref string) (View, error) {
+	x, err := r.resolveSession(ctx, ref)
+	if err != nil {
+		return View{}, err
+	}
+	return r.viewOf(ctx, x)
+}
+
+func (r *Registry) List(ctx context.Context, project string, includeEnded bool) ([]View, error) {
+	xs, err := r.d.Store.ListSessions(ctx, project, includeEnded)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]View, 0, len(xs))
+	for _, x := range xs {
+		v, err := r.viewOf(ctx, x)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+func (r *Registry) SetTitle(ctx context.Context, ref, title string) (View, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, err := r.resolveSession(ctx, ref)
+	if err != nil {
+		return View{}, err
+	}
+	x.Title, x.UpdatedAt = title, r.d.Now().Unix()
+	if err := r.d.Store.UpdateSession(ctx, x); err != nil {
+		return View{}, err
+	}
+	return r.viewOf(ctx, x)
+}
+
+// End kills all of a session's agents; the session becomes history.
+func (r *Registry) End(ctx context.Context, ref string) (View, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, err := r.resolveSession(ctx, ref)
+	if err != nil {
+		return View{}, err
+	}
+	agents, err := r.d.Store.ListAgents(ctx, x.ID)
+	if err != nil {
+		return View{}, err
+	}
+	for _, a := range agents {
+		if a.EndedAt == 0 {
+			if err := r.killAgentLocked(ctx, a); err != nil {
+				return View{}, err
+			}
+		}
+	}
+	if x, err = r.d.Store.GetSession(ctx, x.ID); err != nil {
+		return View{}, err
+	}
+	if x.EndedAt == 0 { // also ends a session that never had agents
+		now := r.d.Now().Unix()
+		x.EndedAt, x.UpdatedAt = now, now
+		if err := r.d.Store.UpdateSession(ctx, x); err != nil {
+			return View{}, err
+		}
+	}
+	return r.view(ctx, x.ID)
+}
+
+// Delete removes an ended session from history.
+func (r *Registry) Delete(ctx context.Context, ref string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, err := r.resolveSession(ctx, ref)
 	if err != nil {
 		return err
 	}
-	return r.d.Mux.SendKeys(ctx, x.MuxSession, keys...)
-}
-
-func (r *Registry) Screen(ctx context.Context, ref string, lines int) (string, error) {
-	x, err := r.live(ctx, ref)
-	if err != nil {
-		return "", err
+	if x.EndedAt == 0 {
+		return fmt.Errorf("%w: session is live; end it first", errs.Conflict)
 	}
-	return r.d.Mux.Capture(ctx, x.MuxSession, lines)
+	return r.d.Store.DeleteSession(ctx, x.ID)
 }
 
-// AttachCommand returns the argv for a PTY client of a live session.
-func (r *Registry) AttachCommand(ctx context.Context, ref string) (store.Session, []string, error) {
-	x, err := r.live(ctx, ref)
-	if err != nil {
-		return x, nil, err
+// Prune deletes sessions that ended more than retentionDays ago (0 = keep).
+func (r *Registry) Prune(ctx context.Context, retentionDays int) (int, error) {
+	if retentionDays <= 0 {
+		return 0, nil
 	}
-	return x, r.d.Mux.AttachCommand(x.MuxSession), nil
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	cutoff := r.d.Now().Add(-time.Duration(retentionDays) * 24 * time.Hour).Unix()
+	return r.d.Store.PruneSessions(ctx, cutoff)
 }
 
-func (r *Registry) markEnded(x *store.Session) {
+// syncSessionLocked ends a session whose agents have all ended, and reopens
+// an ended session that has a live agent again.
+func (r *Registry) syncSessionLocked(ctx context.Context, sessionID string) error {
+	x, err := r.d.Store.GetSession(ctx, sessionID)
+	if err != nil {
+		return err
+	}
+	agents, err := r.d.Store.ListAgents(ctx, sessionID)
+	if err != nil || len(agents) == 0 {
+		return err
+	}
+	live := false
+	for _, a := range agents {
+		live = live || a.EndedAt == 0
+	}
 	now := r.d.Now().Unix()
-	x.State, x.EndedAt, x.UpdatedAt, x.MuxPane = StateEnded, now, now, ""
+	switch {
+	case !live && x.EndedAt == 0:
+		x.EndedAt, x.UpdatedAt = now, now
+	case live && x.EndedAt != 0:
+		x.EndedAt, x.UpdatedAt = 0, now
+	default:
+		return nil
+	}
+	return r.d.Store.UpdateSession(ctx, x)
 }
