@@ -1,14 +1,17 @@
 package api
 
 import (
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
 
 	"github.com/coder/websocket"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
+	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/files"
 	"github.com/krilinxito/tofu/daemon/internal/session"
+	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
 // --- projects ---
@@ -23,19 +26,54 @@ func (s *Server) listProjects(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) addProject(w http.ResponseWriter, r *http.Request) {
+	// Either register an existing folder ({root, slug}) or create a new one
+	// inside the home folder ({parent, name, git}).
 	var body struct {
-		Root string `json:"root"`
-		Slug string `json:"slug"`
+		Root   string `json:"root"`
+		Slug   string `json:"slug"`
+		Parent string `json:"parent"`
+		Name   string `json:"name"`
+		Git    bool   `json:"git"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
-	p, err := s.Projects.Add(r.Context(), body.Root, body.Slug)
+	var p store.Project
+	var err error
+	if body.Name != "" {
+		p, err = s.createProject(r, body.Parent, body.Name, body.Git)
+	} else {
+		p, err = s.Projects.Add(r.Context(), body.Root, body.Slug)
+	}
 	if err != nil {
 		writeFail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, p)
+}
+
+func (s *Server) createProject(r *http.Request, parent, name string, git bool) (store.Project, error) {
+	if s.Home == "" {
+		return store.Project{}, fmt.Errorf("%w: folder creation is disabled", errs.Forbidden)
+	}
+	dir, err := files.ResolveAbs(s.Home, parent)
+	if err != nil {
+		return store.Project{}, err
+	}
+	return s.Projects.Create(r.Context(), dir, name, git)
+}
+
+func (s *Server) dirs(w http.ResponseWriter, r *http.Request) {
+	if s.Home == "" {
+		writeFail(w, fmt.Errorf("%w: folder browsing is disabled", errs.Forbidden))
+		return
+	}
+	l, err := files.Dirs(s.Home, r.URL.Query().Get("path"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, l)
 }
 
 func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {

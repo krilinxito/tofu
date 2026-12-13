@@ -1,12 +1,15 @@
 <script lang="ts">
   import { app } from '../state.svelte'
   import { ago, kindShort, liveAgents, sessionTitle, type DeviceSession } from '../sessions'
+  import { homeMood } from '../mood'
+  import Cat from './Cat.svelte'
   import Dot from './Dot.svelte'
   import Icon from './Icon.svelte'
   import Logo from './Logo.svelte'
 
   let showHistory = $state(false)
   const multi = $derived(app.devices.length > 1)
+  const m = $derived(homeMood({ devices: app.devices, live: app.sessions.live }))
 
   function open(s: DeviceSession) {
     app.route = { name: 'session', device: s.device, id: s.id }
@@ -19,8 +22,8 @@
 <nav class="side">
   <header>
     <button class="brand" onclick={() => (app.route = { name: 'home' })} title="Tofu">
-      <Logo size={24} />
-      <span class="title">Tofu</span>
+      <Logo size={34} />
+      <span class="wordmark">tofu</span>
     </button>
     <button class="btn icon" title="New session" onclick={() => (app.sheet = 'new')}>
       <Icon name="plus" size={18} />
@@ -37,11 +40,18 @@
     </div>
   {/if}
 
+  {#if app.narrow}
+    <button class="mood" onclick={() => m.open && (app.route = { name: 'session', ...m.open })}>
+      <Cat mood={m.mood} size={64} />
+      <span>{m.line}</span>
+    </button>
+  {/if}
+
   <div class="list scroll">
     {#each app.sessions.live as s (s.device + s.id)}
       {@render row(s)}
     {:else}
-      <p class="empty muted">No live sessions</p>
+      {#if !app.narrow}<p class="empty muted">No live sessions</p>{/if}
     {/each}
 
     {#if app.sessions.history.length}
@@ -114,8 +124,10 @@
     background: none;
     padding: 2px;
   }
-  .brand .title {
-    font-size: 18px;
+  .wordmark {
+    font-size: 22px;
+    font-weight: 850;
+    letter-spacing: -0.02em;
   }
   .devices {
     display: flex;
@@ -143,6 +155,20 @@
     background: var(--muted);
     opacity: 0.5;
   }
+  .mood {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin: 0 10px 6px;
+    padding: 6px 12px 6px 6px;
+    border: 0;
+    border-radius: 16px;
+    background: none;
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--fg-soft);
+    text-align: left;
+  }
   .list {
     flex: 1;
     padding: 4px 6px;
@@ -152,9 +178,9 @@
     align-items: center;
     gap: 10px;
     width: 100%;
-    padding: 7px 8px;
+    padding: 8px 10px;
     border: 0;
-    border-radius: var(--r);
+    border-radius: 12px;
     background: none;
     text-align: left;
   }
@@ -174,6 +200,7 @@
     flex-direction: column;
   }
   .name {
+    font-weight: 650;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -191,7 +218,7 @@
     color: var(--fg-soft);
   }
   .kind.busy {
-    color: var(--accent);
+    color: var(--blue);
   }
   .age {
     font-size: 11.5px;

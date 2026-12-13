@@ -45,11 +45,14 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	os.MkdirAll(filepath.Join(dir, "home", "code", "app", ".git"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "home", ".claude"), 0o755)
 	e := &env{token: tok, fake: f, dir: dir, attached: make(chan []string, 1)}
 	s := &Server{
 		Registry: session.New(session.Deps{Store: st, Mux: f, Commands: map[string]string{"claude": "claude", "agy": "agy", "shell": ""}}),
 		Projects: pm, Auth: as, OwnerLogin: "me@example.com",
 		Device: DeviceInfo{Name: "pc", Mux: "fake"},
+		Home:   filepath.Join(dir, "home"),
 		Attach: func(ctx context.Context, c *websocket.Conn, argv []string, cols, rows int) error {
 			e.attached <- argv
 			c.Write(ctx, websocket.MessageBinary, []byte("hello from pty"))
@@ -343,4 +346,51 @@ func TestCrossOriginFromTailnet(t *testing.T) {
 		t.Fatalf("tailnet ws: %v", err)
 	}
 	conn.CloseNow()
+}
+
+func TestFolderPickerAndCreate(t *testing.T) {
+	e := newEnv(t)
+	home := filepath.Join(e.dir, "home")
+	var l struct {
+		Home string
+		Path string
+		Dirs []struct {
+			Name, Path, Abs string
+			Git             bool
+		}
+	}
+	if c := e.do(t, "GET", "/fs/dirs", nil, &l); c != 200 || len(l.Dirs) != 1 || l.Dirs[0].Name != "code" {
+		t.Fatalf("top %d %+v", c, l)
+	}
+	if c := e.do(t, "GET", "/fs/dirs?path=code", nil, &l); c != 200 || !l.Dirs[0].Git || l.Dirs[0].Abs != filepath.Join(home, "code", "app") {
+		t.Fatalf("code %d %+v", c, l)
+	}
+	for _, bad := range []string{".claude", "..", "..%2F.."} {
+		if c := e.do(t, "GET", "/fs/dirs?path="+bad, nil, nil); c != 403 && c != 400 {
+			t.Errorf("dirs %q: %d", bad, c)
+		}
+	}
+
+	var p store.Project
+	if c := e.do(t, "POST", "/projects", map[string]any{"parent": filepath.Join(home, "code"), "name": "fresh"}, &p); c != 201 || p.Root != filepath.Join(home, "code", "fresh") {
+		t.Fatalf("create %d %+v", c, p)
+	}
+	if c := e.do(t, "POST", "/projects", map[string]any{"parent": filepath.Join(home, "code"), "name": "fresh"}, nil); c != 409 {
+		t.Fatalf("duplicate %d", c)
+	}
+	for _, parent := range []string{e.dir, filepath.Join(home, ".."), filepath.Join(home, ".claude"), "code"} {
+		if c := e.do(t, "POST", "/projects", map[string]any{"parent": parent, "name": "x"}, nil); c != 403 && c != 400 {
+			t.Errorf("parent %q: %d", parent, c)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(e.dir, "x")); err == nil {
+		t.Fatal("created outside home")
+	}
+	if c := e.do(t, "POST", "/projects", map[string]any{"parent": home, "name": "a/b"}, nil); c != 400 {
+		t.Fatalf("bad name %d", c)
+	}
+	// An existing folder anywhere can still be registered by path.
+	if c := e.do(t, "POST", "/projects", map[string]string{"root": filepath.Join(home, "code", "app")}, &p); c != 201 || p.VCS != "git" {
+		t.Fatalf("add existing %d %+v", c, p)
+	}
 }

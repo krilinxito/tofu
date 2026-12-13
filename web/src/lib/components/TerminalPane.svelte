@@ -42,9 +42,9 @@
     return {
       background: css('--term-bg'),
       foreground: css('--term-fg'),
-      cursor: css('--accent'),
+      cursor: css('--fg'),
       cursorAccent: css('--term-bg'),
-      selectionBackground: dark ? '#6aa9ea44' : '#3f86d133',
+      selectionBackground: dark ? '#6fa8ea44' : '#4a8ad433',
       // Softer ANSI colours that sit on cream and on grey.
       ...(dark
         ? {

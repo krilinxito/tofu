@@ -7,6 +7,8 @@
   import SessionView from './lib/components/SessionView.svelte'
   import Settings from './lib/components/Settings.svelte'
   import Sidebar from './lib/components/Sidebar.svelte'
+  import Toast from './lib/components/Toast.svelte'
+  import { setAttention } from './lib/favicon'
 
   onMount(() => {
     app.start()
@@ -19,6 +21,16 @@
       vv?.removeEventListener('resize', fit)
       app.stop()
     }
+  })
+
+  // Tab title and favicon show how many agents need you.
+  $effect(() => {
+    setAttention(
+      app.sessions.live.reduce(
+        (n, s) => n + s.agents.filter((a) => a.state !== 'ended' && (a.attention || a.state === 'needs_input')).length,
+        0,
+      ),
+    )
   })
 
   // On a phone the list is its own screen; elsewhere it's a sidebar.
@@ -50,6 +62,7 @@
 {#if app.sheet === 'new'}
   <NewSession />
 {/if}
+<Toast />
 
 <style>
   .app {

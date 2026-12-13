@@ -1,4 +1,4 @@
-import type { Agent, DeviceInfo, Entry, Project, Session } from './types'
+import type { Agent, DeviceInfo, DirListing, Entry, Project, Session } from './types'
 
 /** A daemon this browser is paired with (DESIGN §13.3). */
 export interface Paired {
@@ -74,6 +74,13 @@ export class Daemon {
   }
   addProject(root: string, slug?: string) {
     return this.json<Project>('POST', '/projects', { root, slug: slug || undefined })
+  }
+  /** Creates a folder inside the device's home and registers it. */
+  createProject(parent: string, name: string, git: boolean) {
+    return this.json<Project>('POST', '/projects', { parent, name, git })
+  }
+  dirs(path = '') {
+    return this.json<DirListing>('GET', `/fs/dirs?${new URLSearchParams({ path })}`)
   }
   removeProject(id: string) {
     return this.json<void>('DELETE', `/projects/${enc(id)}`)

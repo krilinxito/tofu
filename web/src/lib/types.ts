@@ -58,6 +58,16 @@ export interface Session {
   agents: Agent[]
 }
 
+/** One page of the folder picker (ADR 0006): folder names only. */
+export interface DirListing {
+  home: string
+  path: string // relative to home, '/'-separated
+  abs: string
+  parent: string
+  top: boolean
+  dirs: { name: string; path: string; abs: string; git: boolean }[]
+}
+
 export interface Entry {
   name: string
   path: string

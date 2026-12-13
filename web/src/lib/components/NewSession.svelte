@@ -4,6 +4,7 @@
   import { kindLabel, kindShort } from '../sessions'
   import type { Project } from '../types'
   import Icon from './Icon.svelte'
+  import ProjectDialog from './ProjectDialog.svelte'
   import type { IconName } from '../icons'
 
   // New session: device → project → agents → title (DESIGN §13.3). The
@@ -16,6 +17,7 @@
   let projects = $state<Project[] | null>(null)
   let busy = $state(false)
   let error = $state('')
+  let newProject = $state(false)
 
   const dev = $derived(app.dev(deviceURL))
   const available = $derived(dev?.info?.agents ?? [])
@@ -80,14 +82,21 @@
   }
 
   function onkey(e: KeyboardEvent) {
-    if (e.key === 'Escape') app.sheet = null
+    if (e.key === 'Escape' && !newProject) app.sheet = null
+  }
+
+  async function projectMade(p: Project) {
+    newProject = false
+    if (!dev) return
+    projects = await app.loadProjects(dev, true)
+    projectID = p.id
   }
 </script>
 
 <svelte:window onkeydown={onkey} />
 
 <div class="scrim" role="presentation" onclick={() => (app.sheet = null)}></div>
-<div class="sheet" role="dialog" aria-label="New session">
+<div class="sheet surface" role="dialog" aria-label="New session">
   <header>
     <h2 class="title">New session</h2>
     <button class="btn icon" title="Close" onclick={() => (app.sheet = null)}><Icon name="x" /></button>
@@ -133,6 +142,10 @@
               {#if p.id === projectID}<Icon name="check" size={16} />{/if}
             </button>
           {/each}
+          <button class="opt add" onclick={() => (newProject = true)}>
+            <Icon name="plus" size={16} />
+            <span class="opt-main">New project…</span>
+          </button>
         </div>
       {/if}
     </section>
@@ -162,11 +175,16 @@
   </footer>
 </div>
 
+{#if newProject && dev}
+  <ProjectDialog {dev} onclose={() => (newProject = false)} ondone={projectMade} />
+{/if}
+
 <style>
   .scrim {
     position: fixed;
     inset: 0;
-    background: #0003;
+    background: #2623222e;
+    backdrop-filter: blur(1.5px);
     z-index: 20;
   }
   .sheet {
@@ -179,9 +197,6 @@
     max-height: 84vh;
     display: flex;
     flex-direction: column;
-    background: var(--bg-raise);
-    border-radius: 14px;
-    box-shadow: var(--shadow);
   }
   @media (max-width: 760px) {
     .sheet {
@@ -189,7 +204,8 @@
       bottom: 0;
       width: 100vw;
       max-height: 92dvh;
-      border-radius: 14px 14px 0 0;
+      border-radius: var(--r-lg) var(--r-lg) 0 0;
+      border-bottom: 0;
       padding-bottom: env(safe-area-inset-bottom);
     }
   }
@@ -201,7 +217,8 @@
   }
   h2 {
     margin: 0;
-    font-size: 20px;
+    font-size: 22px;
+    font-weight: 800;
   }
   .body {
     padding: 4px 20px 8px;
@@ -220,22 +237,23 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    padding: 8px 10px;
+    padding: 9px 12px;
     border: 0;
-    border-radius: var(--r);
+    border-radius: 14px;
     background: none;
     text-align: left;
     color: var(--fg-soft);
+    font-weight: 650;
   }
   .opt:hover:not(:disabled) {
     background: var(--bg-hover);
   }
   .opt.sel {
     color: var(--fg);
-    background: var(--accent-soft);
+    background: var(--bg-hover);
   }
-  .opt.sel :global(svg:last-child) {
-    color: var(--accent);
+  .opt.add {
+    color: var(--muted);
   }
   .opt:disabled {
     opacity: 0.45;
@@ -264,24 +282,24 @@
     display: flex;
     align-items: center;
     gap: 8px;
-    height: 32px;
-    padding: 0 14px;
-    border: 1px solid var(--line);
+    height: 36px;
+    padding: 0 16px;
+    border: var(--stroke) solid var(--line);
     border-radius: 999px;
-    background: none;
+    background: var(--bg-raise);
     color: var(--fg-soft);
+    font-weight: 650;
   }
   .chip .mono {
     font-size: 11px;
     color: var(--muted);
   }
   .chip.sel {
-    border-color: var(--accent);
-    background: var(--accent-soft);
+    border-color: var(--ink);
     color: var(--fg);
   }
   .chip.sel .mono {
-    color: var(--accent);
+    color: var(--fg);
   }
   .error {
     color: var(--red);

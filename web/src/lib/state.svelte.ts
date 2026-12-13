@@ -1,5 +1,6 @@
 import { ApiError, Daemon, type Paired } from './api'
 import { loadPaired, parseFragment, savePaired, upsert } from './pairing'
+import type { Mood } from './mood'
 import { fromHash, toHash, type Route } from './route'
 import { sortSessions, type DeviceSession } from './sessions'
 import type { DeviceInfo, Project } from './types'
@@ -46,7 +47,11 @@ class App {
 
   sessions = $derived(sortSessions(this.devices.flatMap((d) => d.sessions)))
 
+  /** A short confirmation with the cat's face (Toast.svelte). */
+  toast = $state<{ text: string; mood: Mood; id: number } | null>(null)
+
   #timer = 0
+  #toastTimer = 0
   #busy = new Set<string>()
 
   start() {
@@ -56,6 +61,7 @@ class App {
       // The daemon that served this page: its origin is its API address.
       paired = upsert(paired, { url: location.origin, token: f.token, name: f.name })
       savePaired(paired)
+      this.notify(`Paired with ${f.name || location.hostname}`, 'wink')
       history.replaceState(null, '', location.pathname + location.search)
     }
     this.#route = fromHash(location.hash)
@@ -129,7 +135,14 @@ class App {
       existing.api = new Daemon(p)
       existing.info = null
     } else this.devices.push(makeDev(p))
+    this.notify(`Paired with ${p.name || p.url}`, 'wink')
     this.refresh()
+  }
+
+  notify(text: string, mood: Mood = 'happy') {
+    this.toast = { text, mood, id: Date.now() }
+    clearTimeout(this.#toastTimer)
+    this.#toastTimer = window.setTimeout(() => (this.toast = null), 2800)
   }
 
   unpair(url: string) {

@@ -118,6 +118,7 @@ func runDaemon(args []string) error {
 	srv := &api.Server{
 		Registry: reg, Projects: projects, Auth: e.auth, OwnerLogin: owner, Ctx: ctx,
 		Origins: api.OriginPolicy{Extra: e.cfg.CORSOrigins},
+		Home:    userHome(),
 		Device: api.DeviceInfo{
 			Name: e.cfg.Device.Name, Version: Version, Tags: e.cfg.Device.Tags, Mux: mx.Name(), Agents: agents, URL: self.URL(),
 		},
@@ -141,4 +142,14 @@ func runDaemon(args []string) error {
 	// Agents keep running in the multiplexer (AGENTS.md hard rule 3).
 	slog.Info("daemon stopped; agent sessions left running")
 	return nil
+}
+
+// userHome is the folder the project picker may browse (ADR 0006).
+func userHome() string {
+	h, err := os.UserHomeDir()
+	if err != nil {
+		slog.Warn("no home folder: the project folder picker is disabled", "err", err)
+		return ""
+	}
+	return h
 }

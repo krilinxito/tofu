@@ -1,73 +1,82 @@
-/* Tofu: calm surfaces, dividers instead of boxes, one accent (the cat's eyes). DESIGN §13.0 */
+/* Tofu: the logo's world. Cream paper, white tofu, warm grey shade, ink
+   outlines; Nunito for a soft, rounded voice. Dividers over boxes; outlined
+   ink only where something deserves attention. DESIGN §13.0 */
+
+@import '@fontsource-variable/nunito';
 
 :root {
-  --bg: #faf7f0;
-  --bg-side: #f3eee3;
-  --bg-raise: #fffdf8;
-  --bg-hover: #ebe4d6;
-  --bg-active: #e4dccb;
-  --fg: #2b2722;
-  --fg-soft: #5c554b;
-  --muted: #958c7e;
-  --line: #e5ddcd;
-  --accent: #3f86d1;
-  --accent-soft: #3f86d11f;
-  --amber: #c98a1b;
-  --red: #c4574a;
-  --green: #5f9a63;
-  --shadow: 0 10px 40px #3a2f1f1f, 0 1px 3px #3a2f1f14;
-  --term-bg: #fbf8f2;
-  --term-fg: #2b2722;
+  --bg: #fbf8f2; /* the logo's paper */
+  --bg-side: #f5f0e7;
+  --bg-raise: #ffffff; /* the cube's face */
+  --bg-hover: #f2ece6; /* the cube's shaded side */
+  --bg-active: #ebe3d8;
+  --fg: #262322; /* the outline ink */
+  --fg-soft: #5d564e;
+  --muted: #9b9288;
+  --line: #ece5da;
+  --ink: #262322;
+  --accent: var(--ink);
+  --accent-soft: #2623220d;
+  --blue: #4a8ad4;
+  --amber: #cf8d1c;
+  --red: #c9564a;
+  --green: #5f9e66;
+  --shadow: 0 14px 40px #4a3a2618, 0 2px 6px #4a3a2610;
+  --term-bg: #fffefb;
+  --term-fg: #262322;
 
-  --font-ui: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', sans-serif;
-  --font-title: 'Iowan Old Style', 'Charter', 'Georgia', 'Cambria', serif;
+  --font-ui: 'Nunito Variable', 'Nunito', ui-rounded, 'SF Pro Rounded', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', ui-monospace, Consolas, monospace;
 
-  --r: 8px;
-  --side-w: 256px;
+  --r: 10px;
+  --r-lg: 20px;
+  --stroke: 1.75px;
+  --side-w: 260px;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg: #232323;
-    --bg-side: #1c1c1c;
-    --bg-raise: #2b2b2b;
-    --bg-hover: #2f2f2f;
+    --bg: #242424;
+    --bg-side: #1d1d1d;
+    --bg-raise: #2c2c2c;
+    --bg-hover: #303030;
     --bg-active: #383838;
-    --fg: #e9e7e4;
-    --fg-soft: #bdbab5;
-    --muted: #8c8a87;
+    --fg: #eeeae4;
+    --fg-soft: #c2bdb6;
+    --muted: #8f8b86;
     --line: #333333;
-    --accent: #6aa9ea;
-    --accent-soft: #6aa9ea24;
-    --amber: #e0a943;
-    --red: #e07a6c;
-    --green: #86bb88;
-    --shadow: 0 10px 40px #0007, 0 1px 3px #0005;
+    --ink: #eeeae4;
+    --accent-soft: #eeeae412;
+    --blue: #6fa8ea;
+    --amber: #e2ab48;
+    --red: #e47e70;
+    --green: #8cc190;
+    --shadow: 0 14px 40px #0008, 0 2px 6px #0006;
     --term-bg: #1f1f1f;
-    --term-fg: #e2e0dc;
+    --term-fg: #e6e2dc;
     color-scheme: dark;
   }
 }
 :root[data-theme='dark'] {
-  --bg: #232323;
-  --bg-side: #1c1c1c;
-  --bg-raise: #2b2b2b;
-  --bg-hover: #2f2f2f;
+  --bg: #242424;
+  --bg-side: #1d1d1d;
+  --bg-raise: #2c2c2c;
+  --bg-hover: #303030;
   --bg-active: #383838;
-  --fg: #e9e7e4;
-  --fg-soft: #bdbab5;
-  --muted: #8c8a87;
+  --fg: #eeeae4;
+  --fg-soft: #c2bdb6;
+  --muted: #8f8b86;
   --line: #333333;
-  --accent: #6aa9ea;
-  --accent-soft: #6aa9ea24;
-  --amber: #e0a943;
-  --red: #e07a6c;
-  --green: #86bb88;
-  --shadow: 0 10px 40px #0007, 0 1px 3px #0005;
+  --ink: #eeeae4;
+  --accent-soft: #eeeae412;
+  --blue: #6fa8ea;
+  --amber: #e2ab48;
+  --red: #e47e70;
+  --green: #8cc190;
+  --shadow: 0 14px 40px #0008, 0 2px 6px #0006;
   --term-bg: #1f1f1f;
-  --term-fg: #e2e0dc;
+  --term-fg: #e6e2dc;
   color-scheme: dark;
 }
 
@@ -80,7 +89,7 @@ body {
   height: 100%;
   background: var(--bg);
   color: var(--fg);
-  font: 14px/1.45 var(--font-ui);
+  font: 500 14.5px/1.45 var(--font-ui);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior: none;
@@ -99,47 +108,55 @@ button {
   cursor: pointer;
 }
 ::selection {
-  background: var(--accent-soft);
+  background: #4a8ad433;
 }
 :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
 }
 
-/* Quiet icon/text button used across the app. */
+/* Quiet pill button used across the app. */
 .btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  height: 30px;
-  padding: 0 10px;
+  height: 32px;
+  padding: 0 12px;
   border: 0;
-  border-radius: var(--r);
+  border-radius: 999px;
   background: transparent;
   color: var(--fg-soft);
+  font-weight: 600;
   white-space: nowrap;
+  transition: background 0.12s, color 0.12s;
 }
 .btn:hover {
   background: var(--bg-hover);
   color: var(--fg);
 }
 .btn.icon {
-  width: 30px;
+  width: 32px;
   padding: 0;
   justify-content: center;
 }
 .btn.primary {
-  background: var(--fg);
+  background: var(--ink);
   color: var(--bg);
+  padding: 0 18px;
 }
 .btn.primary:hover {
-  opacity: 0.88;
-  background: var(--fg);
+  background: var(--ink);
   color: var(--bg);
+  transform: translateY(-1px);
 }
 .btn.primary:disabled {
-  opacity: 0.35;
+  opacity: 0.3;
   cursor: default;
+  transform: none;
+}
+.btn.outline {
+  box-shadow: inset 0 0 0 var(--stroke) var(--ink);
+  color: var(--fg);
 }
 .btn.danger:hover {
   color: var(--red);
@@ -147,15 +164,27 @@ button {
 
 .field {
   width: 100%;
-  height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
+  height: 40px;
+  padding: 0 14px;
+  border: var(--stroke) solid var(--line);
+  border-radius: 12px;
   background: var(--bg-raise);
   outline: none;
+  transition: border-color 0.12s;
 }
 .field:focus {
-  border-color: var(--accent);
+  border-color: var(--ink);
+}
+.field::placeholder {
+  color: var(--muted);
+}
+
+/* A floating surface (sheets, menus): white tofu with an ink outline. */
+.surface {
+  background: var(--bg-raise);
+  border: 2px solid var(--ink);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
 }
 
 .muted {
@@ -163,14 +192,19 @@ button {
 }
 .mono {
   font-family: var(--font-mono);
+  font-weight: 400;
+}
+.mono::placeholder {
+  font-family: var(--font-ui);
+  font-weight: 500;
 }
 .title {
-  font-family: var(--font-title);
-  font-weight: 500;
+  font-weight: 750;
   letter-spacing: -0.01em;
 }
 .label {
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 700;
   color: var(--muted);
   letter-spacing: 0.02em;
 }

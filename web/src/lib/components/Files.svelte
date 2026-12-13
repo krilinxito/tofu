@@ -3,6 +3,7 @@
   import { humanSize } from '../preview'
   import type { Entry } from '../types'
   import FilePreview from './FilePreview.svelte'
+  import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
   import TreeNode from './TreeNode.svelte'
 
@@ -85,7 +86,10 @@
           <FilePreview {api} {project} entry={file} />
         </div>
       {:else}
-        <p class="note muted center">Pick a file</p>
+        <div class="pick muted">
+          <Cat mood="loaf" size={96} />
+          <span>Pick a file</span>
+        </div>
       {/if}
     </div>
   {/if}
@@ -161,7 +165,12 @@
   .err {
     color: var(--red);
   }
-  .center {
+  .pick {
     margin: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
   }
 </style>

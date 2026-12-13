@@ -22,7 +22,7 @@
     opacity: 0.85;
   }
   .working {
-    background: var(--accent);
+    background: var(--blue);
     opacity: 1;
     animation: pulse 1.6s ease-in-out infinite;
   }

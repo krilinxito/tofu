@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.4 (Phase 1 done). Living document: change it as decisions change.
+> **Status:** v0.4.2 (Phase 2 in acceptance). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -469,6 +469,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 |---|---|
 | `GET /device` | name, os, version, tags, agents installed (+versions), MCP server names, power/battery, online peers seen |
 | `GET /projects` · `POST /projects` `{root, slug?}` · `DELETE /projects/{p}` | registered projects; delete refuses builtin/config projects and projects with live sessions; never touches files |
+| `POST /projects` `{parent, name, git?}` | new project: creates folder `name` inside `parent` (which must be inside the user's home, ADR 0006), optional `git init`, registers it |
+| `GET /fs/dirs?path=` | folder picker (ADR 0006): sub-folder **names** of `~/path` only, never files; hidden folders and AppData skipped |
 | `GET /sessions?project=&all=1` | sessions with their agents (live only unless `all=1`) |
 | `POST /sessions` | `{project, title?, agent?}` → session (+ first agent if given) |
 | `GET /sessions/{s}` · `PATCH /sessions/{s}` `{title}` | detail · rename |
@@ -507,6 +509,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   is in the fragment, so it never reaches a server or log). Opening it stores `{name, url, token}` in that client; the Android
   app (Phase 10) accepts the same link as `tofu://pair?url=…&token=…`. Tokens can be rotated (`tofu token rotate`).
 - **S5.** File API paths are resolved and MUST stay inside a registered project root (reject `..`, symlinks escaping root, UNC paths).
+  **One exception (ADR 0006):** the folder picker (`GET /fs/dirs`, `POST /projects {parent,…}`) works inside the user's home
+  folder. It lists folder names only (never files or contents), skips and refuses hidden folders (dot-names, Windows
+  hidden/system, AppData), and follows links only if they stay inside home.
 - **S6.** Secrets: files matching `.env*`, `*.pem`, `*.key` open with values masked; reveal per value.
 - **S7.** `/internal/*` accepts loopback only and never with identity headers.
 - **S8.** No agent credential files are ever read (`~/.claude/.credentials*`, `~/.gemini/**/oauth*`, etc. are on a deny list for the file API too).
@@ -520,16 +525,28 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 ## 13. Frontend
 
 ### 13.0 Visual direction
-- **Clean and minimal.** No cards everywhere, no labels or helper text everywhere. Content and terminals get the space;
-  chrome stays quiet. Prefer whitespace, alignment and subtle dividers to boxes and borders. One accent colour, used sparingly.
+- **Clean and minimal, with character.** No cards everywhere, no labels or helper text everywhere. Content and terminals get the space;
+  chrome stays quiet. Prefer whitespace, alignment and subtle dividers to boxes and borders. The character comes from the logo:
+  cream paper, white "tofu" surfaces, warm-grey shading and ink outlines. Floating surfaces (sheets, menus) are white with a 2px
+  ink outline; selections are outlined pills. The accent is the ink itself; blue only marks "working".
+- **Type:** Nunito (rounded, self-hosted, OFL) for the UI; a monospace font for terminals and paths.
 - **References:** Rex (Superlogical's terminal for coding agents) for layout and density; the Claude app for typography,
   calm surfaces and softness.
 - **Light mode:** cream / warm off-white surfaces. **Dark mode:** neutral greys (not pure black, not blue-tinted).
-- **Logo:** a chibi white cat with blue eyes, shaped like a tofu cube. Used for the app icon, favicon and empty states.
+- **Logo:** a white cat shaped like a tofu cube, line art with ink outlines (`docs/brand/tofu-cat.png`, the user's artwork).
+  Used for the app icon and favicon.
+- **Expressions** (`docs/brand/expressions/`, the user's artwork) carry state instead of words. Each has one meaning:
+  happy = success (created, added) · sleepy = nothing running, session ended · surprised = an agent needs you, a load failed ·
+  grumpy = error, sign-in or limit trouble, device unreachable, secret file · wink = paired / welcome ·
+  walking = agents working · stretch = connecting, loading · loaf = all quiet.
+  The home cat (and the top of the phone's session list) shows the most urgent state across all devices; small toasts
+  confirm actions; the tab title and favicon show how many agents need you.
 
 ### 13.1 Views
 - **Devices bar:** all known daemons, online/offline, attention counts.
-- **Projects:** folders on each device; versioned (git remote) or unversioned; add folder / clone / new repo (Phase 2).
+- **Projects:** folders on each device; versioned (git remote) or unversioned. **New project** (name + location + optional
+  `git init`) or **existing folder**, both chosen with a folder picker that browses the device's home folder (ADR 0006);
+  any path can also be pasted. Clone comes later.
 - **Sessions list (chats):** live first, then history; per session: title, project, agent icons with state dots, attention dot.
 - **Session view (desktop):** its agents as side-by-side terminal panes (Rex-like splits), terminal | reader toggle per agent;
   a thin row of subagents (name + status dot) under each agent's header; side panel: usage, card, files.
@@ -787,6 +804,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.4.2:** Cat expressions mapped to UI states (§13.0). New project / existing folder with a folder picker inside the home folder (ADR 0006, S5 exception). Visual
+  direction refined around the user's logo artwork: Nunito, ink outlines, cream/white/warm grey (§13.0).
 - **v0.4.1:** Phase 2 scope: device picker + browser multi-daemon client (ADR 0005, S10 CORS), pairing link in URL fragment, read-only file tree pulled forward from Phase 6. `owner_login` defaults to the device's own Tailscale login (S3). The web UI uses hash routes (`#/s/<device>/<session>`) so deep links and the phone's back button work. psmux/tmux status bar off.
 - **v0.4:** Model Project → Session → Agent → Subagent (ADR 0004): sessions are chats that can mix agents; projects managed in the UI/CLI with a Scratch project; 30-day history retention; subagent tracking planned (§9.5).
 - **v0.3.3:** Visual direction (§13.0): minimal, Rex + Claude app references, cream light / grey dark, tofu-cat logo.

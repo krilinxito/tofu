@@ -2,6 +2,7 @@
   import type { Daemon } from '../api'
   import { humanSize, looksBinary, previewKind } from '../preview'
   import type { Entry } from '../types'
+  import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
 
   let { api, project, entry }: { api: Daemon; project: string; entry: Entry } = $props()
@@ -10,6 +11,7 @@
   let url = $state('')
   let lines = $state<string[] | null>(null)
   let note = $state('')
+  let failed = $state(false)
   let loading = $state(true)
 
   $effect(() => {
@@ -20,6 +22,7 @@
     url = ''
     lines = null
     note = ''
+    failed = false
     loading = true
     if (e.secret) {
       note = 'Secret file: not shown'
@@ -45,7 +48,11 @@
           url = made
         }
       })
-      .catch((err) => !cancelled && (note = err instanceof Error ? err.message : String(err)))
+      .catch((err) => {
+        if (cancelled) return
+        failed = true
+        note = err instanceof Error ? err.message : String(err)
+      })
       .finally(() => !cancelled && (loading = false))
     return () => {
       cancelled = true
@@ -58,7 +65,16 @@
   {#if loading}
     <p class="center muted">Loading…</p>
   {:else if note}
-    <p class="center muted"><Icon name={entry.secret ? 'lock' : 'file'} size={18} />{note}</p>
+    <div class="center muted">
+      {#if entry.secret}
+        <Cat mood="grumpy" size={96} />
+      {:else if failed}
+        <Cat mood="surprised" size={96} />
+      {:else}
+        <Icon name="file" size={18} />
+      {/if}
+      <span>{note}</span>
+    </div>
   {:else if lines}
     <pre class="code scroll">{#each lines as l, i (i)}<span class="ln">{i + 1}</span>{l}{'\n'}{/each}</pre>
   {:else if kind === 'image'}

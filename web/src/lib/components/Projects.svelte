@@ -4,6 +4,7 @@
   import type { Project } from '../types'
   import Files from './Files.svelte'
   import Icon from './Icon.svelte'
+  import ProjectDialog from './ProjectDialog.svelte'
 
   // Projects are folders on each device, versioned (git remote) or not
   // (DESIGN §10.0, §13.1). Clone / new repo come later.
@@ -14,7 +15,6 @@
   const dev = $derived(app.dev(devURL))
   let list = $state<Project[] | null>(null)
   let error = $state('')
-  let root = $state('')
   let adding = $state(false)
 
   $effect(() => {
@@ -29,18 +29,10 @@
 
   const select = (p?: string, d = devURL) => (app.route = { name: 'projects', device: d, project: p })
 
-  async function add() {
-    if (!dev || !root.trim()) return
-    error = ''
-    try {
-      const p = await dev.api.addProject(root.trim())
-      root = ''
-      adding = false
-      list = await app.loadProjects(dev, true)
-      select(p.id)
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
-    }
+  async function added(p: Project) {
+    adding = false
+    if (dev) list = await app.loadProjects(dev, true)
+    select(p.id)
   }
 
   async function remove(p: Project) {
@@ -65,7 +57,9 @@
       {/if}
       <h2 class="title">Projects</h2>
       <span class="grow"></span>
-      <button class="btn icon" title="Add folder" onclick={() => (adding = !adding)}><Icon name="plus" /></button>
+      <button class="btn icon" title="New project" onclick={() => (adding = true)} disabled={!dev || dev.online === false}>
+        <Icon name="plus" />
+      </button>
     </header>
 
     {#if app.devices.length > 1}
@@ -78,13 +72,6 @@
       </div>
     {/if}
 
-    {#if adding}
-      <form class="add" onsubmit={(e) => (e.preventDefault(), add())}>
-        <!-- svelte-ignore a11y_autofocus -->
-        <input class="field mono" placeholder="C:\path\to\folder" bind:value={root} autofocus />
-        <button class="btn primary" disabled={!root.trim()}>Add</button>
-      </form>
-    {/if}
     {#if error}<p class="error">{error}</p>{/if}
 
     <div class="list scroll">
@@ -124,6 +111,10 @@
     <div class="files-col empty muted">Pick a project to browse its files</div>
   {/if}
 </div>
+
+{#if adding && dev}
+  <ProjectDialog {dev} onclose={() => (adding = false)} ondone={added} />
+{/if}
 
 <style>
   .projects {
@@ -176,14 +167,6 @@
     background: var(--bg-active);
     color: var(--fg);
   }
-  .add {
-    display: flex;
-    gap: 6px;
-    padding: 10px 12px 0;
-  }
-  .add .btn {
-    height: 36px;
-  }
   .list {
     flex: 1;
     padding: 6px;
@@ -191,7 +174,7 @@
   .row {
     display: flex;
     align-items: center;
-    border-radius: var(--r);
+    border-radius: 12px;
   }
   .row:hover {
     background: var(--bg-hover);

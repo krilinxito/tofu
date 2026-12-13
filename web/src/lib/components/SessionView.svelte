@@ -3,6 +3,7 @@
   import { ROW } from '../keys'
   import { ago, kindLabel, kindShort, sessionTitle, stateLabel } from '../sessions'
   import type { Agent } from '../types'
+  import Cat from './Cat.svelte'
   import Dot from './Dot.svelte'
   import Files from './Files.svelte'
   import Icon from './Icon.svelte'
@@ -50,7 +51,11 @@
     if (confirm(`Stop ${kindLabel[a.kind] ?? a.kind}? Its process is closed.`)) act(() => dev!.api.killAgent(s!.id, a.id))
   }
   const endSession = () => {
-    if (confirm('End this session? All its agents are stopped.')) act(() => dev!.api.endSession(s!.id))
+    if (confirm('End this session? All its agents are stopped.'))
+      act(async () => {
+        await dev!.api.endSession(s!.id)
+        app.notify('Session ended', 'sleepy')
+      })
   }
   const deleteSession = () =>
     act(async () => {
@@ -76,8 +81,14 @@
 </script>
 
 {#if !dev || !s}
-  <div class="gone muted">
-    {dev?.online === false ? `${dev.name} is unreachable` : 'Loading…'}
+  <div class="gone">
+    {#if dev?.online === false}
+      <Cat mood="grumpy" size={120} />
+      <p class="muted">Can’t reach {dev.name}</p>
+    {:else}
+      <Cat mood="stretch" size={120} />
+      <p class="muted">Loading…</p>
+    {/if}
   </div>
 {:else}
   <section class="session">
@@ -116,7 +127,7 @@
             <Icon name="plus" />
           </button>
           {#if addOpen}
-            <div class="menu" role="menu">
+            <div class="menu surface" role="menu">
               {#each dev.info?.agents ?? [] as k (k)}
                 <button role="menuitem" onclick={() => addAgent(k)}>
                   <span class="mono kind">{kindShort[k] ?? k}</span>{kindLabel[k] ?? k}
@@ -139,6 +150,7 @@
       <div class="agents">
         {#if ended}
           <div class="gone">
+            <Cat mood="sleepy" size={120} />
             <p class="muted">Ended {ago(s.ended_at ?? 0)} ago</p>
             <p class="muted small">
               {s.agents.map((a) => kindLabel[a.kind] ?? a.kind).join(', ') || 'No agents'}
@@ -146,6 +158,7 @@
           </div>
         {:else if agents.length === 0}
           <div class="gone">
+            <Cat mood="sleepy" size={120} />
             <p class="muted">No agents running</p>
             <div class="starts">
               {#each dev.info?.agents ?? [] as k (k)}
@@ -238,7 +251,7 @@
   }
   .name,
   .title-input {
-    font-size: 17px;
+    font-size: 18px;
     border: 0;
     background: none;
     padding: 2px 0;
@@ -251,7 +264,7 @@
   }
   .title-input {
     outline: none;
-    border-bottom: 1px solid var(--accent);
+    border-bottom: var(--stroke) solid var(--ink);
   }
   .sub {
     font-size: 12.5px;
@@ -272,20 +285,19 @@
     right: 0;
     top: 36px;
     z-index: 10;
-    min-width: 190px;
-    padding: 4px;
-    background: var(--bg-raise);
-    border-radius: 10px;
-    box-shadow: var(--shadow);
+    min-width: 200px;
+    padding: 6px;
+    border-radius: 16px;
   }
   .menu button {
     display: flex;
     align-items: center;
     gap: 10px;
     width: 100%;
-    padding: 7px 10px;
+    padding: 8px 12px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 10px;
+    font-weight: 600;
     background: none;
     text-align: left;
   }
@@ -396,8 +408,8 @@
     box-shadow: 0 1px 0 var(--line);
   }
   .keyrow button.on {
-    background: var(--accent);
-    color: #fff;
+    background: var(--ink);
+    color: var(--bg);
   }
   .files {
     width: 360px;

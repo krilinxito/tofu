@@ -1,10 +1,13 @@
 <script lang="ts">
   import { app } from '../state.svelte'
+  import { homeMood } from '../mood'
   import { parseLink } from '../pairing'
-  import Logo from './Logo.svelte'
+  import Cat from './Cat.svelte'
 
   let link = $state('')
   let error = $state('')
+
+  const m = $derived(homeMood({ devices: app.devices, live: app.sessions.live }))
 
   function add() {
     const p = parseLink(link)
@@ -17,8 +20,9 @@
 </script>
 
 <div class="home">
-  <Logo size={72} />
+  <Cat mood={m.mood} size={168} />
   {#if app.devices.length === 0}
+    <span class="wordmark">tofu</span>
     <h1 class="title">Pair this browser</h1>
     <p class="muted">Run <code>tofu pair</code> on your computer and open the link it prints.</p>
     <form onsubmit={(e) => (e.preventDefault(), add())}>
@@ -26,6 +30,11 @@
     </form>
     {#if error}<p class="error">{error}</p>{/if}
   {:else}
+    {#if m.open}
+      <button class="line link" onclick={() => (app.route = { name: 'session', ...m.open! })}>{m.line} →</button>
+    {:else}
+      <p class="line">{m.line}</p>
+    {/if}
     <button class="btn primary big" onclick={() => (app.sheet = 'new')}>New session</button>
   {/if}
 </div>
@@ -37,13 +46,35 @@
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 14px;
+    gap: 12px;
     padding: 24px;
     text-align: center;
   }
+  .wordmark {
+    margin-top: -6px;
+    font-size: 34px;
+    font-weight: 850;
+    letter-spacing: -0.03em;
+  }
+  .line {
+    margin: 0;
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--fg-soft);
+  }
+  .link {
+    border: 0;
+    background: none;
+    padding: 4px 10px;
+    border-radius: 999px;
+    color: var(--fg);
+  }
+  .link:hover {
+    background: var(--bg-hover);
+  }
   h1 {
     margin: 8px 0 0;
-    font-size: 26px;
+    font-size: 22px;
   }
   p {
     margin: 0;
@@ -53,9 +84,10 @@
     margin-top: 6px;
   }
   .big {
-    height: 38px;
-    padding: 0 22px;
-    margin-top: 6px;
+    height: 42px;
+    padding: 0 26px;
+    margin-top: 10px;
+    font-size: 15px;
   }
   .error {
     color: var(--red);

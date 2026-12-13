@@ -28,6 +28,8 @@ type Server struct {
 	OwnerLogin string
 	Device     DeviceInfo
 	Origins    OriginPolicy
+	// Home is the folder the picker may browse (ADR 0006); "" disables it.
+	Home string
 	// Ctx ends PTY bridges when the daemon shuts down.
 	Ctx context.Context
 	// Attach serves a PTY bridge; replaced in tests.
@@ -67,6 +69,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE "+v1+"/projects/{p}", s.removeProject)
 	api.HandleFunc("GET "+v1+"/projects/{p}/tree", s.tree)
 	api.HandleFunc("GET "+v1+"/projects/{p}/file", s.file)
+	api.HandleFunc("GET "+v1+"/fs/dirs", s.dirs)
 
 	api.HandleFunc("GET "+v1+"/sessions", s.listSessions)
 	api.HandleFunc("POST "+v1+"/sessions", s.createSession)
