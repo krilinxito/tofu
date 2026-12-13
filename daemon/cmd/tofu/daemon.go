@@ -1,0 +1,129 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/krilinxito/tofu/daemon/internal/api"
+	"github.com/krilinxito/tofu/daemon/internal/auth"
+	"github.com/krilinxito/tofu/daemon/internal/config"
+	"github.com/krilinxito/tofu/daemon/internal/mux"
+	"github.com/krilinxito/tofu/daemon/internal/session"
+	"github.com/krilinxito/tofu/daemon/internal/store"
+)
+
+// defaultCommands are the launch commands per agent ("" = pane shell).
+var defaultCommands = map[string]string{"claude": "claude", "agy": "agy", "shell": ""}
+
+type env struct {
+	cfg     *config.Config
+	confDir string
+	dataDir string
+	auth    *auth.Store
+}
+
+func loadEnv() (*env, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil, err
+	}
+	confDir, err := config.ConfigDir()
+	if err != nil {
+		return nil, err
+	}
+	dataDir, err := config.DataDir()
+	if err != nil {
+		return nil, err
+	}
+	return &env{cfg: cfg, confDir: confDir, dataDir: dataDir, auth: auth.NewStore(filepath.Join(confDir, "token"))}, nil
+}
+
+func (e *env) backend() (mux.Backend, error) {
+	return mux.New(mux.Options{
+		Backend: e.cfg.Mux.Backend, Binary: e.cfg.Mux.Binary, ServerName: e.cfg.Mux.ServerName, ConfigDir: e.confDir,
+	})
+}
+
+func runDaemon(args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("daemon takes no arguments")
+	}
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})))
+	e, err := loadEnv()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+
+	if _, err := e.auth.Ensure(); err != nil {
+		return fmt.Errorf("token: %w", err)
+	}
+	st, err := store.Open(filepath.Join(e.dataDir, "tofu.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	for _, p := range e.cfg.Projects {
+		if err := st.UpsertProject(ctx, store.Project{ID: p.Slug, Name: p.Slug, Root: p.Root, CreatedAt: time.Now().Unix()}); err != nil {
+			return err
+		}
+	}
+	mx, err := e.backend()
+	if err != nil {
+		return err
+	}
+	if err := mx.EnsureServer(ctx); err != nil {
+		return err
+	}
+
+	cmds := map[string]string{}
+	var agents []string
+	for name, def := range defaultCommands {
+		if e.cfg.AgentEnabled(name) {
+			cmds[name] = e.cfg.AgentCommand(name, def)
+			agents = append(agents, name)
+		}
+	}
+	sort.Strings(agents)
+	reg := session.New(session.Deps{
+		Store: st, Mux: mx, Device: e.cfg.Device.Name, APIURL: e.cfg.APIURL(), Commands: cmds,
+	})
+	if err := reg.Reconcile(ctx); err != nil {
+		slog.Warn("initial reconcile", "err", err)
+	}
+	go reg.Watch(ctx, 2*time.Second)
+
+	srv := &api.Server{
+		Registry: reg, Store: st, Auth: e.auth, OwnerLogin: e.cfg.OwnerLogin, Ctx: ctx,
+		Device: api.DeviceInfo{Name: e.cfg.Device.Name, Version: Version, Tags: e.cfg.Device.Tags, Mux: mx.Name(), Agents: agents},
+	}
+	ln, err := net.Listen("tcp", e.cfg.Listen)
+	if err != nil {
+		return fmt.Errorf("listen %s (is another daemon running?): %w", e.cfg.Listen, err)
+	}
+	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		hs.Shutdown(sctx)
+	}()
+	slog.Info("tofu daemon", "version", Version, "listen", e.cfg.Listen, "mux", mx.Name(),
+		"projects", len(e.cfg.Projects), "config", e.confDir, "data", e.dataDir)
+	if err := hs.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	// Agents keep running in the multiplexer (AGENTS.md hard rule 3).
+	slog.Info("daemon stopped; agent sessions left running")
+	return nil
+}

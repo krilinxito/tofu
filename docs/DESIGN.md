@@ -1,0 +1,705 @@
+# Tofu: Design Spec
+
+> A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
+>
+> **Status:** v0.3 (formal spec, ready for Phase 0). Living document: change it as decisions change.
+> **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
+
+---
+
+## 0. Assumptions
+
+| # | Assumption | Source |
+|---|---|---|
+| A1 | PC and laptop both run **Windows 10/11**. Windows is the primary platform. | User |
+| A2 | Interactive shell in every pane is **Git Bash** (Git for Windows). | User |
+| A3 | Adobe suite (After Effects etc.) and its MCPs run **only on the PC**. | User |
+| A4 | Phone is an **old Android**; must be Android 7+ (SDK 24) for the Tauri app, browser otherwise. | User / Tauri docs |
+| A5 | No device is always on. PC is left on only for specific tasks. | User |
+| A6 | Agents: **Claude Code** (subscription login) and **Antigravity CLI `agy`** (Google account login). | User |
+| A7 | Linux/macOS support is **wanted but secondary**: same code, different multiplexer backend. | User |
+| A8 | A VPS exists but is **not part of the core**. | User |
+
+---
+
+## 1. Summary
+
+Tofu is a Go daemon (`tofu`) that runs on each Windows machine, keeps agent sessions alive inside a terminal multiplexer (**psmux** on Windows, **tmux** elsewhere), and serves a web UI over **Tailscale**. The same Svelte frontend runs in a **Tauri** desktop app (PC, laptop) and a **Tauri Android** app (phone). The phone gets a readable chat-like view built from agent transcripts; the desktop gets full terminals, files, git (lazygit), a small editor, a kanban board per project and token tracking with limits.
+
+Tofu is a window onto the agents, not a harness. Agents always run as their official, unmodified CLIs.
+
+---
+
+## 2. Goals and non-goals
+
+### Goals
+- **G1. Keep the CLI rhythm.** Agents run in real terminals and stay reachable from WezTerm/any terminal via `psmux attach`.
+- **G2. Persistence.** Sessions survive closing the app, switching devices, network drops.
+- **G3. Remote control.** Full access from laptop and phone over a private network.
+- **G4. Parallelism without chaos.** Per-session state (working / needs input / done), notifications when an agent needs you.
+- **G5. One place for everything around the agent.** Files, viewers, editor, git, plans.
+- **G6. Know what runs where.** Device per session, device capabilities (e.g. Adobe MCPs on the PC).
+- **G7. Control spend.** Token/cost usage per session, soft and hard limits.
+- **G8. Work offline.** Local mode works with no network.
+
+### Non-goals
+- **N1. Not an AI harness.** No own agent loop, system prompts, tool definitions or model proxying (also required by terms, §20).
+- **N2. Not a terminal emulator.** xterm.js renders; the multiplexer persists.
+- **N3. Not an IDE.** The editor is for env files and small edits.
+- **N4. Not multi-user.** One person, their devices.
+- **N5. No direct use of agent credentials.** Tofu never reads, copies or proxies auth tokens.
+
+---
+
+## 3. Usage modes
+
+| Mode | Example | Agent hosts | Controlled from |
+|---|---|---|---|
+| **Local** | Vibe-coding at the desk | The device in use (PC *or* laptop) | Same device |
+| **Remote to PC** | Rendering in After Effects from uni | PC (left on) | Laptop and/or phone |
+| **Out, both running** | Out with agents on PC and laptop | PC + laptop | Phone |
+
+Requirements derived from the modes:
+- **R1.** Local mode MUST work with no network (desktop app → `127.0.0.1`).
+- **R2.** Every agent host runs its own daemon (peer model, no hub).
+- **R3.** Clients MUST support connecting to several daemons at once and merging them into one view.
+- **R4.** An unreachable daemon is a normal state (shown offline with last-known data), not an error.
+- **R5.** A host with working agents SHOULD stay awake (§15.3).
+
+---
+
+## 4. Platform and environment
+
+### 4.1 Windows (primary)
+
+| Component | Choice | Notes |
+|---|---|---|
+| Multiplexer | **psmux** (`winget install psmux`) | Native Windows, ConPTY, tmux command language, ships a `tmux` alias, sets `TMUX`/`TMUX_PANE`, supports control mode `-C/-CC`. Young third-party project: compatibility validated in Phase 0. |
+| Pane shell | **Git Bash** via psmux `default-shell "C:/Program Files/Git/bin/bash.exe" --login` | Same bash syntax on PC, laptop and (if ever used) the Linux VPS. |
+| Daemon | Native Windows Go binary `tofu.exe` | Does **not** depend on Git Bash. |
+| Daemon startup | **Per-user Scheduled Task "At log on"** [DECISION] | Not a Windows Service: services run in session 0 without the user's profile (agent logins in `%USERPROFILE%\.claude`, `.gemini`) or desktop (Adobe). |
+| Keep-awake | `SetThreadExecutionState(ES_CONTINUOUS \| ES_SYSTEM_REQUIRED)` | Called by the daemon while agents work. |
+| Agents | Native Windows `claude` and `agy` | Claude Code uses Git Bash for its Bash tool when Git for Windows is installed (`CLAUDE_CODE_GIT_BASH_PATH` if not found). |
+| Git UI | lazygit (`winget install lazygit`) | Runs in a pane. |
+
+Git Bash gotchas the code and docs MUST account for:
+- **Path conversion.** MSYS rewrites path-like arguments. Tofu passes Windows paths to native tools and sets `MSYS_NO_PATHCONV=1` where it shells out through bash.
+- **Line endings.** Each repo gets a `.gitattributes` (`* text=auto eol=lf`) via `tofu init`; `core.autocrlf` documented in setup.
+- **Paths in the UI.** Stored as native Windows paths; displayed as-is (optional POSIX display toggle, P2).
+
+### 4.2 Linux / macOS (secondary)
+- Multiplexer: **tmux ≥ 3.3**. Daemon startup: `systemd --user` unit (Linux) or `launchd` agent (macOS). Keep-awake: `systemd-inhibit` / `caffeinate -i`.
+- Same daemon code; differences live behind interfaces (`mux.Backend`, `power.Inhibitor`, `autostart`).
+
+### 4.3 Phone
+- Android 7+ (SDK 24): Tauri Android app. Older or problematic WebView: open the web UI in the phone's browser.
+- Tailscale Android app MUST be connected for remote access.
+- Keep **Android System WebView** updated from the Play Store.
+
+---
+
+## 5. Architecture
+
+### 5.1 Topology (peer model)
+
+```
+        Phone (client)                     Laptop (client + host)                  PC (client + host)
+ ┌──────────────────────────┐     ┌────────────────────────────────┐     ┌────────────────────────────────┐
+ │ Tauri Android / browser  │     │ Tauri desktop ──► 127.0.0.1    │     │ Tauri desktop ──► 127.0.0.1    │
+ │ merged view of all       │     │ tofu daemon + psmux + agents   │     │ tofu daemon + psmux + agents   │
+ │ reachable daemons        │     │                                │     │ (+ Adobe MCPs)                 │
+ └───────────┬──────────────┘     └───────────────┬────────────────┘     └───────────────┬────────────────┘
+             └──────────── HTTPS/WSS over Tailscale (tailscale serve) ────────────────────┘
+ Notifications: each daemon ──► ntfy topic ──► phone (independent of which hosts are on)
+```
+
+### 5.2 One host
+
+```
+┌──────────────────────────────── Host (Windows) ────────────────────────────────┐
+│                                                                                │
+│  psmux server "-L tofu"                                                        │
+│   └─ session tofu-<project>  └─ window <agent>-<sid>  (Git Bash → claude/agy)  │
+│          ▲ attach (ConPTY) / send-keys / capture-pane / list-panes             │
+│  ┌───────┴────────────────────── tofu daemon ─────────────────────────────┐    │
+│  │ mux backend │ PTY bridge │ agent adapters │ ingest (hooks/statusline)  │    │
+│  │ state machine │ usage & limits │ files & watcher │ board │ devices     │    │
+│  │ notifier │ power inhibitor │ auth │ store (SQLite) │ HTTP/WS API        │    │
+│  └────────────────────────────────┬───────────────────────────────────────┘    │
+│        ▲ tofu hook / tofu statusline (short-lived CLI calls from agents)        │
+│                                   │ 127.0.0.1:47800                            │
+│                     tailscale serve --bg 47800  →  https://<host>.<tailnet>.ts.net │
+└────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 5.3 Process model
+- **One binary**, `tofu`, with subcommands (§22). `tofu daemon` is long-running; `tofu hook …` and `tofu statusline …` are short-lived processes started by the agents that forward JSON to the daemon over localhost.
+- **The multiplexer owns the agent processes.** Restarting the daemon MUST NOT kill agents; on start the daemon re-discovers sessions from psmux/tmux (§8.4).
+- **Binary name.** `tofu` collides with OpenTofu's CLI (`tofu`). [DECISION] Keep `tofu`; the name is a build constant, so it can be renamed (e.g. `tofud`) if OpenTofu is ever installed.
+
+---
+
+## 6. Repository layout
+
+```
+tofu/
+├── AGENTS.md                 # instructions for coding agents (agy reads this)
+├── CLAUDE.md                 # imports AGENTS.md for Claude Code
+├── docs/
+│   ├── DESIGN.md             # this file
+│   ├── decisions/            # ADRs: NNNN-title.md
+│   └── samples/              # captured hook/statusline/transcript payloads (fixtures)
+├── daemon/                   # Go module: github.com/<you>/tofu/daemon
+│   ├── cmd/tofu/             # main: subcommands
+│   └── internal/
+│       ├── api/              # HTTP + WS handlers, auth middleware
+│       ├── mux/              # Backend interface; psmux.go, tmux.go, fake.go
+│       ├── ptybridge/        # attach clients in a PTY/ConPTY, stream to WS
+│       ├── session/          # registry, state machine
+│       ├── adapters/         # adapter interface; claude/, agy/
+│       ├── ingest/           # hook + statusline intake
+│       ├── usage/            # samples, limits, enforcement
+│       ├── files/            # tree, read/write, watcher, path guard
+│       ├── board/            # .tofu/ cards & roadmap
+│       ├── device/           # device info, MCP discovery, discovery of peers
+│       ├── notify/           # ntfy
+│       ├── power/            # sleep inhibitor per OS
+│       ├── autostart/        # scheduled task / systemd / launchd
+│       ├── config/           # TOML config
+│       └── store/            # SQLite
+├── web/                      # Svelte 5 + Vite + TypeScript SPA
+│   └── src/{lib,views,components,stores,api}
+└── app/                      # Tauri 2 (desktop + Android); frontendDist → ../web/dist
+    └── src-tauri/
+```
+
+---
+
+## 7. Tech stack
+
+| Area | Choice | Notes |
+|---|---|---|
+| Daemon language | **Go 1.26+** (minimum set by `modernc.org/sqlite`, `golang.org/x/sys`) | Single static binary per OS, no runtime. |
+| PTY (cross-OS) | **`github.com/aymanbagabas/go-pty`** [DECISION] | Unix PTY + Windows ConPTY behind one API. Alternative: `creack/pty` (Unix) + a ConPTY lib. ConPTY needs Windows 10 1809+. |
+| WebSocket | `github.com/coder/websocket` | |
+| HTTP router | stdlib `net/http` (Go 1.22 patterns) | |
+| File watching | `github.com/fsnotify/fsnotify` | |
+| Storage | SQLite via **`modernc.org/sqlite`** | Pure Go, no cgo: easy Windows builds. |
+| Config | TOML (`github.com/BurntSushi/toml`) | |
+| Frontend | **Svelte 5 + Vite + TypeScript**, plain SPA [DECISION] | No SvelteKit (Tauri wants static assets). Change before Phase 1 if you prefer React. |
+| Terminal | **`@xterm/xterm`** + `@xterm/addon-fit`, `@xterm/addon-webgl` (fallback canvas/DOM) | |
+| Panels | `paneforge` | Resizable splits. |
+| Editor | **CodeMirror 6** | |
+| Markdown | `markdown-it` + **Shiki** | |
+| PDF | **pdf.js** (`pdfjs-dist`) | |
+| Audio | `<audio>` + **wavesurfer.js** | |
+| App shell | **Tauri 2** (desktop + Android) | Android minSdk 24 (default). Needs Android Studio, SDK, NDK, JDK 17. |
+| Network | **Tailscale** + `tailscale serve` | HTTPS cert on `*.ts.net`, tailnet only. |
+| Notifications | **ntfy** (ntfy.sh with a secret topic, or self-hosted) | |
+| Package manager | pnpm | |
+
+---
+
+## 8. Session backend (multiplexer)
+
+### 8.1 Interface
+
+```go
+type Backend interface {
+    Name() string                                  // "psmux" | "tmux"
+    EnsureServer(ctx) error                        // start server "-L tofu" with Tofu's config
+    ListPanes(ctx) ([]Pane, error)                 // all panes with stable IDs + format fields
+    NewSession(ctx, NewSessionOpts) (Pane, error)  // session, window name, cwd, env, command (ADR 0002)
+    KillSession(ctx, session string) error
+    SendKeys(ctx, target string, keys ...string) error   // target = session name, never a bare pane ID
+    SendText(ctx, target, text string) error             // literal text (send-keys -l)
+    Capture(ctx, target string, lines int) (string, error)
+    AttachCommand(session string) []string               // argv run inside a PTY for streaming
+}
+```
+
+`Pane` carries stable IDs (`$session`, `@window`, `%pane`), names, `pane_current_command`, `pane_pid`, `pane_dead`, `window_activity`, size.
+
+### 8.2 Commands Tofu relies on (Phase 0 checklist)
+
+All invoked as `<mux> -L tofu -f <tofu.conf> …`.
+
+| Use | Command | psmux status |
+|---|---|---|
+| Separate server | `-L tofu` | ✅ (ADR 0001) |
+| Config file | `-f <path>` | ✅ applied at server start (psmux also reads `~/.psmux.conf`, `~/.tmux.conf`) |
+| List | `list-panes -a -F '#{session_id}\t#{window_id}\t#{pane_id}\t#{session_name}\t#{window_name}\t#{pane_current_command}\t#{pane_pid}\t#{pane_dead}\t#{window_activity}'` | ✅ all 9 populated; `#{pane_dead_status}` always 0 |
+| Create | `new-session -d -s <name> -c <cwd>`; `new-window -d -t <session> -n <name> -c <cwd> -e KEY=VAL -P -F '#{pane_id}' <cmd>` | ✅ |
+| Input | `send-keys -t <pane> -l <text>`; `send-keys -t <pane> Enter`; `send-keys -t <pane> Escape` | ✅ |
+| Capture | `capture-pane -p -t <pane> -S -<n>` | ✅ |
+| Kill | `kill-window -t <window>` | ✅ |
+| Attach | `attach-session -t <session>` then `select-window -t <window>` (`attach -t <session>:<window>` does **not** select the window) | ✅ via `select-window` |
+| Sizes | `set -g window-size latest` | ✅ accepted; mixed client sizes untested |
+
+If `-L` is unsupported: use a dedicated session-name prefix `tofu-` on the default server. If a format variable is missing: degrade that feature (e.g. no activity time), don't fail.
+
+### 8.3 Tofu's multiplexer config (`%APPDATA%\tofu\mux.conf`, `~/.config/tofu/mux.conf`)
+
+```tmux
+set -g default-shell "C:/Program Files/Git/bin/bash.exe" --login   # Windows only
+set -g history-limit 50000
+set -g window-size latest
+set -g mouse on
+set -g escape-time 10
+set -g default-terminal "tmux-256color"   # tmux; psmux sets TERM=xterm-256color itself
+```
+
+### 8.4 Naming and discovery
+- **Session per agent session** (ADR 0002): `tofu-<projectSlug>-<sid6>`, one window `<agent>-<sid6>` (e.g. `claude-a1b2c3`). `sid6` = last 6 chars of the ULID, lowercased. Utility panes (lazygit, shells) are sessions too.
+- Every agent window is created with env vars:
+  - `TOFU_SESSION_ID=<ulid>`, `TOFU_DEVICE=<deviceName>`, `TOFU_PROJECT=<slug>`, `TOFU_API=http://127.0.0.1:47800`.
+- On daemon start and every 2 s: `ListPanes` → reconcile; multiplexer sessions re-link to stored sessions by session name (reviving one wrongly marked ended); stored sessions with no multiplexer session (or a dead pane) become `ended`; unknown panes are shown as "untracked". If listing fails, nothing changes.
+
+### 8.5 Fallback backend
+If psmux fails Phase 0, implement `native` backend: the daemon owns ConPTYs directly (Tofu becomes the multiplexer). Trade-off: sessions die when the daemon restarts. Not built unless needed.
+
+---
+
+## 9. Agent adapters
+
+### 9.1 Interface
+
+```go
+type Adapter interface {
+    ID() string                                      // "claude" | "agy"
+    Detect(ctx) (Installed, error)                   // binary path, version
+    LaunchCommand(opts LaunchOpts) []string          // argv run in the pane (interactive, no -p)
+    InstallIntegration(ctx, scope Scope) error       // hooks + statusline chaining, idempotent
+    UninstallIntegration(ctx, scope Scope) error
+    OnHook(ev RawEvent) []StateEvent                 // map hook JSON → state events
+    OnStatusline(payload []byte) (Snapshot, error)   // map statusline JSON → usage/state snapshot
+    TranscriptPath(s *Session) string                // from hook/statusline payloads
+    ParseTranscriptLine(line []byte) (Message, bool) // loose parsing; unknown → skip
+    InterruptKeys() []string                         // e.g. ["Escape"]
+}
+```
+
+Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Every payload type has a fixture in `docs/samples/` captured from the real tool in Phase 4/5.
+
+### 9.2 Claude Code
+
+| Item | Spec |
+|---|---|
+| Launch | `claude` (optionally `--resume <id>`). **Interactive only.** Tofu MUST NOT use `claude -p` / Agent SDK for core flows: their billing has moved between subscription limits and separate credit pools during 2026; interactive Claude Code keeps using normal subscription limits. |
+| Hooks file | User scope `~/.claude/settings.json` (`%USERPROFILE%\.claude\settings.json`). Tofu merges entries; never removes others. |
+| Hook handler | `{"type":"command","command":"tofu hook claude"}` (reads stdin JSON, adds `TOFU_*` env, POSTs to daemon, exits 0 within 1 s, never blocks). HTTP hooks (`type:"http"`) are an alternative but lose the `TOFU_*` env link. |
+| Events used | `SessionStart` (source: startup/resume/clear/compact/fork), `UserPromptSubmit`, `Notification`, `Stop`, `StopFailure`, `Interrupt`, `SessionEnd`. |
+| Common fields | `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `permission_mode`. |
+| Needs-input signal | `Notification` with matcher/type in `permission_prompt`, `elicitation_dialog`, `agent_needs_input`. `idle_prompt` → idle. [VERIFY] Notification input field names (`message`, `title`, `notification_type`). |
+| Statusline | `statusLine: {"type":"command","command":"tofu statusline claude --chain \"<previous command>\""}`. Payload fields used: `session_id`, `session_name`, `transcript_path`, `model.id`, `workspace.current_dir`, `workspace.git_worktree`, `version`, `cost.total_cost_usd`, `cost.total_duration_ms`, `cost.total_lines_added/removed`, `context_window.{total_input_tokens,total_output_tokens,context_window_size,used_percentage,current_usage}`, `rate_limits.{five_hour,seven_day,spend_limit}.{used_percentage,resets_at}`, `worktree.*`. Updates are event-driven, debounced 300 ms; a slow script is cancelled, so the command MUST return in < 100 ms. |
+| Transcript | `transcript_path` from payloads (`~/.claude/projects/<encoded-path>/<session-uuid>.jsonl`). Format undocumented → fixtures + loose parser. |
+| Interrupt | `Escape` key. |
+| Complement | Claude's own Remote Control works alongside Tofu; Tofu doesn't replace it. |
+
+### 9.3 Antigravity CLI (`agy`)
+
+| Item | Spec |
+|---|---|
+| Launch | `agy` (interactive). Headless `agy -p --output-format stream-json` exists but has a known bug of printing nothing without a TTY; not used in core. |
+| Hooks file | Global `~/.gemini/config/hooks.json` (`~/.gemini/antigravity-cli/settings.json` hooks are **not** loaded). Workspace `.agents/hooks.json` MAY be used per project. |
+| Hook format | Top level: hook name → `{ "enabled": true, "<Event>": [ handlers ] }`. Handlers: `{"type":"command","command":"tofu hook agy","timeout":5}`. |
+| Events used | **`SessionStart` only** [DECISION]. Its output is optional, so it can't change agent behavior. `Stop`/`PreToolUse` require a `decision` in the output and are **not** used: a passive observer must not risk altering the loop. |
+| Hook input | camelCase: `conversationId`, `workspacePaths`, `transcriptPath`, `artifactDirectoryPath`, `modelName`, `hookEventName`, `cwd`. Used to link `conversationId` ↔ `TOFU_SESSION_ID`. |
+| Statusline | In `~/.gemini/antigravity-cli/settings.json`: `"statusLine": {"type":"command","command":"tofu statusline agy --chain \"<previous>\"","stack_with_default":true}`. Run via `sh -c` (`cmd /c` on Windows), sent whenever agent state changes. |
+| Statusline fields used | `conversation_id`, `conversation_title`, `transcript_path`, `model.id`, `workspace.current_dir`, `version`, `context_window.*` (same shape as Claude), `agent_state` (`idle`, `working`, `tool_use`, `reviewing`, `authenticating`, `initializing`, `error`), `tool_confirmation_pending`, `pending_input_count`, `subagents[]`, `task_count`, `quota.<bucket>.{remaining_fraction\|remaining_amount, reset_time, reset_in_seconds}`, `cost.{total_usd, estimated}`, `email`, `plan_tier`. |
+| Needs-input signal | `tool_confirmation_pending == true` or `pending_input_count > 0`. |
+| Account quota | `agy usage --json` (agy ≥ 1.5.22), polled at most every 5 min while agy sessions exist. |
+| Transcript | `transcript_path` (`~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`). Format undocumented → fixtures + loose parser. |
+| MCP config | `~/.antigravity/mcp_config.json` [VERIFY path on Windows]. |
+| Interrupt | `Escape` [VERIFY]. |
+
+### 9.4 Statusline chaining
+`tofu statusline <agent> --chain "<cmd>"`:
+1. Read stdin fully (max 1 MB).
+2. POST to `TOFU_API/internal/statusline/<agent>` with a 150 ms timeout; ignore failures.
+3. If `--chain` is set: run it with the same stdin and print its stdout. Otherwise print a compact default line (`◆ tofu · <state> · $<cost> · <ctx%>`).
+4. Exit 0 always.
+
+`tofu integrate` records the user's previous statusline command and passes it via `--chain`, so the user's own status line keeps working.
+
+---
+
+## 10. State and data model
+
+### 10.1 Session state machine
+
+```
+starting ──► idle ◄──────────────► working
+   │          ▲ │                     │
+   │          │ └──► needs_input ◄────┘
+   │          │          │
+   ▼          └──────────┘
+ error   auth_required   over_limit   ended (pane dead / SessionEnd)
+```
+
+| Event | Claude source | agy source | → State |
+|---|---|---|---|
+| Registered | `SessionStart` | `SessionStart` hook / first statusline | idle |
+| Prompt sent | `UserPromptSubmit` | `agent_state` ∈ {working, tool_use, reviewing} | working |
+| Needs you | `Notification` (permission/elicitation/needs_input) | `tool_confirmation_pending` / `pending_input_count>0` | needs_input |
+| Turn done | `Stop` | `agent_state=idle` after working | idle + `attention=true` |
+| Failure | `StopFailure` | `agent_state=error` | error |
+| Auth | `Notification` auth_* | `agent_state=authenticating` | auth_required |
+| Limit hit | usage engine | usage engine | over_limit |
+| Gone | `SessionEnd` / `pane_dead` | `pane_dead` | ended |
+
+`attention` is cleared when any client opens the session.
+
+### 10.2 SQLite schema (per host, `%LOCALAPPDATA%\tofu\tofu.db`, `~/.local/share/tofu/tofu.db`)
+
+```sql
+CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT, root TEXT NOT NULL, created_at INTEGER);
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,               -- ULID = TOFU_SESSION_ID
+  project_id TEXT REFERENCES projects(id),
+  agent TEXT NOT NULL,               -- claude | agy | shell
+  title TEXT, state TEXT NOT NULL, attention INTEGER DEFAULT 0,
+  mux_session TEXT, mux_window TEXT, mux_pane TEXT,
+  agent_session_id TEXT,             -- Claude session_id / agy conversationId
+  transcript_path TEXT, cwd TEXT, worktree TEXT, branch TEXT,
+  soft_limit_usd REAL, hard_limit_usd REAL,
+  created_at INTEGER, updated_at INTEGER, ended_at INTEGER
+);
+CREATE TABLE events (id INTEGER PRIMARY KEY, session_id TEXT, ts INTEGER, kind TEXT, payload TEXT);
+CREATE TABLE usage_samples (
+  session_id TEXT, ts INTEGER, cost_usd REAL, cost_estimated INTEGER,
+  input_tokens INTEGER, output_tokens INTEGER, ctx_used_pct REAL, model TEXT
+);
+CREATE TABLE account_quota (agent TEXT, bucket TEXT, ts INTEGER, used_pct REAL, resets_at INTEGER);
+```
+
+Retention: `events` 30 days, `usage_samples` downsampled to 1/min after 24 h.
+
+### 10.3 Project state in the repo (`.tofu/`, synced with git)
+
+```
+.tofu/
+├── project.toml          # name, default agent, port range base, device hints
+├── roadmap.md            # milestones (## headings + checklist)
+├── cards/
+│   └── <ulid>.md         # one card per file (fewer merge conflicts across devices)
+├── sessions/
+│   └── <ulid>.md         # handoff summaries written at session end (optional)
+└── layout.json           # windows to recreate on restore
+```
+
+Card file:
+
+```markdown
+---
+id: 01JF...
+title: Add PDF viewer
+status: todo            # todo | doing | review | done
+milestone: v0.2
+session: 01JF...        # optional link
+device: pc              # optional
+branch: tofu/pdf-viewer # optional
+created: 2026-12-13
+---
+Free-form notes, acceptance criteria, links.
+```
+
+---
+
+## 11. API
+
+Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/api/v1`). JSON everywhere. Errors: `{"error":{"code":"...","message":"..."}}`.
+
+### 11.1 REST
+
+| Method & path | Purpose |
+|---|---|
+| `GET /device` | name, os, version, tags, agents installed (+versions), MCP server names, power/battery, online peers seen |
+| `GET /projects` · `POST /projects` · `DELETE /projects/{p}` | registered project roots |
+| `GET /sessions?project=` | list with state, usage summary |
+| `POST /sessions` | `{project, agent, title?, worktree?: {branch}, prompt?, limits?}` → creates window, returns session |
+| `GET /sessions/{s}` · `DELETE /sessions/{s}` | detail · kill window |
+| `POST /sessions/{s}/input` | `{text, submit: true}` → `send-keys -l` + Enter |
+| `POST /sessions/{s}/keys` | `{keys: ["Escape"]}` (allow-listed key names) |
+| `POST /sessions/{s}/interrupt` | sends adapter interrupt keys |
+| `PATCH /sessions/{s}` | `{title?, soft_limit_usd?, hard_limit_usd?}` |
+| `GET /sessions/{s}/transcript?after=<cursor>` | parsed messages page |
+| `GET /sessions/{s}/screen?lines=200` | `capture-pane` text (fallback view) |
+| `GET /projects/{p}/tree?path=` | directory listing |
+| `GET /projects/{p}/file?path=` | raw bytes, `Range` support (audio/video/pdf), `ETag` |
+| `PUT /projects/{p}/file?path=` | write with `If-Match` ETag (conflict → 409) |
+| `GET/PUT/DELETE /projects/{p}/cards[/{id}]` · `GET/PUT /projects/{p}/roadmap` | board |
+| `POST /projects/{p}/worktrees` · `DELETE …/{name}` | `git worktree add/remove` |
+| `GET /usage?range=` | per-session and account quota |
+| `POST /internal/hook/{agent}` · `POST /internal/statusline/{agent}` | **loopback only** (rejected if `Tailscale-User-Login` present or remote addr not loopback) |
+
+### 11.2 WebSockets
+
+- WebSocket auth: subprotocols `tofu` + `tofu.token.<token>` (server selects `tofu`; same-origin enforced). ADR 0003.
+- `GET /sessions/{s}/pty?cols=&rows=` → PTY bridge. Server→client: **binary** frames (raw terminal bytes). Client→server: text JSON `{"t":"in","d":"..."}` or `{"t":"resize","cols":120,"rows":40}`. One attach client per WS; closing the WS kills only the attach client, never the agent.
+- `GET /events` → JSON stream: `session.updated`, `session.created`, `session.ended`, `usage.updated`, `file.changed {project, path}`, `device.updated`, `limit.hit`. Server sends a full snapshot on connect, then deltas; client resyncs on reconnect.
+
+---
+
+## 12. Auth and security
+
+- **S1.** Daemon binds **127.0.0.1 only**. Remote access exclusively through `tailscale serve --bg 47800`.
+- **S2.** **Token on every request.** A random 256-bit token in `%APPDATA%\tofu\token` (mode 0600 / user-only ACL). `Authorization: Bearer <token>` required for all non-internal endpoints, including loopback (agents and other local processes can reach loopback).
+- **S3.** Remote requests additionally require `Tailscale-User-Login` == `config.owner_login`. (Serve strips spoofed identity headers from incoming tailnet traffic; identity headers aren't set for tagged devices.)
+- **S4.** **Pairing.** Desktop app shows a QR / copyable string `tofu://pair?url=https://pc.<tailnet>.ts.net&token=...`; phone stores it in app storage. Tokens can be rotated (`tofu token rotate`).
+- **S5.** File API paths are resolved and MUST stay inside a registered project root (reject `..`, symlinks escaping root, UNC paths).
+- **S6.** Secrets: files matching `.env*`, `*.pem`, `*.key` open with values masked; reveal per value.
+- **S7.** `/internal/*` accepts loopback only and never with identity headers.
+- **S8.** No agent credential files are ever read (`~/.claude/.credentials*`, `~/.gemini/**/oauth*`, etc. are on a deny list for the file API too).
+- **S9.** Tauri CSP `connect-src`: `'self' http://127.0.0.1:47800 ws://127.0.0.1:47800 https://*.ts.net wss://*.ts.net`.
+
+---
+
+## 13. Frontend
+
+### 13.1 Views
+- **Devices bar:** all known daemons, online/offline, attention counts.
+- **Sessions list:** grouped by device → project; state badge, attention dot, cost, context %, agent icon.
+- **Session view (desktop):** terminal (xterm.js) | reader toggle; side panel: usage, card, files.
+- **Session view (phone, default = reader):** chat-style messages from transcript, collapsed tool calls, diff blocks, "needs you" banner with quick actions (approve = sends the right keys, see [VERIFY] per agent), input box, "open terminal" button.
+- **Files:** tree + viewer (md, pdf, image, audio waveform, video, text/code) + CodeMirror editor.
+- **Board:** kanban per project (todo/doing/review/done) + roadmap; "start session from card".
+- **Usage:** per session, per project, account quotas (Claude `rate_limits`, agy `quota`).
+- **Settings:** daemons, pairing, limits defaults, ntfy, integrations status (`tofu doctor` output).
+
+### 13.2 Phone requirements
+- Extra key row: Esc, Tab, Ctrl, ↑ ↓ ← →, `|`, `/`, `~`.
+- Reconnect all sockets on `visibilitychange` → visible; show "reconnecting" state.
+- Reader view MUST work without the terminal; terminal uses the canvas/DOM renderer if WebGL fails.
+- `visualViewport` handling so the keyboard never covers the input.
+
+### 13.3 Multi-daemon client
+- Client keeps a list of daemons `{name, url, token}`; desktop seeds it with `127.0.0.1` + `tailscale status --json` peers (via a Tauri command); phone via pairing.
+- Each daemon has its own `/events` socket; the store merges by `(device, sessionId)`.
+
+---
+
+## 14. Notifications
+
+- Trigger: transition to `needs_input`, `error`, `auth_required`, `over_limit`, or `idle` after `working` > N min (configurable, default 3 min).
+- Transport: `POST https://ntfy.sh/<secret-topic>` (or self-hosted URL) with headers `Title`, `Priority` (needs_input = high), `Tags`, `Click` (deep link, P2).
+- Debounce: max 1 notification per session per 60 s; collapse bursts.
+- Disabled automatically in local mode when the app window on that device is focused [DECISION].
+
+---
+
+## 15. Devices
+
+### 15.1 Device info
+`config.device`: `name` (e.g. `pc`, `laptop`), `tags` (e.g. `["adobe","gpu"]`). Daemon adds OS, agent versions, MCP server names (Claude: `~/.claude.json` + project `.mcp.json`; agy: `~/.antigravity/mcp_config.json` [VERIFY]), battery/AC (laptop).
+
+### 15.2 Placement hints
+`.tofu/project.toml` MAY declare `requires = ["adobe"]`. "New session" suggests matching devices and warns if none is online.
+
+### 15.3 Keep-awake
+- While ≥ 1 session is `working` or `needs_input`: hold the inhibitor. Release 2 min after all are idle/ended.
+- Windows: `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)` from a dedicated thread. Linux: `systemd-inhibit --what=sleep:idle … sleep infinity` child. macOS: `caffeinate -i -w <pid>`.
+- Lid close: document Windows power settings ("When I close the lid: Do nothing") for the laptop-as-host mode; Tofu doesn't change OS settings.
+- Optional (P2): Wake-on-LAN for the PC via another device on the home network.
+
+---
+
+## 16. Files and editor
+
+- Tree: lazy listing, ignores `.git`, `node_modules`, `.venv`, `dist`, `target` by default (configurable).
+- Watcher: fsnotify on project roots (recursive emulation), debounced 200 ms, emits `file.changed`.
+- Viewers chosen by extension/MIME; files > 20 MB stream only (no editor).
+- Editor: CodeMirror 6, save with ETag, conflict dialog on 409.
+
+---
+
+## 17. Board and roadmap
+
+- Source of truth: `.tofu/cards/*.md` and `.tofu/roadmap.md` (§10.3). Daemon parses on change; UI writes back the same files.
+- "Start session from card": creates worktree `tofu/<card-slug>` (optional), window, agent; first prompt = card title + body; card → `doing`, linked to the session.
+- **P2:** a small Tofu MCP server (`tofu mcp`) exposing `board.get_card`, `board.update_status`, `board.add_note` so agents can update their own card. MCP is an allowed extension point for both agents (§20).
+
+---
+
+## 18. Usage and limits
+
+- Metric: **`cost_usd`** per session (Claude `cost.total_cost_usd`; agy `cost.total_usd`, flagged `estimated`). On subscriptions this is an API-price-equivalent, used as a budget unit. Tokens recorded alongside.
+- Limits: per session (`soft_limit_usd`, `hard_limit_usd`), defaults per project in `.tofu/project.toml`, global defaults in config.
+- **Soft:** badge + notification once.
+- **Hard:** send `InterruptKeys()` to the pane, state `over_limit`, Tofu UI refuses new input until the limit is raised. (The user can still type in the terminal directly; Tofu is a guard rail, not a jail.)
+- Account quota panel: Claude `rate_limits` from statusline; agy `quota` from statusline + `agy usage --json`.
+
+---
+
+## 19. Cross-device restore
+
+| Data | Sync |
+|---|---|
+| Code, `.tofu/`, `AGENTS.md`/`CLAUDE.md`, skills | git |
+| `.env` and secrets | **[OPEN]** sops+age in git vs. manual |
+| Agent conversations | Stay on the host (paths are host-specific). Handoff via `.tofu/sessions/<id>.md` |
+| Tofu config | `tofu config export/import` (P2) |
+
+`tofu restore <repo-url|path>`: clone/pull → check agents and required MCPs (`requires`) → install integrations → recreate windows from `layout.json`.
+
+---
+
+## 20. Terms and compliance
+
+### Antigravity (Section 6 of the Antigravity terms, revised Dec 2026)
+- **Allowed:** running the unmodified harness through supported interfaces: a third-party UI (e.g. ACP), as a tool/subagent of another harness, headless CLI, configuration via custom agents, MCP servers, skills, rules, hooks, plugins, prompt extensions.
+- **Prohibited:** using Antigravity entitlements/credentials (e.g. OAuth tokens) in software outside the official runtime; modifying or bypassing the runtime; repurposing the harness as a raw model proxy for an external agent loop; sharing/pooling/reselling entitlements.
+- **Enforcement:** suspension of Antigravity access (appealable); broader Google account unaffected.
+
+### Anthropic (Claude Code legal & compliance page)
+- OAuth/subscription login is for ordinary use of Claude Code and Anthropic's apps; developers may not route requests through subscription credentials or collect/intermediate Claude.ai credentials. An end user signing in to the **unmodified Claude Code binary** with their own subscription is fine.
+- Interactive Claude Code uses normal subscription limits; `claude -p` / Agent SDK usage has been billed differently at times in 2026.
+
+### Rules for Tofu (MUST)
+1. Run only the official, unmodified `claude` / `agy` binaries, interactively.
+2. Never read, copy, store or proxy agent credentials or tokens.
+3. Never inject system prompts, tool definitions or run an agent loop around an agent. Integration only via hooks (observe-only), statusline, transcripts, MCP.
+4. One account per agent per person. No rotation, no sharing.
+5. Re-read both policies when upgrading agents or adding integrations.
+
+---
+
+## 21. Configuration (`%APPDATA%\tofu\config.toml`, `~/.config/tofu/config.toml`)
+
+```toml
+owner_login = "you@example.com"     # Tailscale login allowed remotely
+listen = "127.0.0.1:47800"
+
+[device]
+name = "pc"
+tags = ["adobe", "gpu"]
+
+[mux]
+backend = "auto"                    # auto | psmux | tmux
+binary = ""                         # override path
+server_name = "tofu"
+
+[[projects]]
+slug = "tofu"
+root = 'C:\Users\you\code\tofu'
+
+[limits]
+default_soft_usd = 2.0
+default_hard_usd = 5.0
+
+[notify]
+ntfy_url = "https://ntfy.sh"
+ntfy_topic = "tofu-<random-32-chars>"
+idle_after_minutes = 3
+
+[power]
+keep_awake = true
+release_after_minutes = 2
+
+[agents.claude]
+enabled = true
+[agents.agy]
+enabled = true
+```
+
+---
+
+## 22. CLI
+
+| Command | Purpose |
+|---|---|
+| `tofu daemon` | run the daemon (foreground) |
+| `tofu install` / `tofu uninstall` | autostart (Scheduled Task at logon / systemd --user / launchd) + `tailscale serve` hint |
+| `tofu integrate [--agent claude\|agy] [--remove]` | install/remove hooks + statusline chaining (idempotent, backs up files to `*.tofu.bak`) |
+| `tofu doctor` | checks: mux binary + version, Git Bash path, agents + versions, integrations, Tailscale, port, token, config |
+| `tofu hook <agent>` | (called by agents) forward hook stdin to daemon |
+| `tofu statusline <agent> [--chain CMD]` | (called by agents) forward statusline, print line |
+| `tofu new <project> <agent> [--worktree BRANCH] [--prompt TEXT]` | create session from the terminal |
+| `tofu ls` | list sessions on this host |
+| `tofu attach <session>` | attach in the current terminal (wraps `psmux attach`) |
+| `tofu pair` | print pairing string/QR |
+| `tofu token rotate` | new token |
+| `tofu init` | create `.tofu/` and `.gitattributes` in a repo |
+| `tofu restore <repo>` | §19 |
+| `tofu mcp` | (P2) board MCP server over stdio |
+
+---
+
+## 23. Phases
+
+Each phase ends with its acceptance checks passing. Tests: Go unit tests with `mux/fake.go`; integration tests against a real `psmux`/`tmux` server on a throwaway server name (`-L tofu-test`).
+
+| Phase | Scope | Acceptance |
+|---|---|---|
+| **0. Validate** | Install psmux, Git Bash default shell, Tailscale. Run `claude` and `agy` in psmux. Go through §8.2 checklist. | Both agents usable in psmux; attach/detach from 2 terminals; agents survive closing all terminals; checklist results recorded in `docs/decisions/0001-psmux.md`. |
+| **1. Daemon core** | config, store, mux backend (psmux + tmux), session registry, REST sessions, PTY bridge WS, token auth. | `tofu new` + `tofu ls` work; browser page with xterm.js attaches to a session; daemon restart keeps agents and re-discovers them. |
+| **2. Web UI v1 + remote** | Svelte app: devices, sessions, terminal; `tailscale serve`; pairing. | From the phone's browser: open a PC session, type, see output; reconnect after backgrounding. |
+| **3. Integrations + state** | First: capture real hook + statusline payloads (and sample transcripts) for both agents into `docs/samples/` (scrubbed) and resolve §9 [VERIFY]s. Then `tofu integrate`, `tofu hook`, `tofu statusline`, state machine, `/events` WS, attention. | Fixtures committed; states change live for both agents (working → needs_input → idle) in the UI within 1 s. |
+| **4. Notifications + power** | ntfy, keep-awake per OS. | Phone notification when an agent needs input; laptop doesn't sleep while an agent works (lid closed, AC). |
+| **5. Reader view** | transcript parsers (Claude, then agy) from fixtures, phone reader UI, input + key actions. | Full session usable from phone without opening the terminal for normal prompts. |
+| **6. Files** | tree, viewers, watcher, editor with ETag. | View a new screenshot, a PDF and an audio waveform from the phone; edit `.env` safely. |
+| **7. Desktop app** | Tauri desktop wrap, multi-daemon client, `tailscale status` discovery. | Laptop app shows PC + laptop sessions in one list. |
+| **8. Worktrees + usage/limits** | worktree endpoints, usage samples, soft/hard limits, quota panel. | A hard limit interrupts a running agent and blocks new input from Tofu. |
+| **9. Board + restore** | `.tofu/` cards/roadmap UI, start-from-card, `tofu init`, `tofu restore`. | Card created on PC → visible on laptop after git pull → session started from it. |
+| **10. Android app** | Tauri Android build, pairing via QR. | APK installed on the phone; works over Tailscale. |
+| **P2 backlog** | board MCP server, WoL, config sync, POSIX path display, deep links, ACP mode. | — |
+
+---
+
+## 24. Risks
+
+| Risk | Likelihood | Mitigation |
+|---|---|---|
+| psmux incompatibility with needed commands | Medium | Phase 0 checklist; degrade per feature; `native` backend fallback (§8.5) |
+| Agent hook/statusline/transcript format changes | High | Adapters, fixtures, loose parsing, pin versions, terminal fallback |
+| Agents stuck on permission prompts while away | High | needs_input notifications (high priority); permission allow-lists in agent settings |
+| Host is off when needed | Medium | Decide per task; offline state; optional WoL |
+| Laptop sleeps / battery while hosting | Medium | Keep-awake, battery badge, lid setting docs |
+| Reboot / Windows Update kills sessions | High | `tofu restore` layout; `claude --resume`; Windows Update active hours |
+| Usage limits hit faster in parallel | Medium | Limits and quota panel (§18) |
+| Git Bash path conversion / CRLF bugs | Medium | `MSYS_NO_PATHCONV`, `.gitattributes`, native paths in daemon |
+| Same project active on two hosts | Medium | Per-project "active on" indicator; branch/worktree per host |
+| Terms changes | Low–Med | §20 rules; review on upgrades |
+| Maintenance creep | High | Phases; "does Remote Control / Rex / T3 Code already do this?" check before new features |
+
+---
+
+## 25. Open questions
+
+1. **Secrets sync:** sops+age in git, or manual copy?
+2. **ntfy:** public ntfy.sh with a secret topic, or self-hosted on the VPS?
+3. **Frontend:** keep Svelte 5 [DECISION], or React?
+4. **Token limits scope:** per session only, or also per project per day?
+5. **Board scope:** one board per project (current spec) OK?
+6. **Agents updating cards** via the Tofu MCP server (P2): yes/no?
+7. **Binary name:** keep `tofu` (OpenTofu collision) or `tofud`?
+
+---
+
+## 26. References
+
+- Claude Code hooks: https://code.claude.com/docs/en/hooks
+- Claude Code status line: https://code.claude.com/docs/en/statusline
+- Claude Code Remote Control: https://code.claude.com/docs/en/remote-control
+- Claude Code setup (Windows/Git Bash): https://code.claude.com/docs/en/setup
+- Claude Code legal & compliance: https://code.claude.com/docs/en/legal-and-compliance
+- Antigravity hooks: https://antigravity.google/docs/hooks
+- Antigravity CLI status line: https://antigravity.google/docs/cli/statusline
+- Antigravity CLI headless: https://antigravity.google/docs/cli/headless
+- Antigravity CLI usage: https://antigravity.google/docs/cli/commands/usage
+- Antigravity terms: https://antigravity.google/terms/
+- psmux: https://github.com/psmux/psmux
+- tmux control mode: https://github.com/tmux/tmux/wiki/Control-Mode
+- Tailscale Serve (identity headers): https://tailscale.com/kb/1312/serve
+- Tauri Android distribution / minSdk: https://v2.tauri.app/distribute/google-play/
+- go-pty: https://github.com/aymanbagabas/go-pty
+
+---
+
+## 27. Changelog
+
+- **v0.3.2:** Phase 1. One multiplexer session per agent session, targeted by name (ADR 0002). WebSocket token via subprotocol (ADR 0003). Go 1.26+.
+- **v0.3.1:** Phase 0 psmux checklist verified on psmux 3.4.0 (ADR 0001). Attach must `select-window` explicitly; `pane_dead_status` unreliable. Agent payload fixture capture moved from Phase 0 to the start of Phase 3 (Phase 1–2 don't consume them; capture with the real `tofu hook`/`tofu statusline`).
+- **v0.3:** Named **Tofu**. Windows-first (psmux + Git Bash), multi-OS via `mux.Backend`. Formal spec: repo layout, interfaces, adapters with real hook/statusline schemas, state machine, SQLite schema, `.tofu/` format, API, auth, CLI, config, phases with acceptance checks, compliance for both agents.
+- **v0.2:** PC not always on → peer model, usage modes, keep-awake.
+- **v0.1:** Initial draft.

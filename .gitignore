@@ -1,0 +1,16 @@
+# Go
+/daemon/bin/
+*.exe
+*.test
+*.out
+# web
+node_modules/
+/web/dist/
+# tauri
+/app/src-tauri/target/
+/app/src-tauri/gen/
+# local
+.env
+*.tofu.bak
+.claude/settings.local.json
+.DS_Store

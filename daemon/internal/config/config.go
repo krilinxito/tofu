@@ -1,0 +1,141 @@
+// Package config loads Tofu's TOML configuration (DESIGN §21).
+package config
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+const DefaultListen = "127.0.0.1:47800"
+
+type Config struct {
+	OwnerLogin string           `toml:"owner_login"`
+	Listen     string           `toml:"listen"`
+	Device     Device           `toml:"device"`
+	Mux        Mux              `toml:"mux"`
+	Projects   []Project        `toml:"projects"`
+	Agents     map[string]Agent `toml:"agents"`
+}
+
+type Device struct {
+	Name string   `toml:"name"`
+	Tags []string `toml:"tags"`
+}
+
+type Mux struct {
+	Backend    string `toml:"backend"` // auto | psmux | tmux
+	Binary     string `toml:"binary"`
+	ServerName string `toml:"server_name"`
+}
+
+type Project struct {
+	Slug string `toml:"slug"`
+	Root string `toml:"root"`
+}
+
+type Agent struct {
+	Enabled *bool  `toml:"enabled"`
+	Command string `toml:"command"` // override, e.g. a full path
+}
+
+var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+// ValidSlug reports whether s can be used in multiplexer session names.
+func ValidSlug(s string) bool { return slugRe.MatchString(s) }
+
+// Path returns the config file path.
+func Path() (string, error) {
+	dir, err := ConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "config.toml"), nil
+}
+
+// Load reads the config file. A missing file yields defaults.
+func Load() (*Config, error) {
+	p, err := Path()
+	if err != nil {
+		return nil, err
+	}
+	return LoadFile(p)
+}
+
+func LoadFile(path string) (*Config, error) {
+	c := &Config{}
+	_, err := toml.DecodeFile(path, c)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("config %s: %w", path, err)
+	}
+	c.applyDefaults()
+	if err := c.validate(); err != nil {
+		return nil, fmt.Errorf("config %s: %w", path, err)
+	}
+	return c, nil
+}
+
+func (c *Config) applyDefaults() {
+	if c.Listen == "" {
+		c.Listen = DefaultListen
+	}
+	if c.Device.Name == "" {
+		h, _ := os.Hostname()
+		c.Device.Name = strings.ToLower(h)
+	}
+	if c.Mux.Backend == "" {
+		c.Mux.Backend = "auto"
+	}
+	if c.Mux.ServerName == "" {
+		c.Mux.ServerName = "tofu"
+	}
+}
+
+func (c *Config) validate() error {
+	host, _, ok := strings.Cut(c.Listen, ":")
+	if !ok || host != "127.0.0.1" {
+		return fmt.Errorf("listen %q: must bind 127.0.0.1 (DESIGN §12 S1)", c.Listen)
+	}
+	switch c.Mux.Backend {
+	case "auto", "psmux", "tmux":
+	default:
+		return fmt.Errorf("mux.backend %q: want auto, psmux or tmux", c.Mux.Backend)
+	}
+	seen := map[string]bool{}
+	for _, p := range c.Projects {
+		if !ValidSlug(p.Slug) {
+			return fmt.Errorf("project slug %q: use lowercase letters, digits and '-'", p.Slug)
+		}
+		if seen[p.Slug] {
+			return fmt.Errorf("project slug %q: duplicate", p.Slug)
+		}
+		seen[p.Slug] = true
+		if !filepath.IsAbs(p.Root) {
+			return fmt.Errorf("project %q: root %q must be an absolute path", p.Slug, p.Root)
+		}
+	}
+	return nil
+}
+
+// AgentEnabled reports whether an agent may be started (default true).
+func (c *Config) AgentEnabled(name string) bool {
+	a, ok := c.Agents[name]
+	return !ok || a.Enabled == nil || *a.Enabled
+}
+
+// AgentCommand returns the command for an agent, or def if not overridden.
+func (c *Config) AgentCommand(name, def string) string {
+	if a, ok := c.Agents[name]; ok && a.Command != "" {
+		return a.Command
+	}
+	return def
+}
+
+// APIURL is the loopback base URL agents and the CLI use.
+func (c *Config) APIURL() string { return "http://" + c.Listen }
