@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.4.2 (Phase 2 in acceptance). Living document: change it as decisions change.
+> **Status:** v0.5.1 (Phase 3 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -502,6 +502,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `GET/PUT/DELETE /projects/{p}/cards[/{id}]` · `GET/PUT /projects/{p}/roadmap` | board |
 | `POST /projects/{p}/worktrees` · `DELETE …/{name}` | `git worktree add/remove` |
 | `GET /usage?range=` | per-session and account quota |
+| `GET /extensions` | (Phase 9, §19.1) skills, plugins and MCP servers per agent on this device; secret values never included |
+| `GET /extensions/{agent}/{type}/{name}` · `PUT …` | (Phase 9, §19.1) export one item · install it here |
 | `POST /internal/hook/{agent}` · `POST /internal/statusline/{agent}` | **loopback only**, at the root (`TOFU_API/internal/…`), no token. Headers `X-Tofu-Agent`, `X-Tofu-Time`. Answers before processing (S7) |
 
 ### 11.2 WebSockets
@@ -534,6 +536,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   `https://*.ts.net`, `http://127.0.0.1:*`/`http://localhost:*` (dev), plus `config.cors_origins`. No cookies are used, so
   CORS never carries credentials; every call still needs the bearer token. WebSocket `OriginPatterns` use the same list.
 - **S9.** Tauri CSP `connect-src`: `'self' http://127.0.0.1:47800 ws://127.0.0.1:47800 https://*.ts.net wss://*.ts.net`.
+- **S11.** **Extension sharing** (Phase 9, §19.1). A skill, plugin or MCP server can run code, so installing one is like installing a program:
+  it happens only after the user confirms it on a screen that shows what will change, never automatically. It needs a second exception to S5,
+  limited to the agents' skill folders and MCP config. That exception MUST be recorded as an ADR and in AGENTS.md rule 5 before any code is written.
 
 ---
 
@@ -569,6 +574,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - **Files:** tree + viewer (md, pdf, image, audio waveform, video, text/code) + CodeMirror editor.
 - **Board:** kanban per project (todo/doing/review/done) + roadmap; "start session from card".
 - **Usage:** per session, per project, account quotas (Claude `rate_limits`, agy `quota`).
+- **Extensions** (Phase 9, §19.1): skills, plugins and MCP servers as rows, device + agent as columns; pick what to share and where.
 - **Settings:** daemons, pairing, limits defaults, ntfy, integrations status (`tofu doctor` output).
 
 ### 13.2 Phone requirements
@@ -649,12 +655,39 @@ Phase 2 ships the read-only part (tree + preview); Phase 6 adds viewers, watcher
 
 | Data | Sync |
 |---|---|
-| Code, `.tofu/`, `AGENTS.md`/`CLAUDE.md`, skills | git |
+| Code, `.tofu/`, `AGENTS.md`/`CLAUDE.md`, project skills | git |
+| User-level skills, plugins, MCP servers | Extension sharing, chosen per item (§19.1) |
 | `.env` and secrets | **[OPEN]** sops+age in git vs. manual |
 | Agent conversations | Stay on the host (paths are host-specific). Handoff via `.tofu/sessions/<id>.md` |
 | Tofu config | `tofu config export/import` (P2) |
 
 `tofu restore <repo-url|path>`: clone/pull → check agents and required MCPs (`requires`) → install integrations → recreate windows from `layout.json`.
+
+### 19.1 Extension sharing (Phase 9)
+
+The user picks which skills, plugins and MCP servers to share between their agents and devices, instead of syncing `~/.claude` or
+`~/.gemini` by hand. Project-level ones already travel with git; this is for the **user-level** ones.
+
+**How it works.** The client reads the inventory of every paired daemon, shows the differences, and copies an item by reading it from one
+daemon and sending it to another (ADR 0005: daemons never talk to each other and no server is involved). Both devices must be online. Copies are
+one-off and started by the user; there is no background sync [DECISION].
+
+| Type | How it is shared |
+|---|---|
+| Skill | Copy its folder. Claude: `~/.claude/skills/<name>/`. agy: [VERIFY] location and whether the same `SKILL.md` format works. |
+| MCP server | Copy its definition, translated between the agents' formats. Values in `env` and `headers` never leave the device: only their names are sent, and the user fills them in on the target. Arguments and URLs can hold secrets and local paths too, so the user reviews them before they are sent. Claude: `mcpServers` in `~/.claude.json` (read only that key). agy: [VERIFY] path (§9.3); `~/.gemini/config/mcp_config.json` exists on the PC. |
+| Plugin | Copy no files: install the same marketplace + plugin on the target with the agent's own CLI [VERIFY command]. Claude → Claude only, unless agy turns out to have an equivalent. |
+
+**Rules**
+- **Never shared:** logins and tokens, conversations, the rest of the agents' settings, and Tofu's own hooks and statusline (they hold a
+  path that is specific to each device; `tofu integrate` installs them).
+- Items the agent already syncs by itself (`~/.claude/skills/synced`, `~/.claude/plugins/synced` [VERIFY]) are listed as managed elsewhere and never modified.
+- An item can be marked **only on this device** (e.g. the Adobe MCPs, A3), so it isn't offered to others.
+- If the target has a different item with the same name, show the difference and ask. Replaced files are backed up first.
+- Names and paths in a copied skill are checked like any file API path (S5): no `..`, no absolute paths, no links out of the folder; size limit.
+- Agents that are already running may need a restart to see the change; say so.
+
+**Build order:** inventory (read-only) → skills → MCP servers → plugins.
 
 ---
 
@@ -763,9 +796,9 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 | **6. Files** | viewers (md, pdf, image, audio waveform, video, code), watcher, secret masking, editor with ETag. | View a new screenshot, a PDF and an audio waveform from the phone; edit `.env` safely. |
 | **7. Desktop app** | Tauri desktop wrap, multi-daemon client, `tailscale status` discovery. | Laptop app shows PC + laptop sessions in one list. |
 | **8. Worktrees + usage/limits** | worktree endpoints, usage samples, soft/hard limits, quota panel. | A hard limit interrupts a running agent and blocks new input from Tofu. |
-| **9. Board + restore** | `.tofu/` cards/roadmap UI, start-from-card, `tofu init`, `tofu restore`. | Card created on PC → visible on laptop after git pull → session started from it. |
+| **9. Board + restore + extension sharing** | `.tofu/` cards/roadmap UI, start-from-card, `tofu init`, `tofu restore`; sharing skills, MCP servers and plugins between agents and devices (§19.1). | Card created on PC → visible on laptop after git pull → session started from it. A skill picked on the PC works in an agent on the laptop; a shared MCP server asks for its keys there and none are sent. |
 | **10. Android app** | Tauri Android build, pairing via QR. | APK installed on the phone; works over Tailscale. |
-| **P2 backlog** | board MCP server, WoL, config sync, POSIX path display, deep links, ACP mode. | — |
+| **P2 backlog** | board MCP server, WoL, Tofu config export/import, POSIX path display, deep links, ACP mode. | — |
 
 ---
 
@@ -821,6 +854,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.5.1:** Extension sharing planned for Phase 9 (§19.1, S11): the user picks which skills, MCP servers and plugins to share between agents and devices.
 - **v0.5:** Phase 3. Real payloads of both agents captured in `docs/samples/` and the §9 [VERIFY]s resolved. Claude hooks are async, which allows
   `PermissionRequest` for an immediate "needs you" (ADR 0007). Background subagents keep an agent `working`. `/events` defined as snapshot +
   whole sessions; `POST /sessions/{s}/seen`. Phase 5 moves before Phase 4.
