@@ -125,6 +125,12 @@ export class Daemon {
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') p.set(k, String(v))
     return this.json<TranscriptPage>('GET', `${agentPath(session, agent)}/transcript?${p}`, undefined, signal)
   }
+  /** The n-th image of an item of a conversation. */
+  async image(session: string, agent: string, q: { sub?: string; conversation: string; item: string; n: number }) {
+    const p = new URLSearchParams({ conversation: q.conversation, item: q.item, n: String(q.n) })
+    if (q.sub) p.set('sub', q.sub)
+    return (await this.raw('GET', `${agentPath(session, agent)}/transcript/image?${p}`)).blob()
+  }
   /** Types a message into the agent and presses Enter. */
   send(session: string, agent: string, text: string) {
     return this.json<void>('POST', agentPath(session, agent) + '/input', { text, submit: true })

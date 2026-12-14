@@ -74,3 +74,39 @@ it('stops on errors that asking again will not fix', async () => {
   await vi.waitFor(() => expect(c.status).toBe('failed'))
   expect([c.error, api.asked.length]).toEqual(['This conversation is gone', 1])
 })
+
+it('keeps the progress up to date', async () => {
+  vi.useFakeTimers()
+  const steps = (state: string) => ({ steps: [{ title: 'a', state }] })
+  const api = fake([
+    { ...page('c', 0, 10, ['a']), progress: steps('pending') },
+    { ...page('c', 10, 20, ['b']), progress: steps('completed') },
+    page('c', 20, 30, ['c']), // an older daemon says nothing
+    page('d', 0, 10, ['x'], true),
+  ])
+  const c = new Conversation(api, 's', 'a', undefined)
+  const seen: unknown[] = []
+  const transcript = api.transcript
+  api.transcript = ((...a: Parameters<typeof transcript>) => (seen.push(c.progress.steps?.[0].state), transcript(...a))) as Daemon['transcript']
+  c.start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(seen).toEqual([undefined, 'pending', 'completed', 'completed', undefined])
+  c.stop()
+})
+
+it('fetches an image once, and again if it failed', async () => {
+  const image = vi.fn(async () => new Blob(['x'])).mockRejectedValueOnce(new Error('network'))
+  const revoke = vi.fn()
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:1', revokeObjectURL: revoke }))
+  const c = new Conversation(Object.assign(fake([page('c', 0, 20, ['hi'])]), { image }), 's', 'a', 'sub')
+  c.start(false)
+  await vi.waitFor(() => expect(c.status).toBe('live'))
+  const shot = { item: '20.0', n: 1, title: '' }
+  await expect(c.image(shot)).rejects.toThrow()
+  expect(await c.image(shot)).toBe('blob:1')
+  expect(await c.image(shot)).toBe('blob:1')
+  expect(image).toHaveBeenCalledTimes(2)
+  expect(image).toHaveBeenLastCalledWith('s', 'a', { sub: 'sub', conversation: 'c', item: '20.0', n: 1 })
+  c.dispose()
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:1'))
+})

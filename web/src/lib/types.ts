@@ -66,7 +66,8 @@ export interface Item {
   at?: number // unix ms
   text?: string
   cut?: boolean // the text was shortened
-  images?: number
+  images?: number // fetched one by one (Daemon.image)
+  files?: number // attachments that can't be shown
   ref?: string // joins a call and its result
   error?: boolean
   tool?: Tool
@@ -74,11 +75,17 @@ export interface Item {
 
 export interface Tool {
   name: string
-  kind: 'run' | 'read' | 'edit' | 'write' | 'search' | 'web' | 'agent' | 'ask' | 'plan' | 'steps' | 'other' | string
+  kind: 'run' | 'read' | 'edit' | 'write' | 'search' | 'web' | 'agent' | 'ask' | 'plan' | 'steps' | 'internal' | 'other' | string
   title?: string
   detail?: string
   edits?: { old: string; new: string }[]
   questions?: { text: string; options: string[] | null }[]
+}
+
+/** Where a conversation stands: its goal (Claude's /goal) and the agent's
+ *  own list of steps. */
+export interface Progress {
+  goal?: { text: string; state: 'active' | 'met' | 'failed' | string; reason?: string }
   steps?: { title: string; state: 'pending' | 'in_progress' | 'completed' | string }[]
 }
 
@@ -88,6 +95,7 @@ export interface TranscriptPage {
   end: number
   conversation: string // '' = the agent hasn't started one
   reset: boolean // start over: the agent is in another conversation
+  progress?: Progress // as of now; not in older pages
 }
 
 /** A question an agent shows in its terminal, read from its screen. */

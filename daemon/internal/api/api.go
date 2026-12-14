@@ -88,6 +88,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST "+agentPath+"/keys", s.keys)
 	api.HandleFunc("GET "+agentPath+"/screen", s.screen)
 	api.HandleFunc("GET "+agentPath+"/transcript", s.transcript)
+	api.HandleFunc("GET "+agentPath+"/transcript/image", s.transcriptImage)
 	api.HandleFunc("GET "+agentPath+"/prompt", s.prompt)
 	api.HandleFunc("POST "+agentPath+"/prompt", s.answer)
 	api.HandleFunc("POST "+agentPath+"/resume", s.resume)

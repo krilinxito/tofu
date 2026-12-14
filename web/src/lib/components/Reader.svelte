@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onDestroy, tick, untrack } from 'svelte'
   import { ApiError, type Daemon } from '../api'
-  import { blocks } from '../conversation'
+  import { blocks, shots, stepTitle } from '../conversation'
   import type { Mood } from '../mood'
   import { Conversation, drafts } from '../reader.svelte'
   import { kindLabel, since } from '../sessions'
@@ -10,7 +10,10 @@
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
   import Markdown from './Markdown.svelte'
+  import Progress from './Progress.svelte'
   import Question from './Question.svelte'
+  import Shots from './Shots.svelte'
+  import StepDetail from './StepDetail.svelte'
   import Work from './Work.svelte'
 
   // An agent's conversation as a chat (DESIGN §9.6). Mount it again for
@@ -44,6 +47,21 @@
     untrack(() => conv.start(follow))
     return () => conv.stop()
   })
+
+  // --- the column beside the chat, where there's room for one ---
+
+  let width = $state(0)
+  let wide = $state(false)
+  $effect(() => {
+    if (width) wide = width >= 940 // 0 = hidden: keep what it was
+  })
+  const hasProgress = $derived(!!conv.progress.goal || !!conv.progress.steps?.length)
+  let picked = $state('')
+  const step = $derived.by(() => {
+    if (!picked || !wide) return undefined
+    for (const b of list) if (b.type === 'work') for (const s of b.steps) if (s.item.id === picked) return s
+  })
+  const busyNow = $derived(phase !== 'idle' && phase !== 'ended')
 
   // --- scrolling: stay at the end unless the user went up ---
 
@@ -194,7 +212,10 @@
     }, 6000)
     timers.add(t)
   }
-  onDestroy(() => timers.forEach(clearTimeout))
+  onDestroy(() => {
+    timers.forEach(clearTimeout)
+    conv.dispose()
+  })
 
   async function stop() {
     stopping = true
@@ -202,12 +223,18 @@
     await api.keys(session, agent.id, 'Escape').catch((e) => (error = message(e)))
   }
   function onkeydown(e: KeyboardEvent) {
+    if (e.key === 'Escape' && !step && agent.state === 'working' && !stopping) stop()
     // On a phone, Enter starts a new line: there's a button to send.
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) {
       e.preventDefault()
       send()
     }
   }
+
+  // With a keyboard at hand, writing needs no click first.
+  $effect(() => {
+    if (box && visible && !touch && !document.activeElement?.matches('input, textarea')) box.focus({ preventScroll: true })
+  })
 
   const trouble: Record<string, string> = {
     error: 'Something went wrong',
@@ -221,97 +248,168 @@
     if (trouble[phase]) return { mood: 'grumpy', text: trouble[phase] }
     return null
   })
+  // An agent that never reports back isn't set up for Tofu (`tofu integrate`).
+  let silent = $state(false)
+  $effect(() => {
+    if (phase !== 'starting' || prompt) return
+    const t = window.setTimeout(() => (silent = true), 20_000)
+    return () => {
+      clearTimeout(t)
+      silent = false
+    }
+  })
+
   const empty = $derived(conv.status !== 'loading' && !list.length && !conv.pending.length)
 </script>
 
-<div class="reader" class:hidden={!visible}>
-  {#if sub}
-    <div class="subhead">
-      <Icon name="bot" size={15} />
-      <span class="subtitle">{sub.description || sub.type || 'Subagent'}</span>
-      <button class="btn icon" title="Close" onclick={onclose}><Icon name="x" /></button>
-    </div>
-  {/if}
+<svelte:window onkeydown={(e) => e.key === 'Escape' && visible && (picked = '')} />
 
-  <div class="scroller scroll" bind:this={scroller} {onscroll}>
-    <div class="content" bind:this={content}>
-      {#if conv.status === 'failed'}
-        <div class="blank"><Cat mood="grumpy" size={96} /><p>{conv.error}</p></div>
-      {:else if conv.status === 'loading'}
-        <div class="blank"><Cat mood="stretch" size={96} /></div>
-      {:else if empty && !line && !prompt}
-        <div class="blank"><Cat mood={ended ? 'sleepy' : 'loaf'} size={96} /><p>{ended || sub ? 'Nothing here' : 'Ready when you are'}</p></div>
-      {/if}
-      {#if conv.more && list.length}<p class="older">Loading…</p>{/if}
+<div class="reader" class:hidden={!visible} bind:clientWidth={width}>
+  <div class="main">
+    {#if sub}
+      <div class="subhead">
+        <Icon name="bot" size={15} />
+        <span class="subtitle">{sub.description || sub.type || 'Subagent'}</span>
+        <button class="btn icon" title="Close" onclick={onclose}><Icon name="x" /></button>
+      </div>
+    {/if}
 
-      {#each list as b, i (b.key)}
-        {#if b.type === 'work'}
-          <Work steps={b.steps} live={i === list.length - 1 && phase !== 'idle' && phase !== 'ended'} />
-        {:else if b.type === 'user'}
-          {#if b.item.text || b.item.images}
-            <div class="user" title={b.item.at ? new Date(b.item.at).toLocaleString() : undefined}>
-              <span>{(b.item.text ?? '').trim()}</span>
-              {#if b.item.images}<span class="attached"><Icon name="image" size={13} />{b.item.images > 1 ? `${b.item.images} images` : 'Image'}</span>{/if}
-              {#if b.item.cut}<span class="attached">Shortened</span>{/if}
-            </div>
+    {#if hasProgress && (!wide || step)}<Progress progress={conv.progress} live={phase === 'working'} line />{/if}
+
+    <div class="scroller scroll" bind:this={scroller} {onscroll}>
+      <div class="content" bind:this={content}>
+        {#if conv.status === 'failed'}
+          <div class="blank"><Cat mood="grumpy" size={96} /><p>{conv.error}</p></div>
+        {:else if conv.status === 'loading'}
+          <div class="blank"><Cat mood="stretch" size={96} /></div>
+        {:else if empty && !line && !prompt}
+          <div class="blank"><Cat mood={ended ? 'sleepy' : 'loaf'} size={96} /><p>{ended || sub ? 'Nothing here' : 'Ready when you are'}</p></div>
+        {/if}
+        {#if conv.more && list.length}<p class="older">Loading…</p>{/if}
+
+        {#each list as b, i (b.key)}
+          {#if b.type === 'work'}
+            <Work
+              {conv}
+              steps={b.steps}
+              live={i === list.length - 1 && busyNow}
+              tail={wide ? 8 : 2}
+              {picked}
+              onpick={wide ? (id) => (picked = picked === id ? '' : id) : undefined}
+            />
+          {:else if b.type === 'user'}
+            {#if b.item.images}<div class="sent"><Shots {conv} shots={shots(b.item)} /></div>{/if}
+            {#if b.item.text || b.item.files}
+              <div class="user" title={b.item.at ? new Date(b.item.at).toLocaleString() : undefined}>
+                <span>{(b.item.text ?? '').trim()}</span>
+                {#if b.item.files}<span class="attached"><Icon name="file" size={13} />{b.item.files > 1 ? `${b.item.files} files` : 'File'}</span>{/if}
+                {#if b.item.cut}<span class="attached">Shortened</span>{/if}
+              </div>
+            {/if}
+          {:else if b.type === 'note'}
+            <p class="note" class:err={b.item.error} title={b.item.text}>{b.item.text}</p>
+          {:else if b.type === 'plan'}
+            <div class="plan"><Markdown text={b.item.tool?.detail ?? ''} /></div>
+          {:else}
+            <Markdown text={b.item.text ?? ''} />
           {/if}
-        {:else if b.type === 'note'}
-          <p class="note" class:err={b.item.error} title={b.item.text}>{b.item.text}</p>
-        {:else if b.type === 'plan'}
-          <div class="plan"><Markdown text={b.item.tool?.detail ?? ''} /></div>
-        {:else}
-          <Markdown text={b.item.text ?? ''} />
+        {/each}
+        {#each conv.pending as p (p.id)}
+          <div class="user pending"><span>{p.text}</span></div>
+        {/each}
+        {#if line}
+          <div class="status"><Cat mood={line.mood} size={40} /><span>{line.text}</span></div>
         {/if}
-      {/each}
-      {#each conv.pending as p (p.id)}
-        <div class="user pending"><span>{p.text}</span></div>
-      {/each}
-      {#if line}
-        <div class="status"><Cat mood={line.mood} size={40} /><span>{line.text}</span></div>
+        {#if silent}
+          <div class="silent">
+            <span>Nothing from {name} yet. If it’s running in its terminal, run <code>tofu integrate</code> on that device and start it again.</span>
+            {#if onterminal}<button class="btn outline" onclick={onterminal}><Icon name="terminal" size={14} />Open terminal</button>{/if}
+          </div>
+        {/if}
+      </div>
+    </div>
+
+    <div class="bottom">
+      {#if !stick && !prompt}
+        <button class="down surface" title="Latest" onclick={toEnd}><Icon name="arrow-down" /></button>
+      {/if}
+      {#if conv.status === 'offline'}<p class="hint">Reconnecting…</p>{/if}
+      {#if error}<p class="hint err" role="alert">{error}</p>{/if}
+      {#if prompt}
+        <Question {prompt} {busy} onanswer={answer} />
+      {:else if asking && misses > 3}
+        <div class="bar">
+          <span class="grow">{name} needs you</span>
+          {#if onterminal}<button class="btn outline" onclick={onterminal}><Icon name="terminal" size={14} />Open terminal</button>{/if}
+        </div>
+      {:else if talks}
+        <form class="composer" onsubmit={(e) => (e.preventDefault(), send())}>
+          <textarea bind:this={box} bind:value={text} rows="1" placeholder={`Message ${name}`} {onkeydown} maxlength="20000"></textarea>
+          {#if agent.state === 'working' && !text.trim()}
+            <button type="button" class="round" title="Stop" disabled={stopping} onclick={stop}><Icon name="square" size={13} stroke={2.4} /></button>
+          {:else}
+            <!-- Keeps the keyboard open on a phone. -->
+            <button class="round" title="Send" disabled={!text.trim()} onpointerdown={(e) => e.preventDefault()}><Icon name="arrow-up" size={17} stroke={2.2} /></button>
+          {/if}
+        </form>
+      {:else if ended && !sub}
+        <div class="bar">
+          <span class="grow muted">Ended {since(agent.ended_at ?? 0)}</span>
+          {#if agent.resumable && onresume}<button class="btn primary" onclick={onresume}><Icon name="play" size={13} stroke={2} />Resume</button>{/if}
+        </div>
       {/if}
     </div>
   </div>
 
-  <div class="bottom">
-    {#if !stick && !prompt}
-      <button class="down surface" title="Latest" onclick={toEnd}><Icon name="arrow-down" /></button>
-    {/if}
-    {#if conv.status === 'offline'}<p class="hint">Reconnecting…</p>{/if}
-    {#if error}<p class="hint err" role="alert">{error}</p>{/if}
-    {#if prompt}
-      <Question {prompt} {busy} onanswer={answer} />
-    {:else if asking && misses > 3}
-      <div class="bar">
-        <span class="grow">{name} needs you</span>
-        {#if onterminal}<button class="btn outline" onclick={onterminal}><Icon name="terminal" size={14} />Open terminal</button>{/if}
+  {#if step}
+    <aside class="beside open">
+      <div class="subhead">
+        <span class="subtitle">{stepTitle(step)}</span>
+        <button class="btn icon" title="Close" onclick={() => (picked = '')}><Icon name="x" /></button>
       </div>
-    {:else if talks}
-      <form class="composer" onsubmit={(e) => (e.preventDefault(), send())}>
-        <textarea bind:this={box} bind:value={text} rows="1" placeholder={`Message ${name}`} {onkeydown} maxlength="20000"></textarea>
-        {#if agent.state === 'working' && !text.trim()}
-          <button type="button" class="round" title="Stop" disabled={stopping} onclick={stop}><Icon name="square" size={13} stroke={2.4} /></button>
-        {:else}
-          <!-- Keeps the keyboard open on a phone. -->
-          <button class="round" title="Send" disabled={!text.trim()} onpointerdown={(e) => e.preventDefault()}><Icon name="arrow-up" size={17} stroke={2.2} /></button>
-        {/if}
-      </form>
-    {:else if ended && !sub}
-      <div class="bar">
-        <span class="grow muted">Ended {since(agent.ended_at ?? 0)}</span>
-        {#if agent.resumable && onresume}<button class="btn primary" onclick={onresume}><Icon name="play" size={13} stroke={2} />Resume</button>{/if}
+      <div class="scroll detail">
+        {#key step.item.id}<StepDetail {conv} {step} running={busyNow && !step.result} tall />{/key}
       </div>
-    {/if}
-  </div>
+    </aside>
+  {:else if wide && hasProgress}
+    <aside class="beside scroll"><Progress progress={conv.progress} live={phase === 'working'} /></aside>
+  {/if}
 </div>
 
 <style>
   .reader {
     flex: 1;
     display: flex;
-    flex-direction: column;
     min-height: 0;
     min-width: 0;
     background: var(--bg);
+  }
+  .main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    min-width: 0;
+  }
+  .beside {
+    flex: none;
+    width: 270px;
+    border-left: 1px solid var(--line);
+    min-height: 0;
+  }
+  .beside.open {
+    display: flex;
+    flex-direction: column;
+    width: 46%;
+  }
+  .detail {
+    flex: 1;
+    min-height: 0;
+    padding: 14px 16px 18px;
+  }
+  .sent {
+    align-self: flex-end;
+    max-width: 85%;
   }
   .reader.hidden {
     display: none;
@@ -415,6 +513,14 @@
     font-size: 13.5px;
     font-weight: 650;
     color: var(--muted);
+  }
+  .silent {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 13.5px;
+    color: var(--fg-soft);
   }
   .bottom {
     position: relative;

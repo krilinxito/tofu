@@ -43,6 +43,8 @@ type TranscriptPage struct {
 	transcript.Page
 	Conversation string `json:"conversation"`
 	Reset        bool   `json:"reset"`
+	// Progress is where the conversation stands now; not in older pages.
+	Progress *agent.Progress `json:"progress,omitempty"`
 }
 
 // Transcript reads a page of what an agent (or its subagent) said and did.
@@ -71,6 +73,11 @@ func (r *Registry) Transcript(ctx context.Context, sessionRef, agentRef string, 
 			}
 		}
 		if len(p.Items) > 0 || p.Reset || q.After < 0 || !time.Now().Before(deadline) {
+			if conv != "" && (q.Before < 0 || p.Reset) {
+				if now, err := r.progress.Of(src); err == nil {
+					p.Progress = &now
+				}
+			}
 			return p, nil
 		}
 		select {
@@ -110,6 +117,22 @@ func (p TranscriptPage) filled() TranscriptPage {
 		p.Items = []agent.Item{}
 	}
 	return p
+}
+
+// Image returns an image of a conversation: the n-th of an item.
+func (r *Registry) Image(ctx context.Context, sessionRef, agentRef, sub, conversation, item string, n int) (mime string, data []byte, err error) {
+	a, err := r.Agent(ctx, sessionRef, agentRef)
+	if err != nil {
+		return "", nil, err
+	}
+	src, conv, err := r.source(ctx, a, sub)
+	if err != nil {
+		return "", nil, err
+	}
+	if conv == "" || conv != conversation {
+		return "", nil, fmt.Errorf("%w: the agent is in another conversation", errs.NotFound)
+	}
+	return r.d.Transcripts.Image(src, item, n)
 }
 
 // source finds the file to read. conv is "" while there isn't one yet.

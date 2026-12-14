@@ -2,6 +2,7 @@ package agent
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -37,6 +38,9 @@ func claudeLine(f fields, o LineOpts) []Item {
 	case "attachment":
 		// Something sent while Claude was working, delivered mid-turn.
 		a := f.obj("attachment")
+		if a.str("type") == "goal_status" {
+			return goalNote(a, at)
+		}
 		if a.str("type") != "queued_command" || get[bool](a, "isMeta") {
 			return nil
 		}
@@ -46,6 +50,20 @@ func claudeLine(f fields, o LineOpts) []Item {
 		return claudeBlocks(a.list("prompt"), at)
 	}
 	return nil
+}
+
+// goalNote tells how a turn left the goal. Setting and clearing one are
+// commands of the user's, which the transcript has as such.
+func goalNote(a fields, at int64) []Item {
+	g := claudeGoal(a)
+	if g == nil || get[bool](a, "sentinel") {
+		return nil
+	}
+	text := map[string]string{goalActive: "Goal not met yet", "met": "Goal achieved", "failed": "Goal couldn't be achieved"}[g.State]
+	if g.Reason != "" {
+		text += ": " + firstLine(g.Reason)
+	}
+	return []Item{{Kind: ItemNote, Text: text, At: at}}
 }
 
 func claudeUser(m fields, at int64) []Item {
@@ -59,51 +77,51 @@ func claudeUser(m fields, at int64) []Item {
 // with images.
 func claudeBlocks(blocks []fields, at int64) []Item {
 	var out []Item
-	images := 0
+	var attached Item
 	for _, b := range blocks {
 		switch b.str("type") {
 		case "text":
 			out = append(out, claudeSaid(b.str("text"), at)...)
-		case "image":
-			images++
+		case "image", "document":
+			attached.attach(b.obj("source").str("media_type"), b.obj("source"))
 		case "tool_result":
-			text, imgs := claudeResultText(b)
+			text := claudeResultText(b)
 			it := resultItem(b.str("tool_use_id"), text, get[bool](b, "is_error"), at)
 			if it.Error && strings.HasPrefix(it.Text, "The user doesn't want to") {
 				it.Text = refused
 			}
-			it.Images = imgs
+			for _, c := range b.list("content") {
+				if c.str("type") == "image" {
+					it.attach(c.obj("source").str("media_type"), c.obj("source"))
+				}
+			}
 			out = append(out, it)
 		}
 	}
-	if images > 0 {
-		for i := range out {
-			if out[i].Kind == ItemUser {
-				out[i].Images = images
-				return out
-			}
-		}
-		out = append(out, Item{Kind: ItemUser, Images: images, At: at})
+	if attached.Images+attached.Files == 0 {
+		return out
 	}
+	i := slices.IndexFunc(out, func(it Item) bool { return it.Kind == ItemUser })
+	if i < 0 {
+		i, out = len(out), append(out, Item{Kind: ItemUser, At: at})
+	}
+	out[i].Images, out[i].Files, out[i].pics = attached.Images, attached.Files, attached.pics
 	return out
 }
 
-func claudeResultText(b fields) (text string, images int) {
-	text = b.str("content")
+func claudeResultText(b fields) string {
+	text := b.str("content")
 	var parts []string
 	for _, c := range b.list("content") {
-		switch c.str("type") {
-		case "text":
+		if c.str("type") == "text" {
 			parts = append(parts, c.str("text"))
-		case "image":
-			images++
 		}
 	}
 	if len(parts) > 0 {
 		text = strings.Join(parts, "\n")
 	}
 	text = strings.TrimPrefix(text, "<tool_use_error>")
-	return strings.TrimSuffix(text, "</tool_use_error>"), images
+	return strings.TrimSuffix(text, "</tool_use_error>")
 }
 
 var (
@@ -220,8 +238,8 @@ func claudeTool(name string, in fields, o LineOpts) *Tool {
 		if p := o.rel(in.str("path")); p != "" && p != "." {
 			t.Title += " in " + p
 		}
-	case "ToolSearch":
-		t.Kind, t.Title = "search", in.str("query")
+	case "ToolSearch": // Claude loading its own tools
+		t.Kind, t.Title = "internal", in.str("query")
 	case "WebSearch":
 		t.Kind, t.Title = "web", in.str("query")
 	case "WebFetch":
@@ -242,8 +260,10 @@ func claudeTool(name string, in fields, o LineOpts) *Tool {
 	case "TodoWrite":
 		t.Kind = "steps"
 		for _, s := range in.list("todos") {
-			t.Steps = append(t.Steps, Step{s.str("content"), s.str("status")})
+			t.Steps = append(t.Steps, Step{Title: s.str("content"), State: s.str("status")})
 		}
+	case "TaskCreate", "TaskUpdate", "TaskList", "TaskGet":
+		t.Kind, t.Title = "steps", in.str("subject")
 	case "Skill":
 		t.Kind, t.Title, t.Detail = "other", in.str("skill"), in.str("args")
 	default:

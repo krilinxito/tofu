@@ -17,9 +17,11 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/store"
+	"github.com/krilinxito/tofu/daemon/internal/transcript"
 )
 
 type env struct {
+	reg      *session.Registry
 	srv      *httptest.Server
 	token    string
 	fake     *mux.Fake
@@ -48,8 +50,10 @@ func newEnv(t *testing.T) *env {
 	os.MkdirAll(filepath.Join(dir, "home", "code", "app", ".git"), 0o755)
 	os.MkdirAll(filepath.Join(dir, "home", ".claude"), 0o755)
 	e := &env{token: tok, fake: f, dir: dir, attached: make(chan []string, 1)}
+	e.reg = session.New(session.Deps{Store: st, Mux: f, Transcripts: transcript.Dirs{filepath.Join(dir, "logs")},
+		Commands: map[string]string{"claude": "claude", "agy": "agy", "shell": ""}})
 	s := &Server{
-		Registry: session.New(session.Deps{Store: st, Mux: f, Commands: map[string]string{"claude": "claude", "agy": "agy", "shell": ""}}),
+		Registry: e.reg,
 		Projects: pm, Auth: as, OwnerLogin: "me@example.com",
 		Device: DeviceInfo{Name: "pc", Mux: "fake"},
 		Home:   filepath.Join(dir, "home"),

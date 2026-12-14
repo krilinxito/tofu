@@ -58,13 +58,8 @@ func DefaultDirs(home, claudeDir string) Dirs {
 // Check refuses anything that isn't a .jsonl file below one of the folders.
 func (d Dirs) Check(path string) error {
 	path = filepath.Clean(path)
-	if filepath.IsAbs(path) && strings.EqualFold(filepath.Ext(path), ".jsonl") {
-		for _, dir := range d {
-			rel, err := filepath.Rel(dir, path)
-			if err == nil && filepath.IsLocal(rel) {
-				return regular(path)
-			}
-		}
+	if filepath.IsAbs(path) && strings.EqualFold(filepath.Ext(path), ".jsonl") && d.holds(path) {
+		return regular(path)
 	}
 	return fmt.Errorf("%w: not an agent transcript", errs.Forbidden)
 }

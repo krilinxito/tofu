@@ -29,8 +29,8 @@ func agyLine(f fields, o LineOpts) []Item {
 			content = m[1]
 		}
 		it := textItem(ItemUser, content, at)
-		it.Images = len(f.list("media"))
-		if it.Text == "" && it.Images == 0 {
+		it.attachAgy(f)
+		if it.Text == "" && it.Images+it.Files == 0 {
 			return nil
 		}
 		return []Item{it}
@@ -46,7 +46,7 @@ func agyLine(f fields, o LineOpts) []Item {
 			}
 		}
 		it := resultItem(agyRef(step), text, isErr || f.str("status") == "CANCELED", at)
-		it.Images = len(f.list("media"))
+		it.attachAgy(f)
 		return []Item{it}
 	case "SYSTEM_MESSAGE":
 		m := agyMessage.FindStringSubmatch(content)
@@ -66,6 +66,12 @@ func agyLine(f fields, o LineOpts) []Item {
 		return []Item{it}
 	}
 	return nil
+}
+
+func (it *Item) attachAgy(f fields) {
+	for _, m := range f.list("media") {
+		it.attach(m.str("mime_type"), m)
+	}
 }
 
 func agyRef(step int) string { return fmt.Sprintf("step%d", step) }
@@ -131,7 +137,11 @@ func agyTool(name string, in fields, o LineOpts) *Tool {
 	case "update_steps":
 		t.Kind = "steps"
 		for _, s := range in.list("steps") {
-			t.Steps = append(t.Steps, Step{s.str("title"), s.str("status")})
+			st := s.str("status")
+			if st == "done" {
+				st = stepCompleted
+			}
+			t.Steps = append(t.Steps, Step{Title: s.str("title"), State: st})
 		}
 	default:
 		return otherTool(name, in)

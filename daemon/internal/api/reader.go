@@ -42,6 +42,27 @@ func (s *Server) transcript(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, p)
 }
 
+// transcriptImage returns an image of a conversation. An item never changes,
+// so the browser may keep it.
+func (s *Server) transcriptImage(w http.ResponseWriter, r *http.Request) {
+	v := r.URL.Query()
+	n, err := strconv.Atoi(v.Get("n"))
+	if err != nil {
+		n = 0
+	}
+	mime, data, err := s.Registry.Image(r.Context(), r.PathValue("s"), r.PathValue("a"), v.Get("sub"), v.Get("conversation"), v.Get("item"), n)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", mime)
+	h.Set("Content-Length", strconv.Itoa(len(data)))
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	h.Set("Cache-Control", "private, max-age=86400, immutable")
+	w.Write(data)
+}
+
 func (s *Server) prompt(w http.ResponseWriter, r *http.Request) {
 	p, err := s.Registry.Prompt(r.Context(), r.PathValue("s"), r.PathValue("a"))
 	if err != nil {

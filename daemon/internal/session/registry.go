@@ -56,6 +56,8 @@ type Registry struct {
 	hub    hub
 
 	typing sync.Map // agent id → *sync.Mutex: one message or answer at a time
+	// Goals and steps of the conversations being read.
+	progress transcript.Progress
 
 	umu       sync.Mutex
 	untracked []Untracked

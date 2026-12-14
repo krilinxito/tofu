@@ -27,21 +27,24 @@ type Item struct {
 	At     int64  `json:"at,omitempty"` // unix ms
 	Text   string `json:"text,omitempty"`
 	Cut    bool   `json:"cut,omitempty"`    // Text was shortened
-	Images int    `json:"images,omitempty"` // attached images (not served yet)
+	Images int    `json:"images,omitempty"` // how many images it has (see Image)
+	Files  int    `json:"files,omitempty"`  // attachments that can't be shown, e.g. PDFs
 	Ref    string `json:"ref,omitempty"`    // tool call id
 	Error  bool   `json:"error,omitempty"`
 	Tool   *Tool  `json:"tool,omitempty"`
+
+	pics []fields
 }
 
 // Tool describes a call in the same terms for every agent.
 type Tool struct {
 	Name      string     `json:"name"` // the agent's own name for it
-	Kind      string     `json:"kind"` // run | read | edit | write | search | web | agent | ask | plan | steps | other
+	Kind      string     `json:"kind"` // run | read | edit | write | search | web | agent | ask | plan | steps | internal | other
 	Title     string     `json:"title,omitempty"`
 	Detail    string     `json:"detail,omitempty"`
 	Edits     []Edit     `json:"edits,omitempty"`
 	Questions []Question `json:"questions,omitempty"`
-	Steps     []Step     `json:"steps,omitempty"`
+	Steps     []Step     `json:"-"` // shown through Progress
 }
 
 type Edit struct {
@@ -55,6 +58,7 @@ type Question struct {
 }
 
 type Step struct {
+	ID    string `json:"-"` // Claude's task number
 	Title string `json:"title"`
 	State string `json:"state"` // pending | in_progress | completed
 }

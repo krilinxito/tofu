@@ -1,5 +1,6 @@
 import { ApiError, type Daemon } from './api'
-import { append, emptyFeed, prepend, sameMessage, type Feed } from './conversation'
+import { append, emptyFeed, prepend, sameMessage, type Feed, type Shot } from './conversation'
+import type { Progress } from './types'
 
 const WAIT = 25 // seconds a request waits for something new
 // Browsers allow six connections per HTTP/1.1 address, shared by its tabs.
@@ -22,7 +23,10 @@ export class Conversation {
   /** Sent, but not in the conversation yet. */
   pending = $state<{ id: number; text: string }[]>([])
 
+  progress = $state.raw<Progress>({})
+
   #ctl: AbortController | null = null
+  #images = new Map<string, Promise<string>>() // object URLs
   #n = 0
 
   constructor(
@@ -67,6 +71,7 @@ export class Conversation {
         if (signal.aborted) break
         const before = this.feed
         this.feed = append(before, p)
+        if (p.progress || this.feed.conversation !== before.conversation) this.progress = p.progress ?? {}
         this.#settle(before)
         this.status = 'live'
         this.error = ''
@@ -108,6 +113,26 @@ export class Conversation {
     } finally {
       this.loadingOlder = false
     }
+  }
+
+  /** An address for an image of the conversation, good until `dispose`.
+   *  <img> can't send the token, so it's fetched here. */
+  image(s: Shot): Promise<string> {
+    const { conversation } = this.feed
+    const key = `${conversation}/${s.item}/${s.n}`
+    let url = this.#images.get(key)
+    if (!url) {
+      url = this.api.image(this.session, this.agent, { sub: this.sub, conversation, item: s.item, n: s.n }).then((b) => URL.createObjectURL(b))
+      url.catch(() => this.#images.delete(key)) // asking again retries
+      this.#images.set(key, url)
+    }
+    return url
+  }
+
+  dispose() {
+    this.stop()
+    for (const url of this.#images.values()) url.then(URL.revokeObjectURL, () => {})
+    this.#images.clear()
   }
 
   /** Shows a message at once and sends it when the agent is ready. */

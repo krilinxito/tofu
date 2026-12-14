@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { append, blocks, changes, diff, emptyFeed, prepend, sameMessage, stepTitle, summary, type Step } from './conversation'
+import { append, blocks, changes, diff, emptyFeed, nowDoing, prepend, sameMessage, shots, stepShots, stepTitle, summary, type Step } from './conversation'
 import type { Item, TranscriptPage } from './types'
 
 const item = (id: string, kind = 'text', more: Partial<Item> = {}): Item => ({ id, kind, text: id, ...more })
@@ -53,6 +53,18 @@ describe('blocks', () => {
     expect(summary(steps)).toBe('Read 2 files, made 2 edits, ran a command, used a tool')
     expect(summary([{ item: item('x', 'thinking') }])).toBe('Thought')
   })
+  it('leaves the list of steps to its own place', () => {
+    const b = blocks([item('1'), tool('2', 'steps'), { id: '3', kind: 'result', ref: 'r2', text: 'ok' }, item('4')])
+    expect(b.map((x) => x.key)).toEqual(['1', '4'])
+  })
+  it('finds the images of the work', () => {
+    const b = blocks([tool('2', 'read', 'cat.png'), tool('3', 'run'), { id: '5', kind: 'result', ref: 'r2', images: 2 }, { id: '6', kind: 'result', ref: 'r3' }])
+    expect(stepShots((b[0] as { steps: Step[] }).steps)).toEqual([
+      { item: '5', n: 0, title: 'cat.png' },
+      { item: '5', n: 1, title: 'cat.png' },
+    ])
+    expect(shots(undefined)).toEqual([])
+  })
   it('always has a title', () => {
     expect(stepTitle({ item: { id: '1', kind: 'tool', tool: { name: 'AskUserQuestion', kind: 'ask', questions: [{ text: 'Tea?', options: [] }] } } })).toBe('Tea?')
     expect(stepTitle({ item: { id: '1', kind: 'tool', tool: { name: 'X', kind: 'other' } } })).toBe('X')
@@ -77,4 +89,12 @@ describe('diff', () => {
 it('recognises a sent message', () => {
   expect(sameMessage('“sí” — ya…\n\nok', '"sí" - ya...\nok ')).toBe(true)
   expect(sameMessage('yes', 'no')).toBe(false)
+})
+
+it('says which step the agent is at', () => {
+  const at = (...states: string[]) => nowDoing({ steps: states.map((state, i) => ({ title: 'abc'[i], state })) })
+  expect(at('completed', 'in_progress', 'pending')).toEqual({ text: 'b', done: 1, total: 3 })
+  expect(at('completed', 'pending').text).toBe('b')
+  expect(at('completed', 'completed')).toEqual({ text: 'All done', done: 2, total: 2 })
+  expect(nowDoing({})).toEqual({ text: '', done: 0, total: 0 })
 })

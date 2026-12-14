@@ -52,11 +52,11 @@ class App {
   /** Phone-sized layout (DESIGN §13.2). */
   narrow = $state(matchMedia('(max-width: 760px)').matches)
 
-  /** What the user chose per agent; a phone starts with the reader. */
+  /** What the user chose per agent; the chat unless they ask for the terminal. */
   views = $state<Record<string, View>>({})
   view(a: { id: string; kind: string }): View {
     if (a.kind === 'shell') return 'terminal' // it has no conversation
-    return this.views[a.id] ?? (this.narrow ? 'reader' : 'terminal')
+    return this.views[a.id] ?? 'reader'
   }
 
   sessions = $derived(sortSessions(this.devices.flatMap((d) => d.sessions)))

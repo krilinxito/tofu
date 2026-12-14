@@ -1,4 +1,4 @@
-import type { Item, Tool, TranscriptPage } from './types'
+import type { Item, Progress, Tool, TranscriptPage } from './types'
 
 // How a conversation's items become what the reader view shows (DESIGN §9.6).
 
@@ -40,13 +40,28 @@ export type Block =
   | { type: 'user' | 'text' | 'note' | 'plan'; key: string; item: Item }
   | { type: 'work'; key: string; steps: Step[] }
 
+/** An image of the conversation: the n-th of an item. */
+export interface Shot {
+  item: string
+  n: number
+  title: string
+}
+
+export const shots = (item: Item | undefined, title = ''): Shot[] =>
+  Array.from({ length: item?.images ?? 0 }, (_, n) => ({ item: item!.id, n, title }))
+
+/** The images the agent looked at or made in these steps. */
+export const stepShots = (steps: Step[]): Shot[] => steps.flatMap((s) => shots(s.result, stepTitle(s)))
+
 /** Joins calls with their results and groups what happens between messages. */
 export function blocks(items: Item[]): Block[] {
   const results = new Map<string, Item>()
   for (const it of items) if (it.kind === 'result' && it.ref) results.set(it.ref, it)
   const out: Block[] = []
   for (const item of items) {
-    if (item.kind === 'result') continue
+    // Its list of steps has a place of its own (Progress), and loading its
+    // own tools is of no interest.
+    if (item.kind === 'result' || item.tool?.kind === 'steps' || item.tool?.kind === 'internal') continue
     if (item.kind === 'user' || item.kind === 'text' || item.kind === 'note') {
       out.push({ type: item.kind, key: item.id, item })
     } else if (item.tool?.kind === 'plan' && item.tool.detail) {
@@ -106,6 +121,14 @@ export function stepTitle(s: Step): string {
   const t = s.item.tool
   if (!t) return 'Thinking'
   return t.title || t.questions?.[0]?.text || t.name
+}
+
+/** The step to show when there's room for only one. */
+export function nowDoing(p: Progress): { text: string; done: number; total: number } {
+  const steps = p.steps ?? []
+  const done = steps.filter((s) => s.state === 'completed').length
+  const s = steps.find((s) => s.state === 'in_progress') ?? steps.find((s) => s.state !== 'completed')
+  return { text: s?.title ?? (steps.length ? 'All done' : ''), done, total: steps.length }
 }
 
 export interface DiffLine {

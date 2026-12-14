@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.6 (Phases 3 and 5 implemented). Living document: change it as decisions change.
+> **Status:** v0.7 (Phases 3, 5 and 5.1 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -24,7 +24,7 @@
 
 ## 1. Summary
 
-Tofu is a Go daemon (`tofu`) that runs on each Windows machine, keeps agent sessions alive inside a terminal multiplexer (**psmux** on Windows, **tmux** elsewhere), and serves a web UI over **Tailscale**. The same Svelte frontend runs in a **Tauri** desktop app (PC, laptop) and a **Tauri Android** app (phone). The phone gets a readable chat-like view built from agent transcripts; the desktop gets full terminals, files, git (lazygit), a small editor, a kanban board per project and token tracking with limits.
+Tofu is a Go daemon (`tofu`) that runs on each Windows machine, keeps agent sessions alive inside a terminal multiplexer (**psmux** on Windows, **tmux** elsewhere), and serves a web UI over **Tailscale**. The same Svelte frontend runs in a **Tauri** desktop app (PC, laptop) and a **Tauri Android** app (phone). Sessions are shown as a readable chat built from agent transcripts, on the phone and on the desktop; the full terminal is one click away. The desktop also gets files, git (lazygit), a small editor, a kanban board per project and token tracking with limits.
 
 Tofu is a window onto the agents, not a harness. Agents always run as their official, unmodified CLIs.
 
@@ -340,16 +340,30 @@ their own `SessionStart`, recognisable by `rootConversationId != conversationId`
 
 Subagents are read-only in Tofu: no terminal, no input. Unknown or missing fields degrade to "a subagent is running".
 
-### 9.6 Reader view (Phase 5, ADR 0008)
+### 9.6 Reader view (Phases 5 and 5.1, ADR 0008)
 
 **Conversation.** The daemon turns each transcript line into items that are the same for every agent:
 `{id, kind: user|text|thinking|tool|result|note, at, text, ref, error, tool}`. A `tool` has a `kind` (`run`, `read`, `edit`, `write`, `search`,
-`web`, `agent`, `ask`, `plan`, `steps`, `other`), a title and the detail worth showing (command, edits, questions, to-dos). Calls and results
+`web`, `agent`, `ask`, `plan`, `steps`, `internal`, `other`), a title and the detail worth showing (command, edits, questions). Calls and results
 are joined by `ref`. Unknown lines are skipped. Long texts are cut and marked `cut`; the terminal has the rest.
 
 - Files are read from the end in pages. The cursor is a byte offset, so it stays valid while the agent keeps writing.
 - `conversation` names what the cursor refers to. After `/clear` or a resume elsewhere the answer says `reset` and the client starts over.
 - Only the agents' own log folders are read (S12).
+
+**Progress.** `{goal: {text, state: active|met|failed, reason}, steps: [{title, state: pending|in_progress|completed}]}`: where the conversation
+stands now. It comes with every page except older ones, because it may have been set long before what the page shows. The daemon reads each
+file once from its start (0.1 s for 76 MB) and then only what is added. What is finished goes away when the user says something else.
+Tofu only shows it: it never sets a goal, edits a list, or acts on either.
+
+| | Claude Code | agy |
+|---|---|---|
+| Steps | `TaskCreate` (the id is in the result's `toolUseResult.task`) and `TaskUpdate`; or `TodoWrite`. **Off by default in current models** (2.1.347: Opus 5.5 and Haiku 5.5 have no such tool); the user turns them on with `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`. Tofu doesn't set it (§20 rule 3) | `update_steps`: the whole list each time, `status` = `pending`, `in_progress`, `done` |
+| Goal | `/goal`: `goal_status` attachments. With `sentinel`, the user set (`met: false`) or cleared (`met: true`) it; without, the verdict after a turn: `met`, `failed`, or neither = not yet | none |
+| Images | in the transcript, base64 | files in the conversation's folder; a `file:` URL for what the agent opened, a plain path for what the user attached |
+
+**Images** that the user sent, or that the agent opened or captured, are counted in the item (`images`) and fetched one by one (§11.1, S13).
+Other attachments (PDFs) are only counted (`files`).
 
 **Dialogs** (permissions, plans, questions, menus like `/model`, "trust this folder?") are read from the screen and answered with arrow keys +
 Enter. Nothing is confirmed unless the screen still shows what the user saw, with the cursor on their choice.
@@ -512,7 +526,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `PATCH /sessions/{s}/agents/{a}` | `{soft_limit_usd?, hard_limit_usd?}` |
 | `POST …/agents/{a}/input` | `{text, submit: true}` → typed, line breaks included, then Enter. 409 while a dialog is open |
 | `POST …/agents/{a}/keys` | `{keys: ["Escape"]}` (allow-listed key names) |
-| `GET …/agents/{a}/transcript?sub=&conversation=&before=&after=&limit=&wait=` | `{items, start, end, conversation, reset}` (§9.6): the latest page, the one before `before`, or what came after `after`. `wait` (s, max 25) holds the request until there is something new. `sub` = a subagent |
+| `GET …/agents/{a}/transcript?sub=&conversation=&before=&after=&limit=&wait=` | `{items, start, end, conversation, reset, progress}` (§9.6): the latest page, the one before `before`, or what came after `after`. `wait` (s, max 25) holds the request until there is something new. `sub` = a subagent |
+| `GET …/agents/{a}/transcript/image?conversation=&item=&n=&sub=` | the `n`-th image of an item (§9.6, S13) |
 | `GET …/agents/{a}/prompt` | `{prompt}`: the dialog on screen `{id, title, body, multi, options[], submit?}`, or null |
 | `POST …/agents/{a}/prompt` | `{id, option \| submit \| cancel, text?}` → answers it; returns the dialog that follows, if any. 409 if it changed |
 | `POST …/agents/{a}/resume` | continues an ended agent's conversation (`resumable` in the agent says if it can) |
@@ -564,6 +579,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - **S12.** **Transcripts.** Clients never name a file: they ask for an agent's or subagent's conversation. Its path comes from the agent's own reports,
   and is read only if it is a regular `.jsonl` file below `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`) or agy's `brain/` folder.
   The web client treats agents' markdown as untrusted: HTML is shown as text, only `http(s)`/`mailto` links open, and images aren't loaded.
+- **S13.** **Images of a conversation** are named by item and position, never by path. agy's are files whose path is in the transcript: one is read only
+  if it is a regular file inside that conversation's own folder (no links out of it, no network paths). Whatever the source, the bytes must be a
+  PNG, JPEG, GIF or WebP; they are served with that type, `nosniff` and a `sandbox` CSP.
 
 ---
 
@@ -593,8 +611,13 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   `git init`) or **existing folder**, both chosen with a folder picker that browses the device's home folder (ADR 0006);
   any path can also be pasted. Clone comes later.
 - **Sessions list (chats):** live first, then history; per session: title, project, agent icons with state dots, attention dot.
-- **Session view (desktop):** its agents as side-by-side terminal panes (Rex-like splits), terminal | reader toggle per agent;
+- **Session view (desktop, default = reader):** its agents side by side (Rex-like splits), each as a chat with a button to switch to its terminal.
+  While an agent works its latest calls stay visible, and fold when it goes on. With room for it (≥ 940 px per agent), the goal and steps have a
+  column of their own, and a call opens its diff, output or image there instead of below. Esc closes it, or stops the agent;
   a thin row of subagents (name + status dot; click one to read it) under each agent's header; side panel: usage, card, files.
+- **Goal and steps** are always in sight: the column above, or a line on top of the chat that opens. **Images** show as thumbnails even when the
+  calls around them are folded; a tap opens them at full size.
+- An agent that never reports (no `tofu integrate`) gets a hint and a button to its terminal after 20 s.
 - **Session view (phone, default = reader):** chat-style messages from the transcript; what happens between messages folded into one line
   ("Read 5 files, ran 3 commands"), each call opening to its command, diff or output; the agent's question replaces the message box, with its
   options as buttons; send / stop button; a button to switch to the terminal.
@@ -821,6 +844,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 | **3. Integrations + state** | First: capture real hook + statusline payloads (and sample transcripts) for both agents into `docs/samples/` (scrubbed) and resolve §9 [VERIFY]s. Then `tofu integrate`, `tofu hook`, `tofu statusline`, state machine, live subagent tracking (§9.5), `/events` WS, attention. | Fixtures committed; states change live for both agents (working → needs_input → idle) in the UI within 1 s; subagents of both appear and finish under their agent. |
 | **4. Notifications + power** | ntfy, keep-awake per OS. | Phone notification when an agent needs input; laptop doesn't sleep while an agent works (lid closed, AC). |
 | **5. Reader view** | transcript parsers (Claude, then agy, incl. subagent transcripts) from fixtures, phone reader UI, input + key actions, resume ended agents. | Full session usable from phone without opening the terminal for normal prompts. |
+| **5.1 Chat on the desktop** | the reader as default view everywhere, live steps, goal and step list, images, details beside the chat. | On the PC, a session opens as a chat; a list of steps advances live with both agents; an image the agent opens is visible. |
 | **6. Files** | viewers (md, pdf, image, audio waveform, video, code), watcher, secret masking, editor with ETag. | View a new screenshot, a PDF and an audio waveform from the phone; edit `.env` safely. |
 | **7. Desktop app** | Tauri desktop wrap, multi-daemon client, `tailscale status` discovery. | Laptop app shows PC + laptop sessions in one list. |
 | **8. Worktrees + usage/limits** | worktree endpoints, usage samples, soft/hard limits, quota panel. | A hard limit interrupts a running agent and blocks new input from Tofu. |
@@ -882,6 +906,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.7:** Phase 5.1. The chat is the default view on the desktop too. Goal and step list of both agents, images of a conversation
+  (`transcript/image`, S13), details beside the chat (§9.6, §13.1). agy's finished steps (`done`) were shown as pending: fixed.
 - **v0.6:** Phase 5. Reader view (§9.6): parsed conversations of agents and subagents, dialogs read from the screen and answered from the chat, typed
   multi-line messages, resume for both agents (ADR 0008, S12). New endpoints `transcript`, `prompt`, `resume`; `interrupt` dropped (use `keys`).
 - **v0.5.1:** Extension sharing planned for Phase 9 (§19.1, S11): the user picks which skills, MCP servers and plugins to share between agents and devices.
