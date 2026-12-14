@@ -22,6 +22,8 @@ type Config struct {
 	Mux        Mux              `toml:"mux"`
 	Projects   []Project        `toml:"projects"`
 	Sessions   Sessions         `toml:"sessions"`
+	Notify     Notify           `toml:"notify"`
+	Power      Power            `toml:"power"`
 	Agents     map[string]Agent `toml:"agents"`
 	// CORSOrigins are extra browser origins allowed to call the API (§12 S10).
 	CORSOrigins []string `toml:"cors_origins"`
@@ -52,6 +54,20 @@ func (c *Config) Retention() int {
 		return DefaultRetentionDays
 	}
 	return *c.Sessions.RetentionDays
+}
+
+// Notify and Power are starting values: what the user changes in the app is
+// kept in the database and wins (ADR 0009).
+type Notify struct {
+	URL   string `toml:"ntfy_url"`
+	Topic string `toml:"ntfy_topic"` // setting one turns notifications on
+	// IdleAfter: tell the user about a finished turn only if it took longer.
+	IdleAfter *int `toml:"idle_after_minutes"`
+}
+
+type Power struct {
+	KeepAwake    *bool `toml:"keep_awake"`
+	ReleaseAfter *int  `toml:"release_after_minutes"`
 }
 
 type Project struct {
@@ -128,6 +144,13 @@ func (c *Config) validate() error {
 	}
 	if c.Sessions.RetentionDays != nil && *c.Sessions.RetentionDays < 0 {
 		return fmt.Errorf("sessions.retention_days must be >= 0")
+	}
+	for name, n := range map[string]*int{
+		"notify.idle_after_minutes": c.Notify.IdleAfter, "power.release_after_minutes": c.Power.ReleaseAfter,
+	} {
+		if n != nil && *n < 0 {
+			return fmt.Errorf("%s must be >= 0", name)
+		}
 	}
 	seen := map[string]bool{}
 	for _, p := range c.Projects {

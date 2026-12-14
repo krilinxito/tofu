@@ -1,0 +1,330 @@
+package notify
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/krilinxito/tofu/daemon/internal/session"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
+	"github.com/krilinxito/tofu/daemon/internal/store"
+)
+
+const (
+	// settle hides states that resolve themselves right away.
+	settle = 3 * time.Second
+	// spacing is the least time between two notifications of a session.
+	spacing = 60 * time.Second
+	// presence is how long after touching Tofu the user counts as there.
+	presence = 60 * time.Second
+	// retry is the wait after the server refused or couldn't be reached.
+	retry = 30 * time.Second
+)
+
+// Deps configures a Watcher.
+type Deps struct {
+	Settings func() settings.Settings
+	Sender   Sender
+	Device   string
+	// URL is where the phone opens Tofu; "" = notifications have no link.
+	URL string
+	Now func() time.Time
+}
+
+// Watcher decides when the user should be told something. It looks at the
+// live sessions every few seconds, so anything that ended in between (a
+// permission answered at the desk) never reaches the phone.
+type Watcher struct {
+	d Deps
+
+	mu      sync.Mutex
+	present time.Time // last time the user did something in Tofu
+	err     string
+
+	started  bool
+	agents   map[string]*agentMemory
+	sessions map[string]*sessionMemory
+	retryAt  time.Time
+}
+
+type agentMemory struct {
+	event  event
+	from   time.Time // when the event was first seen
+	told   bool
+	worked time.Duration // how long the current or last turn took
+	turnAt time.Time     // when the turn started; zero = none running
+}
+
+type sessionMemory struct {
+	last  time.Time // last notification
+	shown *Target   // where one is still on display, if so
+}
+
+// event is something worth telling. Its time makes each occurrence unique.
+type event struct {
+	kind string // "" = nothing
+	at   int64
+}
+
+const (
+	evNeeds = "needs"
+	evAuth  = "auth"
+	evLimit = "limit"
+	evError = "error"
+	evDone  = "done"
+)
+
+func New(d Deps) *Watcher {
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	return &Watcher{d: d, agents: map[string]*agentMemory{}, sessions: map[string]*sessionMemory{}}
+}
+
+// Active records that the user is using Tofu on some device.
+func (w *Watcher) Active() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.present = w.d.Now()
+}
+
+// Err is why the last notification couldn't be sent, "" if it was.
+func (w *Watcher) Err() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.err
+}
+
+func (w *Watcher) setErr(err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.err = ""
+	if err != nil {
+		w.err = err.Error()
+	}
+}
+
+// Present reports whether the user is using Tofu right now.
+func (w *Watcher) Present() bool {
+	now := w.d.Now()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return !w.present.IsZero() && now.Sub(w.present) < presence
+}
+
+// Test sends a notification now, so the user can check their phone.
+func (w *Watcher) Test(ctx context.Context) error {
+	n := w.d.Settings().Notify
+	err := w.d.Sender.Send(ctx, Target{n.URL, n.Topic}, Message{
+		Title: "Tofu works here", Body: "You’ll hear from your agents like this.", Priority: PriorityHigh, Tag: "cat", Seq: "test",
+	})
+	w.setErr(err)
+	return err
+}
+
+// Look compares the live sessions with what was known and sends what's due.
+func (w *Watcher) Look(ctx context.Context, live []session.View) {
+	now := w.d.Now()
+	set := w.d.Settings().Notify
+	on := set.On && set.Topic != ""
+	present := w.Present()
+	agents, sessions := map[string]bool{}, map[string]bool{}
+	for _, v := range live {
+		sessions[v.ID] = true
+		var ds []due
+		open := false
+		for _, a := range v.Agents {
+			if a.EndedAt != 0 {
+				continue
+			}
+			agents[a.ID] = true
+			m := w.remember(a, now, time.Duration(set.IdleAfter)*time.Minute)
+			if m.event.kind != "" {
+				open = true
+			}
+			switch {
+			case m.event.kind == "" || m.told:
+			case !on || !w.started:
+				// Nothing from before notifications were turned on.
+				m.told = true
+			case present:
+				// They see errors as they happen. Questions and finished work
+				// stay pending: the user may leave without noticing them.
+				m.told = m.event.kind != evNeeds && m.event.kind != evDone
+			case now.Sub(m.from) >= settle:
+				ds = append(ds, due{a.Kind, m})
+			}
+		}
+		w.deliver(ctx, v, ds, open, Target{set.URL, set.Topic}, set.Details, now)
+	}
+	for id := range w.agents {
+		if !agents[id] {
+			delete(w.agents, id)
+		}
+	}
+	for id, m := range w.sessions {
+		if !sessions[id] {
+			w.clear(ctx, id, m)
+			delete(w.sessions, id)
+		}
+	}
+	w.started = true
+}
+
+// due is an event to tell now.
+type due struct {
+	agent string
+	m     *agentMemory
+}
+
+// remember updates what is known about an agent.
+func (w *Watcher) remember(a store.Agent, now time.Time, idleAfter time.Duration) *agentMemory {
+	m := w.agents[a.ID]
+	if m == nil {
+		m = &agentMemory{}
+		w.agents[a.ID] = m
+	}
+	switch a.State {
+	case session.StateWorking, session.StateNeedsInput:
+		if m.turnAt.IsZero() {
+			m.turnAt = now
+			if !w.started {
+				m.turnAt = time.Unix(a.UpdatedAt, 0) // it was already at it
+			}
+		}
+	default:
+		if !m.turnAt.IsZero() {
+			m.worked, m.turnAt = now.Sub(m.turnAt), time.Time{}
+		}
+	}
+	e := event{kind: kindOf(a), at: a.UpdatedAt}
+	if e.kind == evDone && m.worked < idleAfter {
+		e.kind = ""
+	}
+	if e.kind == "" {
+		e.at = 0
+	}
+	if e != m.event {
+		m.event, m.from, m.told = e, now, false
+	}
+	return m
+}
+
+func kindOf(a store.Agent) string {
+	switch a.State {
+	case session.StateNeedsInput:
+		return evNeeds
+	case session.StateAuthRequired:
+		return evAuth
+	case session.StateOverLimit:
+		return evLimit
+	case session.StateError:
+		return evError
+	case session.StateIdle:
+		if a.Attention { // finished, and the user hasn't looked yet
+			return evDone
+		}
+	}
+	return ""
+}
+
+// deliver sends one notification for everything due in a session, or takes
+// the last one away when nothing in it is waiting any more.
+func (w *Watcher) deliver(ctx context.Context, v session.View, ds []due, open bool, to Target, details bool, now time.Time) {
+	m := w.sessions[v.ID]
+	if m == nil {
+		m = &sessionMemory{}
+		w.sessions[v.ID] = m
+	}
+	if !open {
+		w.clear(ctx, v.ID, m)
+		return
+	}
+	if len(ds) == 0 || (!m.last.IsZero() && now.Sub(m.last) < spacing) || now.Before(w.retryAt) {
+		return
+	}
+	msg := w.message(v, ds, details)
+	err := w.d.Sender.Send(ctx, to, msg)
+	w.setErr(err)
+	if err != nil {
+		slog.Warn("notification not sent", "err", err)
+		w.retryAt = now.Add(retry)
+		return
+	}
+	for _, d := range ds {
+		d.m.told = true
+	}
+	m.last, m.shown = now, &to
+}
+
+func (w *Watcher) clear(ctx context.Context, id string, m *sessionMemory) {
+	if m.shown == nil {
+		return
+	}
+	to := *m.shown
+	m.shown = nil // one try: a notification left behind does no harm
+	if err := w.d.Sender.Clear(ctx, to, seqOf(id)); err != nil {
+		slog.Debug("notification not cleared", "err", err)
+	}
+}
+
+// seqOf names a session to the server without saying which one it is.
+func seqOf(id string) string {
+	h := sha256.Sum256([]byte("tofu notification " + id))
+	return hex.EncodeToString(h[:8])
+}
+
+var names = map[string]string{"claude": "Claude Code", "agy": "Antigravity", "shell": "A shell"}
+
+// says are the titles, most urgent first.
+var says = []struct {
+	kind, text, tag string
+	priority        int
+}{
+	{evNeeds, " needs you", "raising_hand", PriorityHigh},
+	{evAuth, " needs you to sign in", "key", PriorityHigh},
+	{evLimit, " reached its limit", "hourglass", PriorityHigh},
+	{evError, " stopped with an error", "warning", PriorityHigh},
+	{evDone, " finished", "white_check_mark", PriorityDefault},
+}
+
+// message never contains anything from the conversation: the server can read
+// it. The session's name and link are there only if the user asked for them.
+func (w *Watcher) message(v session.View, ds []due, details bool) Message {
+	var lines []string
+	out := Message{Seq: seqOf(v.ID)}
+	for _, s := range says {
+		for _, d := range ds {
+			if d.m.event.kind != s.kind {
+				continue
+			}
+			name := names[d.agent]
+			if name == "" {
+				name = "An agent"
+			}
+			if out.Title == "" {
+				out.Title, out.Tag, out.Priority = name+s.text, s.tag, s.priority
+			} else {
+				lines = append(lines, name+s.text)
+			}
+		}
+	}
+	if details {
+		where := []string{v.ProjectID, w.d.Device}
+		if v.Title != "" {
+			where = append([]string{v.Title}, where...)
+		}
+		lines = append(lines, strings.Join(where, " · "))
+		if w.d.URL != "" {
+			out.Click = w.d.URL + "/#/s/" + strings.NewReplacer(":", "%3A", "/", "%2F").Replace(w.d.URL) + "/" + v.ID
+		}
+	} else {
+		lines = append(lines, "Open Tofu to see it.")
+	}
+	out.Body = strings.Join(lines, "\n")
+	return out
+}

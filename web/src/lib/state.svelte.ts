@@ -1,3 +1,4 @@
+import { watchActivity } from './alerts'
 import { ApiError, Daemon, type Paired } from './api'
 import { applyEvent, EventStream } from './events'
 import { loadPaired, parseFragment, savePaired, upsert } from './pairing'
@@ -91,6 +92,7 @@ class App {
       if (!document.hidden) this.wakeUp()
     })
     window.addEventListener('online', () => this.wakeUp())
+    watchActivity(window, () => this.#streams.forEach((s) => s.active()))
     const mq = matchMedia('(max-width: 760px)')
     mq.addEventListener('change', () => (this.narrow = mq.matches))
   }

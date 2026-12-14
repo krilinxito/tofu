@@ -2,6 +2,7 @@
   import qrcode from 'qrcode-generator'
   import { app, type Theme } from '../state.svelte'
   import { pairLink, parseLink } from '../pairing'
+  import Alerts from './Alerts.svelte'
   import Icon from './Icon.svelte'
   import type { IconName } from '../icons'
 
@@ -104,6 +105,8 @@
       <p class="muted small">On the device, run <code>tailscale serve --bg 47800</code> once.</p>
     </section>
 
+    <Alerts />
+
     <section>
       <h3 class="label">Theme</h3>
       <div class="seg">
@@ -138,7 +141,7 @@
   section {
     padding: 18px 0;
   }
-  section + section {
+  .content section:not(:first-child) {
     border-top: 1px solid var(--line);
   }
   h3 {
@@ -204,29 +207,6 @@
   }
   .pair-text .btn {
     margin: 0 0 10px -10px;
-  }
-  .seg {
-    display: inline-flex;
-    gap: 2px;
-    padding: 3px;
-    margin-bottom: 12px;
-    border-radius: 10px;
-    background: var(--bg-side);
-  }
-  .seg button {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 12px;
-    border: 0;
-    border-radius: 7px;
-    background: none;
-    color: var(--fg-soft);
-  }
-  .seg button.sel {
-    background: var(--bg-raise);
-    color: var(--fg);
-    box-shadow: 0 1px 2px #0001;
   }
   code {
     font-family: var(--font-mono);

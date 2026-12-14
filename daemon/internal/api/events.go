@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"time"
@@ -26,7 +27,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return // Accept already wrote the response
 	}
 	defer conn.CloseNow()
-	ctx := conn.CloseRead(s.Ctx) // clients only listen
+	ctx, stop := context.WithCancel(s.Ctx)
+	defer stop()
+	go s.listen(ctx, stop, conn)
 	snap, changes, cancel, err := s.Registry.Subscribe(ctx)
 	if err != nil {
 		slog.Error("events", "err", err)
@@ -64,6 +67,25 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				return
 			}
+		}
+	}
+}
+
+// listen reads what clients say: only that the user is there (§14), so their
+// phone stays quiet. It ends the stream when the client goes away.
+func (s *Server) listen(ctx context.Context, stop context.CancelFunc, conn *websocket.Conn) {
+	defer stop()
+	conn.SetReadLimit(1024)
+	for {
+		typ, b, err := conn.Read(ctx)
+		if err != nil {
+			return
+		}
+		var m struct {
+			Type string `json:"type"`
+		}
+		if typ == websocket.MessageText && json.Unmarshal(b, &m) == nil && m.Type == "active" {
+			s.Notifier.Active()
 		}
 	}
 }

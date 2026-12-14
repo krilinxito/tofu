@@ -153,3 +153,23 @@ export interface Entry {
   mtime: number
   secret?: boolean
 }
+
+export interface NotifySettings {
+  on: boolean
+  url: string // the ntfy server
+  topic: string // works like a password
+  details: boolean
+  idle_after_minutes: number
+}
+
+/** What the user can change on a device (daemon/internal/settings). */
+export interface DeviceSettings {
+  notify: NotifySettings
+  power: { keep_awake: boolean; release_after_minutes: number }
+  status: { awake: boolean; awake_error?: string; notify_error?: string }
+}
+
+export interface SettingsPatch {
+  notify?: Partial<Pick<NotifySettings, 'on' | 'url' | 'topic' | 'details'>>
+  power?: { keep_awake?: boolean }
+}

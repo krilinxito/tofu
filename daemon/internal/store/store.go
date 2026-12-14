@@ -75,6 +75,8 @@ CREATE TABLE usage_samples (
   input_tokens INTEGER, output_tokens INTEGER, ctx_used_pct REAL, model TEXT
 );
 CREATE TABLE account_quota (agent TEXT, bucket TEXT, ts INTEGER, used_pct REAL, resets_at INTEGER);
+`, `
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

@@ -13,9 +13,13 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
+	"github.com/krilinxito/tofu/daemon/internal/config"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
+	"github.com/krilinxito/tofu/daemon/internal/notify"
+	"github.com/krilinxito/tofu/daemon/internal/power"
 	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/session"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 	"github.com/krilinxito/tofu/daemon/internal/transcript"
 )
@@ -27,7 +31,25 @@ type env struct {
 	fake     *mux.Fake
 	dir      string
 	attached chan []string
+	sent     *sender
+	notifier *notify.Watcher
 }
+
+type sender struct {
+	msgs []notify.Message
+	fail error
+}
+
+func (s *sender) Send(_ context.Context, _ notify.Target, m notify.Message) error {
+	s.msgs = append(s.msgs, m)
+	return s.fail
+}
+func (s *sender) Clear(context.Context, notify.Target, string) error { return nil }
+
+type noSleep struct{}
+
+func (noSleep) Hold() error    { return nil }
+func (noSleep) Release() error { return nil }
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
@@ -52,7 +74,14 @@ func newEnv(t *testing.T) *env {
 	e := &env{token: tok, fake: f, dir: dir, attached: make(chan []string, 1)}
 	e.reg = session.New(session.Deps{Store: st, Mux: f, Transcripts: transcript.Dirs{filepath.Join(dir, "logs")},
 		Commands: map[string]string{"claude": "claude", "agy": "agy", "shell": ""}})
+	set, err := settings.New(context.Background(), st, &config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.sent = &sender{}
+	e.notifier = notify.New(notify.Deps{Settings: set.Get, Sender: e.sent})
 	s := &Server{
+		Settings: set, Notifier: e.notifier, Power: power.NewKeeper(noSleep{}, set.Get, nil),
 		Registry: e.reg,
 		Projects: pm, Auth: as, OwnerLogin: "me@example.com",
 		Device: DeviceInfo{Name: "pc", Mux: "fake"},

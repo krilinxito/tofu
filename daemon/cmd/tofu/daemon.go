@@ -17,8 +17,11 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/auth"
 	"github.com/krilinxito/tofu/daemon/internal/config"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
+	"github.com/krilinxito/tofu/daemon/internal/notify"
+	"github.com/krilinxito/tofu/daemon/internal/power"
 	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/session"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 	"github.com/krilinxito/tofu/daemon/internal/tailnet"
 	"github.com/krilinxito/tofu/daemon/internal/transcript"
@@ -105,6 +108,10 @@ func runDaemon(args []string) error {
 		slog.Warn("initial reconcile", "err", err)
 	}
 	go reg.Watch(ctx, 2*time.Second, e.cfg.Retention())
+	set, err := settings.New(ctx, st, e.cfg)
+	if err != nil {
+		return err
+	}
 
 	// Remote access (§12 S3) is limited to owner_login; by default that's the
 	// Tailscale login this device is signed in with.
@@ -117,7 +124,13 @@ func runDaemon(args []string) error {
 	if owner == "" {
 		slog.Warn("no owner_login and no Tailscale login: remote (tailnet) requests will be refused")
 	}
+	notifier := notify.New(notify.Deps{Settings: set.Get, Sender: notify.Ntfy{}, Device: e.cfg.Device.Name, URL: self.URL()})
+	keeper := power.NewKeeper(power.New(), set.Get, nil)
+	defer keeper.Stop()
+	go watchSessions(ctx, reg, notifier, keeper)
+
 	srv := &api.Server{
+		Settings: set, Notifier: notifier, Power: keeper,
 		Registry: reg, Projects: projects, Auth: e.auth, OwnerLogin: owner, Ctx: ctx,
 		Origins: api.OriginPolicy{Extra: e.cfg.CORSOrigins},
 		Home:    userHome(),
@@ -144,6 +157,27 @@ func runDaemon(args []string) error {
 	// Agents keep running in the multiplexer (AGENTS.md hard rule 3).
 	slog.Info("daemon stopped; agent sessions left running")
 	return nil
+}
+
+// watchSessions keeps notifications and the device's sleep in step with what
+// the agents do.
+func watchSessions(ctx context.Context, reg *session.Registry, n *notify.Watcher, k *power.Keeper) {
+	t := time.NewTicker(2 * time.Second)
+	defer t.Stop()
+	for {
+		live, err := reg.List(ctx, "", false)
+		if err == nil {
+			k.Look(live)
+			n.Look(ctx, live)
+		} else if ctx.Err() == nil {
+			slog.Warn("watch sessions", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
 }
 
 // userHome is the folder the project picker may browse (ADR 0006).

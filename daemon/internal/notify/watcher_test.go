@@ -1,0 +1,224 @@
+package notify
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/krilinxito/tofu/daemon/internal/session"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
+	"github.com/krilinxito/tofu/daemon/internal/store"
+)
+
+type fakeSender struct {
+	sent    []Message
+	to      []Target
+	cleared []string
+	fail    error
+}
+
+func (f *fakeSender) Send(_ context.Context, to Target, m Message) error {
+	if f.fail != nil {
+		return f.fail
+	}
+	f.sent, f.to = append(f.sent, m), append(f.to, to)
+	return nil
+}
+
+func (f *fakeSender) Clear(_ context.Context, _ Target, seq string) error {
+	f.cleared = append(f.cleared, seq)
+	return nil
+}
+
+// world is a watcher over sessions the test moves by hand.
+type world struct {
+	t    *testing.T
+	w    *Watcher
+	f    *fakeSender
+	now  time.Time
+	set  settings.Settings
+	live []session.View
+}
+
+func newWorld(t *testing.T, agents ...string) *world {
+	x := &world{t: t, f: &fakeSender{}, now: time.Unix(1797200000, 0)}
+	x.set.Notify = settings.Notify{On: true, URL: "https://ntfy.test", Topic: "t", IdleAfter: 3}
+	x.w = New(Deps{Settings: func() settings.Settings { return x.set }, Sender: x.f, Device: "pc",
+		URL: "https://pc.tail.ts.net", Now: func() time.Time { return x.now }})
+	v := session.View{Session: store.Session{ID: "S1", ProjectID: "shop", Title: "Fix login"}}
+	for i, k := range agents {
+		v.Agents = append(v.Agents, store.Agent{ID: string(rune('a' + i)), Kind: k, State: session.StateIdle, UpdatedAt: x.now.Unix()})
+	}
+	x.live = []session.View{v}
+	x.pass(2 * time.Second)
+	return x
+}
+
+func (x *world) state(i int, s string) {
+	a := &x.live[0].Agents[i]
+	a.State, a.UpdatedAt, a.Attention = s, x.now.Unix(), false
+}
+
+// pass lets time go by, looking every two seconds as the daemon does.
+func (x *world) pass(d time.Duration) {
+	for end := x.now.Add(d); x.now.Before(end); x.now = x.now.Add(2 * time.Second) {
+		x.w.Look(context.Background(), x.live)
+	}
+}
+
+func (x *world) want(titles ...string) {
+	x.t.Helper()
+	var got []string
+	for _, m := range x.f.sent {
+		got = append(got, m.Title)
+	}
+	if strings.Join(got, "|") != strings.Join(titles, "|") {
+		x.t.Fatalf("sent %q, want %q", got, titles)
+	}
+}
+
+func TestNeedsInputIsToldOnceAndCleared(t *testing.T) {
+	x := newWorld(t, "claude")
+	x.state(0, session.StateWorking)
+	x.pass(10 * time.Second)
+	x.state(0, session.StateNeedsInput)
+	x.pass(2 * time.Second)
+	x.want() // it may resolve itself
+	x.pass(10 * time.Minute)
+	x.want("Claude Code needs you")
+	if m := x.f.sent[0]; m.Priority != PriorityHigh || m.Click != "" || strings.Contains(m.Body+m.Title, "Fix login") || m.Body == "" || strings.Contains(m.Seq, "S1") {
+		t.Fatalf("names must not be sent unless asked: %+v", m)
+	}
+	if len(x.f.cleared) != 0 {
+		t.Fatal("still waiting")
+	}
+	x.state(0, session.StateWorking)
+	x.pass(10 * time.Second)
+	if len(x.f.cleared) != 1 || x.f.cleared[0] != x.f.sent[0].Seq {
+		t.Fatal("an answered question leaves the phone", x.f.cleared)
+	}
+}
+
+func TestAnsweredRightAwayIsNotTold(t *testing.T) {
+	x := newWorld(t, "claude")
+	x.state(0, session.StateNeedsInput)
+	x.pass(2 * time.Second)
+	x.state(0, session.StateWorking)
+	x.pass(time.Minute)
+	x.want()
+}
+
+func TestNextQuestionWaitsItsTurn(t *testing.T) {
+	x := newWorld(t, "claude")
+	x.state(0, session.StateNeedsInput)
+	x.pass(6 * time.Second)
+	x.state(0, session.StateWorking)
+	x.pass(4 * time.Second)
+	x.state(0, session.StateNeedsInput)
+	x.pass(30 * time.Second)
+	x.want("Claude Code needs you")
+	x.pass(40 * time.Second)
+	x.want("Claude Code needs you", "Claude Code needs you")
+}
+
+func TestFinished(t *testing.T) {
+	x := newWorld(t, "agy")
+	done := func(worked time.Duration) {
+		x.state(0, session.StateWorking)
+		x.pass(worked)
+		x.state(0, session.StateIdle)
+		x.live[0].Agents[0].Attention = true
+		x.pass(10 * time.Second)
+	}
+	done(2 * time.Minute)
+	x.want() // short turns aren't worth a buzz
+	done(4 * time.Minute)
+	x.want("Antigravity finished")
+	if x.f.sent[0].Priority != PriorityDefault {
+		t.Fatal("finishing isn't urgent")
+	}
+	// Seen in Tofu: gone from the phone.
+	x.live[0].Agents[0].Attention = false
+	x.pass(4 * time.Second)
+	if len(x.f.cleared) != 1 {
+		t.Fatal(x.f.cleared)
+	}
+}
+
+func TestQuestionsDoNotCutATurnShort(t *testing.T) {
+	x := newWorld(t, "claude")
+	x.state(0, session.StateWorking)
+	x.pass(2 * time.Minute)
+	x.state(0, session.StateNeedsInput)
+	x.pass(2 * time.Second)
+	x.state(0, session.StateWorking)
+	x.pass(90 * time.Second)
+	x.state(0, session.StateIdle)
+	x.live[0].Agents[0].Attention = true
+	x.pass(10 * time.Second)
+	x.want("Claude Code finished")
+}
+
+func TestQuietWhileTheUserIsThere(t *testing.T) {
+	x := newWorld(t, "claude", "agy")
+	x.w.Active()
+	x.state(0, session.StateNeedsInput)
+	x.state(1, session.StateError)
+	x.pass(50 * time.Second)
+	x.want()
+	x.pass(20 * time.Second) // they left without answering; the error they saw
+	x.want("Claude Code needs you")
+}
+
+func TestOneNotificationPerSession(t *testing.T) {
+	x := newWorld(t, "claude", "agy", "claude")
+	x.set.Notify.Details = true
+	x.state(0, session.StateError)
+	x.state(1, session.StateNeedsInput)
+	x.pass(10 * time.Second)
+	x.want("Antigravity needs you")
+	m := x.f.sent[0]
+	if m.Body != "Claude Code stopped with an error\nFix login · shop · pc" || m.Click != "https://pc.tail.ts.net/#/s/https%3A%2F%2Fpc.tail.ts.net/S1" {
+		t.Fatalf("%+v", m)
+	}
+}
+
+func TestOffOrOldMeansSilent(t *testing.T) {
+	x := newWorld(t, "claude")
+	x.set.Notify.On = false
+	x.state(0, session.StateNeedsInput)
+	x.pass(time.Minute)
+	x.set.Notify.On = true // what was already waiting isn't news
+	x.pass(time.Minute)
+	x.want()
+
+	// The same for a daemon that starts with an agent waiting.
+	w2 := New(x.w.d)
+	x.w = w2
+	x.pass(time.Minute)
+	x.want()
+}
+
+func TestRetriesWhenTheServerFails(t *testing.T) {
+	x := newWorld(t, "claude")
+	x.f.fail = errors.New("down")
+	x.state(0, session.StateNeedsInput)
+	x.pass(20 * time.Second)
+	if x.w.Err() != "down" {
+		t.Fatal(x.w.Err())
+	}
+	x.f.fail = nil
+	x.pass(40 * time.Second)
+	x.want("Claude Code needs you")
+	if x.w.Err() != "" {
+		t.Fatal(x.w.Err())
+	}
+	// Ending the session takes it off the phone too.
+	x.live = nil
+	x.pass(2 * time.Second)
+	if len(x.f.cleared) != 1 || len(x.w.agents) != 0 || len(x.w.sessions) != 0 {
+		t.Fatalf("%+v", x.f.cleared)
+	}
+}

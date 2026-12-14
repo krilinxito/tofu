@@ -1,4 +1,16 @@
-import type { Agent, Answer, DeviceInfo, DirListing, Entry, Project, Prompt, Session, TranscriptPage } from './types'
+import type {
+  Agent,
+  Answer,
+  DeviceInfo,
+  DeviceSettings,
+  DirListing,
+  Entry,
+  Project,
+  Prompt,
+  Session,
+  SettingsPatch,
+  TranscriptPage,
+} from './types'
 
 /** A daemon this browser is paired with (DESIGN §13.3). */
 export interface Paired {
@@ -65,6 +77,15 @@ export class Daemon {
 
   device(signal?: AbortSignal) {
     return this.json<DeviceInfo>('GET', '/device', undefined, signal)
+  }
+  settings() {
+    return this.json<DeviceSettings>('GET', '/settings')
+  }
+  changeSettings(p: SettingsPatch) {
+    return this.json<DeviceSettings>('PATCH', '/settings', p)
+  }
+  testNotify() {
+    return this.json<void>('POST', '/notify/test')
   }
   async sessions(signal?: AbortSignal) {
     return (await this.json<{ sessions: Session[] }>('GET', '/sessions?all=1', undefined, signal)).sessions

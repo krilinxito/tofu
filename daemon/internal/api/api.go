@@ -17,9 +17,12 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/agent"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
+	"github.com/krilinxito/tofu/daemon/internal/notify"
+	"github.com/krilinxito/tofu/daemon/internal/power"
 	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/ptybridge"
 	"github.com/krilinxito/tofu/daemon/internal/session"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
 )
 
 type Server struct {
@@ -29,6 +32,9 @@ type Server struct {
 	OwnerLogin string
 	Device     DeviceInfo
 	Origins    OriginPolicy
+	Settings   *settings.Manager
+	Notifier   *notify.Watcher
+	Power      *power.Keeper
 	// Home is the folder the picker may browse (ADR 0006); "" disables it.
 	Home string
 	// Ctx ends PTY bridges when the daemon shuts down.
@@ -64,6 +70,9 @@ func (s *Server) Handler() http.Handler {
 	const agentPath = v1 + "/sessions/{s}/agents/{a}"
 	api := http.NewServeMux()
 	api.HandleFunc("GET "+v1+"/device", s.device)
+	api.HandleFunc("GET "+v1+"/settings", s.getSettings)
+	api.HandleFunc("PATCH "+v1+"/settings", s.patchSettings)
+	api.HandleFunc("POST "+v1+"/notify/test", s.testNotify)
 
 	api.HandleFunc("GET "+v1+"/projects", s.listProjects)
 	api.HandleFunc("POST "+v1+"/projects", s.addProject)

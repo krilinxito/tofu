@@ -59,6 +59,11 @@ export class EventStream {
     }
   }
 
+  /** Tells the device that the user is using Tofu. */
+  active() {
+    if (this.#ws?.readyState === WebSocket.OPEN) this.#ws.send(JSON.stringify({ type: 'active' }))
+  }
+
   restart() {
     if (this.#stopped) return
     const old = this.#ws

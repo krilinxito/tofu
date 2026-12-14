@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.7 (Phases 3, 5 and 5.1 implemented). Living document: change it as decisions change.
+> **Status:** v0.8 (Phases 3, 4, 5 and 5.1 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -468,6 +468,7 @@ CREATE TABLE usage_samples (
   input_tokens INTEGER, output_tokens INTEGER, ctx_used_pct REAL, model TEXT
 );
 CREATE TABLE account_quota (agent TEXT, bucket TEXT, ts INTEGER, used_pct REAL, resets_at INTEGER);
+CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- changes made in the app (ADR 0009)
 ```
 
 Retention: ended sessions (with their agents, subagents, events, usage) after `sessions.retention_days` (30); `events` 30 days; `usage_samples` downsampled to 1/min after 24 h.
@@ -512,6 +513,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | Method & path | Purpose |
 |---|---|
 | `GET /device` | name, os, version, tags, agents installed (+versions), MCP server names, power/battery, online peers seen |
+| `GET /settings` · `PATCH /settings` | `{notify: {on, url, topic, details, idle_after_minutes}, power: {keep_awake, release_after_minutes}, status}`; PATCH takes `on`, `url`, `topic` ("" = new one), `details`, `keep_awake` (ADR 0009) |
+| `POST /notify/test` | sends a test notification; 502 if the server refuses |
 | `GET /projects` · `POST /projects` `{root, slug?}` · `DELETE /projects/{p}` | registered projects; delete refuses builtin/config projects and projects with live sessions; never touches files |
 | `POST /projects` `{parent, name, git?}` | new project: creates folder `name` inside `parent` (which must be inside the user's home, ADR 0006), optional `git init`, registers it |
 | `GET /fs/dirs?path=` | folder picker (ADR 0006): sub-folder **names** of `~/path` only, never files; hidden folders and AppData skipped |
@@ -548,7 +551,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - `GET /sessions/{s}/agents/{a}/pty?cols=&rows=` → PTY bridge. Server→client: **binary** frames (raw terminal bytes). Client→server: text JSON `{"t":"in","d":"..."}` or `{"t":"resize","cols":120,"rows":40}`. One attach client per WS; closing the WS kills only the attach client, never the agent.
 - `GET /events` → JSON stream. First `snapshot {sessions}`, then `session.created|updated|ended {session}` with the whole session and
   `session.deleted {id}`; a client that falls behind is disconnected and resyncs by reconnecting. Later phases add `usage.updated`,
-  `file.changed {project, path}`, `device.updated`, `limit.hit`. Clients ignore types they don't know.
+  `file.changed {project, path}`, `device.updated`, `limit.hit`. Clients ignore types they don't know. Clients send `{"type":"active"}` at most
+  every 20 s while the user is doing something (§14).
 
 ---
 
@@ -579,6 +583,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - **S12.** **Transcripts.** Clients never name a file: they ask for an agent's or subagent's conversation. Its path comes from the agent's own reports,
   and is read only if it is a regular `.jsonl` file below `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`) or agy's `brain/` folder.
   The web client treats agents' markdown as untrusted: HTML is shown as text, only `http(s)`/`mailto` links open, and images aren't loaded.
+- **S14.** **What leaves the device.** Only notifications, only after the user turns them on, and only to the ntfy server they chose (§14). The topic is
+  a secret: shown in Settings, never logged.
 - **S13.** **Images of a conversation** are named by item and position, never by path. agy's are files whose path is in the transcript: one is read only
   if it is a regular file inside that conversation's own folder (no links out of it, no network paths). Whatever the source, the bytes must be a
   PNG, JPEG, GIF or WebP; they are served with that type, `nosniff` and a `sandbox` CSP.
@@ -645,12 +651,17 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 
 ---
 
-## 14. Notifications
+## 14. Notifications (Phase 4, ADR 0009)
 
-- Trigger: transition to `needs_input`, `error`, `auth_required`, `over_limit`, or `idle` after `working` > N min (configurable, default 3 min).
-- Transport: `POST https://ntfy.sh/<secret-topic>` (or self-hosted URL) with headers `Title`, `Priority` (needs_input = high), `Tags`, `Click` (deep link, P2).
-- Debounce: max 1 notification per session per 60 s; collapse bursts.
-- Disabled automatically in local mode when the app window on that device is focused [DECISION].
+- **Off by default**; turned on per device in Settings, which makes a random topic and helps subscribing the phone.
+- Trigger: `needs_input`, `error`, `auth_required` or `over_limit` lasting 3 s, or a finished turn the user hasn't seen that took
+  N min or more (`idle_after_minutes`, default 3). `needs_input` doesn't interrupt the count.
+- Transport: JSON `POST` to the server (`https://ntfy.sh` or self-hosted without login): `title`, `message`, `priority` (4; finished = 3), `tags`,
+  `sequence_id` (a hash of the session), `click`.
+- **Content:** which agent and what happened. Session name, project, device and the link only with "Show session names". Never conversation text.
+- One per session, at most one every 60 s: a new one replaces the last. It is cleared from the phone when nothing in the session is waiting.
+- Quiet while the user is using Tofu on any device (activity in the last 60 s); questions and finished turns are told when they leave.
+- A failed delivery is retried after 30 s and shown in Settings.
 
 ---
 
@@ -663,8 +674,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 `.tofu/project.toml` MAY declare `requires = ["adobe"]`. "New session" suggests matching devices and warns if none is online.
 
 ### 15.3 Keep-awake
-- While ≥ 1 session is `working` or `needs_input`: hold the inhibitor. Release 2 min after all are idle/ended.
-- Windows: `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)` from a dedicated thread. Linux: `systemd-inhibit --what=sleep:idle … sleep infinity` child. macOS: `caffeinate -i -w <pid>`.
+- While ≥ 1 agent is `working` or `needs_input`: hold the inhibitor. Release 2 min after all are idle/ended, or when the daemon stops. The screen
+  may turn off. Can be turned off in Settings.
+- Windows: `SetThreadExecutionState(ES_CONTINUOUS|ES_SYSTEM_REQUIRED)` from a dedicated thread. Linux: `systemd-inhibit --what=sleep:idle … sleep infinity` child. macOS: `caffeinate -i -w <pid>`. (Linux and macOS: compiled, not yet tried on a real device.)
 - Lid close: document Windows power settings ("When I close the lid: Do nothing") for the laptop-as-host mode; Tofu doesn't change OS settings.
 - Optional (P2): Wake-on-LAN for the PC via another device on the home network.
 
@@ -789,9 +801,9 @@ retention_days = 30                 # ended sessions kept in history; 0 = foreve
 default_soft_usd = 2.0
 default_hard_usd = 5.0
 
-[notify]
+[notify]                            # starting values; changes made in Settings win (ADR 0009)
 ntfy_url = "https://ntfy.sh"
-ntfy_topic = "tofu-<random-32-chars>"
+ntfy_topic = ""                     # setting one turns notifications on
 idle_after_minutes = 3
 
 [power]
@@ -846,10 +858,10 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 | **5. Reader view** | transcript parsers (Claude, then agy, incl. subagent transcripts) from fixtures, phone reader UI, input + key actions, resume ended agents. | Full session usable from phone without opening the terminal for normal prompts. |
 | **5.1 Chat on the desktop** | the reader as default view everywhere, live steps, goal and step list, images, details beside the chat. | On the PC, a session opens as a chat; a list of steps advances live with both agents; an image the agent opens is visible. |
 | **6. Files** | viewers (md, pdf, image, audio waveform, video, code), watcher, secret masking, editor with ETag. | View a new screenshot, a PDF and an audio waveform from the phone; edit `.env` safely. |
-| **7. Desktop app** | Tauri desktop wrap, multi-daemon client, `tailscale status` discovery. | Laptop app shows PC + laptop sessions in one list. |
+| **7. Desktop app** | Tauri desktop wrap, multi-daemon client, `tailscale status` discovery, native Windows notifications. | Laptop app shows PC + laptop sessions in one list. |
 | **8. Worktrees + usage/limits** | worktree endpoints, usage samples, soft/hard limits, quota panel. | A hard limit interrupts a running agent and blocks new input from Tofu. |
 | **9. Board + restore + extension sharing** | `.tofu/` cards/roadmap UI, start-from-card, `tofu init`, `tofu restore`; sharing skills, MCP servers and plugins between agents and devices (§19.1). | Card created on PC → visible on laptop after git pull → session started from it. A skill picked on the PC works in an agent on the laptop; a shared MCP server asks for its keys there and none are sent. |
-| **10. Android app** | Tauri Android build, pairing via QR. | APK installed on the phone; works over Tailscale. |
+| **10. Android app** | Tauri Android build, pairing via QR, Tofu's own notifications (name, icon, buttons) instead of the ntfy app's; how they are delivered is still open. | APK installed on the phone; works over Tailscale. |
 | **P2 backlog** | board MCP server, WoL, Tofu config export/import, POSIX path display, deep links, ACP mode. | — |
 
 ---
@@ -875,7 +887,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 ## 25. Open questions
 
 1. **Secrets sync:** sops+age in git, or manual copy?
-2. **ntfy:** public ntfy.sh with a secret topic, or self-hosted on the VPS?
+2. **ntfy:** starts with public ntfy.sh and a secret topic (ADR 0009). Self-host on the VPS later? A server with login would need a token setting.
 3. **Frontend:** keep Svelte 5 [DECISION], or React?
 4. **Token limits scope:** per session only, or also per project per day?
 5. **Board scope:** one board per project (current spec) OK?
@@ -906,6 +918,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.8:** Phase 4. Notifications through ntfy and keep-awake (§14, §15.3, S14, ADR 0009), `GET/PATCH /settings`, `POST /notify/test`, a `settings`
+  table. "Quiet while focused" became "quiet while in use".
 - **v0.7:** Phase 5.1. The chat is the default view on the desktop too. Goal and step list of both agents, images of a conversation
   (`transcript/image`, S13), details beside the chat (§9.6, §13.1). agy's finished steps (`done`) were shown as pending: fixed.
 - **v0.6:** Phase 5. Reader view (§9.6): parsed conversations of agents and subagents, dialogs read from the screen and answered from the chat, typed
