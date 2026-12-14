@@ -1,0 +1,418 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/krilinxito/tofu/daemon/internal/agent"
+	"github.com/krilinxito/tofu/daemon/internal/errs"
+	"github.com/krilinxito/tofu/daemon/internal/store"
+)
+
+const (
+	// recentSubagents is how many finished subagents a session still shows.
+	recentSubagents = 6
+	// authGrace hides the sign-in step agy goes through on every start.
+	authGrace = 15 * time.Second
+	// eventDays is how long state changes are kept (DESIGN §10.2).
+	eventDays = 30
+)
+
+// track is what the registry remembers about a live agent between reports.
+// It is rebuilt from the stored state after a daemon restart.
+type track struct {
+	base    string          // state without open waits and running subagents
+	waits   map[wait]bool   // what the agent is blocked on
+	running map[string]bool // subagents that haven't stopped
+	marker  float64         // last progress marker
+	last    time.Time       // newest turn change applied
+	authAt  time.Time       // when agy started signing in, if it hasn't finished
+	closed  bool            // its conversation ended; the next one replaces it
+}
+
+// turnChange are the events that decide whether an older report is outdated.
+var turnChange = map[agent.Type]bool{
+	agent.Prompted: true, agent.TurnDone: true, agent.Interrupted: true, agent.Failed: true, agent.Snapshot: true,
+}
+
+// wait is one open question to the user. Subagents can have their own.
+type wait struct{ owner, key string }
+
+func (r *Registry) trackOf(ctx context.Context, a store.Agent) (*track, error) {
+	if t, ok := r.tracks[a.ID]; ok {
+		return t, nil
+	}
+	t := &track{base: a.State, waits: map[wait]bool{}, running: map[string]bool{}}
+	if a.State == StateNeedsInput {
+		t.base, t.waits[wait{}] = StateWorking, true
+	}
+	subs, err := r.d.Store.ListSubagents(ctx, a.ID, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range subs {
+		t.running[s.ID] = true
+	}
+	r.tracks[a.ID] = t
+	return t, nil
+}
+
+// state combines the parts (DESIGN §10.1): an open question wins, and an
+// agent that finished its turn but still has subagents running is working.
+func (t *track) state() string {
+	switch {
+	case len(t.waits) > 0:
+		return StateNeedsInput
+	case t.base == StateIdle && len(t.running) > 0:
+		return StateWorking
+	}
+	return t.base
+}
+
+func (t *track) resolve(owner, key string) {
+	for w := range t.waits {
+		// An unnamed wait (a late Notification) ends with whatever comes next.
+		// Nothing reports that a subagent was refused a permission, so for
+		// those any later tool call means it moved on.
+		if w == (wait{}) || key == "" || w == (wait{owner, key}) || (owner != "" && w.owner == owner) {
+			delete(t.waits, w)
+		}
+	}
+}
+
+func (t *track) resolveOwner(owner string) {
+	for w := range t.waits {
+		if w.owner == owner {
+			delete(t.waits, w)
+		}
+	}
+}
+
+// Observe applies what an agent of the given kind reported at time `at`.
+// Reports that don't belong to the agent are ignored.
+func (r *Registry) Observe(ctx context.Context, agentID, kind string, at time.Time, b agent.Batch) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, err := r.d.Store.GetAgent(ctx, agentID)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("%w: agent %s", errs.NotFound, agentID)
+	} else if err != nil {
+		return err
+	}
+	if a.EndedAt != 0 || a.Kind != kind || (b.Conversation == "" && len(b.Events) == 0) {
+		return nil
+	}
+	t, err := r.trackOf(ctx, a)
+	if err != nil {
+		return err
+	}
+	old, wasClosed := a, t.closed
+	if !r.link(&a, t, b) {
+		return nil
+	}
+	if a.Conversation != old.Conversation && old.Conversation != "" {
+		// A new conversation starts clean.
+		*t = track{base: StateIdle, waits: map[wait]bool{}, running: map[string]bool{}, last: t.last}
+		if err := r.d.Store.EndSubagents(ctx, a.ID, r.d.Now().Unix()); err != nil {
+			return err
+		}
+		a.Attention = false
+	} else if wasClosed && b.Switch {
+		t.closed = false
+	}
+	subsChanged := false
+	for _, e := range b.Events {
+		// Hooks run in parallel, so a report can arrive after a newer one.
+		// Subagents are tracked regardless; states only move forward.
+		stale := at.Before(t.last)
+		if !stale && turnChange[e.Type] {
+			t.last = at
+		}
+		ch, err := r.applySubs(ctx, a.ID, t, e)
+		if err != nil {
+			return err
+		}
+		subsChanged = subsChanged || ch
+		if !stale {
+			r.applyState(&a, t, e, old.State)
+		}
+	}
+	return r.saveObserved(ctx, old, a, t, subsChanged)
+}
+
+// link keeps the agent tied to its own conversation. It returns false for
+// reports from another one: an agent started inside this agent's shell
+// inherits its TOFU_AGENT_ID.
+func (r *Registry) link(a *store.Agent, t *track, b agent.Batch) bool {
+	if b.Conversation == "" {
+		return true
+	}
+	if a.Conversation != b.Conversation {
+		if a.Conversation != "" && !b.Switch && !t.closed {
+			return false
+		}
+		a.Conversation, a.Transcript = b.Conversation, ""
+	}
+	if b.Transcript != "" {
+		a.Transcript = b.Transcript
+	}
+	return true
+}
+
+// applyState updates the agent's state from one event. prev is the state the
+// user saw before this report.
+func (r *Registry) applyState(a *store.Agent, t *track, e agent.Event, prev string) {
+	switch e.Type {
+	case agent.Registered:
+		if t.base == StateStarting {
+			t.base = StateIdle
+		}
+	case agent.Prompted:
+		t.base, a.Attention = StateWorking, false
+		t.resolveOwner("")
+	case agent.Waiting:
+		if e.Key != "" || len(t.waits) == 0 {
+			t.waits[wait{e.Owner, e.Key}] = true
+		}
+	case agent.Resolved:
+		t.resolve(e.Owner, e.Key)
+	case agent.TurnDone:
+		t.base = StateIdle
+		t.resolveOwner("")
+		if t.state() == StateIdle && prev != StateIdle {
+			a.Attention = true
+		}
+	case agent.Interrupted:
+		t.base = StateIdle
+		t.resolveOwner("")
+	case agent.IdleNotice:
+		if t.base == StateWorking {
+			t.base = StateIdle
+			t.resolveOwner("")
+		}
+	case agent.Failed:
+		t.base = StateError
+		t.resolveOwner("")
+	case agent.AuthNeeded:
+		t.base = StateAuthRequired
+	case agent.AuthDone:
+		if t.base == StateAuthRequired {
+			t.base = StateIdle
+		}
+	case agent.Activity:
+		// The agent moves on once its question is answered. With subagents
+		// running, progress may be someone else's, so wait for Resolved.
+		if e.Marker > t.marker && len(t.running) == 0 {
+			clear(t.waits)
+		}
+		t.marker = e.Marker
+	case agent.SubStopped:
+		t.resolveOwner(e.Owner)
+	case agent.Snapshot:
+		r.applySnapshot(a, t, e, prev)
+	case agent.Closed:
+		t.closed = true
+	}
+}
+
+func (r *Registry) applySnapshot(a *store.Agent, t *track, e agent.Event, prev string) {
+	if e.State != agent.StateAuth {
+		t.authAt = time.Time{}
+	}
+	switch e.State {
+	case agent.StateIdle:
+		t.base = StateIdle
+	case agent.StateWorking:
+		t.base, a.Attention = StateWorking, false
+	case agent.StateError:
+		t.base = StateError
+	case agent.StateAuth:
+		if t.base != StateStarting {
+			t.base = StateAuthRequired
+		} else if t.authAt.IsZero() {
+			t.authAt = r.d.Now() // see settleAuth
+		}
+	}
+	clear(t.waits)
+	if e.Confirm {
+		t.waits[wait{}] = true
+	}
+	if t.state() == StateIdle && prev == StateWorking {
+		a.Attention = true
+	}
+}
+
+// applySubs updates the subagents an event talks about.
+func (r *Registry) applySubs(ctx context.Context, agentID string, t *track, e agent.Event) (changed bool, err error) {
+	put := func(s agent.Subagent) {
+		if err != nil {
+			return
+		}
+		var ch bool
+		ch, err = r.putSub(ctx, agentID, t, s)
+		changed = changed || ch
+	}
+	switch e.Type {
+	case agent.SubStarted:
+		put(e.Sub)
+	case agent.SubStopped:
+		// Unknown ones are the agent's internal helpers, not subagents.
+		if t.running[e.Sub.ID] {
+			put(e.Sub)
+		}
+	case agent.Snapshot:
+		for _, s := range e.Subs {
+			put(s)
+		}
+	case agent.TurnDone:
+		still := map[string]bool{}
+		for _, s := range e.Subs {
+			still[s.ID] = true
+			put(s)
+		}
+		for id := range t.running {
+			if !still[id] {
+				put(agent.Subagent{ID: id, Done: true})
+			}
+		}
+	}
+	return changed, err
+}
+
+// putSub stores what is new about a subagent, keeping what was known.
+func (r *Registry) putSub(ctx context.Context, agentID string, t *track, s agent.Subagent) (bool, error) {
+	now := r.d.Now().Unix()
+	old, err := r.d.Store.GetSubagent(ctx, agentID, s.ID)
+	if errors.Is(err, store.ErrNotFound) {
+		old = store.Subagent{AgentID: agentID, ID: s.ID, State: StateWorking, StartedAt: now}
+	} else if err != nil {
+		return false, err
+	}
+	x := old
+	x.Type, x.Transcript = either(s.Type, old.Type), either(s.Transcript, old.Transcript)
+	x.Description = either(s.Description, old.Description)
+	if s.Done {
+		x.State = StateEnded
+		if x.EndedAt == 0 {
+			x.EndedAt = now
+		}
+		delete(t.running, s.ID)
+	} else {
+		x.State, x.EndedAt = StateWorking, 0
+		t.running[s.ID] = true
+	}
+	if err == nil && x == old {
+		return false, nil
+	}
+	return true, r.d.Store.PutSubagent(ctx, x)
+}
+
+func either(a, b string) string {
+	if a != "" {
+		return a
+	}
+	return b
+}
+
+// saveObserved stores and publishes an agent if a report changed it. Agents
+// report several times a second, so unchanged ones must cost nothing.
+func (r *Registry) saveObserved(ctx context.Context, old, a store.Agent, t *track, subsChanged bool) error {
+	now := r.d.Now().Unix()
+	a.State = t.state()
+	moved := a.State != old.State
+	if !moved && !subsChanged && a.Attention == old.Attention && a.Conversation == old.Conversation && a.Transcript == old.Transcript {
+		return nil
+	}
+	if moved {
+		a.UpdatedAt = now
+		if err := r.d.Store.AddEvent(ctx, a.ID, now, a.State); err != nil {
+			return err
+		}
+	}
+	if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
+		return err
+	}
+	if moved && a.State == StateWorking {
+		if err := r.touchSession(ctx, a.SessionID, now); err != nil {
+			return err
+		}
+	}
+	r.publish(ctx, EventUpdated, a.SessionID)
+	return nil
+}
+
+// touchSession moves a session to the top of the list.
+func (r *Registry) touchSession(ctx context.Context, id string, now int64) error {
+	x, err := r.d.Store.GetSession(ctx, id)
+	if err != nil || x.UpdatedAt == now {
+		return err
+	}
+	x.UpdatedAt = now
+	return r.d.Store.UpdateSession(ctx, x)
+}
+
+// settleLocked handles what no report announces: agy stuck signing in, and
+// subagent descriptions Claude writes just after starting them.
+func (r *Registry) settleLocked(ctx context.Context, live []store.Agent) error {
+	for _, a := range live {
+		t, ok := r.tracks[a.ID]
+		if !ok {
+			continue
+		}
+		old := a
+		if !t.authAt.IsZero() && r.d.Now().Sub(t.authAt) > authGrace {
+			t.base, t.authAt = StateAuthRequired, time.Time{}
+		}
+		named := false
+		if a.Kind == "claude" && len(t.running) > 0 {
+			subs, err := r.d.Store.ListSubagents(ctx, a.ID, 0)
+			if err != nil {
+				return err
+			}
+			for _, s := range subs {
+				if s.Description != "" {
+					continue
+				}
+				if s.Description = agent.ClaudeSubDescription(s.Transcript); s.Description != "" {
+					named = true
+					if err := r.d.Store.PutSubagent(ctx, s); err != nil {
+						return err
+					}
+				}
+			}
+		}
+		if err := r.saveObserved(ctx, old, a, t, named); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Seen clears the attention flag of a session's agents: the user has it open.
+func (r *Registry) Seen(ctx context.Context, ref string) (View, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, err := r.resolveSession(ctx, ref)
+	if err != nil {
+		return View{}, err
+	}
+	agents, err := r.d.Store.ListAgents(ctx, x.ID)
+	if err != nil {
+		return View{}, err
+	}
+	changed := false
+	for _, a := range agents {
+		if a.Attention {
+			a.Attention, changed = false, true
+			if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
+				return View{}, err
+			}
+		}
+	}
+	if changed {
+		r.publish(ctx, EventUpdated, x.ID)
+	}
+	return r.viewOf(ctx, x)
+}

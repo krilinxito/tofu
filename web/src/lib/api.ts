@@ -102,6 +102,10 @@ export class Daemon {
   endSession(id: string) {
     return this.json<Session>('POST', `/sessions/${enc(id)}/end`)
   }
+  /** Tells the daemon the user is looking at this session. */
+  seen(id: string) {
+    return this.json<Session>('POST', `/sessions/${enc(id)}/seen`)
+  }
   deleteSession(id: string) {
     return this.json<void>('DELETE', `/sessions/${enc(id)}`)
   }

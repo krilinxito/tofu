@@ -1,0 +1,69 @@
+{
+  "cwd": "C:\\Users\\you\\code\\demo",
+  "session_id": "00000000-0000-4000-8000-000000000008",
+  "conversation_id": "00000000-0000-4000-8000-000000000008",
+  "conversation_title": "Run Shell Command Touch",
+  "transcript_path": "C:\\Users\\you\\.gemini\\antigravity\\brain\\00000000-0000-4000-8000-000000000008\\.system_generated\\logs\\transcript.jsonl",
+  "model": {
+    "id": "Gemini 4 Carbon (Low)",
+    "display_name": "Gemini 4 Carbon (Low)",
+    "effort": "low"
+  },
+  "workspace": {
+    "current_dir": "C:\\Users\\you\\code\\demo",
+    "project_dir": "C:\\Users\\you\\code\\demo"
+  },
+  "version": "1.5.30",
+  "context_window": {
+    "total_input_tokens": 13738,
+    "total_output_tokens": 312,
+    "context_window_size": 1048576,
+    "used_percentage": 2.683203125,
+    "remaining_percentage": 97.316796875,
+    "current_usage": {
+      "input_tokens": 2372,
+      "output_tokens": 105,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 7532
+    }
+  },
+  "exceeds_200k_tokens": false,
+  "product": "antigravity",
+  "quota": {
+    "3p-5h": {
+      "remaining_fraction": 1
+    },
+    "3p-weekly": {
+      "remaining_fraction": 1
+    },
+    "gemini-5h": {
+      "remaining_fraction": 1,
+      "reset_time": "2026-12-14T08:58:38Z",
+      "reset_in_seconds": 17939
+    },
+    "gemini-weekly": {
+      "remaining_fraction": 0.5450519,
+      "reset_time": "2026-12-14T19:58:01Z",
+      "reset_in_seconds": 57502
+    }
+  },
+  "agent_state": "idle",
+  "vcs": {
+    "type": "git"
+  },
+  "cycle_mode": "accept-edits",
+  "sandbox": {
+    "enabled": false
+  },
+  "subagents": [
+    {
+      "name": "research",
+      "role": "Count the number of lines in `C:\\Users\\you\\code\\demo\\notes.txt` and report the exact line count back to me.",
+      "model": "Gemini 4 Carbon (Low)",
+      "status": "running"
+    }
+  ],
+  "plan_tier": "Google AI Pro",
+  "email": "you@example.com",
+  "terminal_width": 120
+}

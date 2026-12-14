@@ -33,7 +33,7 @@ export function homeMood(s: MoodInput): HomeMood {
   const agents = s.live.flatMap((x) => x.agents.filter((a) => a.state !== 'ended').map((a) => ({ ...a, at: x })))
   const label = (k: string) => kindLabel[k] ?? k
 
-  const needs = agents.filter((a) => a.attention || a.state === 'needs_input')
+  const needs = agents.filter((a) => a.state === 'needs_input')
   if (needs.length) {
     const a = needs[0]
     const line = needs.length > 1 ? `${needs.length} agents need you` : `${label(a.kind)} needs you`
@@ -41,6 +41,13 @@ export function homeMood(s: MoodInput): HomeMood {
   }
   const bad = agents.find((a) => trouble[a.state])
   if (bad) return { mood: 'grumpy', line: `${label(bad.kind)} ${trouble[bad.state]}`, open: { device: bad.at.device, id: bad.at.id } }
+
+  const done = agents.filter((a) => a.attention)
+  if (done.length) {
+    const a = done[0]
+    const line = done.length > 1 ? `${done.length} agents finished` : `${label(a.kind)} finished`
+    return { mood: 'happy', line, open: { device: a.at.device, id: a.at.id } }
+  }
 
   const working = agents.filter((a) => a.state === 'working').length
   if (working) return { mood: 'walking', line: working > 1 ? `${working} agents working` : '1 agent working' }

@@ -25,6 +25,9 @@ Usage:
   tofu project add <path> [--slug S]       register a folder as a project
   tofu project rm <slug>                   unregister (never deletes files)
 
+  tofu integrate [--agent claude|agy] [--remove]
+                                           let agents report their state (hooks + statusline)
+
   tofu pair                                print the link that pairs a browser or phone
   tofu token [rotate]                      print the API token, or rotate it
   tofu version
@@ -40,6 +43,12 @@ func main() {
 	cmd, args := os.Args[1], os.Args[2:]
 	var err error
 	switch cmd {
+	case "hook":
+		runHook(args)
+	case "statusline":
+		runStatusline(args)
+	case "integrate":
+		err = runIntegrate(args)
 	case "daemon":
 		err = runDaemon(args)
 	case "new":

@@ -16,7 +16,7 @@ describe('homeMood', () => {
   })
 
   it('puts the most urgent first', () => {
-    const live = [sess('a', agent('claude', 'working')), sess('b', agent('agy', 'error')), sess('c', agent('claude', 'idle', true))]
+    const live = [sess('a', agent('claude', 'working')), sess('b', agent('agy', 'error')), sess('c', agent('claude', 'needs_input'))]
     expect(mood({ devices: [dev(true)], live })).toEqual({
       mood: 'surprised',
       line: 'Claude Code needs you',
@@ -28,6 +28,15 @@ describe('homeMood', () => {
       open: { device: 'https://pc', id: 'b' },
     })
     expect(mood({ devices: [dev(true)], live: live.slice(0, 1) })).toEqual({ mood: 'walking', line: '1 agent working' })
+  })
+
+  it('tells finished from needing you', () => {
+    const live = [sess('a', agent('claude', 'working')), sess('b', agent('agy', 'idle', true))]
+    expect(mood({ devices: [dev(true)], live })).toEqual({
+      mood: 'happy',
+      line: 'Antigravity finished',
+      open: { device: 'https://pc', id: 'b' },
+    })
   })
 
   it('counts and rests', () => {

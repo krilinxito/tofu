@@ -16,8 +16,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
-// Agent states (DESIGN §10.1). Phase 1 only uses starting, error and ended;
-// the rest are driven by hooks from Phase 3.
+// Agent states (DESIGN §10.1), driven by what agents report (state.go).
 const (
 	StateStarting     = "starting"
 	StateIdle         = "idle"
@@ -50,6 +49,9 @@ type Registry struct {
 	d  Deps
 	mu sync.Mutex // serialises everything that changes sessions or agents
 
+	tracks map[string]*track // by agent id; guarded by mu
+	hub    hub
+
 	umu       sync.Mutex
 	untracked []Untracked
 }
@@ -73,7 +75,7 @@ func New(d Deps) *Registry {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Registry{d: d}
+	return &Registry{d: d, tracks: map[string]*track{}}
 }
 
 // MuxName is the multiplexer session name for an agent (ADR 0002).
@@ -115,6 +117,7 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 	if o.Agent != "" {
 		_, addErr = r.addAgentLocked(ctx, x, proj, o.Agent)
 	}
+	r.publish(ctx, EventCreated, x.ID)
 	v, err := r.view(ctx, x.ID)
 	if err != nil {
 		return v, err
@@ -169,6 +172,11 @@ func (r *Registry) viewOf(ctx context.Context, x store.Session) (View, error) {
 	}
 	if agents == nil {
 		agents = []store.Agent{}
+	}
+	for i := range agents {
+		if agents[i].Subagents, err = r.d.Store.ListSubagents(ctx, agents[i].ID, recentSubagents); err != nil {
+			return View{}, err
+		}
 	}
 	return View{Session: x, Agents: agents, State: summaryState(x, agents)}, nil
 }
@@ -229,6 +237,7 @@ func (r *Registry) SetTitle(ctx context.Context, ref, title string) (View, error
 	if err := r.d.Store.UpdateSession(ctx, x); err != nil {
 		return View{}, err
 	}
+	r.publish(ctx, EventUpdated, x.ID)
 	return r.viewOf(ctx, x)
 }
 
@@ -261,6 +270,7 @@ func (r *Registry) End(ctx context.Context, ref string) (View, error) {
 			return View{}, err
 		}
 	}
+	r.publish(ctx, EventEnded, x.ID)
 	return r.view(ctx, x.ID)
 }
 
@@ -275,7 +285,11 @@ func (r *Registry) Delete(ctx context.Context, ref string) error {
 	if x.EndedAt == 0 {
 		return fmt.Errorf("%w: session is live; end it first", errs.Conflict)
 	}
-	return r.d.Store.DeleteSession(ctx, x.ID)
+	if err := r.d.Store.DeleteSession(ctx, x.ID); err != nil {
+		return err
+	}
+	r.hub.send(Event{Type: EventDeleted, ID: x.ID})
+	return nil
 }
 
 // Prune deletes sessions that ended more than retentionDays ago (0 = keep).
@@ -286,7 +300,15 @@ func (r *Registry) Prune(ctx context.Context, retentionDays int) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	cutoff := r.d.Now().Add(-time.Duration(retentionDays) * 24 * time.Hour).Unix()
-	return r.d.Store.PruneSessions(ctx, cutoff)
+	n, err := r.d.Store.PruneSessions(ctx, cutoff)
+	if err != nil || n == 0 {
+		return n, err
+	}
+	e, err := r.snapshot(ctx)
+	if err == nil {
+		r.hub.send(e)
+	}
+	return n, err
 }
 
 // syncSessionLocked ends a session whose agents have all ended, and reopens

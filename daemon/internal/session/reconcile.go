@@ -40,6 +40,7 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 	}
 	claimed := map[string]bool{}
 	touched := map[string]bool{}
+	var alive []store.Agent
 	for _, a := range live {
 		p, ok := byMux[a.MuxSession]
 		if ok {
@@ -47,16 +48,21 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 		}
 		switch {
 		case !ok || p.Dead:
-			r.markEnded(&a)
+			if err := r.endAgent(ctx, &a); err != nil {
+				return err
+			}
 			touched[a.SessionID] = true
+			continue
 		case p.PaneID != a.MuxPane:
 			a.MuxPane, a.UpdatedAt = p.PaneID, r.d.Now().Unix()
-		default:
-			continue
+			if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
+				return err
+			}
 		}
-		if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
-			return err
-		}
+		alive = append(alive, a)
+	}
+	if err := r.settleLocked(ctx, alive); err != nil {
+		return err
 	}
 
 	var untracked []Untracked
@@ -84,6 +90,7 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 		if err := r.syncSessionLocked(ctx, id); err != nil {
 			return err
 		}
+		r.publish(ctx, EventUpdated, id)
 	}
 	r.umu.Lock()
 	r.untracked = untracked
@@ -105,6 +112,9 @@ func (r *Registry) Watch(ctx context.Context, every time.Duration, retentionDays
 	for {
 		if time.Since(lastPrune) > time.Hour {
 			lastPrune = time.Now()
+			if err := r.d.Store.PruneEvents(ctx, lastPrune.AddDate(0, 0, -eventDays).Unix()); err != nil {
+				slog.Warn("prune events", "err", err)
+			}
 			if n, err := r.Prune(ctx, retentionDays); err != nil {
 				slog.Warn("prune", "err", err)
 			} else if n > 0 {

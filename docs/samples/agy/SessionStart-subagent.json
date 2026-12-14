@@ -1,0 +1,13 @@
+{
+  "artifactDirectoryPath": "C:\\Users\\you\\.gemini\\antigravity-cli\\brain\\00000000-0000-4000-8000-000000000009",
+  "conversationId": "00000000-0000-4000-8000-000000000009",
+  "cwd": "C:\\Users\\you\\code\\demo",
+  "hookEventName": "SessionStart",
+  "lastUserInput": "",
+  "modelName": "gemini-4-carbon-low",
+  "rootConversationId": "00000000-0000-4000-8000-000000000008",
+  "transcriptPath": "C:\\Users\\you\\.gemini\\antigravity-cli\\brain\\00000000-0000-4000-8000-000000000009\\.system_generated\\logs\\transcript_full.jsonl",
+  "workspacePaths": [
+    "C:\\Users\\you\\code\\demo"
+  ]
+}

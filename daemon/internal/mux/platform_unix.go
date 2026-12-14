@@ -6,5 +6,5 @@ const defaultBackend = "tmux"
 
 func fallbackBinary(string) string { return "" }
 
-// paneShell keeps the user's login shell.
-func paneShell() string { return "" }
+// PaneShell is "": panes keep the user's login shell.
+func PaneShell() string { return "" }

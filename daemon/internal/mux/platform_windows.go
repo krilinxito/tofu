@@ -27,8 +27,8 @@ func fallbackBinary(name string) string {
 	return ""
 }
 
-// paneShell is Git Bash (DESIGN §4.1), or "" to keep the multiplexer default.
-func paneShell() string {
+// PaneShell is Git Bash (DESIGN §4.1), or "" to keep the multiplexer default.
+func PaneShell() string {
 	for _, p := range []string{
 		filepath.Join(os.Getenv("ProgramFiles"), "Git", "bin", "bash.exe"),
 		filepath.Join(os.Getenv("LOCALAPPDATA"), "Programs", "Git", "bin", "bash.exe"),

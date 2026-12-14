@@ -26,7 +26,7 @@
     opacity: 1;
     animation: pulse 1.6s ease-in-out infinite;
   }
-  /* Agents stay "starting" until hooks report state (Phase 3): keep it quiet. */
+  /* Also where agents without `tofu integrate` stay: keep it quiet. */
   .starting {
     background: var(--muted);
     opacity: 0.6;

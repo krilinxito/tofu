@@ -27,7 +27,9 @@ func (r *Registry) AddAgent(ctx context.Context, sessionRef, kind string) (store
 	if err != nil {
 		return store.Agent{}, err
 	}
-	return r.addAgentLocked(ctx, x, proj, kind)
+	a, err := r.addAgentLocked(ctx, x, proj, kind)
+	r.publish(ctx, EventUpdated, x.ID)
+	return a, err
 }
 
 func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj store.Project, kind string) (store.Agent, error) {
@@ -122,6 +124,7 @@ func (r *Registry) KillAgent(ctx context.Context, sessionRef, agentRef string) (
 	if err := r.killAgentLocked(ctx, a); err != nil {
 		return a, err
 	}
+	r.publish(ctx, EventUpdated, a.SessionID)
 	return r.d.Store.GetAgent(ctx, a.ID)
 }
 
@@ -129,16 +132,21 @@ func (r *Registry) killAgentLocked(ctx context.Context, a store.Agent) error {
 	if err := r.d.Mux.KillSession(ctx, a.MuxSession); err != nil && !errors.Is(err, mux.ErrNotFound) {
 		return err
 	}
-	r.markEnded(&a)
-	if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
+	if err := r.endAgent(ctx, &a); err != nil {
 		return err
 	}
 	return r.syncSessionLocked(ctx, a.SessionID)
 }
 
-func (r *Registry) markEnded(a *store.Agent) {
+// endAgent records that an agent's process is gone, and its subagents with it.
+func (r *Registry) endAgent(ctx context.Context, a *store.Agent) error {
 	now := r.d.Now().Unix()
-	a.State, a.EndedAt, a.UpdatedAt, a.MuxPane = StateEnded, now, now, ""
+	a.State, a.EndedAt, a.UpdatedAt, a.MuxPane, a.Attention = StateEnded, now, now, "", false
+	delete(r.tracks, a.ID)
+	if err := r.d.Store.EndSubagents(ctx, a.ID, now); err != nil {
+		return err
+	}
+	return r.d.Store.UpdateAgent(ctx, *a)
 }
 
 // Input types text literally, then presses Enter if submit.

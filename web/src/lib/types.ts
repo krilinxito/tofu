@@ -32,12 +32,23 @@ export interface Project {
   created_at: number
 }
 
+/** Runs inside an agent's own process; read-only in Tofu (DESIGN §9.5). */
+export interface Subagent {
+  id: string
+  type: string
+  description: string
+  state: 'working' | 'ended' | string
+  started_at: number
+  ended_at?: number
+}
+
 export interface Agent {
   id: string
   session: string
   kind: string
   state: AgentState
-  attention: boolean
+  attention: boolean // finished a turn the user hasn't looked at
+  subagents?: Subagent[]
   mux_session: string
   mux_window: string
   mux_pane: string

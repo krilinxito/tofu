@@ -1,4 +1,5 @@
 import { ApiError, Daemon, type Paired } from './api'
+import { applyEvent, EventStream } from './events'
 import { loadPaired, parseFragment, savePaired, upsert } from './pairing'
 import type { Mood } from './mood'
 import { fromHash, toHash, type Route } from './route'
@@ -14,16 +15,17 @@ export interface Dev {
   info: DeviceInfo | null
   sessions: DeviceSession[]
   projects: Project[] | null
+  live: boolean // changes arrive over /events, so there's no need to poll
 }
 
 export type { Route }
 
 export type Theme = 'system' | 'light' | 'dark'
 
-const POLL_MS = 3000 // until /events in Phase 3 (DESIGN §13.3)
+const POLL_MS = 3000 // only for devices whose event stream is down
 
 function makeDev(p: Paired): Dev {
-  return { url: p.url, name: p.name, api: new Daemon(p), online: null, error: '', info: null, sessions: [], projects: null }
+  return { url: p.url, name: p.name, api: new Daemon(p), online: null, error: '', info: null, sessions: [], projects: null, live: false }
 }
 
 class App {
@@ -53,6 +55,7 @@ class App {
   #timer = 0
   #toastTimer = 0
   #busy = new Set<string>()
+  #streams = new Map<string, EventStream>()
 
   start() {
     let paired = loadPaired()
@@ -69,7 +72,8 @@ class App {
     this.devices = paired.map(makeDev)
     this.applyTheme()
     this.refresh()
-    this.#timer = window.setInterval(() => !document.hidden && this.refresh(), POLL_MS)
+    this.devices.forEach((d) => this.#listen(d))
+    this.#timer = window.setInterval(() => !document.hidden && this.refresh(true), POLL_MS)
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) this.wakeUp()
     })
@@ -81,6 +85,32 @@ class App {
   wakeUp() {
     this.wake++
     this.refresh()
+    // A phone's sockets die silently in the background.
+    this.#streams.forEach((s) => s.restart())
+  }
+
+  /** Follows a device's changes as they happen (DESIGN §11.2). */
+  #listen(d: Dev) {
+    this.#streams.get(d.url)?.stop()
+    const url = d.url
+    // Look the device up each time: `d` may not be the reactive copy.
+    this.#streams.set(
+      url,
+      new EventStream(d.api, {
+        event: (e) => {
+          const dev = this.dev(url)
+          if (!dev) return
+          dev.sessions = applyEvent(dev.sessions, e, url)
+          dev.online = true
+          dev.error = ''
+          dev.live = true
+        },
+        down: () => {
+          const dev = this.dev(url)
+          if (dev) dev.live = false
+        },
+      }),
+    )
   }
 
   dev(url: string | undefined): Dev | undefined {
@@ -93,8 +123,17 @@ class App {
     return this.dev(device)?.sessions.find((s) => s.id === id || (ref.length >= 6 && s.id.toLowerCase().endsWith(ref)))
   }
 
-  async refresh() {
-    await Promise.all(this.devices.map((d) => this.refreshDev(d)))
+  async refresh(onlyStale = false) {
+    await Promise.all(this.devices.filter((d) => !onlyStale || !d.live || !d.info).map((d) => this.refreshDev(d)))
+  }
+
+  /** Clears "finished" marks on a session the user has on screen. */
+  async seen(device: string, id: string) {
+    try {
+      await this.dev(device)?.api.seen(id)
+    } catch {
+      /* offline: the mark stays until the next visit */
+    }
   }
 
   async refreshDev(d: Dev) {
@@ -135,6 +174,7 @@ class App {
       existing.api = new Daemon(p)
       existing.info = null
     } else this.devices.push(makeDev(p))
+    this.#listen(this.dev(p.url)!)
     this.notify(`Paired with ${p.name || p.url}`, 'wink')
     this.refresh()
   }
@@ -147,6 +187,8 @@ class App {
 
   unpair(url: string) {
     savePaired(this.paired().filter((p) => p.url !== url))
+    this.#streams.get(url)?.stop()
+    this.#streams.delete(url)
     this.devices = this.devices.filter((d) => d.url !== url)
     if (this.route.name === 'session' && this.route.device === url) this.route = { name: 'home' }
   }
@@ -179,6 +221,7 @@ class App {
 
   stop() {
     clearInterval(this.#timer)
+    this.#streams.forEach((s) => s.stop())
   }
 }
 

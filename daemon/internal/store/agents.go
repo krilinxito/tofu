@@ -7,8 +7,7 @@ import (
 )
 
 // Agent is one agent process (claude | agy | shell) inside a session.
-// Limits, worktree and the agent's own conversation id are stored but only
-// used from later phases.
+// Limits and worktree are in the schema but only used from later phases.
 type Agent struct {
 	ID         string `json:"id"`
 	SessionID  string `json:"session"`
@@ -19,19 +18,26 @@ type Agent struct {
 	MuxWindow  string `json:"mux_window"`
 	MuxPane    string `json:"mux_pane"`
 	Cwd        string `json:"cwd"`
-	CreatedAt  int64  `json:"created_at"`
-	UpdatedAt  int64  `json:"updated_at"`
-	EndedAt    int64  `json:"ended_at,omitempty"`
+	// Conversation is the agent's own id for what it is working on (Claude
+	// session_id, agy conversationId); Transcript is its log file.
+	Conversation string `json:"conversation,omitempty"`
+	Transcript   string `json:"-"`
+	CreatedAt    int64  `json:"created_at"`
+	UpdatedAt    int64  `json:"updated_at"`
+	EndedAt      int64  `json:"ended_at,omitempty"`
+	// Subagents is filled in by the session registry.
+	Subagents []Subagent `json:"subagents"`
 }
 
 const agentCols = `id, session_id, kind, state, COALESCE(attention,0),
 COALESCE(mux_session,''), COALESCE(mux_window,''), COALESCE(mux_pane,''), COALESCE(cwd,''),
-COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0)`
+COALESCE(agent_session_id,''), COALESCE(transcript_path,''), COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0)`
 
 func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 	var a Agent
 	err := sc.Scan(&a.ID, &a.SessionID, &a.Kind, &a.State, &a.Attention,
-		&a.MuxSession, &a.MuxWindow, &a.MuxPane, &a.Cwd, &a.CreatedAt, &a.UpdatedAt, &a.EndedAt)
+		&a.MuxSession, &a.MuxWindow, &a.MuxPane, &a.Cwd, &a.Conversation, &a.Transcript,
+		&a.CreatedAt, &a.UpdatedAt, &a.EndedAt)
 	return a, err
 }
 
@@ -48,8 +54,8 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0))`,
 func (s *Store) UpdateAgent(ctx context.Context, a Agent) error {
 	res, err := s.db.ExecContext(ctx, `
 UPDATE agents SET state = ?, attention = ?, mux_session = ?, mux_window = ?, mux_pane = ?,
-  updated_at = ?, ended_at = NULLIF(?, 0) WHERE id = ?`,
-		a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.UpdatedAt, a.EndedAt, a.ID)
+  agent_session_id = ?, transcript_path = ?, updated_at = ?, ended_at = NULLIF(?, 0) WHERE id = ?`,
+		a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Conversation, a.Transcript, a.UpdatedAt, a.EndedAt, a.ID)
 	if err != nil {
 		return err
 	}

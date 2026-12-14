@@ -56,7 +56,7 @@ func findBinary(name string) (string, error) {
 func confFor(name string) string {
 	var b strings.Builder
 	b.WriteString("# Written by tofu on every daemon start. Edits are overwritten.\n")
-	if sh := paneShell(); sh != "" {
+	if sh := PaneShell(); sh != "" {
 		fmt.Fprintf(&b, "set -g default-shell %q --login\n", filepath.ToSlash(sh))
 	}
 	b.WriteString("set -g history-limit 50000\n")

@@ -1,0 +1,28 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "C:\\Users\\you\\.claude\\projects\\C--Users-you-code-demo\\00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "C:\\Users\\you\\code\\demo",
+  "scratchpad_dir": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\s\\000000000000\\scratchpad",
+  "prompt_id": "00000000-0000-4000-8000-000000000003",
+  "permission_mode": "default",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "I launched the Explore subagent with the description \"count lines\", but it started in the background rather than the foreground. I don't have its result yet, so I can't report the line count. I'll report it when the completion notification arrives. If you need it now, I can count the lines directly with a shell command.",
+  "background_tasks": [
+    {
+      "id": "aa21c05d276bc2e10",
+      "type": "subagent",
+      "status": "running",
+      "description": "count lines",
+      "agent_type": "Explore"
+    }
+  ],
+  "session_crons": []
+}

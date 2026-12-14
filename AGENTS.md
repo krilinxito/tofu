@@ -12,6 +12,8 @@ Tofu is a personal workspace for running coding agents in parallel on Windows an
    - injects system prompts or tool definitions into agents, or wraps an agent in an automated loop,
    - uses `claude -p`, the Claude Agent SDK, or `agy -p` in core flows.
 2. Agent hooks are **observe-only**. For agy, only `SessionStart` (its output is optional). Never register hooks whose output can change agent decisions.
+   For Claude Code that means every hook is registered with `"async": true`, which makes Claude ignore its output; the only exceptions are
+   `Interrupt` and `SessionEnd`, which have no decision output. `tofu hook` never prints anything (ADR 0007).
 3. The multiplexer owns agent processes. Daemon code MUST NOT kill agents on shutdown or restart.
 4. Daemon binds `127.0.0.1` only. Every non-internal endpoint requires the bearer token (DESIGN §12).
 5. File API paths must stay inside registered project roots. Add a test for every path-handling change.

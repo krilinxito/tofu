@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/coder/websocket"
+	"github.com/krilinxito/tofu/daemon/internal/agent"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/project"
@@ -60,7 +61,7 @@ func (s *Server) Handler() http.Handler {
 		s.Attach = ptybridge.Serve
 	}
 	const v1 = "/api/v1"
-	const agent = v1 + "/sessions/{s}/agents/{a}"
+	const agentPath = v1 + "/sessions/{s}/agents/{a}"
 	api := http.NewServeMux()
 	api.HandleFunc("GET "+v1+"/device", s.device)
 
@@ -77,20 +78,28 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PATCH "+v1+"/sessions/{s}", s.patchSession)
 	api.HandleFunc("POST "+v1+"/sessions/{s}/end", s.endSession)
 	api.HandleFunc("DELETE "+v1+"/sessions/{s}", s.deleteSession)
+	api.HandleFunc("POST "+v1+"/sessions/{s}/seen", s.seen)
+	api.HandleFunc("GET "+v1+"/events", s.events)
 
 	api.HandleFunc("POST "+v1+"/sessions/{s}/agents", s.addAgent)
-	api.HandleFunc("GET "+agent, s.getAgent)
-	api.HandleFunc("DELETE "+agent, s.killAgent)
-	api.HandleFunc("POST "+agent+"/input", s.input)
-	api.HandleFunc("POST "+agent+"/keys", s.keys)
-	api.HandleFunc("GET "+agent+"/screen", s.screen)
-	api.HandleFunc("GET "+agent+"/pty", s.pty)
+	api.HandleFunc("GET "+agentPath, s.getAgent)
+	api.HandleFunc("DELETE "+agentPath, s.killAgent)
+	api.HandleFunc("POST "+agentPath+"/input", s.input)
+	api.HandleFunc("POST "+agentPath+"/keys", s.keys)
+	api.HandleFunc("GET "+agentPath+"/screen", s.screen)
+	api.HandleFunc("GET "+agentPath+"/pty", s.pty)
 
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, "not_found", "no such endpoint")
 	})
 
+	// Called by the agents' hooks, at TOFU_API/internal/... (§9.4, §12 S7).
+	internal := http.NewServeMux()
+	internal.HandleFunc("POST /internal/hook/{kind}", s.report(agent.SourceHook))
+	internal.HandleFunc("POST /internal/statusline/{kind}", s.report(agent.SourceStatusline))
+
 	root := http.NewServeMux()
+	root.Handle("/internal/", loopbackOnly(internal))
 	root.Handle("/api/", s.Origins.cors(auth.Middleware(s.Auth, s.OwnerLogin, api)))
 	// The web app holds no data; everything it shows comes from the
 	// authenticated API.

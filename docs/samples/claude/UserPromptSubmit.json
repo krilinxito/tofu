@@ -1,0 +1,10 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000001",
+  "transcript_path": "C:\\Users\\you\\.claude\\projects\\C--Users-you-code-demo\\00000000-0000-4000-8000-000000000001.jsonl",
+  "cwd": "C:\\Users\\you\\code\\demo",
+  "scratchpad_dir": "C:\\Users\\you\\AppData\\Local\\Temp\\claude\\s\\000000000000\\scratchpad",
+  "prompt_id": "00000000-0000-4000-8000-000000000002",
+  "permission_mode": "default",
+  "hook_event_name": "UserPromptSubmit",
+  "prompt": "Run this bash command exactly: touch permtest.txt"
+}

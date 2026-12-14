@@ -288,10 +288,10 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 |---|---|
 | Launch | `claude` (optionally `--resume <id>`). **Interactive only.** Tofu MUST NOT use `claude -p` / Agent SDK for core flows: their billing has moved between subscription limits and separate credit pools during 2026; interactive Claude Code keeps using normal subscription limits. |
 | Hooks file | User scope `~/.claude/settings.json` (`%USERPROFILE%\.claude\settings.json`). Tofu merges entries; never removes others. |
-| Hook handler | `{"type":"command","command":"tofu hook claude"}` (reads stdin JSON, adds `TOFU_*` env, POSTs to daemon, exits 0 within 1 s, never blocks). HTTP hooks (`type:"http"`) are an alternative but lose the `TOFU_*` env link. |
-| Events used | `SessionStart` (source: startup/resume/clear/compact/fork), `UserPromptSubmit`, `Notification`, `Stop`, `StopFailure`, `Interrupt`, `SessionEnd`. |
+| Hook handler | `{"type":"command","command":"<path>/tofu.exe","args":["hook","claude"],"async":true,"timeout":5}`: no shell, and `async` makes Claude ignore the output (ADR 0007). Reads stdin JSON, adds `TOFU_AGENT_ID` and the start time, POSTs to the daemon, prints nothing, exits 0 within 1 s. Does nothing in sessions Tofu didn't start. |
+| Events used | `SessionStart` (source: startup/resume/clear/compact/fork), `UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `StopFailure`, `Interrupt`, `SubagentStart`, `SubagentStop`, `SessionEnd`. `StopFailure` is mapped from the docs, not captured. |
 | Common fields | `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `permission_mode`. |
-| Needs-input signal | `Notification` with matcher/type in `permission_prompt`, `elicitation_dialog`, `agent_needs_input`. `idle_prompt` → idle. [VERIFY] Notification input field names (`message`, `title`, `notification_type`). |
+| Needs-input signal | `PermissionRequest` (immediate; also fires for `AskUserQuestion`), answered when `PostToolUse` for the same tool arrives or the statusline shows progress. `Notification` (`notification_type` = `permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`) is the fallback: it arrives ~6 s late. `idle_prompt` → idle. |
 | Statusline | `statusLine: {"type":"command","command":"tofu statusline claude --chain \"<previous command>\""}`. Payload fields used: `session_id`, `session_name`, `transcript_path`, `model.id`, `workspace.current_dir`, `workspace.git_worktree`, `version`, `cost.total_cost_usd`, `cost.total_duration_ms`, `cost.total_lines_added/removed`, `context_window.{total_input_tokens,total_output_tokens,context_window_size,used_percentage,current_usage}`, `rate_limits.{five_hour,seven_day,spend_limit}.{used_percentage,resets_at}`, `worktree.*`. Updates are event-driven, debounced 300 ms; a slow script is cancelled, so the command MUST return in < 100 ms. |
 | Transcript | `transcript_path` from payloads (`~/.claude/projects/<encoded-path>/<session-uuid>.jsonl`). Format undocumented → fixtures + loose parser. |
 | Interrupt | `Escape` key. |
@@ -308,27 +308,32 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 | Hook input | camelCase: `conversationId`, `workspacePaths`, `transcriptPath`, `artifactDirectoryPath`, `modelName`, `hookEventName`, `cwd`. Used to link `conversationId` ↔ `TOFU_SESSION_ID`. |
 | Statusline | In `~/.gemini/antigravity-cli/settings.json`: `"statusLine": {"type":"command","command":"tofu statusline agy --chain \"<previous>\"","stack_with_default":true}`. Run via `sh -c` (`cmd /c` on Windows), sent whenever agent state changes. |
 | Statusline fields used | `conversation_id`, `conversation_title`, `transcript_path`, `model.id`, `workspace.current_dir`, `version`, `context_window.*` (same shape as Claude), `agent_state` (`idle`, `working`, `tool_use`, `reviewing`, `authenticating`, `initializing`, `error`), `tool_confirmation_pending`, `pending_input_count`, `subagents[]`, `task_count`, `quota.<bucket>.{remaining_fraction\|remaining_amount, reset_time, reset_in_seconds}`, `cost.{total_usd, estimated}`, `email`, `plan_tier`. |
-| Needs-input signal | `tool_confirmation_pending == true` or `pending_input_count > 0`. |
+| Needs-input signal | `tool_confirmation_pending == true`, also set when a subagent asks. (`pending_input_count` counts messages the user queued, so it is not a signal.) |
 | Account quota | `agy usage --json` (agy ≥ 1.5.22), polled at most every 5 min while agy sessions exist. |
 | Transcript | `transcript_path` (`~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`). Format undocumented → fixtures + loose parser. |
 | MCP config | `~/.antigravity/mcp_config.json` [VERIFY path on Windows]. |
-| Interrupt | `Escape` [VERIFY]. |
+| Interrupt | `Escape` (verified on 1.5.30). |
 
 ### 9.4 Statusline chaining
 `tofu statusline <agent> --chain "<cmd>"`:
 1. Read stdin fully (max 1 MB).
 2. POST to `TOFU_API/internal/statusline/<agent>` with a 150 ms timeout; ignore failures.
-3. If `--chain` is set: run it with the same stdin and print its stdout. Otherwise print a compact default line (`◆ tofu · <state> · $<cost> · <ctx%>`).
-4. Exit 0 always.
+3. If `--chain` is set: run it with the same stdin, in the shell the agent would have used (Git Bash for Claude, `cmd` for agy), and pass on its
+   output and exit code. Otherwise print a compact default line (`◆ tofu · $<cost> · <ctx%>`); outside Tofu print nothing.
+4. Exit 0 unless the chained command failed.
 
-`tofu integrate` records the user's previous statusline command and passes it via `--chain`, so the user's own status line keeps working.
+`tofu integrate` records the user's previous statusline command and passes it via `--chain` (as `b64:<base64url>`, which needs no quoting in
+any shell), so the user's own status line keeps working and `--remove` can restore it.
 
 ### 9.5 Subagents (Phase 3 live status, Phase 5 transcripts)
 
 | | Claude Code | agy |
 |---|---|---|
-| Start / stop | `SubagentStart` / `SubagentStop` hooks (agent id + type) [VERIFY]; `PreToolUse` on the subagent tool gives the task description [VERIFY] | statusline `subagents[]`, `task_count` [VERIFY shape] |
-| Transcript | per-subagent JSONL next to the parent transcript [VERIFY path] | [VERIFY] |
+| Start / stop | `SubagentStart` / `SubagentStop` hooks (`agent_id`, `agent_type`). `Stop` lists the ones still running in `background_tasks`. The description is in `<agent>.meta.json` next to the transcript, so no `PreToolUse` is needed | statusline `subagents[]`: `{name, role, model, status: running \| completed}`, no ids (Tofu uses the position) |
+| Transcript | `<parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl` | its own conversation folder under `brain/` |
+
+Claude also reports a `SubagentStop` with an empty type after every turn (internal helpers that never had a start): ignored. agy subagents fire
+their own `SessionStart`, recognisable by `rootConversationId != conversationId`: ignored.
 
 Subagents are read-only in Tofu: no terminal, no input. Unknown or missing fields degrade to "a subagent is running".
 
@@ -375,14 +380,20 @@ starting ──► idle ◄──────────────► working
 |---|---|---|---|
 | Registered | `SessionStart` | `SessionStart` hook / first statusline | idle |
 | Prompt sent | `UserPromptSubmit` | `agent_state` ∈ {working, tool_use, reviewing} | working |
-| Needs you | `Notification` (permission/elicitation/needs_input) | `tool_confirmation_pending` / `pending_input_count>0` | needs_input |
-| Turn done | `Stop` | `agent_state=idle` after working | idle + `attention=true` |
+| Needs you | `PermissionRequest`; `Notification` (permission/elicitation/needs_input) as fallback | `tool_confirmation_pending` | needs_input |
+| Answered | `PostToolUse` of that tool, or progress in the statusline | `tool_confirmation_pending` gone | working |
+| Turn done | `Stop` with no subagent in `background_tasks` | `agent_state=idle` after working, no subagent running | idle + `attention=true` |
+| Interrupted | `Interrupt` | (looks like turn done) | idle |
 | Failure | `StopFailure` | `agent_state=error` | error |
-| Auth | `Notification` auth_* | `agent_state=authenticating` | auth_required |
+| Auth | `StopFailure` (authentication_failed…), `Notification` auth_storage_failure | `agent_state=authenticating` for > 15 s (agy passes through it on every start) | auth_required |
 | Limit hit | usage engine | usage engine | over_limit |
-| Gone | `SessionEnd` / `pane_dead` | `pane_dead` | ended |
+| Gone | `pane_dead` | `pane_dead` | ended |
 
-`attention` is cleared when any client opens the session.
+`attention` is cleared when any client has the session on screen (`POST /sessions/{s}/seen`) or a new turn starts.
+
+An agent whose turn ended while its subagents keep running stays `working`. Hooks run in parallel, so each report carries its start time and
+older ones never undo a newer turn change. Reports from another conversation than the linked one are ignored (an agent started from this
+agent's shell inherits `TOFU_AGENT_ID`), unless they announce a switch (`/clear`, resume).
 
 ### 10.2 SQLite schema (per host, `%LOCALAPPDATA%\tofu\tofu.db`, `~/.local/share/tofu/tofu.db`)
 
@@ -475,6 +486,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST /sessions` | `{project, title?, agent?}` → session (+ first agent if given) |
 | `GET /sessions/{s}` · `PATCH /sessions/{s}` `{title}` | detail · rename |
 | `POST /sessions/{s}/end` | kill all its agents; session becomes history |
+| `POST /sessions/{s}/seen` | the user has it on screen: clears `attention` |
 | `DELETE /sessions/{s}` | delete an ended session from history (409 if live) |
 | `POST /sessions/{s}/agents` | `{kind, worktree?, prompt?, limits?}` → add an agent (reopens an ended session) |
 | `GET /sessions/{s}/agents/{a}` · `DELETE …/agents/{a}` | detail · kill that agent's multiplexer session |
@@ -490,13 +502,15 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `GET/PUT/DELETE /projects/{p}/cards[/{id}]` · `GET/PUT /projects/{p}/roadmap` | board |
 | `POST /projects/{p}/worktrees` · `DELETE …/{name}` | `git worktree add/remove` |
 | `GET /usage?range=` | per-session and account quota |
-| `POST /internal/hook/{agent}` · `POST /internal/statusline/{agent}` | **loopback only** (rejected if `Tailscale-User-Login` present or remote addr not loopback) |
+| `POST /internal/hook/{agent}` · `POST /internal/statusline/{agent}` | **loopback only**, at the root (`TOFU_API/internal/…`), no token. Headers `X-Tofu-Agent`, `X-Tofu-Time`. Answers before processing (S7) |
 
 ### 11.2 WebSockets
 
 - WebSocket auth: subprotocols `tofu` + `tofu.token.<token>` (server selects `tofu`; same-origin enforced). ADR 0003.
 - `GET /sessions/{s}/agents/{a}/pty?cols=&rows=` → PTY bridge. Server→client: **binary** frames (raw terminal bytes). Client→server: text JSON `{"t":"in","d":"..."}` or `{"t":"resize","cols":120,"rows":40}`. One attach client per WS; closing the WS kills only the attach client, never the agent.
-- `GET /events` → JSON stream: `session.updated`, `session.created`, `session.ended`, `usage.updated`, `file.changed {project, path}`, `device.updated`, `limit.hit`. Server sends a full snapshot on connect, then deltas; client resyncs on reconnect.
+- `GET /events` → JSON stream. First `snapshot {sessions}`, then `session.created|updated|ended {session}` with the whole session and
+  `session.deleted {id}`; a client that falls behind is disconnected and resyncs by reconnecting. Later phases add `usage.updated`,
+  `file.changed {project, path}`, `device.updated`, `limit.hit`. Clients ignore types they don't know.
 
 ---
 
@@ -513,7 +527,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   folder. It lists folder names only (never files or contents), skips and refuses hidden folders (dot-names, Windows
   hidden/system, AppData), and follows links only if they stay inside home.
 - **S6.** Secrets: files matching `.env*`, `*.pem`, `*.key` open with values masked; reveal per value.
-- **S7.** `/internal/*` accepts loopback only and never with identity headers.
+- **S7.** `/internal/*` accepts loopback only, and refuses requests with `Tailscale-*`, `X-Forwarded-*`, `Forwarded` or `Origin` headers (serve and
+  web pages also reach loopback). Payloads are not stored: `events` keeps only state names.
 - **S8.** No agent credential files are ever read (`~/.claude/.credentials*`, `~/.gemini/**/oauth*`, etc. are on a deny list for the file API too).
 - **S10.** **CORS** (ADR 0005): the API answers cross-origin requests only from allowed origins: the daemon's own,
   `https://*.ts.net`, `http://127.0.0.1:*`/`http://localhost:*` (dev), plus `config.cors_origins`. No cookies are used, so
@@ -568,7 +583,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   also seeds it from `tailscale status --json` peers (via a Tauri command).
 - "New session" starts with a **device picker** (online paired devices, with tags), then that device's projects, then one
   or more agents. The session runs on the chosen device; any client can open it.
-- Until `/events` (Phase 3) the client polls each daemon's `/sessions` every 3 s; the store merges by `(device, sessionId)`.
+- The client follows each daemon's `/events` and polls `/sessions` every 3 s only while that stream is down; the store merges by `(device, sessionId)`.
 - Cross-device calls go straight from the browser to each daemon (CORS, §12 S10).
 
 ---
@@ -733,6 +748,8 @@ enabled = true
 
 ## 23. Phases
 
+Order after Phase 3: **5 (reader view), then 4**: the phone needs the reader more than notifications (user, 2026-12-13).
+
 Each phase ends with its acceptance checks passing. Tests: Go unit tests with `mux/fake.go`; integration tests against a real `psmux`/`tmux` server on a throwaway server name (`-L tofu-test`).
 
 | Phase | Scope | Acceptance |
@@ -804,6 +821,9 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.5:** Phase 3. Real payloads of both agents captured in `docs/samples/` and the §9 [VERIFY]s resolved. Claude hooks are async, which allows
+  `PermissionRequest` for an immediate "needs you" (ADR 0007). Background subagents keep an agent `working`. `/events` defined as snapshot +
+  whole sessions; `POST /sessions/{s}/seen`. Phase 5 moves before Phase 4.
 - **v0.4.2:** Cat expressions mapped to UI states (§13.0). New project / existing folder with a folder picker inside the home folder (ADR 0006, S5 exception). Visual
   direction refined around the user's logo artwork: Nunito, ink outlines, cream/white/warm grey (§13.0).
 - **v0.4.1:** Phase 2 scope: device picker + browser multi-daemon client (ADR 0005, S10 CORS), pairing link in URL fragment, read-only file tree pulled forward from Phase 6. `owner_login` defaults to the device's own Tailscale login (S3). The web UI uses hash routes (`#/s/<device>/<session>`) so deep links and the phone's back button work. psmux/tmux status bar off.

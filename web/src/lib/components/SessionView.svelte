@@ -7,6 +7,7 @@
   import Dot from './Dot.svelte'
   import Files from './Files.svelte'
   import Icon from './Icon.svelte'
+  import Subagents from './Subagents.svelte'
   import TerminalPane from './TerminalPane.svelte'
 
   let { device, id }: { device: string; id: string } = $props()
@@ -28,6 +29,13 @@
   // Keep the phone tab on a live agent.
   $effect(() => {
     if (!agents.some((a) => a.id === tab)) tab = agents[0]?.id ?? ''
+  })
+
+  // Having the session on screen is what "seen" means.
+  const unseen = $derived(agents.some((a) => a.attention))
+  $effect(() => {
+    void app.wake
+    if (unseen && !document.hidden && s) app.seen(device, s.id)
   })
 
   async function act(f: () => Promise<unknown>) {
@@ -190,8 +198,8 @@
                       <Icon name="x" size={14} />
                     </button>
                   </div>
-                  <!-- Subagents (name + status dot) appear here from Phase 3 (DESIGN §13.1). -->
                 {/if}
+                <Subagents subs={a.subagents ?? []} />
                 <TerminalPane
                   bind:this={panes[a.id]}
                   bind:ctrl

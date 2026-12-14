@@ -1,0 +1,14 @@
+{
+  "agentType": "Explore",
+  "isBuiltIn": true,
+  "launchedWithDefaults": true,
+  "description": "count lines",
+  "toolUseId": "toolu_01VhUUbypFP44eZ9u8B25D7r",
+  "spawnDepth": 1,
+  "requestShape": "background",
+  "requestNonInteractive": true,
+  "model": "claude-haiku-5-5",
+  "modelNotNamed": true,
+  "pickedEffortModel": "claude-haiku-5-5",
+  "finished": true
+}
