@@ -56,6 +56,64 @@ export interface Agent {
   created_at: number
   updated_at: number
   ended_at?: number
+  resumable?: boolean // ended, and its conversation can be continued
+}
+
+/** One entry of a conversation (daemon/internal/agent/transcript.go). */
+export interface Item {
+  id: string
+  kind: 'user' | 'text' | 'thinking' | 'tool' | 'result' | 'note' | string
+  at?: number // unix ms
+  text?: string
+  cut?: boolean // the text was shortened
+  images?: number
+  ref?: string // joins a call and its result
+  error?: boolean
+  tool?: Tool
+}
+
+export interface Tool {
+  name: string
+  kind: 'run' | 'read' | 'edit' | 'write' | 'search' | 'web' | 'agent' | 'ask' | 'plan' | 'steps' | 'other' | string
+  title?: string
+  detail?: string
+  edits?: { old: string; new: string }[]
+  questions?: { text: string; options: string[] | null }[]
+  steps?: { title: string; state: 'pending' | 'in_progress' | 'completed' | string }[]
+}
+
+export interface TranscriptPage {
+  items: Item[]
+  start: number
+  end: number
+  conversation: string // '' = the agent hasn't started one
+  reset: boolean // start over: the agent is in another conversation
+}
+
+/** A question an agent shows in its terminal, read from its screen. */
+export interface Prompt {
+  id: string
+  title?: string
+  body?: string
+  multi: boolean
+  options: PromptOption[]
+  submit?: string // label for "done choosing"
+}
+
+export interface PromptOption {
+  label: string
+  detail?: string
+  check?: boolean
+  checked?: boolean
+  input?: boolean
+}
+
+export interface Answer {
+  id: string
+  option?: number
+  text?: string
+  submit?: boolean
+  cancel?: boolean
 }
 
 export interface Session {

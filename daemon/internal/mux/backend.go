@@ -20,7 +20,8 @@ type Backend interface {
 	// pane ID like %1 is ambiguous across sessions (ADR 0002).
 	SendKeys(ctx context.Context, target string, keys ...string) error
 	SendText(ctx context.Context, target, text string) error
-	Capture(ctx context.Context, target string, lines int) (string, error)
+	// Capture returns the visible screen plus `history` lines above it.
+	Capture(ctx context.Context, target string, history int) (string, error)
 	// AttachCommand is the argv that attaches a client to a session;
 	// the PTY bridge runs it inside a pseudo-terminal.
 	AttachCommand(session string) []string

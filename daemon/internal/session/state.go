@@ -16,6 +16,9 @@ const (
 	recentSubagents = 6
 	// authGrace hides the sign-in step agy goes through on every start.
 	authGrace = 15 * time.Second
+	// startWatch is how long after starting an agent's screen is checked for
+	// a dialog; nothing is reported before its first hook.
+	startWatch = 2 * time.Minute
 	// eventDays is how long state changes are kept (DESIGN §10.2).
 	eventDays = 30
 )
@@ -235,7 +238,11 @@ func (r *Registry) applySnapshot(a *store.Agent, t *track, e agent.Event, prev s
 			t.authAt = r.d.Now() // see settleAuth
 		}
 	}
+	seen := t.waits[screenPrompt] && t.base == StateWorking // see watchScreen
 	clear(t.waits)
+	if seen {
+		t.waits[screenPrompt] = true
+	}
 	if e.Confirm {
 		t.waits[wait{}] = true
 	}
@@ -353,15 +360,41 @@ func (r *Registry) touchSession(ctx context.Context, id string, now int64) error
 	return r.d.Store.UpdateSession(ctx, x)
 }
 
-// settleLocked handles what no report announces: agy stuck signing in, and
-// subagent descriptions Claude writes just after starting them.
+// screenPrompt is the wait for a dialog only seen on the screen.
+var screenPrompt = wait{"", "screen"}
+
+// watchScreen notices dialogs no report announces: "do you trust this
+// folder" on startup, and the questions agy asks with its ask_question tool
+// (its statusline only says it is using a tool).
+func (r *Registry) watchScreen(ctx context.Context, a store.Agent, t *track) {
+	recent := r.d.Now().Unix()-a.UpdatedAt <= int64(startWatch/time.Second)
+	starting := t.base == StateStarting && (recent || t.waits[screenPrompt])
+	if !starting && !(a.Kind == "agy" && t.base == StateWorking) {
+		delete(t.waits, screenPrompt)
+		return
+	}
+	if _, open, err := r.prompt(ctx, a); err == nil && open {
+		t.waits[screenPrompt] = true
+	} else if err == nil {
+		delete(t.waits, screenPrompt)
+	}
+}
+
+// settleLocked handles what no report announces: some dialogs, agy
+// stuck signing in, and subagent descriptions Claude writes just after
+// starting them.
 func (r *Registry) settleLocked(ctx context.Context, live []store.Agent) error {
 	for _, a := range live {
-		t, ok := r.tracks[a.ID]
-		if !ok {
+		_, ok := r.tracks[a.ID]
+		if !ok && a.State != StateStarting {
 			continue
 		}
+		t, err := r.trackOf(ctx, a)
+		if err != nil {
+			return err
+		}
 		old := a
+		r.watchScreen(ctx, a, t)
 		if !t.authAt.IsZero() && r.d.Now().Sub(t.authAt) > authGrace {
 			t.base, t.authAt = StateAuthRequired, time.Time{}
 		}

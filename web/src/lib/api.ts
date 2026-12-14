@@ -1,4 +1,4 @@
-import type { Agent, DeviceInfo, DirListing, Entry, Project, Session } from './types'
+import type { Agent, Answer, DeviceInfo, DirListing, Entry, Project, Prompt, Session, TranscriptPage } from './types'
 
 /** A daemon this browser is paired with (DESIGN §13.3). */
 export interface Paired {
@@ -113,11 +113,46 @@ export class Daemon {
     return this.json<Agent>('POST', `/sessions/${enc(session)}/agents`, { kind })
   }
   killAgent(session: string, agent: string) {
-    return this.json<Agent>('DELETE', `/sessions/${enc(session)}/agents/${enc(agent)}`)
+    return this.json<Agent>('DELETE', agentPath(session, agent))
+  }
+  /** Continues an ended agent's conversation. */
+  resumeAgent(session: string, agent: string) {
+    return this.json<Agent>('POST', agentPath(session, agent) + '/resume')
+  }
+  /** A page of a conversation; with `after` and `wait` (s), a long poll. */
+  transcript(session: string, agent: string, q: TranscriptQuery, signal?: AbortSignal) {
+    const p = new URLSearchParams()
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') p.set(k, String(v))
+    return this.json<TranscriptPage>('GET', `${agentPath(session, agent)}/transcript?${p}`, undefined, signal)
+  }
+  /** Types a message into the agent and presses Enter. */
+  send(session: string, agent: string, text: string) {
+    return this.json<void>('POST', agentPath(session, agent) + '/input', { text, submit: true })
+  }
+  keys(session: string, agent: string, ...keys: string[]) {
+    return this.json<void>('POST', agentPath(session, agent) + '/keys', { keys })
+  }
+  /** The question the agent shows right now, if any. */
+  async prompt(session: string, agent: string) {
+    return (await this.json<{ prompt: Prompt | null }>('GET', agentPath(session, agent) + '/prompt')).prompt
+  }
+  /** Answers it; returns the question that follows, if any. */
+  async answer(session: string, agent: string, a: Answer) {
+    return (await this.json<{ prompt: Prompt | null }>('POST', agentPath(session, agent) + '/prompt', a)).prompt
   }
   ptyPath(session: string, agent: string) {
-    return `/sessions/${enc(session)}/agents/${enc(agent)}/pty`
+    return agentPath(session, agent) + '/pty'
   }
 }
 
+export interface TranscriptQuery {
+  sub?: string
+  conversation?: string
+  before?: number
+  after?: number
+  limit?: number
+  wait?: number
+}
+
 const enc = encodeURIComponent
+const agentPath = (session: string, agent: string) => `/sessions/${enc(session)}/agents/${enc(agent)}`

@@ -20,6 +20,9 @@ export interface Dev {
 
 export type { Route }
 
+/** How an agent is shown (DESIGN §9.6). */
+export type View = 'reader' | 'terminal'
+
 export type Theme = 'system' | 'light' | 'dark'
 
 const POLL_MS = 3000 // only for devices whose event stream is down
@@ -44,8 +47,17 @@ class App {
   theme = $state<Theme>((localStorage.getItem('tofu.theme') as Theme) || 'system')
   /** Bumped on visibility/online changes so terminals reconnect. */
   wake = $state(0)
+  /** The page is in the background. */
+  hidden = $state(document.hidden)
   /** Phone-sized layout (DESIGN §13.2). */
   narrow = $state(matchMedia('(max-width: 760px)').matches)
+
+  /** What the user chose per agent; a phone starts with the reader. */
+  views = $state<Record<string, View>>({})
+  view(a: { id: string; kind: string }): View {
+    if (a.kind === 'shell') return 'terminal' // it has no conversation
+    return this.views[a.id] ?? (this.narrow ? 'reader' : 'terminal')
+  }
 
   sessions = $derived(sortSessions(this.devices.flatMap((d) => d.sessions)))
 
@@ -75,6 +87,7 @@ class App {
     this.devices.forEach((d) => this.#listen(d))
     this.#timer = window.setInterval(() => !document.hidden && this.refresh(true), POLL_MS)
     document.addEventListener('visibilitychange', () => {
+      this.hidden = document.hidden
       if (!document.hidden) this.wakeUp()
     })
     window.addEventListener('online', () => this.wakeUp())

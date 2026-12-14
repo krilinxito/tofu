@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ago, sessionTitle, sortSessions, type DeviceSession } from './sessions'
+import { ago, sessionTitle, sortSessions, type DeviceSession, since } from './sessions'
 
 const s = (id: string, updated: number, ended?: number): DeviceSession => ({
   id,
@@ -34,5 +34,6 @@ describe('sessions', () => {
     expect(ago(0, 125)).toBe('2m')
     expect(ago(0, 7300)).toBe('2h')
     expect(ago(0, 200000)).toBe('2d')
+    expect([since(0, 5), since(0, 125)]).toEqual(['just now', '2m ago'])
   })
 })

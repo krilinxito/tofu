@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -231,7 +232,8 @@ func (s *Server) input(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	if err := s.Registry.Input(r.Context(), r.PathValue("s"), r.PathValue("a"), body.Text, body.Submit); err != nil {
+	// A phone losing its connection must not leave half a message typed.
+	if err := s.Registry.Input(context.WithoutCancel(r.Context()), r.PathValue("s"), r.PathValue("a"), body.Text, body.Submit); err != nil {
 		writeFail(w, err)
 		return
 	}

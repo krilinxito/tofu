@@ -14,6 +14,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/store"
+	"github.com/krilinxito/tofu/daemon/internal/transcript"
 )
 
 // Agent states (DESIGN §10.1), driven by what agents report (state.go).
@@ -43,6 +44,8 @@ type Deps struct {
 	// ("" = the pane's default shell).
 	Commands map[string]string
 	Now      func() time.Time
+	// Transcripts are the folders agents' conversation logs may be read from.
+	Transcripts transcript.Dirs
 }
 
 type Registry struct {
@@ -51,6 +54,8 @@ type Registry struct {
 
 	tracks map[string]*track // by agent id; guarded by mu
 	hub    hub
+
+	typing sync.Map // agent id → *sync.Mutex: one message or answer at a time
 
 	umu       sync.Mutex
 	untracked []Untracked
@@ -177,6 +182,7 @@ func (r *Registry) viewOf(ctx context.Context, x store.Session) (View, error) {
 		if agents[i].Subagents, err = r.d.Store.ListSubagents(ctx, agents[i].ID, recentSubagents); err != nil {
 			return View{}, err
 		}
+		agents[i].Resumable = resumable(agents[i])
 	}
 	return View{Session: x, Agents: agents, State: summaryState(x, agents)}, nil
 }

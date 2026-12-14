@@ -1,0 +1,40 @@
+
+ ▐▛███▛█   Claude Code v2.1.346
+▝▜██████▀  Haiku 5.5 · Claude Pro
+ ▝▝   ▝▝   ~\code\demo
+
+
+❯ Run this bash command exactly: rm permtest.txt
+
+  Did not run 1 call
+  ⎿  $ rm permtest.txt
+  ⎿  Interrupted · What should Claude do instead?
+
+❯ Use the AskUserQuestion tool once with two questions: tea or coffee (single choice), and which
+  fruits I like among apple, pear, plum (multiSelect true).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Drink   Fruits   Submit
+
+  Do you prefer tea or coffee?
+  ❯ 1. Tea
+       You prefer tea.
+    2. Coffee
+       You prefer coffee.
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

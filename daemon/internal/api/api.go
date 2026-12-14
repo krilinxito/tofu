@@ -87,6 +87,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST "+agentPath+"/input", s.input)
 	api.HandleFunc("POST "+agentPath+"/keys", s.keys)
 	api.HandleFunc("GET "+agentPath+"/screen", s.screen)
+	api.HandleFunc("GET "+agentPath+"/transcript", s.transcript)
+	api.HandleFunc("GET "+agentPath+"/prompt", s.prompt)
+	api.HandleFunc("POST "+agentPath+"/prompt", s.answer)
+	api.HandleFunc("POST "+agentPath+"/resume", s.resume)
 	api.HandleFunc("GET "+agentPath+"/pty", s.pty)
 
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

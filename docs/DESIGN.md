@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.5.1 (Phase 3 implemented). Living document: change it as decisions change.
+> **Status:** v0.6 (Phases 3 and 5 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -212,8 +212,8 @@ type Backend interface {
     NewSession(ctx, NewSessionOpts) (Pane, error)  // session, window name, cwd, env, command (ADR 0002)
     KillSession(ctx, session string) error
     SendKeys(ctx, target string, keys ...string) error   // target = session name, never a bare pane ID
-    SendText(ctx, target, text string) error             // literal text (send-keys -l)
-    Capture(ctx, target string, lines int) (string, error)
+    SendText(ctx, target, text string) error             // literal text, one line (send-keys -l --)
+    Capture(ctx, target string, history int) (string, error) // visible screen + history lines above it
     AttachCommand(session string) []string               // argv run inside a PTY for streaming
 }
 ```
@@ -293,7 +293,8 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 | Common fields | `session_id`, `transcript_path`, `cwd`, `hook_event_name`, `permission_mode`. |
 | Needs-input signal | `PermissionRequest` (immediate; also fires for `AskUserQuestion`), answered when `PostToolUse` for the same tool arrives or the statusline shows progress. `Notification` (`notification_type` = `permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, `agent_needs_input`) is the fallback: it arrives ~6 s late. `idle_prompt` → idle. |
 | Statusline | `statusLine: {"type":"command","command":"tofu statusline claude --chain \"<previous command>\""}`. Payload fields used: `session_id`, `session_name`, `transcript_path`, `model.id`, `workspace.current_dir`, `workspace.git_worktree`, `version`, `cost.total_cost_usd`, `cost.total_duration_ms`, `cost.total_lines_added/removed`, `context_window.{total_input_tokens,total_output_tokens,context_window_size,used_percentage,current_usage}`, `rate_limits.{five_hour,seven_day,spend_limit}.{used_percentage,resets_at}`, `worktree.*`. Updates are event-driven, debounced 300 ms; a slow script is cancelled, so the command MUST return in < 100 ms. |
-| Transcript | `transcript_path` from payloads (`~/.claude/projects/<encoded-path>/<session-uuid>.jsonl`). Format undocumented → fixtures + loose parser. |
+| Transcript | `transcript_path` from payloads (`~/.claude/projects/<encoded-path>/<session-uuid>.jsonl`). Format undocumented → fixtures + loose parser. Up to 80 MB with lines of 1–2 MB seen, so it is read in pages from the end. The file appears with the first message. A tool call is written before its permission dialog opens. |
+| Dialogs | Not in any payload: read from the screen (§9.6). |
 | Interrupt | `Escape` key. |
 | Complement | Claude's own Remote Control works alongside Tofu; Tofu doesn't replace it. |
 
@@ -308,9 +309,11 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 | Hook input | camelCase: `conversationId`, `workspacePaths`, `transcriptPath`, `artifactDirectoryPath`, `modelName`, `hookEventName`, `cwd`. Used to link `conversationId` ↔ `TOFU_SESSION_ID`. |
 | Statusline | In `~/.gemini/antigravity-cli/settings.json`: `"statusLine": {"type":"command","command":"tofu statusline agy --chain \"<previous>\"","stack_with_default":true}`. Run via `sh -c` (`cmd /c` on Windows), sent whenever agent state changes. |
 | Statusline fields used | `conversation_id`, `conversation_title`, `transcript_path`, `model.id`, `workspace.current_dir`, `version`, `context_window.*` (same shape as Claude), `agent_state` (`idle`, `working`, `tool_use`, `reviewing`, `authenticating`, `initializing`, `error`), `tool_confirmation_pending`, `pending_input_count`, `subagents[]`, `task_count`, `quota.<bucket>.{remaining_fraction\|remaining_amount, reset_time, reset_in_seconds}`, `cost.{total_usd, estimated}`, `email`, `plan_tier`. |
-| Needs-input signal | `tool_confirmation_pending == true`, also set when a subagent asks. (`pending_input_count` counts messages the user queued, so it is not a signal.) |
+| Needs-input signal | `tool_confirmation_pending == true`, also set when a subagent asks. (`pending_input_count` counts messages the user queued, so it is not a signal.) Questions (`ask_question`) only show as `tool_use`, so while agy works the screen is checked for a dialog too (§9.6). |
 | Account quota | `agy usage --json` (agy ≥ 1.5.22), polled at most every 5 min while agy sessions exist. |
-| Transcript | `transcript_path` (`~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/transcript.jsonl`). Format undocumented → fixtures + loose parser. |
+| Transcript | `transcript_path` (`~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/`): the hook gives `transcript_full.jsonl`, next to it is a shortened `transcript.jsonl` with the arguments JSON-encoded twice; the parser reads both. The results of a step's *n* calls are the next *n* steps. Format undocumented → fixtures + loose parser. |
+| Resume | `agy --conversation <id>` (verified on 1.5.30; it reports the same conversation id again). |
+| Input | The input box drops `“ ” ’ — … • → €` and similar; Tofu replaces them (ADR 0008). |
 | MCP config | `~/.antigravity/mcp_config.json` [VERIFY path on Windows]. |
 | Interrupt | `Escape` (verified on 1.5.30). |
 
@@ -330,12 +333,28 @@ any shell), so the user's own status line keeps working and `--remove` can resto
 | | Claude Code | agy |
 |---|---|---|
 | Start / stop | `SubagentStart` / `SubagentStop` hooks (`agent_id`, `agent_type`). `Stop` lists the ones still running in `background_tasks`. The description is in `<agent>.meta.json` next to the transcript, so no `PreToolUse` is needed | statusline `subagents[]`: `{name, role, model, status: running \| completed}`, no ids (Tofu uses the position) |
-| Transcript | `<parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl` | its own conversation folder under `brain/` |
+| Transcript | `<parent transcript without .jsonl>/subagents/agent-<agent_id>.jsonl` | its own conversation folder under `brain/`; the parent's `.system_generated/subagents/<id>.json` gives `conversationId` and `spawnStepIndex`, whose order matches the statusline's |
 
 Claude also reports a `SubagentStop` with an empty type after every turn (internal helpers that never had a start): ignored. agy subagents fire
 their own `SessionStart`, recognisable by `rootConversationId != conversationId`: ignored.
 
 Subagents are read-only in Tofu: no terminal, no input. Unknown or missing fields degrade to "a subagent is running".
+
+### 9.6 Reader view (Phase 5, ADR 0008)
+
+**Conversation.** The daemon turns each transcript line into items that are the same for every agent:
+`{id, kind: user|text|thinking|tool|result|note, at, text, ref, error, tool}`. A `tool` has a `kind` (`run`, `read`, `edit`, `write`, `search`,
+`web`, `agent`, `ask`, `plan`, `steps`, `other`), a title and the detail worth showing (command, edits, questions, to-dos). Calls and results
+are joined by `ref`. Unknown lines are skipped. Long texts are cut and marked `cut`; the terminal has the rest.
+
+- Files are read from the end in pages. The cursor is a byte offset, so it stays valid while the agent keeps writing.
+- `conversation` names what the cursor refers to. After `/clear` or a resume elsewhere the answer says `reset` and the client starts over.
+- Only the agents' own log folders are read (S12).
+
+**Dialogs** (permissions, plans, questions, menus like `/model`, "trust this folder?") are read from the screen and answered with arrow keys +
+Enter. Nothing is confirmed unless the screen still shows what the user saw, with the cursor on their choice.
+
+**Messages** are typed as the user would, with real line breaks, and refused while a dialog is open.
 
 ---
 
@@ -357,7 +376,7 @@ Project      folder on this host (usually a git/GitHub repo; non-git allowed, sh
   ended session reopens it. Ended sessions are pruned after `sessions.retention_days` (default 30, 0 = keep). Pruning and
   manual delete remove only Tofu's rows, never the agents' own transcripts.
 - **Agents** keep a pointer to the agent's own conversation (`agent_session_id`, `transcript_path`, from Phase 3), so ended
-  agents can be resumed (`claude --resume <id>`; agy [VERIFY]). Conversations stay on the host that ran them (§19).
+  agents can be resumed (`claude --resume <id>`, `agy --conversation <id>`): same agent row, new process, same conversation. Refused while another agent has that conversation open. Conversations stay on the host that ran them (§19).
 - **Subagents** come from hooks/statusline (Phase 3) and transcripts (Phase 5); see §9.5.
 - Tofu never coordinates agents with each other (§20). Several agents in one session share the project folder and
   `AGENTS.md`; the user directs each (e.g. one on frontend, one on backend).
@@ -380,7 +399,7 @@ starting ──► idle ◄──────────────► working
 |---|---|---|---|
 | Registered | `SessionStart` | `SessionStart` hook / first statusline | idle |
 | Prompt sent | `UserPromptSubmit` | `agent_state` ∈ {working, tool_use, reviewing} | working |
-| Needs you | `PermissionRequest`; `Notification` (permission/elicitation/needs_input) as fallback | `tool_confirmation_pending` | needs_input |
+| Needs you | `PermissionRequest`; `Notification` (permission/elicitation/needs_input) as fallback; a dialog on screen while starting | `tool_confirmation_pending`; a dialog on screen while starting or working | needs_input |
 | Answered | `PostToolUse` of that tool, or progress in the statusline | `tool_confirmation_pending` gone | working |
 | Turn done | `Stop` with no subagent in `background_tasks` | `agent_state=idle` after working, no subagent running | idle + `attention=true` |
 | Interrupted | `Interrupt` | (looks like turn done) | idle |
@@ -491,10 +510,12 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST /sessions/{s}/agents` | `{kind, worktree?, prompt?, limits?}` → add an agent (reopens an ended session) |
 | `GET /sessions/{s}/agents/{a}` · `DELETE …/agents/{a}` | detail · kill that agent's multiplexer session |
 | `PATCH /sessions/{s}/agents/{a}` | `{soft_limit_usd?, hard_limit_usd?}` |
-| `POST …/agents/{a}/input` | `{text, submit: true}` → `send-keys -l` + Enter |
+| `POST …/agents/{a}/input` | `{text, submit: true}` → typed, line breaks included, then Enter. 409 while a dialog is open |
 | `POST …/agents/{a}/keys` | `{keys: ["Escape"]}` (allow-listed key names) |
-| `POST …/agents/{a}/interrupt` | sends adapter interrupt keys |
-| `GET …/agents/{a}/transcript?after=<cursor>` | parsed messages page |
+| `GET …/agents/{a}/transcript?sub=&conversation=&before=&after=&limit=&wait=` | `{items, start, end, conversation, reset}` (§9.6): the latest page, the one before `before`, or what came after `after`. `wait` (s, max 25) holds the request until there is something new. `sub` = a subagent |
+| `GET …/agents/{a}/prompt` | `{prompt}`: the dialog on screen `{id, title, body, multi, options[], submit?}`, or null |
+| `POST …/agents/{a}/prompt` | `{id, option \| submit \| cancel, text?}` → answers it; returns the dialog that follows, if any. 409 if it changed |
+| `POST …/agents/{a}/resume` | continues an ended agent's conversation (`resumable` in the agent says if it can) |
 | `GET …/agents/{a}/screen?lines=200` | `capture-pane` text (fallback view) |
 | `GET /projects/{p}/tree?path=` | directory listing |
 | `GET /projects/{p}/file?path=` | raw bytes, `Range` support (audio/video/pdf), `ETag` |
@@ -540,6 +561,10 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   it happens only after the user confirms it on a screen that shows what will change, never automatically. It needs a second exception to S5,
   limited to the agents' skill folders and MCP config. That exception MUST be recorded as an ADR and in AGENTS.md rule 5 before any code is written.
 
+- **S12.** **Transcripts.** Clients never name a file: they ask for an agent's or subagent's conversation. Its path comes from the agent's own reports,
+  and is read only if it is a regular `.jsonl` file below `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`) or agy's `brain/` folder.
+  The web client treats agents' markdown as untrusted: HTML is shown as text, only `http(s)`/`mailto` links open, and images aren't loaded.
+
 ---
 
 ## 13. Frontend
@@ -569,8 +594,11 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   any path can also be pasted. Clone comes later.
 - **Sessions list (chats):** live first, then history; per session: title, project, agent icons with state dots, attention dot.
 - **Session view (desktop):** its agents as side-by-side terminal panes (Rex-like splits), terminal | reader toggle per agent;
-  a thin row of subagents (name + status dot) under each agent's header; side panel: usage, card, files.
-- **Session view (phone, default = reader):** chat-style messages from transcript, collapsed tool calls, diff blocks, "needs you" banner with quick actions (approve = sends the right keys, see [VERIFY] per agent), input box, "open terminal" button.
+  a thin row of subagents (name + status dot; click one to read it) under each agent's header; side panel: usage, card, files.
+- **Session view (phone, default = reader):** chat-style messages from the transcript; what happens between messages folded into one line
+  ("Read 5 files, ran 3 commands"), each call opening to its command, diff or output; the agent's question replaces the message box, with its
+  options as buttons; send / stop button; a button to switch to the terminal.
+- **Ended sessions** keep their conversation readable, with **Resume**.
 - **Files:** tree + viewer (md, pdf, image, audio waveform, video, text/code) + CodeMirror editor.
 - **Board:** kanban per project (todo/doing/review/done) + roadmap; "start session from card".
 - **Usage:** per session, per project, account quotas (Claude `rate_limits`, agy `quota`).
@@ -854,6 +882,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.6:** Phase 5. Reader view (§9.6): parsed conversations of agents and subagents, dialogs read from the screen and answered from the chat, typed
+  multi-line messages, resume for both agents (ADR 0008, S12). New endpoints `transcript`, `prompt`, `resume`; `interrupt` dropped (use `keys`).
 - **v0.5.1:** Extension sharing planned for Phase 9 (§19.1, S11): the user picks which skills, MCP servers and plugins to share between agents and devices.
 - **v0.5:** Phase 3. Real payloads of both agents captured in `docs/samples/` and the §9 [VERIFY]s resolved. Claude hooks are async, which allows
   `PermissionRequest` for an immediate "needs you" (ADR 0007). Background subagents keep an agent `working`. `/events` defined as snapshot +

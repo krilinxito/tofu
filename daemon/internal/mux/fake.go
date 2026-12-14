@@ -21,6 +21,8 @@ type FakePane struct {
 	Pane
 	Opts  NewSessionOpts
 	Input []string // SendText/SendKeys calls, in order ("text:..." / "key:...")
+	// Screen, if set, draws what Capture returns from the input so far.
+	Screen func(input []string) string
 }
 
 func NewFake() *Fake { return &Fake{sessions: map[string]*FakePane{}} }
@@ -117,6 +119,9 @@ func (f *Fake) Capture(_ context.Context, target string, _ int) (string, error) 
 	if err != nil {
 		return "", err
 	}
+	if p.Screen != nil {
+		return p.Screen(p.Input), nil
+	}
 	return "screen of " + p.SessionName + "\n" + strings.Join(p.Input, "\n"), nil
 }
 
@@ -135,6 +140,13 @@ func (f *Fake) Get(session string) (FakePane, bool) {
 	cp := *p
 	cp.Input = append([]string(nil), p.Input...)
 	return cp, true
+}
+
+// Draw sets how a session's screen reacts to input.
+func (f *Fake) Draw(session string, screen func(input []string) string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.sessions[session].Screen = screen
 }
 
 // Remove simulates a session disappearing (agent exited, server killed).

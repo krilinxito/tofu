@@ -1,12 +1,13 @@
 <script lang="ts">
   import { app } from '../state.svelte'
   import { ROW } from '../keys'
-  import { ago, kindLabel, kindShort, sessionTitle, stateLabel } from '../sessions'
+  import { ago, kindLabel, kindShort, sessionTitle, since, stateLabel } from '../sessions'
   import type { Agent } from '../types'
   import Cat from './Cat.svelte'
   import Dot from './Dot.svelte'
   import Files from './Files.svelte'
   import Icon from './Icon.svelte'
+  import Reader from './Reader.svelte'
   import Subagents from './Subagents.svelte'
   import TerminalPane from './TerminalPane.svelte'
 
@@ -14,8 +15,10 @@
 
   const dev = $derived(app.dev(device))
   const s = $derived(app.session(device, id))
-  const agents = $derived((s?.agents ?? []).filter((a) => a.state !== 'ended'))
   const ended = $derived(!!s?.ended_at)
+  // Live agents; in an ended session, the ones with something to read.
+  const agents = $derived((s?.agents ?? []).filter((a) => (ended ? a.kind !== 'shell' : a.state !== 'ended')))
+  const resumable = $derived(ended ? [] : (s?.agents ?? []).filter((a) => a.resumable))
 
   let tab = $state('')
   let showFiles = $state(false)
@@ -25,6 +28,16 @@
   let ctrl = $state(false)
   let error = $state('')
   let panes: Record<string, TerminalPane> = $state({})
+
+  // The subagent being read, per agent.
+  let reading = $state<Record<string, string>>({})
+  const view = (a: Agent) => (a.state === 'ended' ? 'reader' : app.view(a))
+  const current = $derived(agents.find((a) => a.id === tab))
+
+  function toggle(a: Agent) {
+    app.views[a.id] = view(a) === 'reader' ? 'terminal' : 'reader'
+    delete reading[a.id]
+  }
 
   // Keep the phone tab on a live agent.
   $effect(() => {
@@ -52,6 +65,13 @@
     addOpen = false
     act(async () => {
       const a = await dev!.api.addAgent(s!.id, kind)
+      tab = a.id
+    })
+  }
+  const resume = (a: Agent) => {
+    addOpen = false
+    act(async () => {
+      await dev!.api.resumeAgent(s!.id, a.id)
       tab = a.id
     })
   }
@@ -126,6 +146,7 @@
         <span class="sub muted">{s.project}{app.devices.length > 1 || app.narrow ? ` · ${dev.name}` : ''}</span>
       </div>
       <span class="grow"></span>
+      {#if app.narrow && current && !ended}{@render switcher(current)}{/if}
       <button class="btn icon" class:on={showFiles} title="Files" onclick={() => (showFiles = !showFiles)}>
         <Icon name="folder" />
       </button>
@@ -139,6 +160,12 @@
               {#each dev.info?.agents ?? [] as k (k)}
                 <button role="menuitem" onclick={() => addAgent(k)}>
                   <span class="mono kind">{kindShort[k] ?? k}</span>{kindLabel[k] ?? k}
+                </button>
+              {/each}
+              {#each resumable as a (a.id)}
+                <button role="menuitem" onclick={() => resume(a)}>
+                  <span class="kind"><Icon name="play" size={13} /></span>Resume {kindLabel[a.kind] ?? a.kind}
+                  <span class="grow"></span><span class="muted small">{ago(a.ended_at ?? 0)}</span>
                 </button>
               {/each}
             </div>
@@ -156,10 +183,10 @@
 
     <div class="body">
       <div class="agents">
-        {#if ended}
+        {#if ended && !agents.length}
           <div class="gone">
             <Cat mood="sleepy" size={120} />
-            <p class="muted">Ended {ago(s.ended_at ?? 0)} ago</p>
+            <p class="muted">Ended {since(s.ended_at ?? 0)}</p>
             <p class="muted small">
               {s.agents.map((a) => kindLabel[a.kind] ?? a.kind).join(', ') || 'No agents'}
             </p>
@@ -171,6 +198,9 @@
             <div class="starts">
               {#each dev.info?.agents ?? [] as k (k)}
                 <button class="btn" onclick={() => addAgent(k)}><Icon name="plus" size={14} />{kindLabel[k] ?? k}</button>
+              {/each}
+              {#each resumable as a (a.id)}
+                <button class="btn" onclick={() => resume(a)}><Icon name="play" size={13} />Resume {kindLabel[a.kind] ?? a.kind}</button>
               {/each}
             </div>
           </div>
@@ -187,6 +217,7 @@
           <div class="panes">
             {#each agents as a (a.id)}
               {@const visible = !app.narrow || tab === a.id}
+              {@const sub = a.subagents?.find((x) => x.id === reading[a.id])}
               <div class="agent" class:hidden={!visible}>
                 {#if !app.narrow}
                   <div class="agent-head">
@@ -194,24 +225,47 @@
                     <span>{kindLabel[a.kind] ?? a.kind}</span>
                     <span class="muted small">{stateLabel[a.state]}</span>
                     <span class="grow"></span>
-                    <button class="btn icon small-btn" title="Stop agent" onclick={() => stopAgent(a)}>
-                      <Icon name="x" size={14} />
-                    </button>
+                    {#if a.state !== 'ended'}
+                      {@render switcher(a, true)}
+                      <button class="btn icon small-btn" title="Stop agent" onclick={() => stopAgent(a)}>
+                        <Icon name="x" size={14} />
+                      </button>
+                    {/if}
                   </div>
                 {/if}
-                <Subagents subs={a.subagents ?? []} />
-                <TerminalPane
-                  bind:this={panes[a.id]}
-                  bind:ctrl
-                  api={dev.api}
-                  session={s.id}
-                  agent={a.id}
-                  {visible}
+                <Subagents
+                  subs={a.subagents ?? []}
+                  open={sub?.id}
+                  onopen={(x) => (sub?.id === x ? delete reading[a.id] : (reading[a.id] = x))}
                 />
+                {#if sub}
+                  {#key sub.id}
+                    <Reader api={dev.api} session={s.id} agent={a} {sub} {visible} onclose={() => delete reading[a.id]} />
+                  {/key}
+                {/if}
+                {#if view(a) === 'reader'}
+                  <Reader
+                    api={dev.api}
+                    session={s.id}
+                    agent={a}
+                    visible={visible && !sub}
+                    onterminal={() => (app.views[a.id] = 'terminal')}
+                    onresume={() => resume(a)}
+                  />
+                {:else}
+                  <TerminalPane
+                    bind:this={panes[a.id]}
+                    bind:ctrl
+                    api={dev.api}
+                    session={s.id}
+                    agent={a.id}
+                    visible={visible && !sub}
+                  />
+                {/if}
               </div>
             {/each}
           </div>
-          {#if app.narrow}
+          {#if app.narrow && current && view(current) === 'terminal' && !reading[current.id]}
             <div class="keyrow">
               {#each ROW as k (k.label)}
                 <button
@@ -234,6 +288,15 @@
     </div>
   </section>
 {/if}
+
+{#snippet switcher(a: Agent, small = false)}
+  {#if a.kind !== 'shell'}
+    {@const other = view(a) === 'reader' ? 'terminal' : 'reader'}
+    <button class="btn icon" class:small-btn={small} title={other === 'terminal' ? 'Show terminal' : 'Show as chat'} onclick={() => toggle(a)}>
+      <Icon name={other === 'terminal' ? 'terminal' : 'message-circle'} size={small ? 14 : 16} />
+    </button>
+  {/if}
+{/snippet}
 
 <style>
   .session {
@@ -447,6 +510,8 @@
   }
   .starts {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 6px;
     margin-top: 10px;
   }

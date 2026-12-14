@@ -1,0 +1,30 @@
+  ⎿  $ echo "one two three four five six seven
+     eight nine ten eleven twelve" > out.txt
+     && rm out.txt && rm -f permtest.txt &&
+     for i in 1 2 3; do echo "$i is a number
+     that goes on a long line"; done
+
+──────────────────────────────────────────────
+ Bash command
+ │ Run the user's exact command: write,
+ │ remove out.txt, remove permtest.txt, print
+ │ three lines
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ echo "one two three four five six seven
+ │  eight nine ten eleven twelve" > out.txt
+ │  && rm out.txt && rm -f permtest.txt &&
+ │  for i in 1 2 3; do echo "$i is a number
+ │  that goes on a long line"; done
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ A variable in this command can't be checked
+ before it runs
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and switch to auto mode · auto
+      mode handles these prompts for you
+   3. No
+
+ tab to amend · esc to cancel

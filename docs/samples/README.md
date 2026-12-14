@@ -7,6 +7,9 @@ Real payloads from throwaway sessions, used by the adapter and state tests. Scru
 - `replay.jsonl`: a whole session in order, `{t_ms, source: hook | statusline, payload}` per line.
 - `transcript*.jsonl`: the agents' own logs (for Phase 5). Claude's keep only `user`, `assistant`, `system`, `ai-title` and `queue-operation`
   lines, with long strings cut; the other line types hold private context.
+- `screen-*.txt`: what the agent's terminal shows (`capture-pane`) with each kind of dialog, and without one (`screen-idle`). For the dialog
+  reader (ADR 0008). `-narrow` is a phone-sized terminal. To get permission dialogs, start Claude with `--permission-mode default` and agy
+  with `--mode accept-edits`.
 
 To capture again without touching the real config, start the agents with `--settings <file>` (both support it) and, for agy hooks, a
 workspace `.agents/hooks.json`. Check the result for personal data before committing.

@@ -147,15 +147,19 @@ func (c *cli) SendText(ctx context.Context, target, text string) error {
 	if text == "" {
 		return nil
 	}
-	_, err := c.run(ctx, "send-keys", "-t", target, "-l", text)
+	if c.name == "tmux" && strings.HasSuffix(text, ";") {
+		text = text[:len(text)-1] + `\;` // tmux ends a command at a trailing ';'
+	}
+	_, err := c.run(ctx, "send-keys", "-t", target, "-l", "--", text)
 	return err
 }
 
-func (c *cli) Capture(ctx context.Context, target string, lines int) (string, error) {
-	if lines <= 0 {
-		lines = 200
+func (c *cli) Capture(ctx context.Context, target string, history int) (string, error) {
+	args := []string{"capture-pane", "-p", "-t", target}
+	if history > 0 {
+		args = append(args, "-S", "-"+strconv.Itoa(history))
 	}
-	return c.run(ctx, "capture-pane", "-p", "-t", target, "-S", "-"+strconv.Itoa(lines))
+	return c.run(ctx, args...)
 }
 
 func (c *cli) AttachCommand(session string) []string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -46,28 +47,94 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 	if err := r.d.Store.InsertAgent(ctx, a); err != nil {
 		return a, err
 	}
+	return r.startLocked(ctx, a, proj, r.d.Commands[kind])
+}
+
+// startLocked runs an agent's command in its own multiplexer session.
+func (r *Registry) startLocked(ctx context.Context, a store.Agent, proj store.Project, command string) (store.Agent, error) {
 	pane, startErr := r.d.Mux.NewSession(ctx, mux.NewSessionOpts{
-		Session: a.MuxSession, Window: a.MuxWindow, Cwd: proj.Root, Command: r.d.Commands[kind],
+		Session: a.MuxSession, Window: a.MuxWindow, Cwd: a.Cwd, Command: command,
 		Env: map[string]string{
-			"TOFU_SESSION_ID": x.ID, "TOFU_AGENT_ID": id, "TOFU_DEVICE": r.d.Device,
+			"TOFU_SESSION_ID": a.SessionID, "TOFU_AGENT_ID": a.ID, "TOFU_DEVICE": r.d.Device,
 			"TOFU_PROJECT": proj.ID, "TOFU_API": r.d.APIURL,
 		},
 	})
 	if startErr != nil {
-		a.State, a.EndedAt = StateError, now.Unix()
+		a.State, a.EndedAt = StateError, r.d.Now().Unix()
 	} else {
 		a.MuxPane = pane.PaneID
 	}
 	if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
 		return a, err
 	}
-	if err := r.syncSessionLocked(ctx, x.ID); err != nil {
+	if err := r.syncSessionLocked(ctx, a.SessionID); err != nil {
 		return a, err
 	}
 	if startErr != nil {
-		return a, fmt.Errorf("start %s in %s: %w", kind, r.d.Mux.Name(), startErr)
+		return a, fmt.Errorf("start %s in %s: %w", a.Kind, r.d.Mux.Name(), startErr)
 	}
 	return a, nil
+}
+
+// resumeFlag continues a conversation in each agent's CLI.
+var resumeFlag = map[string]string{"claude": "--resume", "agy": "--conversation"}
+
+// conversationID keeps ids, which come from hooks, safe on a command line.
+var conversationID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{7,63}$`)
+
+// resumable reports whether an agent ended but its conversation can go on.
+func resumable(a store.Agent) bool {
+	return a.EndedAt != 0 && resumeFlag[a.Kind] != "" && conversationID.MatchString(a.Conversation) && a.Transcript != ""
+}
+
+// Resume starts an ended agent again with the conversation it had. It is
+// the same agent: same id, same place in its session.
+func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (store.Agent, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, err := r.Agent(ctx, sessionRef, agentRef)
+	if err != nil {
+		return a, err
+	}
+	if a.EndedAt == 0 {
+		return a, fmt.Errorf("%w: the agent is still running", errs.Conflict)
+	}
+	if !resumable(a) {
+		return a, fmt.Errorf("%w: this agent has no conversation to resume", errs.Conflict)
+	}
+	if err := r.checkKind(a.Kind); err != nil {
+		return a, err
+	}
+	live, err := r.d.Store.ListLiveAgents(ctx)
+	if err != nil {
+		return a, err
+	}
+	for _, o := range live {
+		if o.Kind == a.Kind && o.Conversation == a.Conversation {
+			return a, fmt.Errorf("%w: another agent already has this conversation open", errs.Conflict)
+		}
+	}
+	x, err := r.d.Store.GetSession(ctx, a.SessionID)
+	if err != nil {
+		return a, err
+	}
+	proj, err := r.d.Store.GetProject(ctx, x.ProjectID)
+	if err != nil {
+		return a, err
+	}
+	// A dead pane may have kept the multiplexer session around.
+	if err := r.d.Mux.KillSession(ctx, a.MuxSession); err != nil && !errors.Is(err, mux.ErrNotFound) {
+		return a, err
+	}
+	delete(r.tracks, a.ID)
+	now := r.d.Now().Unix()
+	a.State, a.EndedAt, a.UpdatedAt, a.Attention = StateStarting, 0, now, false
+	a, err = r.startLocked(ctx, a, proj, r.d.Commands[a.Kind]+" "+resumeFlag[a.Kind]+" "+a.Conversation)
+	if err == nil {
+		err = r.touchSession(ctx, a.SessionID, now)
+	}
+	r.publish(ctx, EventUpdated, a.SessionID)
+	return a, err
 }
 
 // freshAgentID returns a ULID whose multiplexer name has never been used.
@@ -147,21 +214,6 @@ func (r *Registry) endAgent(ctx context.Context, a *store.Agent) error {
 		return err
 	}
 	return r.d.Store.UpdateAgent(ctx, *a)
-}
-
-// Input types text literally, then presses Enter if submit.
-func (r *Registry) Input(ctx context.Context, sessionRef, agentRef, text string, submit bool) error {
-	a, err := r.liveAgent(ctx, sessionRef, agentRef)
-	if err != nil {
-		return err
-	}
-	if err := r.d.Mux.SendText(ctx, a.MuxSession, text); err != nil {
-		return err
-	}
-	if submit {
-		return r.d.Mux.SendKeys(ctx, a.MuxSession, "Enter")
-	}
-	return nil
 }
 
 // AllowedKeys are the key names the keys endpoint accepts.

@@ -25,8 +25,9 @@ type Agent struct {
 	CreatedAt    int64  `json:"created_at"`
 	UpdatedAt    int64  `json:"updated_at"`
 	EndedAt      int64  `json:"ended_at,omitempty"`
-	// Subagents is filled in by the session registry.
+	// Filled in by the session registry.
 	Subagents []Subagent `json:"subagents"`
+	Resumable bool       `json:"resumable,omitempty"` // ended, but its conversation can go on
 }
 
 const agentCols = `id, session_id, kind, state, COALESCE(attention,0),

@@ -43,3 +43,8 @@ export function ago(unix: number, now = Date.now() / 1000): string {
   if (d < 86400) return `${Math.floor(d / 3600)}h`
   return `${Math.floor(d / 86400)}d`
 }
+
+export function since(unix: number, now?: number): string {
+  const t = ago(unix, now)
+  return t === 'now' ? 'just now' : `${t} ago`
+}

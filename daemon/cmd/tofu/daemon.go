@@ -21,6 +21,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 	"github.com/krilinxito/tofu/daemon/internal/tailnet"
+	"github.com/krilinxito/tofu/daemon/internal/transcript"
 )
 
 // defaultCommands are the launch commands per agent ("" = pane shell).
@@ -98,6 +99,7 @@ func runDaemon(args []string) error {
 	sort.Strings(agents)
 	reg := session.New(session.Deps{
 		Store: st, Mux: mx, Device: e.cfg.Device.Name, APIURL: e.cfg.APIURL(), Commands: cmds,
+		Transcripts: transcript.DefaultDirs(userHome(), os.Getenv("CLAUDE_CONFIG_DIR")),
 	})
 	if err := reg.Reconcile(ctx); err != nil {
 		slog.Warn("initial reconcile", "err", err)

@@ -51,6 +51,23 @@ func TestRealBackend(t *testing.T) {
 		t.Fatalf("env/text not seen in capture:\n%s", screen)
 	}
 
+	// Text that looks like an option or ends a command must arrive as it is.
+	for _, text := range []string{"-n lead", "-- two", "tail;", `back\slash\n`, "ñandú 🍜"} {
+		b.SendText(ctx, p.SessionName, "echo '")
+		if err := b.SendText(ctx, p.SessionName, text); err != nil {
+			t.Fatal(err)
+		}
+		b.SendText(ctx, p.SessionName, "' | sed 's/^/got:/'")
+		b.SendKeys(ctx, p.SessionName, "Enter")
+		for i := 0; i < 20 && !strings.Contains(screen, "got:"+text); i++ {
+			time.Sleep(150 * time.Millisecond)
+			screen, _ = b.Capture(ctx, p.SessionName, 0)
+		}
+		if !strings.Contains(screen, "got:"+text) {
+			t.Errorf("%q didn't arrive:\n%s", text, screen)
+		}
+	}
+
 	panes, err := b.ListPanes(ctx)
 	if err != nil || len(panes) != 1 || panes[0].PaneID != p.PaneID || panes[0].PID == 0 {
 		t.Fatalf("list after create: %+v %v", panes, err)
