@@ -99,16 +99,6 @@ func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"entries": es})
 }
 
-func (s *Server) file(w http.ResponseWriter, r *http.Request) {
-	p, err := s.Projects.Get(r.Context(), r.PathValue("p"))
-	if err == nil {
-		err = files.Serve(w, r, p.Root, r.URL.Query().Get("path"))
-	}
-	if err != nil {
-		writeFail(w, err)
-	}
-}
-
 // --- sessions ---
 
 func (s *Server) listSessions(w http.ResponseWriter, r *http.Request) {

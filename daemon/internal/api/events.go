@@ -10,6 +10,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
+	"github.com/krilinxito/tofu/daemon/internal/files"
 )
 
 const (
@@ -29,7 +30,6 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	defer conn.CloseNow()
 	ctx, stop := context.WithCancel(s.Ctx)
 	defer stop()
-	go s.listen(ctx, stop, conn)
 	snap, changes, cancel, err := s.Registry.Subscribe(ctx)
 	if err != nil {
 		slog.Error("events", "err", err)
@@ -45,6 +45,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	if send(snap) != nil {
 		return
 	}
+	watch := make(chan watchRequest, 1)
+	go s.listen(ctx, stop, conn, watch)
+	go s.watchFiles(ctx, watch, send)
 	ping := time.NewTicker(eventPing)
 	defer ping.Stop()
 	for {
@@ -71,11 +74,12 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// listen reads what clients say: only that the user is there (§14), so their
-// phone stays quiet. It ends the stream when the client goes away.
-func (s *Server) listen(ctx context.Context, stop context.CancelFunc, conn *websocket.Conn) {
+// listen reads what clients say: that the user is there (§14), so their phone
+// stays quiet, and which files they have on screen. It ends the stream when
+// the client goes away.
+func (s *Server) listen(ctx context.Context, stop context.CancelFunc, conn *websocket.Conn, watch chan<- watchRequest) {
 	defer stop()
-	conn.SetReadLimit(1024)
+	conn.SetReadLimit(64 << 10)
 	for {
 		typ, b, err := conn.Read(ctx)
 		if err != nil {
@@ -83,10 +87,76 @@ func (s *Server) listen(ctx context.Context, stop context.CancelFunc, conn *webs
 		}
 		var m struct {
 			Type string `json:"type"`
+			watchRequest
 		}
-		if typ == websocket.MessageText && json.Unmarshal(b, &m) == nil && m.Type == "active" {
+		if typ != websocket.MessageText || json.Unmarshal(b, &m) != nil {
+			continue
+		}
+		switch m.Type {
+		case "active":
 			s.Notifier.Active()
+		case "watch":
+			select {
+			case watch <- m.watchRequest:
+			case <-ctx.Done():
+			}
 		}
+	}
+}
+
+// watchRequest is what a client has on screen; each one replaces the last.
+type watchRequest struct {
+	Project string   `json:"project"`
+	Paths   []string `json:"paths"`
+}
+
+const (
+	watchEvery = time.Second
+	maxWatched = 100
+)
+
+// fileChanged tells a client that a file, or a folder's listing, changed.
+type fileChanged struct {
+	Type    string `json:"type"`
+	Project string `json:"project"`
+	Path    string `json:"path"`
+}
+
+// watchFiles looks at what one client has on screen (ADR 0010).
+func (s *Server) watchFiles(ctx context.Context, reqs <-chan watchRequest, send func(any) error) {
+	var req watchRequest
+	seen := map[string]string{}
+	tick := time.NewTicker(watchEvery)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case next := <-reqs:
+			if next.Project != req.Project {
+				clear(seen)
+			}
+			next.Paths = next.Paths[:min(len(next.Paths), maxWatched)]
+			req = next
+		case <-tick.C:
+		}
+		if len(req.Paths) == 0 {
+			continue
+		}
+		p, err := s.Projects.Get(ctx, req.Project)
+		if err != nil {
+			continue
+		}
+		now := make(map[string]string, len(req.Paths))
+		for _, rel := range req.Paths {
+			now[rel] = files.Look(p.Root, rel)
+			if old, known := seen[rel]; known && old != now[rel] {
+				if send(fileChanged{"file.changed", req.Project, rel}) != nil {
+					return
+				}
+			}
+		}
+		seen = now
 	}
 }
 

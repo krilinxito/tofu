@@ -1,6 +1,6 @@
 import { watchActivity } from './alerts'
 import { ApiError, Daemon, type Paired } from './api'
-import { applyEvent, EventStream } from './events'
+import { applyEvent, EventStream, type Watch } from './events'
 import { loadPaired, parseFragment, savePaired, upsert } from './pairing'
 import type { Mood } from './mood'
 import { fromHash, toHash, type Route } from './route'
@@ -69,6 +69,7 @@ class App {
   #toastTimer = 0
   #busy = new Set<string>()
   #streams = new Map<string, EventStream>()
+  #onfile = new Map<string, (path: string) => void>()
 
   start() {
     let paired = loadPaired()
@@ -115,6 +116,7 @@ class App {
         event: (e) => {
           const dev = this.dev(url)
           if (!dev) return
+          if (e.type === 'file.changed') return this.#onfile.get(url)?.(e.path ?? '')
           dev.sessions = applyEvent(dev.sessions, e, url)
           dev.online = true
           dev.error = ''
@@ -126,6 +128,13 @@ class App {
         },
       }),
     )
+  }
+
+  /** Reports changes of the files on screen until told otherwise. */
+  watchFiles(url: string, w: Watch | null, changed?: (path: string) => void) {
+    if (changed) this.#onfile.set(url, changed)
+    else this.#onfile.delete(url)
+    this.#streams.get(url)?.watch(w)
   }
 
   dev(url: string | undefined): Dev | undefined {

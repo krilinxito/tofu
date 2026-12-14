@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.8 (Phases 3, 4, 5 and 5.1 implemented). Living document: change it as decisions change.
+> **Status:** v0.9 (Phases 3, 4, 5, 5.1 and 6 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -183,14 +183,14 @@ tofu/
 | PTY (cross-OS) | **`github.com/aymanbagabas/go-pty`** [DECISION] | Unix PTY + Windows ConPTY behind one API. Alternative: `creack/pty` (Unix) + a ConPTY lib. ConPTY needs Windows 10 1809+. |
 | WebSocket | `github.com/coder/websocket` | |
 | HTTP router | stdlib `net/http` (Go 1.22 patterns) | |
-| File watching | `github.com/fsnotify/fsnotify` | |
+| File watching | standard library: a look each second at what is on screen | no fsnotify: it blocks renames and deletes on Windows (ADR 0010) |
 | Storage | SQLite via **`modernc.org/sqlite`** | Pure Go, no cgo: easy Windows builds. |
 | Config | TOML (`github.com/BurntSushi/toml`) | |
 | Frontend | **Svelte 5 + Vite + TypeScript**, plain SPA [DECISION] | No SvelteKit (Tauri wants static assets). Change before Phase 1 if you prefer React. |
 | Terminal | **`@xterm/xterm`** + `@xterm/addon-fit`, `@xterm/addon-webgl` (fallback canvas/DOM) | |
 | Panels | `paneforge` | Resizable splits. |
 | Editor | **CodeMirror 6** | |
-| Markdown | `markdown-it` + **Shiki** | |
+| Markdown | `markdown-it` | code files are coloured by CodeMirror; no Shiki |
 | PDF | **pdf.js** (`pdfjs-dist`) | |
 | Audio | `<audio>` + **wavesurfer.js** | |
 | App shell | **Tauri 2** (desktop + Android) | Android minSdk 24 (default). Needs Android Studio, SDK, NDK, JDK 17. |
@@ -537,7 +537,10 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `GET …/agents/{a}/screen?lines=200` | `capture-pane` text (fallback view) |
 | `GET /projects/{p}/tree?path=` | directory listing |
 | `GET /projects/{p}/file?path=` | raw bytes, `Range` support (audio/video/pdf), `ETag` |
-| `PUT /projects/{p}/file?path=` | write with `If-Match` ETag (conflict → 409) |
+| `PUT /projects/{p}/file?path=` | raw body, `If-Match` required → `{etag}`. 409 if it changed, 413 above 20 MB. Only files that exist, never in `.git` |
+| `POST /projects/{p}/file/link?path=` | `{path}`: an address for this one file that needs no token (S15). `?download=1` saves it |
+| `GET /projects/{p}/secrets?path=` | a secret file without its values: `{etag, editable, binary?, lines: [{id, kind, key?, text?, off?, empty?}]}` (S6) |
+| `POST /projects/{p}/secrets/reveal?path=` `{line}` · `PATCH …/secrets?path=` | one value · `{line, value}`, `{line, remove}` or `{key, value}`. Both need `If-Match` |
 | `GET/PUT/DELETE /projects/{p}/cards[/{id}]` · `GET/PUT /projects/{p}/roadmap` | board |
 | `POST /projects/{p}/worktrees` · `DELETE …/{name}` | `git worktree add/remove` |
 | `GET /usage?range=` | per-session and account quota |
@@ -551,15 +554,16 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - `GET /sessions/{s}/agents/{a}/pty?cols=&rows=` → PTY bridge. Server→client: **binary** frames (raw terminal bytes). Client→server: text JSON `{"t":"in","d":"..."}` or `{"t":"resize","cols":120,"rows":40}`. One attach client per WS; closing the WS kills only the attach client, never the agent.
 - `GET /events` → JSON stream. First `snapshot {sessions}`, then `session.created|updated|ended {session}` with the whole session and
   `session.deleted {id}`; a client that falls behind is disconnected and resyncs by reconnecting. Later phases add `usage.updated`,
-  `file.changed {project, path}`, `device.updated`, `limit.hit`. Clients ignore types they don't know. Clients send `{"type":"active"}` at most
-  every 20 s while the user is doing something (§14).
+  `device.updated`, `limit.hit`. Clients ignore types they don't know. Clients send `{"type":"active"}` at most every 20 s while the user is doing
+  something (§14), and `{"type":"watch","project","paths"}` with the files and folders on screen: the daemon answers that client with
+  `file.changed {project, path}` (§16).
 
 ---
 
 ## 12. Auth and security
 
 - **S1.** Daemon binds **127.0.0.1 only**. Remote access exclusively through `tailscale serve --bg 47800`.
-- **S2.** **Token on every request.** A random 256-bit token in `%APPDATA%\tofu\token` (mode 0600 / user-only ACL). `Authorization: Bearer <token>` required for all non-internal endpoints, including loopback (agents and other local processes can reach loopback).
+- **S2.** **Token on every request.** A random 256-bit token in `%APPDATA%\tofu\token` (mode 0600 / user-only ACL). `Authorization: Bearer <token>` required for all non-internal endpoints, including loopback (agents and other local processes can reach loopback). One exception: file links (S15).
 - **S3.** Remote requests additionally require `Tailscale-User-Login` == `config.owner_login`. (Serve strips spoofed identity headers from incoming tailnet traffic; identity headers aren't set for tagged devices.) If `owner_login` is unset, the daemon uses the login this device is signed in to Tailscale with (`tailscale status --json`); with neither, every remote request is refused.
 - **S4.** **Pairing.** `tofu pair` and Settings → Pair show a link + QR `https://pc.<tailnet>.ts.net/#pair=<token>&name=<device>` (the token
   is in the fragment, so it never reaches a server or log). Opening it stores `{name, url, token}` in that client; the Android
@@ -568,7 +572,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   **One exception (ADR 0006):** the folder picker (`GET /fs/dirs`, `POST /projects {parent,…}`) works inside the user's home
   folder. It lists folder names only (never files or contents), skips and refuses hidden folders (dot-names, Windows
   hidden/system, AppData), and follows links only if they stay inside home.
-- **S6.** Secrets: files matching `.env*`, `*.pem`, `*.key` open with values masked; reveal per value.
+- **S6.** Secrets: files matching `.env*`, `*.pem`, `*.key` open with values masked; they are revealed, copied and (`.env*` only) changed one at a time, and never leave the daemon
+  otherwise (§16, ADR 0010).
 - **S7.** `/internal/*` accepts loopback only, and refuses requests with `Tailscale-*`, `X-Forwarded-*`, `Forwarded` or `Origin` headers (serve and
   web pages also reach loopback). Payloads are not stored: `events` keeps only state names.
 - **S8.** No agent credential files are ever read (`~/.claude/.credentials*`, `~/.gemini/**/oauth*`, etc. are on a deny list for the file API too).
@@ -588,6 +593,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - **S13.** **Images of a conversation** are named by item and position, never by path. agy's are files whose path is in the transcript: one is read only
   if it is a regular file inside that conversation's own folder (no links out of it, no network paths). Whatever the source, the bytes must be a
   PNG, JPEG, GIF or WebP; they are served with that type, `nosniff` and a `sandbox` CSP.
+- **S15.** **File links** (ADR 0010). Players and downloads can't send the token, so the daemon gives them a random address for one file. It dies an
+  hour after its last use, with the token, and with the daemon. S3, S5 and S8 are checked on every use, and secret files never get one.
 
 ---
 
@@ -628,7 +635,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   ("Read 5 files, ran 3 commands"), each call opening to its command, diff or output; the agent's question replaces the message box, with its
   options as buttons; send / stop button; a button to switch to the terminal.
 - **Ended sessions** keep their conversation readable, with **Resume**.
-- **Files:** tree + viewer (md, pdf, image, audio waveform, video, text/code) + CodeMirror editor.
+- **Files:** tree + viewer (md, pdf, image, audio waveform, video, text/code, secrets) + CodeMirror editor (§16).
 - **Board:** kanban per project (todo/doing/review/done) + roadmap; "start session from card".
 - **Usage:** per session, per project, account quotas (Claude `rate_limits`, agy `quota`).
 - **Extensions** (Phase 9, §19.1): skills, plugins and MCP servers as rows, device + agent as columns; pick what to share and where.
@@ -684,15 +691,18 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 
 ## 16. Files and editor
 
-Phase 2 ships the read-only part (tree + preview); Phase 6 adds viewers, watcher and editor.
+Decisions in ADR 0010.
 
-- API: `GET /projects/{p}/tree?path=<rel>` lists one level (`name, path, type, size, mtime`); `GET /projects/{p}/file?path=<rel>`
-  returns raw bytes (`Range`, `Last-Modified`). Paths are relative with `/`; the path guard (S5, S8) runs on every call.
-- Secret files (S6) are refused with `403 secret_file` until Phase 6 adds masking.
-- Tree: lazy listing, ignores `.git`, `node_modules`, `.venv`, `dist`, `target` by default (configurable).
-- Watcher: fsnotify on project roots (recursive emulation), debounced 200 ms, emits `file.changed`.
-- Viewers chosen by extension/MIME; files > 20 MB stream only (no editor).
-- Editor: CodeMirror 6, save with ETag, conflict dialog on 409.
+- **Tree:** `GET /projects/{p}/tree?path=<rel>` lists one level (`name, path, type, size, mtime`), without `.git`, `node_modules`, `.venv`, `dist`
+  and `target` unless asked. Paths are relative with `/`; the path guard (S5, S8) runs on every call.
+- **Watching:** the client names the folders and files on screen (§11.2). The daemon looks at those once a second. A new screenshot appears by itself,
+  and an open file shows its new version.
+- **Viewers**, by extension: image (fit / real size), PDF (pdf.js: pages are drawn as they come near the screen, zoom; above 20 MB only the parts shown
+  are read), audio (waveform up to 30 MB, or 80 MB for wav and flac; longer ones play without it), video (the browser's player), Markdown (page or
+  source, with the project's own images and links), and any other text up to 2 MB. The rest can be downloaded.
+- **Editor:** CodeMirror 6, after tapping Edit. A save carries the ETag that was read; if the file changed meanwhile the user picks "Keep mine" or "Use
+  theirs". Files keep their line endings and byte order mark. Not editable: files that aren't UTF-8, read-only ones, and what's inside `.git`.
+- **Secrets** (S6): names, with each value behind dots. Show (30 s), copy, change, remove and add, one at a time.
 
 ---
 
@@ -918,6 +928,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.9:** Phase 6. Viewers, live tree, editor and secret files (§16, ADR 0010, S6, S15). New endpoints `PUT …/file`, `file/link`, `secrets`; clients say
+  what they watch over `/events`. fsnotify became a look each second at what is on screen; Shiki dropped.
 - **v0.8:** Phase 4. Notifications through ntfy and keep-awake (§14, §15.3, S14, ADR 0009), `GET/PATCH /settings`, `POST /notify/test`, a `settings`
   table. "Quiet while focused" became "quiet while in use".
 - **v0.7:** Phase 5.1. The chat is the default view on the desktop too. Goal and step list of both agents, images of a conversation

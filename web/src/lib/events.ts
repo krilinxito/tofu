@@ -8,6 +8,14 @@ export interface DaemonEvent {
   session?: Session
   id?: string
   sessions?: Session[]
+  project?: string // file.changed
+  path?: string
+}
+
+/** Files and folders on screen, whose changes the device should report. */
+export interface Watch {
+  project: string
+  paths: string[]
 }
 
 /** Returns a device's sessions after an event. Unknown events change nothing. */
@@ -28,6 +36,7 @@ export class EventStream {
   #timer = 0
   #delay = RETRY_MIN
   #stopped = false
+  #watch: Watch | null = null
 
   constructor(
     private api: Daemon,
@@ -40,6 +49,7 @@ export class EventStream {
     clearTimeout(this.#timer)
     const ws = new WebSocket(this.api.wsURL('/events'), this.api.wsProtocols())
     this.#ws = ws
+    ws.onopen = () => ws === this.#ws && this.#sendWatch()
     ws.onmessage = (m) => {
       if (ws !== this.#ws) return
       this.#delay = RETRY_MIN
@@ -61,7 +71,21 @@ export class EventStream {
 
   /** Tells the device that the user is using Tofu. */
   active() {
-    if (this.#ws?.readyState === WebSocket.OPEN) this.#ws.send(JSON.stringify({ type: 'active' }))
+    this.#send({ type: 'active' })
+  }
+
+  /** Asks for `file.changed` events about these paths, and no others. */
+  watch(w: Watch | null) {
+    this.#watch = w
+    this.#sendWatch()
+  }
+
+  #sendWatch() {
+    this.#send({ type: 'watch', ...(this.#watch ?? { project: '', paths: [] }) })
+  }
+
+  #send(m: unknown) {
+    if (this.#ws?.readyState === WebSocket.OPEN) this.#ws.send(JSON.stringify(m))
   }
 
   restart() {

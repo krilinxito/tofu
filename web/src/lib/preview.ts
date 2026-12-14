@@ -1,4 +1,4 @@
-// Which viewer a file gets (DESIGN §16; read-only until Phase 6).
+// Which viewer a file gets (DESIGN §16).
 
 export type PreviewKind = 'image' | 'pdf' | 'audio' | 'video' | 'text' | 'large'
 
@@ -15,6 +15,25 @@ export function previewKind(name: string, size: number): PreviewKind {
   const k = EXT[ext]
   if (k) return k
   return size > MAX_TEXT ? 'large' : 'text'
+}
+
+/** Above this a file is read from the device bit by bit. */
+export const MAX_LOAD = 20 * 1024 * 1024
+
+/** Drawing a waveform decodes the whole file; long ones would not fit in a
+ *  phone's memory. */
+export function drawsWave(name: string, size: number): boolean {
+  return size <= (/\.(wav|flac)$/i.test(name) ? 80 : 30) * 1024 * 1024
+}
+
+export const isMarkdown = (name: string) => /\.(md|markdown)$/i.test(name)
+
+export function clock(seconds: number): string {
+  if (!Number.isFinite(seconds)) return '0:00'
+  const s = Math.floor(seconds)
+  const mm = String(Math.floor(s / 60) % 60)
+  const h = Math.floor(s / 3600)
+  return (h ? `${h}:${mm.padStart(2, '0')}` : mm) + ':' + String(s % 60).padStart(2, '0')
 }
 
 /** True if the bytes look binary (a NUL in the first 8 KiB). */

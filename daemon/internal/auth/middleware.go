@@ -19,6 +19,17 @@ const (
 // Middleware requires the bearer token on every request (S2) and, for
 // requests that came through `tailscale serve`, the owner's login (S3).
 func Middleware(s *Store, ownerLogin string, next http.Handler) http.Handler {
+	return OwnerOnly(ownerLogin, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.Check(Presented(r)) {
+			deny(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token")
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
+}
+
+// OwnerOnly refuses requests from other tailnet users (S3).
+func OwnerOnly(ownerLogin string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if login := r.Header.Get(tailscaleLoginHeader); login != "" {
 			if ownerLogin == "" || !strings.EqualFold(login, ownerLogin) {
@@ -26,15 +37,12 @@ func Middleware(s *Store, ownerLogin string, next http.Handler) http.Handler {
 				return
 			}
 		}
-		if !s.Check(presentedToken(r)) {
-			deny(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token")
-			return
-		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-func presentedToken(r *http.Request) string {
+// Presented returns the token a request carries, "" if none.
+func Presented(r *http.Request) string {
 	if h := r.Header.Get("Authorization"); h != "" {
 		if t, ok := strings.CutPrefix(h, "Bearer "); ok {
 			return strings.TrimSpace(t)

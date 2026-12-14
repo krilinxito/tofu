@@ -1,42 +1,28 @@
 <script lang="ts">
-  import type { Daemon } from '../api'
   import type { Entry } from '../types'
   import Icon from './Icon.svelte'
   import TreeNode from './TreeNode.svelte'
 
+  // One row of the tree; what's open and loaded belongs to Files.svelte.
   let {
-    api,
-    project,
     entry,
     depth,
-    all,
+    dirs,
+    errors,
+    open,
     selected,
-    onopen,
+    ontoggle,
   }: {
-    api: Daemon
-    project: string
     entry: Entry
     depth: number
-    all: boolean
+    dirs: Record<string, Entry[]>
+    errors: Record<string, string>
+    open: Record<string, boolean>
     selected: string
-    onopen: (e: Entry) => void
+    ontoggle: (e: Entry) => void
   } = $props()
 
-  let open = $state(false)
-  let children = $state<Entry[] | null>(null)
-  let error = $state('')
-
-  async function toggle() {
-    if (entry.type === 'file') return onopen(entry)
-    open = !open
-    if (open && !children) {
-      try {
-        children = await api.tree(project, entry.path, all)
-      } catch (e) {
-        error = e instanceof Error ? e.message : String(e)
-      }
-    }
-  }
+  const isOpen = $derived(entry.type === 'dir' && !!open[entry.path])
 </script>
 
 <button
@@ -44,12 +30,12 @@
   class:sel={selected === entry.path}
   class:secret={entry.secret}
   style:padding-left="{8 + depth * 14}px"
-  onclick={toggle}
+  onclick={() => ontoggle(entry)}
   title={entry.path}
 >
   {#if entry.type === 'dir'}
-    <span class="chev"><Icon name={open ? 'chevron-down' : 'chevron-right'} size={13} /></span>
-    <Icon name={open ? 'folder-open' : 'folder'} size={15} />
+    <span class="chev"><Icon name={isOpen ? 'chevron-down' : 'chevron-right'} size={13} /></span>
+    <Icon name={isOpen ? 'folder-open' : 'folder'} size={15} />
   {:else}
     <span class="chev"></span>
     <Icon name={entry.secret ? 'lock' : 'file'} size={15} />
@@ -57,12 +43,12 @@
   <span class="nm">{entry.name}</span>
 </button>
 
-{#if open}
-  {#if error}
-    <p class="err" style:padding-left="{30 + depth * 14}px">{error}</p>
-  {:else if children}
-    {#each children as c (c.path)}
-      <TreeNode {api} {project} entry={c} depth={depth + 1} {all} {selected} {onopen} />
+{#if isOpen}
+  {#if errors[entry.path]}
+    <p class="err" style:padding-left="{30 + depth * 14}px">{errors[entry.path]}</p>
+  {:else if dirs[entry.path]}
+    {#each dirs[entry.path] as c (c.path)}
+      <TreeNode entry={c} depth={depth + 1} {dirs} {errors} {open} {selected} {ontoggle} />
     {:else}
       <p class="err muted" style:padding-left="{30 + depth * 14}px">Empty</p>
     {/each}

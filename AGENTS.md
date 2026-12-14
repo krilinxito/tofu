@@ -26,7 +26,7 @@ Tofu is a personal workspace for running coding agents in parallel on Windows an
 - Line endings: LF in the repo (`.gitattributes`).
 
 ## Stack
-- `daemon/`: Go 1.26+, stdlib `net/http`, `coder/websocket`, `aymanbagabas/go-pty`, `fsnotify`, `modernc.org/sqlite` (no cgo), `BurntSushi/toml`.
+- `daemon/`: Go 1.26+, stdlib `net/http`, `coder/websocket`, `aymanbagabas/go-pty`, `modernc.org/sqlite` (no cgo), `BurntSushi/toml`.
 - `web/`: Svelte 5 + Vite + TypeScript (no SvelteKit), `@xterm/xterm`, CodeMirror 6, pdf.js, wavesurfer.js, pnpm.
 - `app/`: Tauri 2 (desktop + Android), `frontendDist` = `../web/dist`.
 

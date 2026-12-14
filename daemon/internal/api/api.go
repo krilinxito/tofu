@@ -41,6 +41,8 @@ type Server struct {
 	Ctx context.Context
 	// Attach serves a PTY bridge; replaced in tests.
 	Attach func(ctx context.Context, conn *websocket.Conn, argv []string, cols, rows int) error
+
+	links links
 }
 
 type DeviceInfo struct {
@@ -79,6 +81,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE "+v1+"/projects/{p}", s.removeProject)
 	api.HandleFunc("GET "+v1+"/projects/{p}/tree", s.tree)
 	api.HandleFunc("GET "+v1+"/projects/{p}/file", s.file)
+	api.HandleFunc("PUT "+v1+"/projects/{p}/file", s.writeFile)
+	api.HandleFunc("POST "+v1+"/projects/{p}/file/link", s.linkFile)
+	api.HandleFunc("GET "+v1+"/projects/{p}/secrets", s.secrets)
+	api.HandleFunc("PATCH "+v1+"/projects/{p}/secrets", s.changeSecret)
+	api.HandleFunc("POST "+v1+"/projects/{p}/secrets/reveal", s.revealSecret)
 	api.HandleFunc("GET "+v1+"/fs/dirs", s.dirs)
 
 	api.HandleFunc("GET "+v1+"/sessions", s.listSessions)
@@ -114,6 +121,7 @@ func (s *Server) Handler() http.Handler {
 
 	root := http.NewServeMux()
 	root.Handle("/internal/", loopbackOnly(internal))
+	root.Handle("GET "+linkPath+"{link}/{name}", auth.OwnerOnly(s.OwnerLogin, http.HandlerFunc(s.linkedFile)))
 	root.Handle("/api/", s.Origins.cors(auth.Middleware(s.Auth, s.OwnerLogin, api)))
 	// The web app holds no data; everything it shows comes from the
 	// authenticated API.

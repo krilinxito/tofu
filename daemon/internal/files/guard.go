@@ -1,4 +1,4 @@
-// Package files gives read access to files inside project roots
+// Package files reads and writes files inside project roots
 // (DESIGN §16). Every path goes through Resolve, which enforces §12 S5
 // (stay inside the root) and S8 (never expose agent credentials).
 package files
@@ -129,8 +129,7 @@ func IsCredential(p string) bool {
 	return false
 }
 
-// IsSecret matches files whose values must be masked (S6). Until Phase 6
-// they are listed but not served.
+// IsSecret matches files whose values must be masked (S6, secrets.go).
 func IsSecret(p string) bool {
 	base := strings.ToLower(filepath.Base(p))
 	if strings.HasPrefix(base, ".env") {

@@ -173,3 +173,22 @@ export interface SettingsPatch {
   notify?: Partial<Pick<NotifySettings, 'on' | 'url' | 'topic' | 'details'>>
   power?: { keep_awake?: boolean }
 }
+
+/** A secret file without its values (daemon/internal/files/secrets.go). */
+export interface SecretFile {
+  etag: string
+  editable: boolean
+  binary?: boolean
+  lines: SecretLine[]
+}
+
+export interface SecretLine {
+  id: number
+  kind: 'value' | 'hidden' | 'text' | string
+  key?: string
+  text?: string
+  off?: boolean // commented out
+  empty?: boolean
+}
+
+export type SecretChange = { line: number; value: string } | { line: number; remove: true } | { key: string; value: string }

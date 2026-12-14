@@ -26,4 +26,10 @@ describe('markdown', () => {
     expect(markdown('![alt](https://x.dev/pixel.png)')).toContain('>alt</a>')
     expect(markdown('![](C:/x.png) ![a](javascript:x)')).not.toMatch(/<(img|a)\b/)
   })
+  it('marks the files a project file names, and nothing else', () => {
+    expect(markdown('[a](src/x.go) ![b](img/y.png)', true)).toBe('<p><span class="ref" data-href="src/x.go">a</span> <span class="ref" data-src="img/y.png">b</span></p>\n')
+    expect(markdown('[a](x"onclick=1)', true)).not.toMatch(/"onclick/)
+    expect(markdown('![a](https://x.dev/p.png)', true)).not.toMatch(/data-|<img/)
+    expect(markdown('[a](src/x.go)')).not.toContain('data-')
+  })
 })

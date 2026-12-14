@@ -7,6 +7,8 @@ import type {
   Entry,
   Project,
   Prompt,
+  SecretChange,
+  SecretFile,
   Session,
   SettingsPatch,
   TranscriptPage,
@@ -46,13 +48,15 @@ export class Daemon {
     return ['tofu', `tofu.token.${this.dev.token}`]
   }
 
-  async raw(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<Response> {
+  async raw(method: string, path: string, body?: unknown, signal?: AbortSignal, ifMatch?: string): Promise<Response> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.dev.token}` }
-    if (body !== undefined) headers['Content-Type'] = 'application/json'
+    const bytes = body instanceof Blob
+    if (body !== undefined) headers['Content-Type'] = bytes ? 'application/octet-stream' : 'application/json'
+    if (ifMatch) headers['If-Match'] = ifMatch
     const res = await fetch(this.apiURL(path), {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined || bytes ? (body as Blob | undefined) : JSON.stringify(body),
       signal,
     })
     if (!res.ok) {
@@ -70,8 +74,8 @@ export class Daemon {
     return res
   }
 
-  async json<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-    const res = await this.raw(method, path, body, signal)
+  async json<T>(method: string, path: string, body?: unknown, signal?: AbortSignal, ifMatch?: string): Promise<T> {
+    const res = await this.raw(method, path, body, signal, ifMatch)
     return res.status === 204 ? (undefined as T) : ((await res.json()) as T)
   }
 
@@ -112,7 +116,27 @@ export class Daemon {
     return (await this.json<{ entries: Entry[] }>('GET', `/projects/${enc(project)}/tree?${q}`)).entries
   }
   file(project: string, path: string) {
-    return this.raw('GET', `/projects/${enc(project)}/file?${new URLSearchParams({ path })}`)
+    return this.raw('GET', filePath(project, 'file', path))
+  }
+  /** Replaces a file's text if it still is the version `etag` names. */
+  async writeFile(project: string, path: string, etag: string, text: string) {
+    const body = new Blob([text])
+    return (await this.json<{ etag: string }>('PUT', filePath(project, 'file', path), body, undefined, etag)).etag
+  }
+  /** An address for this one file that works without the token for a while:
+   *  for players and downloads, which can't send it (ADR 0010). */
+  async fileLink(project: string, path: string) {
+    return this.dev.url + (await this.json<{ path: string }>('POST', filePath(project, 'file/link', path))).path
+  }
+  /** A secret file with its values left out. */
+  secrets(project: string, path: string) {
+    return this.json<SecretFile>('GET', filePath(project, 'secrets', path))
+  }
+  changeSecret(project: string, path: string, etag: string, c: SecretChange) {
+    return this.json<SecretFile>('PATCH', filePath(project, 'secrets', path), c, undefined, etag)
+  }
+  async revealSecret(project: string, path: string, etag: string, line: number) {
+    return (await this.json<{ value: string }>('POST', filePath(project, 'secrets/reveal', path), { line }, undefined, etag)).value
   }
   createSession(project: string, title: string, agent?: string) {
     return this.json<{ session: Session; warning?: string }>('POST', '/sessions', { project, title, agent })
@@ -182,4 +206,5 @@ export interface TranscriptQuery {
 }
 
 const enc = encodeURIComponent
+const filePath = (project: string, what: string, path: string) => `/projects/${enc(project)}/${what}?${new URLSearchParams({ path })}`
 const agentPath = (session: string, agent: string) => `/sessions/${enc(session)}/agents/${enc(agent)}`

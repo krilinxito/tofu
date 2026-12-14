@@ -1,7 +1,9 @@
 package files
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -88,8 +90,29 @@ func cleanRel(rel string) string {
 	return strings.Join(parts, "/")
 }
 
-// Serve writes a file's bytes with Range and Last-Modified support.
+// Servable reports why a file can't be served, nil if it can.
+func Servable(root, rel string) error {
+	p, err := Resolve(root, rel)
+	if err != nil {
+		return err
+	}
+	st, err := os.Stat(p)
+	switch {
+	case err != nil:
+		return err
+	case st.IsDir():
+		return fmt.Errorf("%w: is a folder", errs.BadRequest)
+	case IsSecret(p):
+		return fmt.Errorf("%w: secret file: its values are shown one by one", errs.Forbidden)
+	}
+	return nil
+}
+
+// Serve writes a file's bytes with Range, ETag and Last-Modified support.
 func Serve(w http.ResponseWriter, r *http.Request, root, rel string) error {
+	if err := Servable(root, rel); err != nil {
+		return err
+	}
 	p, err := Resolve(root, rel)
 	if err != nil {
 		return err
@@ -103,18 +126,28 @@ func Serve(w http.ResponseWriter, r *http.Request, root, rel string) error {
 	if err != nil {
 		return err
 	}
-	if st.IsDir() {
-		return fmt.Errorf("%w: is a folder", errs.BadRequest)
+	var body io.ReadSeeker = f
+	etag := fmt.Sprintf(`"%x-%x"`, st.ModTime().UnixNano(), st.Size())
+	if st.Size() <= MaxEdit {
+		// What can be edited is identified by its content, and sent from the
+		// same read, so the two always belong together.
+		b, err := io.ReadAll(io.LimitReader(f, MaxEdit+1))
+		if err != nil {
+			return err
+		}
+		body, etag = bytes.NewReader(b), ETag(b)
 	}
-	if IsSecret(p) {
-		return fmt.Errorf("%w: secret file (masked viewing arrives in Phase 6)", errs.Forbidden)
-	}
-	// Project files are untrusted content. The endpoint needs a bearer
-	// header, so browsers never navigate to it; the sandbox CSP is defence
-	// in depth should a response ever be rendered as a document.
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "private, no-cache")
+	// Project files are untrusted content, and a link (ADR 0010) can be opened
+	// as a page: the sandbox keeps its scripts from running as Tofu.
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	w.Header().Set("Content-Disposition", "inline; filename*=UTF-8''"+urlEscape(filepath.Base(p)))
-	http.ServeContent(w, r, filepath.Base(p), st.ModTime(), f)
+	how := "inline"
+	if r.URL.Query().Get("download") == "1" {
+		how = "attachment"
+	}
+	w.Header().Set("Content-Disposition", how+"; filename*=UTF-8''"+urlEscape(filepath.Base(p)))
+	http.ServeContent(w, r, filepath.Base(p), st.ModTime(), body)
 	return nil
 }
 
