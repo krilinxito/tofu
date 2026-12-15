@@ -3,6 +3,7 @@
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
 > **Status:** v0.17 (Phases 3 to 10 implemented). Living document: change it as decisions change.
+> **For users:** how to use Tofu is in [MANUAL.md](MANUAL.md); this document is how it is built.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---

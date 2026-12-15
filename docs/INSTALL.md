@@ -26,7 +26,9 @@ Once per computer that will run agents. A phone needs none of this: it only open
    tailscale serve --bg 47800
    ```
 
-5. **Pair them.** In Tofu on each computer: Settings → Pair another device → Copy link, and paste it in the other one's Settings → Devices. To see both
-   lists everywhere, do it in both directions.
+5. **Pair them.** In Tofu on each computer: Settings → Pair another device → Show pairing code. Scan the QR code with the phone, or Copy link and
+   paste it in the other computer's Settings → Devices. A code works once, for 5 minutes. To see both lists everywhere, pair in both directions.
+
+How to use it from there: [the user manual](MANUAL.md).
 
 Build the installer with `scripts/build-app.sh`; it lands in `app/src-tauri/target/release/bundle/nsis/`.
