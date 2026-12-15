@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { widths } from '../widths.svelte'
   import { app } from '../state.svelte'
   import { ago, kindShort, liveAgents, sessionTitle, type DeviceSession } from '../sessions'
   import { homeMood } from '../mood'
@@ -19,7 +20,7 @@
   const deviceName = (url: string) => app.dev(url)?.name ?? ''
 </script>
 
-<nav class="side">
+<nav class="side" style:width={widths.css('side')}>
   <header>
     <button class="brand" onclick={() => (app.route = { name: 'home' })} title="Tofu">
       <Logo size={34} />

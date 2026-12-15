@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Resizer from './Resizer.svelte'
+  import { widths } from '../widths.svelte'
   import { app } from '../state.svelte'
   import { ROW } from '../keys'
   import { ago, kindLabel, kindShort, sessionTitle, since, stateLabel } from '../sessions'
@@ -320,7 +322,8 @@
         <AddAgent {dev} session={s.id} project={s.project} bind:kind={adding} onclose={() => (adding = '')} ondone={added} />
       {/if}
       {#if showFiles}
-        <aside class="files" class:full={app.narrow}>
+        {#if !app.narrow}<Resizer name="files" panel="after" min={260} max={900} />{/if}
+        <aside class="files" class:full={app.narrow} style:width={app.narrow ? undefined : widths.css('files')}>
           <Files api={dev.api} project={s.project} layout="stack" onclose={() => (showFiles = false)} />
         </aside>
       {/if}

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Resizer from './Resizer.svelte'
+  import { widths } from '../widths.svelte'
   import Loading from './Loading.svelte'
   import { untrack } from 'svelte'
   import { app } from '../state.svelte'
@@ -51,7 +53,7 @@
 </script>
 
 <div class="projects" class:narrow={app.narrow} class:picked={!!project} class:wide={board && !!project}>
-  <div class="list-col">
+  <div class="list-col" style:width={app.narrow ? undefined : widths.css('projects')}>
     <header>
       {#if app.narrow}
         <button class="btn icon" title="Back" onclick={() => (app.route = { name: 'home' })}>
@@ -101,6 +103,7 @@
     </div>
   </div>
 
+  {#if !app.narrow}<Resizer name="projects" panel="before" min={220} max={560} />{/if}
   {#if dev && project}
     <div class="files-col">
       <div class="views">

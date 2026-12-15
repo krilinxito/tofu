@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Resizer from './Resizer.svelte'
+  import { widths } from '../widths.svelte'
   import Loading from './Loading.svelte'
   import { onDestroy, tick, untrack } from 'svelte'
   import { ApiError, type Daemon } from '../api'
@@ -371,7 +373,8 @@
   </div>
 
   {#if step}
-    <aside class="beside open">
+    {#if wide}<Resizer name="step" panel="after" min={300} max={1000} />{/if}
+    <aside class="beside open" style:width={wide ? widths.css('step') : undefined}>
       <div class="subhead">
         <span class="subtitle">{stepTitle(step)}</span>
         <button class="btn icon" title="Close" onclick={() => (picked = '')}><Icon name="x" /></button>
@@ -381,7 +384,8 @@
       </div>
     </aside>
   {:else if wide && hasProgress}
-    <aside class="beside scroll"><Progress progress={conv.progress} live={phase === 'working'} /></aside>
+    <Resizer name="progress" panel="after" min={200} max={520} />
+    <aside class="beside scroll" style:width={widths.css('progress')}><Progress progress={conv.progress} live={phase === 'working'} /></aside>
   {/if}
 </div>
 

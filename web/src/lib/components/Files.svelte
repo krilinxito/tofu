@@ -1,4 +1,6 @@
 <script lang="ts">
+  import Resizer from './Resizer.svelte'
+  import { widths } from '../widths.svelte'
   import Loading from './Loading.svelte'
   import type { Daemon } from '../api'
   import { humanSize } from '../preview'
@@ -129,7 +131,7 @@
 </script>
 
 <div class="files {layout}" class:viewing={!!file}>
-  <div class="tree-col">
+  <div class="tree-col" style:width={layout === 'split' && !app.narrow ? widths.css('tree') : undefined}>
     <div class="bar">
       <span class="label">{project}</span>
       <span class="grow"></span>
@@ -156,6 +158,7 @@
     </div>
   </div>
 
+  {#if layout === 'split' && !app.narrow}<Resizer name="tree" panel="before" min={200} max={600} />{/if}
   {#if file || layout === 'split'}
     <div class="view-col">
       {#if file}

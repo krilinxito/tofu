@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.13 (Phases 3 to 10 implemented). Living document: change it as decisions change.
+> **Status:** v0.14 (Phases 3 to 10 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -636,12 +636,17 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   happy = success (created, added) · sleepy = nothing running, session ended · surprised = an agent needs you, a load failed ·
   grumpy = error, sign-in or limit trouble, device unreachable, secret file · wink = paired / welcome ·
   walking = agents working · running = loading · stretch = connecting · loaf = all quiet.
-  Walking and running play the user's six-frame cycles (`docs/brand/cycles.png`, cut into `web/public/cats/*-cycle.webp`), frame by
-  frame; with reduced motion the first frame stays still.
+  The app draws the cat in vector parts after the user's artwork (`Cat.svelte`): front, side and top faces, ears, eyes,
+  mouth, whiskers, tail, legs and paws. A mood is a set of parts, and the parts move: it breathes, blinks on its own beat,
+  sways its tail, twitches an ear, lands each new mood with a small squash, and big cats follow the pointer with their eyes.
+  Walking and running swing four short legs. With reduced motion it stays still.
   The home cat (and the top of the phone's session list) shows the most urgent state across all devices; small toasts
   confirm actions; the tab title and favicon show how many agents need you.
 
 ### 13.1 Views
+- **Panel widths:** the sidebar and the side panels (project list, file tree, session files, step details, progress) can be
+  made wider or narrower by dragging their edge, or with the arrow keys on it; a double-click (or Home) goes back to the
+  usual width. Each device remembers its own widths. Narrow screens have no edges to drag.
 - **Devices bar:** all known daemons, online/offline, attention counts.
 - **Projects:** folders on each device; versioned (git remote) or unversioned. **New project** (name + location + optional
   `git init`) or **existing folder**, both chosen with a folder picker that browses the device's home folder (ADR 0006);
@@ -710,7 +715,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - The Android app registers with UnifiedPush (the ntfy app delivers) when the user turns on Settings → This phone, and gives every paired
   daemon its endpoint. The daemon sends there what it decides above, encrypted for that phone (RFC 8291, `aes128gcm`), naming the session,
   project and device, since only the phone can read it. Clearing works the same way.
-- The app shows them as Tofu, with the cat's face for what happened (needs you, error, budget, finished); a tap opens the session.
+- The app shows them as Tofu, with the cat's face for what happened (needs you, error, budget, finished). A tap or the Open
+  button opens the session; Ignore only dismisses it (the next event brings a new one).
 - On Xiaomi phones ntfy, Tofu and Tailscale need Autostart and no battery restrictions; Private DNS must be off for `*.ts.net` names.
 
 ## 15. Devices
@@ -1004,6 +1010,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.14:** The cat is drawn in vector parts and animated (§13.0); panels can be resized by dragging (§13.1); phone
+  notifications have Open and Ignore buttons.
 - **v0.13:** Phase 10. The Android app (ADR 0014): one Tauri app for desktop and phone, the Android project kept in `app/src-tauri/gen/android`,
   `scripts/build-apk.sh`; pairing by the QR code (S4); notifications by UnifiedPush through the ntfy app, encrypted for the phone, with
   `GET/POST/DELETE /phones` (§11.1, §14.2) and a `phones` table.

@@ -7,6 +7,7 @@ package dev.krilinxito.tofu
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
@@ -24,6 +25,7 @@ import org.unifiedpush.android.connector.data.PushMessage
 object Push {
   const val EXTRA_DEVICE = "tofu.device"
   const val EXTRA_SESSION = "tofu.session"
+  const val EXTRA_SEQ = "tofu.seq"
   private const val PREFS = "tofu.push"
   private const val URGENT = "agents"
   private const val CALM = "finished"
@@ -91,6 +93,9 @@ object Push {
     }
     val tap = PendingIntent.getActivity(c, seq.hashCode(), open,
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val ignore = Intent(c, IgnoreReceiver::class.java).putExtra(EXTRA_SEQ, seq)
+    val dismiss = PendingIntent.getBroadcast(c, seq.hashCode(), ignore,
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     val body = n.optString("body")
     val b = NotificationCompat.Builder(c, if (urgent) URGENT else CALM)
       .setSmallIcon(R.drawable.ic_notify)
@@ -103,11 +108,21 @@ object Push {
       .setCategory(NotificationCompat.CATEGORY_MESSAGE)
       .setAutoCancel(true)
       .setContentIntent(tap)
+      .addAction(0, "Open", tap)
+      .addAction(0, "Ignore", dismiss)
     try {
       nm.notify(seq, 1, b.build())
     } catch (e: SecurityException) {
       // Notifications are off for Tofu in Android's settings.
     }
+  }
+}
+
+/** The Ignore button: the notification goes away; a new event brings a new one. */
+class IgnoreReceiver : BroadcastReceiver() {
+  override fun onReceive(c: Context, intent: Intent) {
+    val seq = intent.getStringExtra(Push.EXTRA_SEQ) ?: return
+    NotificationManagerCompat.from(c).cancel(seq, 1)
   }
 }
 

@@ -8,6 +8,7 @@
   import SessionView from './lib/components/SessionView.svelte'
   import Settings from './lib/components/Settings.svelte'
   import Sidebar from './lib/components/Sidebar.svelte'
+  import Resizer from './lib/components/Resizer.svelte'
   import Toast from './lib/components/Toast.svelte'
   import UsageView from './lib/components/UsageView.svelte'
   import { setAttention } from './lib/favicon'
@@ -43,6 +44,7 @@
 <div class="app" class:narrow={app.narrow}>
   {#if showSide && app.devices.length > 0}
     <Sidebar />
+    {#if !app.narrow && showMain}<Resizer name="side" panel="before" min={200} max={480} />{/if}
   {/if}
   {#if showMain}
     <main>
@@ -72,18 +74,20 @@
 
 <style>
   .app {
-    display: grid;
-    grid-template-columns: var(--side-w) 1fr;
+    display: flex;
     height: var(--vh, 100dvh);
     overflow: hidden;
   }
-  .app:has(> :only-child) {
-    grid-template-columns: 1fr;
+  .app > :global(.side) {
+    flex: none;
+    width: var(--side-w);
   }
-  .app.narrow {
-    grid-template-columns: 1fr;
+  .app.narrow > :global(.side) {
+    flex: 1;
+    width: auto !important;
   }
   main {
+    flex: 1;
     min-width: 0;
     min-height: 0;
     height: 100%;
