@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.12.1 (Phases 3 to 9 implemented). Living document: change it as decisions change.
+> **Status:** v0.12.2 (Phases 3 to 9 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -761,8 +761,9 @@ The user is on subscriptions, so the unit is the account's own: **the 5-hour win
 - **Tokens:** read from the transcripts, incrementally, the agent's and each subagent's (Claude `message.usage`, the last line of a `message.id`
   wins; agy `input_tokens`, `cache_read_tokens`, `output_tokens` per step). Only files inside the agents' own transcript folders.
 - **Share (an estimate):** each rise of a window is split among the agents and subagents of that pool that worked since the last reading, by
-  weighted tokens (input + 1.25 × cache write + 0.1 × cache read + 5 × output). A reset (later `resets_at`) starts the window from 0; a fall only
-  sets the base. With one agent running, its share is exact.
+  weighted tokens (input + 1.25 × cache write + 0.1 × cache read + 5 × output). A reset (later `resets_at`) starts the window from 0. A lower
+  reading in the same window is stale (an idle session repeats the last numbers it heard) and is ignored: taken as the base, it made the next
+  real reading look like a big rise. With one agent running, its share is exact.
 - **Sessions outside Tofu:** agents started outside Tofu (e.g. in the user's own terminal) still run the integrated `tofu statusline`, which posts
   to the local daemon without `X-Tofu-Agent`. The daemon records only the account window percentages and reads only token counts from their
   transcripts (still restricted to the agents' own transcript folders, S12) so their work takes its share of any rise instead of charging Tofu's
@@ -994,6 +995,9 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 ---
 
 ## 27. Changelog
+
+- **v0.12.2:** Stale readings ignored: an idle Claude session repeated an old weekly figure (14 % between readings of 33 % and 35 %), which made the
+  next reading look like a 21-point rise (§18).
 
 - **v0.12.1:** The working cat walks and loading shows a running cat, both from the user's six-frame cycles (§13.0). Sessions outside Tofu also
   report their statusline so the daemon updates account windows and excludes their token share when splitting rises; the budget popover shows the

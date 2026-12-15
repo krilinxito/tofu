@@ -94,14 +94,28 @@ func TestSplit(t *testing.T) {
 	if got := tr.Read(q, t0.Add(9*time.Second)); !near(got[b], 1) {
 		t.Fatalf("moved reset split %v", got)
 	}
-	// Going down splits nothing and keeps the work for the next rise.
+	// A lower reading in the same window is stale (an idle session repeating
+	// old numbers): ignored, so the next real one isn't taken for a big rise.
 	tr.Work("claude", a, 1, t0.Add(10*time.Second))
 	q.Used = 2
-	if got := tr.Read(q, t0.Add(11*time.Second)); got != nil || tr.Changed(q) {
+	if tr.Changed(q) {
+		t.Fatal("a stale reading counts as new")
+	}
+	if got := tr.Read(q, t0.Add(11*time.Second)); got != nil {
 		t.Fatalf("went down: %v", got)
 	}
 	q.Used = 4
-	if got := tr.Read(q, t0.Add(12*time.Second)); !near(got[a], 2) {
-		t.Fatalf("after going down: %v", got)
+	if got := tr.Read(q, t0.Add(12*time.Second)); !near(got[a], 1) {
+		t.Fatalf("after a stale reading: %v", got)
+	}
+	// Seen on the PC: the week read 33, 14 (an idle session), 35.
+	w := agent.Quota{Pool: "claude", Window: agent.WindowWeek, Used: 33, Resets: 9000}
+	tr.Read(w, t0.Add(13*time.Second))
+	tr.Work("claude", b, 1, t0.Add(14*time.Second))
+	w.Used = 14
+	tr.Read(w, t0.Add(15*time.Second))
+	w.Used = 35
+	if got := tr.Read(w, t0.Add(16*time.Second)); !near(got[b], 2) {
+		t.Fatalf("week after a stale reading: %v", got)
 	}
 }

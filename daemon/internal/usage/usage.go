@@ -114,10 +114,19 @@ func (t *Tracker) Work(pool string, k Key, weight float64, at time.Time) {
 	}
 }
 
-// Changed reports whether a reading differs from what is known.
+// Changed reports whether a reading tells something new: not what is
+// known, and not stale.
 func (t *Tracker) Changed(q agent.Quota) bool {
 	w := t.windows[q.Pool+"/"+q.Window]
-	return w == nil || w.used != q.Used || w.resets != q.Resets
+	return w == nil || !w.stale(q) && (w.used != q.Used || w.resets != q.Resets)
+}
+
+// stale reports a reading below the known one in the same window: use never
+// goes down within a window, so it is an old one, e.g. an idle session
+// repeating the last numbers it heard. Taken as the base, it would make the
+// next real reading look like a big rise.
+func (w *window) stale(q agent.Quota) bool {
+	return q.Used < w.used && !(w.resets != 0 && q.Resets > w.resets+newWindow)
 }
 
 // Read applies a reading. It returns the percentage points of the window
@@ -129,6 +138,9 @@ func (t *Tracker) Read(q agent.Quota, at time.Time) map[Key]float64 {
 		t.Know(q, at)
 		return nil
 	}
+	if w.stale(q) {
+		return nil
+	}
 	rise := q.Used - w.used
 	if w.resets != 0 && q.Resets > w.resets+newWindow {
 		rise = q.Used // a new window started from nothing
@@ -137,7 +149,7 @@ func (t *Tracker) Read(q agent.Quota, at time.Time) map[Key]float64 {
 		w.resets = q.Resets
 	}
 	if rise <= 0 {
-		w.used = q.Used // also when it went down: nothing to split
+		w.used = q.Used // a new window that started lower: nothing to split
 		return nil
 	}
 	var total float64
