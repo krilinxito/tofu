@@ -10,6 +10,13 @@ export const onPhone = isTauri() && /Android/i.test(navigator.userAgent)
 /** The desktop app, with its own daemon. */
 export const inApp = isTauri() && !onPhone
 
+/** The app's version and the newest one released ('' when this is it). */
+export interface Update {
+  current: string
+  version: string
+  notes?: string
+}
+
 /** This device's daemon, as `tofu start --json` tells it. */
 export interface Local {
   url: string
@@ -27,6 +34,10 @@ export const native = {
   theme: (theme: 'system' | 'light' | 'dark') => invoke('set_theme', { theme }),
   autostart: () => invoke<boolean>('autostart'),
   setAutostart: (on: boolean) => invoke<boolean>('set_autostart', { on }),
+  /** Asks the GitHub releases for a newer app (ADR 0015). */
+  checkUpdate: () => invoke<Update>('check_update'),
+  /** Installs the newest app and opens it again; agents keep running. */
+  installUpdate: () => invoke('install_update'),
   /** The user clicked a session's notification. */
   onOpen: (open: (session: string) => void) => listen<string>('open-session', (e) => open(e.payload)),
 }

@@ -1,6 +1,6 @@
 [package]
 name = "tofu-desktop"
-version = "0.11.1"
+version = "0.12.0"
 edition = "2021"
 publish = false
 
@@ -25,6 +25,8 @@ tauri = { version = "2.13", features = ["tray-icon"] }
 tauri-plugin-autostart = "2.7"
 tauri-plugin-single-instance = "2.5"
 tauri-plugin-window-state = "2.5"
+# Updates from the GitHub releases, signed with a key kept off the repo (ADR 0015).
+tauri-plugin-updater = "2"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications"] }

@@ -3,7 +3,7 @@ import { ApiError, Daemon, type Paired } from './api'
 import { applyEvent, EventStream, type Watch } from './events'
 import { loadPaired, parseFragment, savePaired, upsert } from './pairing'
 import type { Mood } from './mood'
-import { inApp, native, onPhone, phone, type Opened } from './native'
+import { inApp, native, onPhone, phone, type Opened, type Update } from './native'
 import { Push } from './push.svelte'
 import { Notices } from './notices'
 import { fromHash, toHash, type Route } from './route'
@@ -30,6 +30,7 @@ export type View = 'reader' | 'terminal'
 export type Theme = 'system' | 'light' | 'dark'
 
 const POLL_MS = 3000 // only for devices whose event stream is down
+const UPDATE_MS = 6 * 3600_000 // how often the desktop app asks for a newer version
 
 function makeDev(p: Paired): Dev {
   return { url: p.url, name: p.name, api: new Daemon(p), online: null, error: '', info: null, sessions: [], projects: null, live: false }
@@ -74,6 +75,9 @@ class App {
   localError = $state('')
   /** Windows notifications, in the desktop app. */
   notices = $state(inApp && localStorage.getItem('tofu.notices') !== 'off')
+
+  /** What the desktop app knows about its updates (ADR 0015); null until it asks. */
+  update = $state<Update | null>(null)
 
   /** Notifications by push, in the Android app. */
   push = onPhone ? new Push(() => this.devices.map((d) => d.api)) : null
@@ -125,10 +129,26 @@ class App {
       clear.forEach((id) => native.clear(id).catch(() => {}))
       if (this.notices) show.forEach((n) => native.notify(n).catch(() => {}))
     }, 1000)
+    // Soon after opening, and then a few times a day.
+    window.setTimeout(() => this.checkUpdate(true), 15_000)
+    window.setInterval(() => this.checkUpdate(true), UPDATE_MS)
     native.onOpen((id) => {
       const s = this.devices.flatMap((d) => d.sessions).find((x) => x.id === id)
       if (s) this.route = { name: 'session', device: s.device, id }
     })
+  }
+
+  /** Asks for a newer app; quietly, it only speaks when there is one. */
+  async checkUpdate(quiet = false) {
+    try {
+      const was = this.update?.version
+      this.update = await native.checkUpdate()
+      if (quiet && this.update.version && this.update.version !== was) {
+        this.notify(`Tofu ${this.update.version} is ready. Update it in Settings`, 'happy')
+      }
+    } catch (e) {
+      if (!quiet) throw e
+    }
   }
 
   #startPhone() {

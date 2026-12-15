@@ -17,4 +17,14 @@ ext=""
 (cd daemon && go build -trimpath -ldflags "-s -w -X main.Version=$version" \
   -o "../app/src-tauri/binaries/tofu-$triple$ext" ./cmd/tofu)
 
+# Updates are signed with a key kept off the repo (ADR 0015). Without it the
+# installer is built the same, just without the update files.
+key="${TOFU_SIGNING_KEY:-$HOME/.tauri/tofu.key}"
+if [[ -f "$key" ]]; then
+  export TAURI_SIGNING_PRIVATE_KEY="$(cat "$key")"
+  export TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}"
+else
+  set -- --config '{"bundle":{"createUpdaterArtifacts":false}}' "$@"
+fi
+
 (cd app && pnpm install --frozen-lockfile && pnpm tauri build "$@")

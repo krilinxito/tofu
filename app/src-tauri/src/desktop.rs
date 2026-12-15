@@ -1,7 +1,7 @@
 // What only the desktop app does (DESIGN §13.4, ADR 0011): this device's
-// daemon, a tray icon, Windows notifications and opening at sign-in.
+// daemon, a tray icon, Windows notifications, opening at sign-in and updates.
 
-use crate::notice;
+use crate::{notice, update};
 use serde_json::Value;
 use std::process::Command;
 use tauri::menu::{Menu, MenuItem};
@@ -129,13 +129,16 @@ pub fn builder(b: Builder<Wry>) -> Builder<Wry> {
             .with_state_flags(StateFlags::SIZE | StateFlags::POSITION | StateFlags::MAXIMIZED)
             .build(),
     )
+    .plugin(tauri_plugin_updater::Builder::new().build())
     .invoke_handler(tauri::generate_handler![
         local,
         notify,
         clear_notice,
         set_theme,
         autostart,
-        set_autostart
+        set_autostart,
+        update::check_update,
+        update::install_update
     ])
 }
 

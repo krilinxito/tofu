@@ -7,6 +7,8 @@
 mod desktop;
 #[cfg(desktop)]
 mod notice;
+#[cfg(desktop)]
+mod update;
 #[cfg(mobile)]
 mod phone;
 

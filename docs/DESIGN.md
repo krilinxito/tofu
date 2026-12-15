@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.14.1 (Phases 3 to 10 implemented). Living document: change it as decisions change.
+> **Status:** v0.15 (Phases 3 to 10 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -690,6 +690,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - On opening it runs `tofu start --json`, which starts the daemon if needed, and shows why if it can't (e.g. psmux missing).
 - Closing the window leaves it in the tray; Quit ends the app, never the daemon or the agents. A second copy shows the first.
 - Settings → This app: notifications on this computer, and opening at sign-in (in the tray).
+- **Updates (ADR 0015):** the app installs new versions from the GitHub releases of `krilinxito/tofu`, signed with a key that stays on the user's
+  computer. It looks 15 s after opening and every 6 hours, says so in a toast, and Settings → This app shows the version with **Update and restart**
+  (or **Check now**). `scripts/release.sh` publishes the version in `tauri.conf.json`. Agents keep running through an update.
 
 ---
 
@@ -1011,6 +1014,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.15:** The desktop app updates itself from the GitHub releases (§13.4, ADR 0015).
 - **v0.14.1:** The cat is the user's drawings again, with SVG eyes that blink and look around (§13.0): the
   hand-drawn vector cat's lines did not meet and it had lost its nose.
 - **v0.14:** The cat is drawn in vector parts and animated (§13.0); panels can be resized by dragging (§13.1); phone
