@@ -51,6 +51,18 @@
     return () => conv.stop()
   })
 
+  // A chat that loads fast shows no cat at all (.wait waits before it
+  // appears), and when it has loaded the messages fade in instead of
+  // replacing the cat at once.
+  let wasLoading = true
+  $effect(() => {
+    const loading = conv.status === 'loading'
+    if (wasLoading && !loading && conv.status !== 'failed' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      content?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' })
+    }
+    wasLoading = loading
+  })
+
   // --- the column beside the chat, where there's room for one ---
 
   let width = $state(0)
@@ -284,11 +296,11 @@
         {#if conv.status === 'failed'}
           <div class="blank"><Cat mood="grumpy" size={96} /><p>{conv.error}</p></div>
         {:else if conv.status === 'loading'}
-          <div class="blank"><Cat mood="stretch" size={96} /></div>
+          <div class="blank wait"><Cat mood="stretch" size={96} /></div>
         {:else if empty && !line && !prompt}
           <div class="blank"><Cat mood={ended ? 'sleepy' : 'loaf'} size={96} /><p>{ended || sub ? 'Nothing here' : 'Ready when you are'}</p></div>
         {/if}
-        {#if conv.more && list.length}<div class="older"><Loading size={32} text="Loading earlier messages…" /></div>{/if}
+        {#if conv.more && list.length}<div class="older wait"><Loading size={32} text="Loading earlier messages…" /></div>{/if}
 
         {#each list as b, i (b.key)}
           {#if b.type === 'work'}
@@ -472,6 +484,15 @@
   }
   .blank p {
     margin: 0;
+  }
+  /* Loading signs only appear if loading takes a while. */
+  .wait {
+    animation: wait 0.25s ease-out 0.35s both;
+  }
+  @keyframes wait {
+    from {
+      opacity: 0;
+    }
   }
   .older {
     display: flex;
