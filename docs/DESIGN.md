@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.12 (Phases 3 to 9 implemented). Living document: change it as decisions change.
+> **Status:** v0.12.1 (Phases 3 to 9 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -320,7 +320,7 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 ### 9.4 Statusline chaining
 `tofu statusline <agent> --chain "<cmd>"`:
 1. Read stdin fully (max 1 MB).
-2. POST to `TOFU_API/internal/statusline/<agent>` with a 150 ms timeout; ignore failures.
+2. POST to `TOFU_API/internal/statusline/<agent>` (or the local daemon from config when run outside Tofu, without `X-Tofu-Agent`) with a 150 ms timeout; ignore failures.
 3. If `--chain` is set: run it with the same stdin, in the shell the agent would have used (Git Bash for Claude, `cmd` for agy), and pass on its
    output and exit code. Otherwise print a compact default line (`◆ tofu · $<cost> · <ctx%>`); outside Tofu print nothing.
 4. Exit 0 unless the chained command failed.
@@ -561,7 +561,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `GET /extensions/{agent}/{type}/{name}` | export one item: a skill's files, an MCP server with the **names** of its env variables and headers, a plugin's id and marketplace. 403 if kept on this device or synced by the agent |
 | `PUT /extensions/{agent}/{type}/{name}` | `{…export, values?, replace?}` → installs it here (409 if there and not `replace`). Body up to 8 MB |
 | `PUT /extensions/{agent}/{type}/{name}/local` | `{local}`: keep it on this device only |
-| `POST /internal/hook/{agent}` · `POST /internal/statusline/{agent}` | **loopback only**, at the root (`TOFU_API/internal/…`), no token. Headers `X-Tofu-Agent`, `X-Tofu-Time`. Answers before processing (S7) |
+| `POST /internal/hook/{agent}` · `POST /internal/statusline/{agent}` | **loopback only**, at the root (`TOFU_API/internal/…`), no token. Headers `X-Tofu-Agent` (omitted by statuslines outside Tofu, §18), `X-Tofu-Time`. Answers before processing (S7) |
 | `GET /internal/usage` | **loopback only**, header `X-Tofu-Agent`: the `/usage` report plus `self`, the asking agent's task. For `tofu usage` inside an agent |
 
 ### 11.2 WebSockets
@@ -634,7 +634,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - **Expressions** (`docs/brand/expressions/`, the user's artwork) carry state instead of words. Each has one meaning:
   happy = success (created, added) · sleepy = nothing running, session ended · surprised = an agent needs you, a load failed ·
   grumpy = error, sign-in or limit trouble, device unreachable, secret file · wink = paired / welcome ·
-  walking = agents working · stretch = connecting, loading · loaf = all quiet.
+  walking = agents working · running = loading · stretch = connecting · loaf = all quiet.
+  Walking and running play the user's six-frame cycles (`docs/brand/cycles.png`, cut into `web/public/cats/*-cycle.webp`), frame by
+  frame; with reduced motion the first frame stays still.
   The home cat (and the top of the phone's session list) shows the most urgent state across all devices; small toasts
   confirm actions; the tab title and favicon show how many agents need you.
 
@@ -761,6 +763,11 @@ The user is on subscriptions, so the unit is the account's own: **the 5-hour win
 - **Share (an estimate):** each rise of a window is split among the agents and subagents of that pool that worked since the last reading, by
   weighted tokens (input + 1.25 × cache write + 0.1 × cache read + 5 × output). A reset (later `resets_at`) starts the window from 0; a fall only
   sets the base. With one agent running, its share is exact.
+- **Sessions outside Tofu:** agents started outside Tofu (e.g. in the user's own terminal) still run the integrated `tofu statusline`, which posts
+  to the local daemon without `X-Tofu-Agent`. The daemon records only the account window percentages and reads only token counts from their
+  transcripts (still restricted to the agents' own transcript folders, S12) so their work takes its share of any rise instead of charging Tofu's
+  agents; nothing else about those sessions is stored. The agent's budget popover shows both the task's share and the whole account's 5-hour
+  window (with reset time, and a warning at ≥ 90 % that the agent stops on its own at 100 % regardless of its budget).
 - **Budget per task**, in % of the 5-hour window: `warn_pct` (default 15), `stop_pct` (30), `sub_warn_pct` (5, per subagent). Defaults in Settings
   (`[budget]` in config). Changed live from the agent's meter or with `PATCH …/agents/{a}`; 0 turns one off.
   - **Warn:** `alert` set, notification once, cleared when the user opens the session.
@@ -987,6 +994,10 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 ---
 
 ## 27. Changelog
+
+- **v0.12.1:** The working cat walks and loading shows a running cat, both from the user's six-frame cycles (§13.0). Sessions outside Tofu also
+  report their statusline so the daemon updates account windows and excludes their token share when splitting rises; the budget popover shows the
+  whole account's 5-hour window alongside the task's share (§18).
 
 - **v0.12:** Phase 9. Board (§17): cards and roadmap endpoints, start a session from a card, Board tab. `tofu init`, `tofu layout`, `tofu restore`
   (§19). Extension sharing (§19.1, ADR 0013): Tofu writes only skill folders and installs MCP servers and plugins with the agents' own commands;

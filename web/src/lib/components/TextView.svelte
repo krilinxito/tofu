@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte'
   // A text file: read, and after "Edit" changed. A save only goes through if
   // the file is still the version that was opened (DESIGN §16).
   import { onDestroy } from 'svelte'
@@ -203,7 +204,7 @@
   {#if note}
     <p class="note"><Icon name="file" size={18} />{note}</p>
   {:else if !base}
-    <p class="note">Loading…</p>
+    <Loading />
   {/if}
   <div class="body" hidden={!base || !!note}>
     {#if rendered && base}<MarkdownFile {api} {project} {path} {text} {onopen} />{/if}

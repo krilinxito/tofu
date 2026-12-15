@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -39,13 +40,12 @@ func TestForward(t *testing.T) {
 	defer srv.Close()
 	t.Setenv("TOFU_AGENT_ID", "A1")
 	t.Setenv("TOFU_API", srv.URL) // http://127.0.0.1:port
-	forward("hook", "claude", []byte(`{}`), time.Now(), time.Second)
+	forward(os.Getenv("TOFU_API"), "hook", "claude", []byte(`{}`), time.Now(), time.Second)
 	if s := <-got; s != "/internal/hook/claude A1 {}" {
 		t.Fatal(s)
 	}
 	// Payloads never go anywhere else.
-	t.Setenv("TOFU_API", "http://localhost.evil.example:80")
-	forward("hook", "claude", []byte(`{}`), time.Now(), time.Second)
+	forward("http://localhost.evil.example:80", "hook", "claude", []byte(`{}`), time.Now(), time.Second)
 	select {
 	case s := <-got:
 		t.Fatal(s)

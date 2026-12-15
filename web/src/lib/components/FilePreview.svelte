@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte'
   import { tick } from 'svelte'
   import type { Daemon } from '../api'
   import { humanSize, previewKind } from '../preview'
@@ -72,7 +73,7 @@
 {:else if kind === 'audio'}
   {#key rev}<AudioView {api} {project} {path} size={entry.size} onfail={fail} />{/key}
 {:else if !url}
-  <div class="center">Loading…</div>
+  <div class="center"><Loading /></div>
 {:else if kind === 'image'}
   <div class="image" class:full>
     <button title={full ? 'Fit to the screen' : 'Real size'} onclick={zoom}>

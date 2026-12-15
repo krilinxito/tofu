@@ -3,7 +3,7 @@ import type { AgentState } from './types'
 
 // The cat's expressions (docs/brand/expressions, the user's artwork) and
 // what each one means in the UI (DESIGN §13.0).
-export type Mood = 'happy' | 'sleepy' | 'surprised' | 'grumpy' | 'wink' | 'walking' | 'stretch' | 'loaf'
+export type Mood = 'happy' | 'sleepy' | 'surprised' | 'grumpy' | 'wink' | 'walking' | 'running' | 'stretch' | 'loaf'
 
 export interface MoodInput {
   devices: { name: string; online: boolean | null }[]

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte'
   import { untrack } from 'svelte'
   import { app, type Dev } from '../state.svelte'
   import { kindLabel, kindShort } from '../sessions'
@@ -129,7 +130,7 @@
     <section>
       <span class="label">Project</span>
       {#if !projects}
-        <p class="muted small">{dev?.online === false ? 'Device offline' : 'Loading…'}</p>
+        {#if dev?.online === false}<p class="muted small">Device offline</p>{:else}<Loading size={32} />{/if}
       {:else}
         <div class="options">
           {#each projects as p (p.id)}

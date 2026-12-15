@@ -59,8 +59,9 @@ type Registry struct {
 	hub    hub
 	// What agents use of the subscriptions; guarded by mu.
 	usage   *usage.Tracker
-	scanned map[string]time.Time // when each agent's transcripts were last read
-	tasks   map[string]string    // tasks to type into agents once they are ready
+	scanned map[string]time.Time   // when each agent's transcripts were last read
+	outside map[string]*usage.File // transcripts of agents Tofu didn't start, by path
+	tasks   map[string]string      // tasks to type into agents once they are ready
 
 	typing sync.Map // agent id → *sync.Mutex: one message or answer at a time
 	// Goals and steps of the conversations being read.
@@ -89,7 +90,7 @@ func New(d Deps) *Registry {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Registry{d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{}, tasks: map[string]string{}}
+	return &Registry{d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{}, outside: map[string]*usage.File{}, tasks: map[string]string{}}
 }
 
 // MuxName is the multiplexer session name for an agent (ADR 0002).

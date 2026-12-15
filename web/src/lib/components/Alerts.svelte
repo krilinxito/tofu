@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte'
   // Notifications and keep-awake of one device (DESIGN §14, §15.3).
   import { app } from '../state.svelte'
   import { subscribeLink } from '../alerts'
@@ -126,7 +127,7 @@
       {/if}
       {#if error || (s.notify.on && s.status.notify_error)}<p class="error">{error || s.status.notify_error}</p>{/if}
     {:else}
-      <p class="hint">{dev.online === false ? `${dev.name} is unreachable.` : 'Loading…'}</p>
+      {#if dev.online === false}<p class="hint">{dev.name} is unreachable.</p>{:else}<Loading />{/if}
     {/if}
   </section>
 

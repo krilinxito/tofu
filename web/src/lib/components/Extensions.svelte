@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte'
   import { app, type Dev } from '../state.svelte'
   import { agentLabel, canReceive, placeKey, rows, typeLabel, typeOrder, type Cell, type Place, type Row } from '../extensions'
   import type { ExtItem } from '../types'
@@ -75,7 +76,7 @@
     {/each}
 
     {#if loading && !table.length}
-      <p class="muted">Loading…</p>
+      <Loading />
     {:else if !table.length}
       <div class="none"><Cat mood="sleepy" size={64} /><span class="muted">No extensions yet</span></div>
     {:else}

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Daemon } from '../api'
-  import type { Agent, BudgetPatch } from '../types'
-  import { fill, level, parsePct, pct, subOver, tokenCount } from '../usage'
+  import type { Agent, BudgetPatch, QuotaWindow } from '../types'
+  import { fill, level, parsePct, pct, poolName, resetsIn, subOver, tokenCount } from '../usage'
   import Icon from './Icon.svelte'
 
   // An agent's share of the 5-hour window against its budget, and the
@@ -19,6 +19,18 @@
   // A mark past the end of the bar (a warning above the stop) isn't drawn.
   const at = (v: number) => (v > 0 && v <= top ? `${(v / top) * 100}%` : '')
   const subs = $derived((agent.subagents ?? []).filter((s) => s.usage).sort((x, y) => y.usage!.share_5h - x.usage!.share_5h))
+
+  // The account's own 5-hour windows, for this agent's kind: what all its
+  // sessions used, in Tofu or not.
+  let account = $state<QuotaWindow[]>([])
+  $effect(() => {
+    if (!open) return
+    const kind = agent.kind
+    api
+      .usage()
+      .then((r) => (account = r.windows.filter((w) => w.Window === '5h' && (kind === 'claude' ? w.Pool === 'claude' : w.Pool.startsWith('agy')))))
+      .catch(() => (account = []))
+  })
 
   async function save(p: BudgetPatch) {
     error = ''
@@ -67,9 +79,21 @@
         {#if at(b?.stop_pct ?? 0)}<span class="mark stop" style:left={at(b.stop_pct)}></span>{/if}
       </div>
       <p class="facts">
-        <strong>≈ {pct(used)}</strong> used · {pct(agent.usage?.share_week ?? 0)} of the week · {tokenCount(agent.usage?.tokens)} tokens
+        This task: <strong>≈ {pct(used)}</strong> · {pct(agent.usage?.share_week ?? 0)} of the week · {tokenCount(agent.usage?.tokens)} tokens
         {#if b?.stop_pct}<br /><span class="muted">{pct(Math.max(0, b.stop_pct - used))} left before it stops</span>{/if}
       </p>
+
+      {#each account as w (w.Pool)}
+        <div class="account">
+          <span class="muted small alabel">{account.length > 1 ? poolName[w.Pool] ?? w.Pool : 'Whole account'}</span>
+          <span class="abar"><span style:width="{Math.min(100, w.Used)}%" class:hot={w.Used >= 90}></span></span>
+          <span class="small num">{Math.round(w.Used)} %</span>
+          {#if resetsIn(w)}<span class="muted small">resets {resetsIn(w)}</span>{/if}
+        </div>
+        {#if w.Used >= 90}
+          <p class="muted small warn-note">Almost full: at 100 % the agent stops by itself, whatever its budget.</p>
+        {/if}
+      {/each}
 
       <div class="fields">
         <label>Warn me at <input inputmode="decimal" value={b?.warn_pct ?? 0} onchange={(e) => field('warn_pct', e)} /> %</label>
@@ -96,7 +120,8 @@
       {/if}
       {#if error}<p class="error">{error}</p>{/if}
       <p class="muted small hint">
-        An estimate: each time the window goes up, the rise is split among the agents working then, by their tokens.
+        An estimate: each time the window goes up, the rise is split by tokens among the agents working then, including
+        ones outside Tofu.
       </p>
     </div>
   {/if}
@@ -207,6 +232,39 @@
   }
   .mark.stop {
     background: var(--red);
+  }
+  .account {
+    display: grid;
+    grid-template-columns: minmax(0, auto) minmax(36px, 1fr) auto auto;
+    align-items: center;
+    gap: 8px;
+    margin: 2px 0 10px;
+  }
+  .alabel {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .warn-note {
+    margin: -4px 0 10px;
+    line-height: 1.45;
+  }
+  .abar {
+    height: 6px;
+    border-radius: 3px;
+    background: var(--line);
+    overflow: hidden;
+  }
+  .abar span {
+    display: block;
+    height: 100%;
+    background: var(--fg-soft);
+  }
+  .abar span.hot {
+    background: var(--red);
+  }
+  .num {
+    font-variant-numeric: tabular-nums;
   }
   .facts {
     margin: 9px 0 10px;

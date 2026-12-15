@@ -241,3 +241,57 @@ func TestAddAgentWithTaskAndWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// Work outside Tofu takes its part of a rise, and its readings move the
+// windows, so Tofu's agents aren't charged for it (DESIGN §18).
+func TestOutsideWork(t *testing.T) {
+	r, _, _, c := setup(t)
+	dir := t.TempDir()
+	r.d.Transcripts = transcript.Dirs{dir}
+	id, get := newAgent(t, r, "claude")
+	mine, theirs := filepath.Join(dir, "mine.jsonl"), filepath.Join(dir, "theirs.jsonl")
+	quota := func(used float64) []agent.Quota {
+		return []agent.Quota{{Pool: "claude", Window: agent.Window5h, Used: used, Resets: 1797150000}}
+	}
+	outside := func(used float64) {
+		t.Helper()
+		c.t = c.t.Add(3 * time.Second)
+		if err := r.ObserveOutside(ctx, "claude", agent.Batch{Transcript: theirs, Quota: quota(used)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mineReport := func(used float64) {
+		t.Helper()
+		c.t = c.t.Add(3 * time.Second)
+		b := agent.Batch{Conversation: "c1", Transcript: mine, Switch: true, Events: []agent.Event{{Type: agent.Registered}, {Type: agent.Prompted}}, Quota: quota(used)}
+		if err := r.Observe(ctx, id, "claude", c.t, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	said(t, theirs, "old", 5000, c.t.Add(-time.Hour)) // before Tofu knew the window: not counted
+	outside(50)
+	mineReport(50)
+
+	// Both work as much; the outside session reports the rise.
+	said(t, mine, "m1", 100, c.t)
+	said(t, theirs, "t1", 100, c.t)
+	outside(54)
+	if u := get().Usage; !near(u.Share5h, 2) {
+		t.Fatalf("share with outside work: %+v", u)
+	}
+	// Only the outside session works: its rise is all its own.
+	said(t, theirs, "t2", 100, c.t)
+	outside(58)
+	mineReport(58)
+	if u := get().Usage; !near(u.Share5h, 2) {
+		t.Fatalf("charged for outside work: %+v", u)
+	}
+	// A transcript outside the agents' folders is never read.
+	bad := filepath.Join(t.TempDir(), "x.jsonl")
+	said(t, bad, "x", 100, c.t)
+	c.t = c.t.Add(3 * time.Second)
+	r.ObserveOutside(ctx, "claude", agent.Batch{Transcript: bad, Quota: quota(58)})
+	if _, ok := r.outside[bad]; ok {
+		t.Fatal("followed a transcript outside the agents' folders")
+	}
+}

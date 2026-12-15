@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte'
   import { app, type Dev } from '../state.svelte'
   import { ago, kindLabel } from '../sessions'
   import type { QuotaWindow, UsageReport } from '../types'
@@ -71,7 +72,7 @@
       {@const r = reports[d.url]}
       {#if devs.length > 1}<h3 class="device">{d.name}</h3>{/if}
       {#if r === undefined}
-        <p class="muted">Loading…</p>
+        <Loading />
       {:else if typeof r === 'string'}
         <p class="error">{r}</p>
       {:else}

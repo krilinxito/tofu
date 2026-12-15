@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte'
   import { onDestroy, tick, untrack } from 'svelte'
   import { ApiError, type Daemon } from '../api'
   import { blocks, shots, stepTitle } from '../conversation'
@@ -285,7 +286,7 @@
         {:else if empty && !line && !prompt}
           <div class="blank"><Cat mood={ended ? 'sleepy' : 'loaf'} size={96} /><p>{ended || sub ? 'Nothing here' : 'Ready when you are'}</p></div>
         {/if}
-        {#if conv.more && list.length}<p class="older">Loading…</p>{/if}
+        {#if conv.more && list.length}<div class="older"><Loading size={32} text="Loading earlier messages…" /></div>{/if}
 
         {#each list as b, i (b.key)}
           {#if b.type === 'work'}
@@ -469,9 +470,10 @@
     margin: 0;
   }
   .older {
+    display: flex;
+    justify-content: center;
     margin: 0;
     font-size: 12px;
-    text-align: center;
     color: var(--muted);
   }
   .user {

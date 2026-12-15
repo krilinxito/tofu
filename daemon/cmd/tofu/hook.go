@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/api"
+	"github.com/krilinxito/tofu/daemon/internal/config"
 	"github.com/krilinxito/tofu/daemon/internal/integrate"
 )
 
@@ -40,12 +41,11 @@ func runHook(args []string) {
 	if err != nil {
 		return
 	}
-	forward("hook", args[0], b, start, hookBudget)
+	forward(os.Getenv("TOFU_API"), "hook", args[0], b, start, hookBudget)
 }
 
 // forward posts a payload to this device's daemon, ignoring failures.
-func forward(source, kind string, body []byte, at time.Time, budget time.Duration) {
-	base := os.Getenv("TOFU_API")
+func forward(base, source, kind string, body []byte, at time.Time, budget time.Duration) {
 	if !strings.HasPrefix(base, "http://127.0.0.1:") {
 		return // payloads hold prompts and code; they never leave the device
 	}
@@ -85,7 +85,11 @@ func runStatusline(args []string) {
 	go func() {
 		defer close(done)
 		if inTofu {
-			forward("statusline", kind, b, start, statuslineReport)
+			forward(os.Getenv("TOFU_API"), "statusline", kind, b, start, statuslineReport)
+		} else if cfg, err := config.Load(); err == nil {
+			// An agent Tofu didn't start: the daemon keeps only the account's
+			// windows and how much it worked (DESIGN §18).
+			forward(cfg.APIURL(), "statusline", kind, b, start, statuslineReport)
 		}
 	}()
 	if chain != "" {

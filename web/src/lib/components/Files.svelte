@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte'
   import type { Daemon } from '../api'
   import { humanSize } from '../preview'
   import { app } from '../state.svelte'
@@ -144,7 +145,7 @@
       {#if errors['']}
         <p class="note err">{errors['']}</p>
       {:else if !dirs['']}
-        <p class="note muted">Loading…</p>
+        <Loading />
       {:else}
         {#each dirs[''] as e (e.path)}
           <TreeNode entry={e} depth={0} {dirs} {errors} {open} selected={file?.path ?? ''} ontoggle={toggle} />

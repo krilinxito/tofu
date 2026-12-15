@@ -131,7 +131,7 @@
       <Cat mood="grumpy" size={120} />
       <p class="muted">Can’t reach {dev.name}</p>
     {:else}
-      <Cat mood="stretch" size={120} />
+      <Cat mood="running" size={120} />
       <p class="muted">Loading…</p>
     {/if}
   </div>

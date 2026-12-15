@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte'
   import { untrack } from 'svelte'
   import { app } from '../state.svelte'
   import type { Project } from '../types'
@@ -78,7 +79,7 @@
 
     <div class="list scroll">
       {#if !list}
-        <p class="muted note">{dev?.online === false ? `${dev.name} is unreachable` : 'Loading…'}</p>
+        {#if dev?.online === false}<p class="muted note">{dev.name} is unreachable</p>{:else}<Loading />{/if}
       {:else}
         {#each list as p (p.id)}
           <div class="row" class:sel={p.id === project}>

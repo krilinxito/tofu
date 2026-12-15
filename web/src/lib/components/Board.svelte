@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte'
   import { app, type Dev } from '../state.svelte'
   import { columns, inColumn, milestones, progress } from '../board'
   import type { Card, CardStatus, Project, Roadmap } from '../types'
@@ -120,7 +121,7 @@
   {/if}
 
   {#if !cards}
-    <p class="muted note">Loading…</p>
+    <div class="note"><Loading /></div>
   {:else}
     <div class="cols" class:narrow={app.narrow}>
       {#each columns as col (col.status)}

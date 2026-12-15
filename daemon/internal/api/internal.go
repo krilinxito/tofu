@@ -45,7 +45,7 @@ func loopbackOnly(next http.Handler) http.Handler {
 func (s *Server) report(source string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, kind := r.Header.Get(HeaderAgent), r.PathValue("kind")
-		if id == "" {
+		if id == "" && source != agent.SourceStatusline {
 			writeErr(w, http.StatusBadRequest, "bad_request", "missing "+HeaderAgent)
 			return
 		}
@@ -66,7 +66,12 @@ func (s *Server) report(source string) http.HandlerFunc {
 		w.WriteHeader(http.StatusNoContent)
 		http.NewResponseController(w).Flush()
 		// Not r.Context(): the hook may be gone already.
-		if err := s.Registry.Observe(s.Ctx, id, kind, at, b); err != nil {
+		if id == "" {
+			err = s.Registry.ObserveOutside(s.Ctx, kind, b)
+		} else {
+			err = s.Registry.Observe(s.Ctx, id, kind, at, b)
+		}
+		if err != nil {
 			slog.Debug("report", "agent", id, "source", source, "err", err)
 		}
 	}

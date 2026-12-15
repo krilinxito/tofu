@@ -85,6 +85,12 @@ func (r *Registry) measure(ctx context.Context, a store.Agent, quota []agent.Quo
 			slog.Debug("usage", "agent", x.ID, "err", err)
 		}
 	}
+	return r.split(ctx, l, quota, now)
+}
+
+// split applies readings of the account's windows: each rise goes to the
+// work done since the last one. Work outside Tofu keeps its part.
+func (r *Registry) split(ctx context.Context, l *ledger, quota []agent.Quota, now time.Time) error {
 	for _, q := range quota {
 		if !r.usage.Changed(q) {
 			continue
@@ -94,6 +100,9 @@ func (r *Registry) measure(ctx context.Context, a store.Agent, quota []agent.Quo
 			return err
 		}
 		for k, v := range shares {
+			if k.Agent == outsideAgent {
+				continue
+			}
 			u, err := r.row(ctx, l, k)
 			if err != nil {
 				return err

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte'
   // A secret file: names, with each value shown or changed on its own
   // (DESIGN §12 S6). Values don't stay on screen.
   import { ApiError, type Daemon } from '../api'
@@ -110,7 +111,7 @@
 <div class="secrets scroll">
   {#if error}<p class="error" role="alert">{error}</p>{/if}
   {#if !f}
-    {#if !error}<p class="note">Loading…</p>{/if}
+    {#if !error}<Loading />{/if}
   {:else if f.binary}
     <div class="note"><Cat mood="grumpy" size={96} /><span>A secret file that can’t be shown as text.</span></div>
   {:else}

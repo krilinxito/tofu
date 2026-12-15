@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Loading from './Loading.svelte'
   // pdf.js, because browsers on phones can't show a PDF inside a page.
   import { tick } from 'svelte'
   import type { PDFDocumentLoadingTask, PDFDocumentProxy } from 'pdfjs-dist'
@@ -151,7 +152,7 @@
         <div class="page" style:width="{w}px" style:aspect-ratio={shape} use:page={{ n: i + 1, w }}></div>
       {/each}
     {:else}
-      <p class="note">Loading…</p>
+      <div class="note"><Loading /></div>
     {/if}
   </div>
   {#if doc}
@@ -205,8 +206,9 @@
     cursor: default;
   }
   .note {
+    display: flex;
+    justify-content: center;
     margin-top: 30vh;
-    text-align: center;
     font-size: 13px;
     color: var(--muted);
   }
