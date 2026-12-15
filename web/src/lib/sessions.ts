@@ -13,6 +13,49 @@ export function sortSessions(xs: DeviceSession[]): { live: DeviceSession[]; hist
   }
 }
 
+/** When a session last changed: its end, or its last activity. */
+export const lastActive = (s: Session) => s.ended_at || s.updated_at || s.created_at
+
+/** The sidebar's top (DESIGN §13.1): the last sessions touched, live or not. */
+export function recentSessions(xs: DeviceSession[], n = 5): DeviceSession[] {
+  return [...xs].sort((a, b) => lastActive(b) - lastActive(a)).slice(0, n)
+}
+
+/** A project of a device with its sessions, for the sidebar. */
+export interface ProjectGroup {
+  key: string // device + project, unique across devices
+  device: string
+  project: string
+  name: string
+  sessions: DeviceSession[] // live first, each part newest first
+  live: number
+  attention: boolean
+  last: number // newest activity, 0 without sessions
+}
+
+/** Groups sessions under their projects: the projects with the newest
+ * activity first, then the ones without sessions by name. Projects a device
+ * didn't list (not loaded yet, or removed) still get a group of their own. */
+export function groupByProject(xs: DeviceSession[], projects: { device: string; id: string; name: string }[]): ProjectGroup[] {
+  const groups = new Map<string, ProjectGroup>()
+  const group = (device: string, project: string, name = '') => {
+    const key = `${device} ${project}`
+    let g = groups.get(key)
+    if (!g) groups.set(key, (g = { key, device, project, name: name || project, sessions: [], live: 0, attention: false, last: 0 }))
+    return g
+  }
+  for (const p of projects) group(p.device, p.id, p.name)
+  const { live, history } = sortSessions(xs)
+  for (const s of [...live, ...history]) {
+    const g = group(s.device, s.project)
+    g.sessions.push(s)
+    g.live += s.ended_at ? 0 : 1
+    g.attention ||= !s.ended_at && s.agents.some((a) => a.attention)
+    g.last = Math.max(g.last, lastActive(s))
+  }
+  return [...groups.values()].sort((a, b) => b.last - a.last || a.name.localeCompare(b.name))
+}
+
 export const liveAgents = (s: Session): Agent[] => s.agents.filter((a) => a.state !== 'ended')
 
 export const kindLabel: Record<string, string> = { claude: 'Claude Code', agy: 'Antigravity', shell: 'Shell' }

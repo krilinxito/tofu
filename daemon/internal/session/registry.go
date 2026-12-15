@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,7 @@ type Registry struct {
 	scanned map[string]time.Time   // when each agent's transcripts were last read
 	outside map[string]*usage.File // transcripts of agents Tofu didn't start, by path
 	tasks   map[string]string      // tasks to type into agents once they are ready
+	ended   map[string]time.Time   // sessions that ended by themselves, to forget if empty (forget.go)
 
 	typing sync.Map // agent id → *sync.Mutex: one message or answer at a time
 	// Goals and steps of the conversations being read.
@@ -90,7 +92,7 @@ func New(d Deps) *Registry {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Registry{d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{}, outside: map[string]*usage.File{}, tasks: map[string]string{}}
+	return &Registry{d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{}, outside: map[string]*usage.File{}, tasks: map[string]string{}, ended: map[string]time.Time{}}
 }
 
 // MuxName is the multiplexer session name for an agent (ADR 0002).
@@ -108,7 +110,7 @@ type CreateOpts struct {
 }
 
 // Create starts a session, plus its first agent if o.Agent is set. If the
-// agent fails to start, the session is still returned (ended) with the error.
+// agent fails to start, the session is not kept and the error is returned.
 func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 	proj, err := r.d.Store.GetProject(ctx, o.Project)
 	if errors.Is(err, store.ErrNotFound) {
@@ -128,16 +130,17 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 	if err := r.d.Store.InsertSession(ctx, x); err != nil {
 		return View{}, err
 	}
-	var addErr error
 	if o.Agent != "" {
-		_, addErr = r.addAgentLocked(ctx, x, proj, AddOpts{Kind: o.Agent})
+		if _, err := r.addAgentLocked(ctx, x, proj, AddOpts{Kind: o.Agent}); err != nil {
+			// Nothing ran in it, so nothing of it is kept.
+			if _, e := r.forgetLocked(ctx, x.ID); e != nil {
+				slog.Warn("forget session", "session", x.ID, "err", e)
+			}
+			return View{}, err
+		}
 	}
 	r.publish(ctx, EventCreated, x.ID)
-	v, err := r.view(ctx, x.ID)
-	if err != nil {
-		return v, err
-	}
-	return v, addErr
+	return r.view(ctx, x.ID)
 }
 
 func (r *Registry) checkKind(kind string) error {
@@ -256,7 +259,9 @@ func (r *Registry) SetTitle(ctx context.Context, ref, title string) (View, error
 	return r.viewOf(ctx, x)
 }
 
-// End kills all of a session's agents; the session becomes history.
+// End kills all of a session's agents; the session becomes history, unless
+// nothing happened in it (forget.go). The view returned is the ended session
+// either way.
 func (r *Registry) End(ctx context.Context, ref string) (View, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -285,8 +290,15 @@ func (r *Registry) End(ctx context.Context, ref string) (View, error) {
 			return View{}, err
 		}
 	}
+	v, err := r.view(ctx, x.ID)
+	if err != nil {
+		return v, err
+	}
+	if gone, err := r.forgetLocked(ctx, x.ID); err != nil || gone {
+		return v, err
+	}
 	r.publish(ctx, EventEnded, x.ID)
-	return r.view(ctx, x.ID)
+	return v, nil
 }
 
 // Delete removes an ended session from history.
@@ -327,7 +339,9 @@ func (r *Registry) Prune(ctx context.Context, retentionDays int) (int, error) {
 }
 
 // syncSessionLocked ends a session whose agents have all ended, and reopens
-// an ended session that has a live agent again.
+// an ended session that has a live agent again. A session it ends is
+// forgotten later if nothing happened in it (sweepLocked), unless the caller
+// does it at once.
 func (r *Registry) syncSessionLocked(ctx context.Context, sessionID string) error {
 	x, err := r.d.Store.GetSession(ctx, sessionID)
 	if err != nil {
@@ -345,8 +359,10 @@ func (r *Registry) syncSessionLocked(ctx context.Context, sessionID string) erro
 	switch {
 	case !live && x.EndedAt == 0:
 		x.EndedAt, x.UpdatedAt = now, now
+		r.ended[x.ID] = r.d.Now()
 	case live && x.EndedAt != 0:
 		x.EndedAt, x.UpdatedAt = 0, now
+		delete(r.ended, x.ID)
 	default:
 		return nil
 	}

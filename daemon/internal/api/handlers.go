@@ -118,13 +118,8 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	}
 	v, err := s.Registry.Create(r.Context(), o)
 	if err != nil {
-		if v.ID == "" {
-			writeFail(w, err)
-			return
-		}
-		// The session exists but its first agent failed: report both.
-		slog.Warn("first agent failed", "session", v.ID, "err", err)
-		writeJSON(w, http.StatusCreated, map[string]any{"session": v, "warning": err.Error()})
+		// Also when its first agent failed: the session isn't kept then.
+		writeFail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{"session": v})

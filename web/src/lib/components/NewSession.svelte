@@ -69,11 +69,10 @@
     error = ''
     try {
       const [first, ...rest] = kinds
-      const { session, warning } = await dev.api.createSession(projectID, title.trim(), first)
+      const { session } = await dev.api.createSession(projectID, title.trim(), first)
       for (const k of rest) await dev.api.addAgent(session.id, { kind: k })
       await app.refreshDev(dev)
       app.route = { name: 'session', device: dev.url, id: session.id }
-      if (warning) alert(warning)
       app.sheet = null
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)

@@ -112,12 +112,16 @@ func TestCreateValidation(t *testing.T) {
 	}
 }
 
+// Nothing ran, so nothing is kept.
 func TestAgentStartFailure(t *testing.T) {
 	r, f, _, _ := setup(t)
 	f.Fail = errors.New("boom")
 	v, err := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
-	if err == nil || len(v.Agents) != 1 || v.Agents[0].State != StateError || v.State != StateEnded {
+	if err == nil || v.ID != "" {
 		t.Fatalf("%+v %v", v, err)
+	}
+	if list, _ := r.List(ctx, "", true); len(list) != 0 {
+		t.Fatalf("kept: %+v", list)
 	}
 }
 
@@ -125,6 +129,7 @@ func TestLifecycleEndReopenDelete(t *testing.T) {
 	r, f, _, c := setup(t)
 	v, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
 	r.AddAgent(ctx, v.ID, AddOpts{Kind: "agy"})
+	converse(t, r, v.Agents[0].ID)
 
 	if err := r.Delete(ctx, v.ID); !errors.Is(err, errs.Conflict) {
 		t.Fatal("deleting a live session must be refused")
@@ -170,6 +175,9 @@ func TestEndEmptySession(t *testing.T) {
 	v, _ := r.Create(ctx, CreateOpts{Project: "proj"})
 	if e, err := r.End(ctx, v.ID); err != nil || e.State != StateEnded {
 		t.Fatalf("%+v %v", e, err)
+	}
+	if _, err := r.Get(ctx, v.ID); !errors.Is(err, errs.NotFound) {
+		t.Fatal("a session that never had agents is not kept")
 	}
 }
 
@@ -236,7 +244,7 @@ func TestSummaryState(t *testing.T) {
 }
 
 func TestReconcileEndsVanishedAgentsAndSessions(t *testing.T) {
-	r, f, _, _ := setup(t)
+	r, f, _, c := setup(t)
 	v, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
 	r.AddAgent(ctx, v.ID, AddOpts{Kind: "agy"})
 	v, _ = r.Get(ctx, v.ID)
@@ -253,6 +261,12 @@ func TestReconcileEndsVanishedAgentsAndSessions(t *testing.T) {
 	r.Reconcile(ctx)
 	if g, _ := r.Get(ctx, v.ID); g.EndedAt == 0 || g.State != StateEnded {
 		t.Fatalf("all gone: %+v", g)
+	}
+	// Nothing happened in it: it goes once the grace is over.
+	c.t = c.t.Add(emptyGrace)
+	r.Reconcile(ctx)
+	if _, err := r.Get(ctx, v.ID); !errors.Is(err, errs.NotFound) {
+		t.Fatalf("empty session kept: %v", err)
 	}
 }
 
@@ -309,10 +323,12 @@ func TestReconcileUntrackedAndMuxErrors(t *testing.T) {
 
 func TestPrune(t *testing.T) {
 	r, _, _, c := setup(t)
-	old, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
+	old, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
+	converse(t, r, old.Agents[0].ID)
 	r.End(ctx, old.ID)
 	c.t = c.t.Add(20 * 24 * time.Hour)
-	recent, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
+	recent, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
+	converse(t, r, recent.Agents[0].ID)
 	r.End(ctx, recent.ID)
 	live, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "shell"})
 	c.t = c.t.Add(11 * 24 * time.Hour) // old ended 31 days ago, recent 11

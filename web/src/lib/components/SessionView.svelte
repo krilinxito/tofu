@@ -6,6 +6,7 @@
   import { ago, kindLabel, kindShort, sessionTitle, since, stateLabel } from '../sessions'
   import type { Agent } from '../types'
   import { pct } from '../usage'
+  import { pick, recall, remember, target } from '../tabs'
   import AddAgent from './AddAgent.svelte'
   import BudgetMeter from './BudgetMeter.svelte'
   import Cat from './Cat.svelte'
@@ -45,10 +46,59 @@
     delete reading[a.id]
   }
 
-  // Keep the phone tab on a live agent.
+  // One tab per agent (DESIGN §13.1); the one shown is remembered per session.
+  const ids = $derived(agents.map((a) => a.id))
   $effect(() => {
-    if (!agents.some((a) => a.id === tab)) tab = agents[0]?.id ?? ''
+    const t = pick(ids, tab, recall(device, id))
+    if (t !== tab) tab = t
   })
+  $effect(() => {
+    if (tab) remember(device, id, tab)
+  })
+  // Two agents of a kind are told apart by a number.
+  const names = $derived.by(() => {
+    const n: Record<string, number> = {}
+    const out: Record<string, string> = {}
+    for (const a of agents) {
+      n[a.kind] = (n[a.kind] ?? 0) + 1
+      const label = kindLabel[a.kind] ?? a.kind
+      out[a.id] = agents.filter((b) => b.kind === a.kind).length > 1 ? `${label} ${n[a.kind]}` : label
+    }
+    return out
+  })
+
+  function select(to: string, focus = false) {
+    tab = to
+    const a = agents.find((x) => x.id === to)
+    if (focus && a && view(a) === 'terminal') requestAnimationFrame(() => panes[to]?.focus())
+  }
+  // Alt+1…9 and Ctrl+Tab switch tabs, also from inside a terminal.
+  $effect(() => {
+    const onkey = (e: KeyboardEvent) => {
+      if (ids.length < 2 || adding) return
+      const to = target(ids, tab, e)
+      if (!to) return
+      e.preventDefault()
+      e.stopPropagation()
+      select(to, true)
+    }
+    window.addEventListener('keydown', onkey, true)
+    return () => window.removeEventListener('keydown', onkey, true)
+  })
+  // Arrow keys move along the tab strip.
+  function arrows(e: KeyboardEvent) {
+    const i = ids.indexOf(tab)
+    const to =
+      e.key === 'ArrowRight' ? ids[(i + 1) % ids.length]
+      : e.key === 'ArrowLeft' ? ids[(i - 1 + ids.length) % ids.length]
+      : e.key === 'Home' ? ids[0]
+      : e.key === 'End' ? ids[ids.length - 1]
+      : ''
+    if (!to) return
+    e.preventDefault()
+    select(to)
+    requestAnimationFrame(() => document.getElementById(`tab-${to}`)?.focus())
+  }
 
   // Having the session on screen is what "seen" means.
   const unseen = $derived(agents.some((a) => a.attention))
@@ -101,11 +151,24 @@
     if (confirm('End this session? All its agents are stopped.'))
       act(async () => {
         await dev!.api.endSession(s!.id)
-        app.notify('Session ended', 'sleepy')
+        await app.refreshDev(dev!)
+        // One where nothing happened isn't kept (DESIGN §10.0): the effect below leaves it.
+        if (app.session(device, id)) app.notify('Session ended', 'sleepy')
       })
   }
+  // The session went away while on screen: deleted, or ended with nothing in it.
+  let shown = ''
+  $effect(() => {
+    if (s) shown = id
+    else if (shown === id && dev?.online) {
+      shown = ''
+      app.route = { name: 'home' }
+      app.notify('Nothing happened in that session, so it wasn’t kept', 'sleepy')
+    }
+  })
   const deleteSession = () =>
     act(async () => {
+      shown = '' // not a surprise: no notice
       await dev!.api.deleteSession(s!.id)
       app.route = { name: 'home' }
     })
@@ -173,26 +236,6 @@
         <Icon name="folder" />
       </button>
       {#if !ended}
-        <div class="menu-wrap">
-          <button class="btn icon" title="Add agent" onclick={() => (addOpen = !addOpen)}>
-            <Icon name="plus" />
-          </button>
-          {#if addOpen}
-            <div class="menu surface" role="menu">
-              {#each dev.info?.agents ?? [] as k (k)}
-                <button role="menuitem" onclick={() => addAgent(k)}>
-                  <span class="mono kind">{kindShort[k] ?? k}</span>{kindLabel[k] ?? k}
-                </button>
-              {/each}
-              {#each resumable as a (a.id)}
-                <button role="menuitem" onclick={() => resume(a)}>
-                  <span class="kind"><Icon name="play" size={13} /></span>Resume {kindLabel[a.kind] ?? a.kind}
-                  <span class="grow"></span><span class="muted small">{ago(a.ended_at ?? 0)}</span>
-                </button>
-              {/each}
-            </div>
-          {/if}
-        </div>
         <button class="btn icon danger" title="End session" onclick={endSession}><Icon name="square" size={15} /></button>
       {:else}
         <button class="btn icon danger" title="Delete from history" onclick={deleteSession}>
@@ -227,40 +270,72 @@
             </div>
           </div>
         {:else}
-          {#if app.narrow && agents.length > 1}
-            <div class="tabs">
-              {#each agents as a (a.id)}
-                <button class:active={tab === a.id} onclick={() => (tab = a.id)}>
-                  <Dot state={a.state} attention={a.attention} />{kindLabel[a.kind] ?? a.kind}
-                </button>
+          <div class="strip">
+            <!-- svelte-ignore a11y_interactive_supports_focus -->
+            <div class="tabs" role="tablist" aria-label="Agents" tabindex="-1" onkeydown={arrows}>
+              {#each agents as a, i (a.id)}
+                {@const on = tab === a.id}
+                <div class="tab" class:active={on} class:needs={a.state === 'needs_input'}>
+                  <button
+                    id={`tab-${a.id}`}
+                    role="tab"
+                    aria-selected={on}
+                    aria-controls={`agent-${a.id}`}
+                    tabindex={on ? 0 : -1}
+                    title={`${names[a.id]} · ${stateLabel[a.state]}${a.task ? `\n${a.task}` : ''}${i < 9 && agents.length > 1 ? `\nAlt+${i + 1}` : ''}`}
+                    onclick={() => select(a.id, true)}
+                  >
+                    <Dot state={a.state} attention={a.attention} />
+                    <span class="mono kind">{kindShort[a.kind] ?? a.kind}</span>
+                    <span class="label">{names[a.id]}</span>
+                    {#if a.state === 'needs_input'}<span class="needs-tag">Needs you</span>{/if}
+                  </button>
+                  {#if a.state !== 'ended' && (on || !app.narrow)}
+                    <button class="close" title="Stop agent" onclick={() => stopAgent(a)}><Icon name="x" size={13} /></button>
+                  {/if}
+                </div>
               {/each}
             </div>
-          {/if}
-          <div class="panes">
-            {#each agents as a (a.id)}
-              {@const visible = !app.narrow || tab === a.id}
-              {@const sub = a.subagents?.find((x) => x.id === reading[a.id])}
-              <div class="agent" class:hidden={!visible}>
-                {#if !app.narrow}
-                  <div class="agent-head">
-                    <Dot state={a.state} attention={a.attention} />
-                    <span>{kindLabel[a.kind] ?? a.kind}</span>
-                    <span class="muted small">{stateLabel[a.state]}</span>
-                    {#if a.worktree}
-                      <span class="tree muted small" title={`Works in its own worktree, on branch ${a.branch}`}>
-                        <Icon name="git-branch" size={12} />{a.worktree}
-                      </span>
-                    {/if}
-                    <span class="grow"></span>
-                    {#if a.state !== 'ended'}
-                      {#if a.kind !== 'shell'}<BudgetMeter api={dev.api} session={s.id} agent={a} />{/if}
-                      {@render switcher(a, true)}
-                      <button class="btn icon small-btn" title="Stop agent" onclick={() => stopAgent(a)}>
-                        <Icon name="x" size={14} />
+            {#if !ended}
+              <div class="menu-wrap">
+                <button class="btn icon add" title="Add agent" aria-expanded={addOpen} onclick={() => (addOpen = !addOpen)}>
+                  <Icon name="plus" size={16} />
+                </button>
+                {#if addOpen}
+                  <div class="menu surface" role="menu">
+                    {#each dev.info?.agents ?? [] as k (k)}
+                      <button role="menuitem" onclick={() => addAgent(k)}>
+                        <span class="mono kind">{kindShort[k] ?? k}</span>{kindLabel[k] ?? k}
                       </button>
-                    {/if}
+                    {/each}
+                    {#each resumable as a (a.id)}
+                      <button role="menuitem" onclick={() => resume(a)}>
+                        <span class="kind"><Icon name="play" size={13} /></span>Resume {kindLabel[a.kind] ?? a.kind}
+                        <span class="grow"></span><span class="muted small">{ago(a.ended_at ?? 0)}</span>
+                      </button>
+                    {/each}
                   </div>
                 {/if}
+              </div>
+            {/if}
+            <span class="grow"></span>
+            {#if !app.narrow && current && current.state !== 'ended'}
+              <div class="tools">
+                {#if current.worktree}
+                  <span class="tree muted small" title={`Works in its own worktree, on branch ${current.branch}`}>
+                    <Icon name="git-branch" size={12} />{current.worktree}
+                  </span>
+                {/if}
+                {#if current.kind !== 'shell'}<BudgetMeter api={dev.api} session={s.id} agent={current} />{/if}
+                {@render switcher(current, true)}
+              </div>
+            {/if}
+          </div>
+          <div class="panes">
+            {#each agents as a (a.id)}
+              {@const visible = tab === a.id}
+              {@const sub = a.subagents?.find((x) => x.id === reading[a.id])}
+              <div class="agent" class:hidden={!visible} id={`agent-${a.id}`} role="tabpanel" aria-labelledby={`tab-${a.id}`}>
                 {#if a.stopped && a.state !== 'ended'}
                   <div class="stopped">
                     <span
@@ -452,21 +527,8 @@
     flex-direction: column;
     min-width: 0;
   }
-  .agent + .agent {
-    border-left: 1px solid var(--line);
-  }
   .agent.hidden {
     display: none;
-  }
-  .agent-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 34px;
-    padding: 0 6px 0 14px;
-    font-size: 13px;
-    border-bottom: 1px solid var(--line);
-    background: var(--term-bg);
   }
   .small {
     font-size: 12px;
@@ -497,27 +559,122 @@
     flex: none;
     height: 30px;
   }
+  .strip {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    height: 40px;
+    padding: 0 6px;
+    border-bottom: 1px solid var(--line);
+    background: var(--term-bg);
+    flex: none;
+  }
   .tabs {
     display: flex;
+    align-items: center;
     gap: 2px;
-    padding: 6px 8px;
-    border-bottom: 1px solid var(--line);
+    min-width: 0;
     overflow-x: auto;
+    scrollbar-width: none;
+    outline: none;
   }
-  .tabs button {
+  .tab {
+    display: flex;
+    align-items: center;
+    flex: none;
+    max-width: 240px;
+    height: 30px;
+    border-radius: 10px;
+    color: var(--fg-soft);
+  }
+  .tab:hover {
+    background: var(--bg-hover);
+  }
+  .tab.active {
+    background: var(--bg);
+    color: var(--fg);
+    box-shadow: inset 0 0 0 var(--stroke) var(--ink);
+  }
+  /* An agent waiting for you stands out even when it isn't shown. */
+  .tab.needs {
+    background: color-mix(in srgb, var(--amber) 16%, transparent);
+    color: var(--fg);
+  }
+  .tab.needs.active {
+    box-shadow: inset 0 0 0 var(--stroke) var(--amber);
+  }
+  .tab > button[role='tab'] {
     display: flex;
     align-items: center;
     gap: 7px;
-    padding: 5px 12px;
+    min-width: 0;
+    height: 100%;
+    padding: 0 10px;
     border: 0;
-    border-radius: 999px;
+    border-radius: 10px;
     background: none;
-    color: var(--fg-soft);
+    color: inherit;
+    font-size: 13px;
+    font-weight: 650;
     white-space: nowrap;
   }
-  .tabs button.active {
+  .tab:has(.close) > button[role='tab'] {
+    padding-right: 4px;
+  }
+  .label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tab .kind {
+    width: auto;
+  }
+  .needs-tag {
+    font-size: 11px;
+    font-weight: 750;
+    color: var(--amber);
+  }
+  .close {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    margin-right: 4px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--muted);
+    opacity: 0;
+  }
+  .tab:hover .close,
+  .tab.active .close,
+  .close:focus-visible {
+    opacity: 1;
+  }
+  .close:hover {
     background: var(--bg-active);
     color: var(--fg);
+  }
+  .add {
+    width: 30px;
+    height: 30px;
+  }
+  .strip .menu {
+    left: 0;
+    right: auto;
+  }
+  .tools {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+  }
+  @media (max-width: 760px) {
+    .tab:not(.active) .label {
+      display: none;
+    }
+    .close {
+      opacity: 1;
+    }
   }
   .keyrow {
     display: flex;

@@ -205,7 +205,7 @@ export class Daemon {
     return (await this.json<{ value: string }>('POST', filePath(project, 'secrets/reveal', path), { line }, undefined, etag)).value
   }
   createSession(project: string, title: string, agent?: string) {
-    return this.json<{ session: Session; warning?: string }>('POST', '/sessions', { project, title, agent })
+    return this.json<{ session: Session }>('POST', '/sessions', { project, title, agent })
   }
   renameSession(id: string, title: string) {
     return this.json<Session>('PATCH', `/sessions/${enc(id)}`, { title })

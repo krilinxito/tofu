@@ -1,15 +1,51 @@
 <script lang="ts">
   import { widths } from '../widths.svelte'
   import { app } from '../state.svelte'
-  import { ago, kindShort, liveAgents, sessionTitle, type DeviceSession } from '../sessions'
+  import { ago, groupByProject, kindShort, liveAgents, recentSessions, sessionTitle, type DeviceSession, type ProjectGroup } from '../sessions'
   import { homeMood } from '../mood'
   import Cat from './Cat.svelte'
   import Dot from './Dot.svelte'
   import Icon from './Icon.svelte'
   import Logo from './Logo.svelte'
 
-  let showHistory = $state(false)
   const multi = $derived(app.devices.length > 1)
+  const all = $derived([...app.sessions.live, ...app.sessions.history])
+  // The last sessions touched, then every project with its sessions (DESIGN §13.1).
+  const recent = $derived(recentSessions(all))
+  const groups = $derived(
+    groupByProject(
+      all,
+      app.devices.flatMap((d) => (d.projects ?? []).map((p) => ({ device: d.url, id: p.id, name: p.name }))),
+    ),
+  )
+  // Project names come from each device's project list.
+  $effect(() => {
+    for (const d of app.devices) if (d.online && !d.projects) app.loadProjects(d).catch(() => {})
+  })
+
+  // Which projects are open: what the user chose, else open while something runs.
+  const FOLDS = 'tofu.folds'
+  let folds = $state<Record<string, boolean>>(loadFolds())
+  function loadFolds(): Record<string, boolean> {
+    try {
+      const o = JSON.parse(localStorage.getItem(FOLDS) ?? '{}')
+      return o && typeof o === 'object' && !Array.isArray(o) ? o : {}
+    } catch {
+      return {}
+    }
+  }
+  const isOpenGroup = (g: ProjectGroup) =>
+    folds[g.key] ?? (g.live > 0 || g.sessions.some((x) => isOpen(x)))
+  function fold(g: ProjectGroup) {
+    folds[g.key] = !isOpenGroup(g)
+    try {
+      localStorage.setItem(FOLDS, JSON.stringify(folds))
+    } catch {
+      // kept until the page reloads
+    }
+  }
+  const SHOWN = 5 // sessions per project before "more"
+  let more = $state<Record<string, boolean>>({})
   const m = $derived(homeMood({ devices: app.devices, live: app.sessions.live }))
 
   function open(s: DeviceSession) {
@@ -49,22 +85,43 @@
   {/if}
 
   <div class="list scroll">
-    {#each app.sessions.live as s (s.device + s.id)}
-      {@render row(s)}
-    {:else}
-      {#if !app.narrow}<p class="empty muted">No live sessions</p>{/if}
-    {/each}
+    {#if recent.length}
+      <p class="section label">Recent</p>
+      {#each recent as s (s.device + s.id)}
+        {@render row(s, true)}
+      {/each}
+    {:else if !app.narrow}
+      <p class="empty muted">No sessions yet</p>
+    {/if}
 
-    {#if app.sessions.history.length}
-      <button class="history label" onclick={() => (showHistory = !showHistory)}>
-        <Icon name={showHistory ? 'chevron-down' : 'chevron-right'} size={12} />
-        History · {app.sessions.history.length}
-      </button>
-      {#if showHistory}
-        {#each app.sessions.history as s (s.device + s.id)}
-          {@render row(s)}
-        {/each}
-      {/if}
+    {#if groups.length}
+      <p class="section label">Projects</p>
+      {#each groups as g (g.key)}
+        {@const open = isOpenGroup(g)}
+        <button class="project" class:empty-project={!g.sessions.length} aria-expanded={open} onclick={() => fold(g)}>
+          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
+          <Icon name="folder" size={14} />
+          <span class="pname">{g.name}</span>
+          {#if multi}<span class="muted small">{deviceName(g.device)}</span>{/if}
+          <span class="grow"></span>
+          {#if g.attention}<Dot state="needs_input" attention />{/if}
+          {#if g.live}<span class="count" title="Live sessions">{g.live}</span>{/if}
+        </button>
+        {#if open}
+          <div class="children">
+            {#each more[g.key] ? g.sessions : g.sessions.slice(0, SHOWN) as s (s.device + s.id)}
+              {@render row(s, false)}
+            {:else}
+              <p class="none muted">No sessions</p>
+            {/each}
+            {#if g.sessions.length > SHOWN}
+              <button class="more muted" onclick={() => (more[g.key] = !more[g.key])}>
+                {more[g.key] ? 'Show less' : `Show ${g.sessions.length - SHOWN} more`}
+              </button>
+            {/if}
+          </div>
+        {/if}
+      {/each}
     {/if}
   </div>
 
@@ -104,14 +161,14 @@
   </footer>
 </nav>
 
-{#snippet row(s: DeviceSession)}
+{#snippet row(s: DeviceSession, withProject: boolean)}
   <button class="row" class:active={isOpen(s)} class:ended={!!s.ended_at} onclick={() => open(s)}>
     <Dot state={s.state} attention={s.agents.some((a) => a.attention)} />
     <span class="main">
       <span class="name">{sessionTitle(s)}</span>
       <span class="meta">
         {#each liveAgents(s) as a (a.id)}<span class="kind" class:busy={a.state === 'working'}>{kindShort[a.kind] ?? a.kind}</span>{/each}
-        <span class="muted">{s.project}{multi ? ` · ${deviceName(s.device)}` : ''}</span>
+        <span class="muted">{[withProject ? s.project : '', multi ? deviceName(s.device) : ''].filter(Boolean).join(' · ')}</span>
       </span>
     </span>
     <span class="age muted">{ago(s.ended_at ?? s.updated_at)}</span>
@@ -247,14 +304,68 @@
     margin: 0;
     font-size: 13px;
   }
-  .history {
+  .section {
+    margin: 12px 0 4px;
+    padding: 0 10px;
+  }
+  .section:first-child {
+    margin-top: 4px;
+  }
+  .project {
     display: flex;
     align-items: center;
-    gap: 4px;
-    margin: 14px 0 4px;
-    padding: 2px 8px;
+    gap: 6px;
+    width: 100%;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 10px;
+    background: none;
+    color: var(--fg-soft);
+    font-weight: 700;
+    font-size: 13.5px;
+    text-align: left;
+  }
+  .project:hover {
+    background: var(--bg-hover);
+  }
+  .project.empty-project {
+    color: var(--muted);
+  }
+  .pname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .small {
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .count {
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--bg-active);
+    font-size: 11px;
+    text-align: center;
+    color: var(--fg-soft);
+  }
+  .children {
+    padding-left: 14px;
+  }
+  .none {
+    margin: 0;
+    padding: 4px 10px 6px;
+    font-size: 12.5px;
+  }
+  .more {
+    padding: 4px 10px 6px;
     border: 0;
     background: none;
+    font-size: 12.5px;
+    font-weight: 650;
+  }
+  .more:hover {
+    color: var(--fg);
   }
   footer {
     display: flex;

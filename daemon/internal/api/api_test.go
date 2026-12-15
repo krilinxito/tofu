@@ -193,13 +193,35 @@ func TestProjects(t *testing.T) {
 
 type created struct {
 	Session session.View `json:"session"`
-	Warning string       `json:"warning"`
+}
+
+// converse gives an agent a conversation: a transcript with a message in
+// it, reported the way Claude's SessionStart hook does.
+func converse(t *testing.T, e *env, agentID string) {
+	t.Helper()
+	conv := "00000000-0000-4000-8000-0000000000aa"
+	path := filepath.Join(e.dir, "logs", conv+".jsonl")
+	os.MkdirAll(filepath.Dir(path), 0o755)
+	if err := os.WriteFile(path, []byte(`{"type":"user","message":{"content":"hello"}}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]string{"session_id": conv, "transcript_path": path, "hook_event_name": "SessionStart", "source": "startup"})
+	req, _ := http.NewRequest("POST", e.srv.URL+"/internal/hook/claude", bytes.NewReader(body))
+	req.Header.Set(HeaderAgent, agentID)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != 204 {
+		t.Fatalf("hook %d", res.StatusCode)
+	}
 }
 
 func TestMixedSessionLifecycle(t *testing.T) {
 	e := newEnv(t)
 	var c created
-	if code := e.do(t, "POST", "/sessions", map[string]string{"project": "scratch", "agent": "claude", "title": "auth"}, &c); code != 201 || c.Warning != "" {
+	if code := e.do(t, "POST", "/sessions", map[string]string{"project": "scratch", "agent": "claude", "title": "auth"}, &c); code != 201 {
 		t.Fatalf("create %d %+v", code, c)
 	}
 	sid := c.Session.ID
@@ -222,6 +244,7 @@ func TestMixedSessionLifecycle(t *testing.T) {
 	}
 	claude := v.Agents[0]
 	ap := "/sessions/" + sid + "/agents/" + claude.ID
+	converse(t, e, claude.ID) // so the session is kept when it ends
 	if code := e.do(t, "POST", ap+"/input", map[string]any{"text": "hi", "submit": true}, nil); code != 204 {
 		t.Fatalf("input %d", code)
 	}
@@ -276,13 +299,20 @@ func TestCreateErrors(t *testing.T) {
 	if code := e.do(t, "POST", "/sessions", map[string]string{"project": "scratch", "agent": "vim"}, nil); code != 400 {
 		t.Fatalf("bad agent %d", code)
 	}
-	// The session is created even if its first agent can't start.
+	// A session whose first agent can't start is not kept.
 	e.fake.Fail = context.DeadlineExceeded
-	var c created
-	if code := e.do(t, "POST", "/sessions", map[string]string{"project": "scratch", "agent": "claude"}, &c); code != 201 || c.Warning == "" || c.Session.State != "ended" {
-		t.Fatalf("failed agent %d %+v", code, c)
+	if code := e.do(t, "POST", "/sessions", map[string]string{"project": "scratch", "agent": "claude"}, nil); code != 500 {
+		t.Fatalf("failed agent %d", code)
 	}
 	e.fake.Fail = nil
+	var list struct{ Sessions []session.View }
+	if e.do(t, "GET", "/sessions?all=1", nil, &list); len(list.Sessions) != 0 {
+		t.Fatalf("failed session kept: %+v", list.Sessions)
+	}
+	var c created
+	if code := e.do(t, "POST", "/sessions", map[string]string{"project": "scratch", "agent": "claude"}, &c); code != 201 {
+		t.Fatalf("create %d", code)
+	}
 	if code := e.do(t, "GET", "/sessions/01NOPE00000000000000000000", nil, nil); code != 404 {
 		t.Fatalf("missing %d", code)
 	}

@@ -95,7 +95,7 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 	r.umu.Lock()
 	r.untracked = untracked
 	r.umu.Unlock()
-	return nil
+	return r.sweepLocked(ctx)
 }
 
 func (r *Registry) Untracked() []Untracked {

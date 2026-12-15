@@ -104,6 +104,12 @@ Press **New session** (the + at the top):
 
 The session opens and the agent starts in its own terminal on that computer.
 
+### The sidebar
+
+At the top, **Recent**: the last five sessions you touched, running or ended. Below, **Projects**: each project with its sessions, running
+ones first. A project opens by itself while something runs in it; click its name to open or close it, and Tofu remembers your choice.
+**Show more** lists a project's older sessions.
+
 ### The chat view and the terminal
 
 Each agent shows as a chat, built from the agent's own conversation log:
@@ -125,7 +131,11 @@ The chat needs the agent to report to Tofu (`tofu integrate`). If an agent never
 
 ### More agents in one session
 
-**Add agent** puts another agent in the same session, side by side, for example one on the frontend and one on the backend. Each can get:
+**Add agent** (the + at the end of the tabs) puts another agent in the same session, for example one on the frontend and one on the backend.
+Each agent is a tab, like in a browser: its dot shows what it's doing, and a tab whose agent needs you turns amber and says **Needs you** even
+while you look at another one. Click a tab to show that agent; on the desktop **Alt+1…9** picks one (9 = the last), the arrow keys move along
+the tabs, and in the desktop app **Ctrl+Tab** goes to the next. Tofu remembers which tab you had open in each session. The × on a tab stops
+that agent. Each agent can get:
 
 - a first message (its task),
 - its own **worktree**: a separate copy of the repository on its own branch `tofu/<name>`, inside `.tofu/worktrees/<name>`, so two agents don't
@@ -136,7 +146,9 @@ Tofu never makes agents talk to each other: you direct each one.
 
 ### End, resume, history
 
-- **End session** stops all its agents. **Stop agent** stops one.
+- **End session** stops all its agents. **Stop agent** (the × on its tab) stops one.
+- A session where nothing happened (no agent got a message) is not kept: when it ends it disappears, since there would be nothing to read or
+  resume. If its agents quit by themselves, it goes a minute later.
 - Ended sessions stay in the history (30 days by default) with their conversation readable. **Resume** continues the same conversation in a
   new process. **Delete from history** removes it from Tofu; the agent's own log files are never deleted.
 - Closing the app, the browser or the phone never stops an agent. Neither does stopping or updating the daemon.

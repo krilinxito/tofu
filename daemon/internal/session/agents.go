@@ -60,6 +60,12 @@ func (r *Registry) AddAgent(ctx context.Context, sessionRef string, o AddOpts) (
 		return store.Agent{}, err
 	}
 	a, err := r.addAgentLocked(ctx, x, proj, o)
+	if err != nil {
+		// A session that only ever had this agent is not kept.
+		if gone, e := r.forgetLocked(ctx, x.ID); e != nil || gone {
+			return a, err
+		}
+	}
 	r.publish(ctx, EventUpdated, x.ID)
 	if err == nil {
 		a, err = r.fill(ctx, a)
@@ -260,8 +266,16 @@ func (r *Registry) KillAgent(ctx context.Context, sessionRef, agentRef string) (
 	if err := r.killAgentLocked(ctx, a); err != nil {
 		return a, err
 	}
+	a, err = r.d.Store.GetAgent(ctx, a.ID)
+	if err != nil {
+		return a, err
+	}
+	// It was the last one, and nothing happened in the session.
+	if gone, err := r.forgetLocked(ctx, a.SessionID); err != nil || gone {
+		return a, err
+	}
 	r.publish(ctx, EventUpdated, a.SessionID)
-	return r.d.Store.GetAgent(ctx, a.ID)
+	return a, nil
 }
 
 func (r *Registry) killAgentLocked(ctx context.Context, a store.Agent) error {

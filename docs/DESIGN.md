@@ -388,7 +388,10 @@ Project      folder on this host (usually a git/GitHub repo; non-git allowed, sh
   are imported at start (source `config`). A built-in **Scratch** project (`<data dir>/scratch`) holds quick chats; every
   session belongs to a project. Removing a project only unregisters it (and its session history); files are never touched.
 - **Sessions** are live while any agent runs. When the last agent ends, the session ends (history); adding an agent to an
-  ended session reopens it. Ended sessions are pruned after `sessions.retention_days` (default 30, 0 = keep). Pruning and
+  ended session reopens it. A session in which nothing happened is not kept (ADR 0021): when it ends and none of its agents had
+  a conversation (its transcript holds no message, and no tokens were counted), it is deleted instead. A session the user ends
+  (End, stopping its last agent, an agent that fails to start) goes at once; one whose agents exited by themselves goes after a
+  minute, so Reconcile can still revive agents the multiplexer failed to list. When Tofu can't tell, it keeps it. Ended sessions are pruned after `sessions.retention_days` (default 30, 0 = keep). Pruning and
   manual delete remove only Tofu's rows, never the agents' own transcripts.
 - **Agents** keep a pointer to the agent's own conversation (`agent_session_id`, `transcript_path`, from Phase 3), so ended
   agents can be resumed (`claude --resume <id>`, `agy --conversation <id>`): same agent row, new process, same conversation. Refused while another agent has that conversation open. Conversations stay on the host that ran them (§19).
@@ -539,9 +542,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST /projects` `{parent, name, git?}` | new project: creates folder `name` inside `parent` (which must be inside the user's home, ADR 0006), optional `git init`, registers it |
 | `GET /fs/dirs?path=` | folder picker (ADR 0006): sub-folder **names** of `~/path` only, never files; hidden folders and AppData skipped |
 | `GET /sessions?project=&all=1` | sessions with their agents (live only unless `all=1`) |
-| `POST /sessions` | `{project, title?, agent?}` → session (+ first agent if given) |
+| `POST /sessions` | `{project, title?, agent?}` → session (+ first agent if given; if it fails to start, the error and no session) |
 | `GET /sessions/{s}` · `PATCH /sessions/{s}` `{title}` | detail · rename |
-| `POST /sessions/{s}/end` | kill all its agents; session becomes history |
+| `POST /sessions/{s}/end` | kill all its agents; session becomes history, or is deleted if nothing happened in it (§10.0) |
 | `POST /sessions/{s}/seen` | the user has it on screen: clears `attention` |
 | `DELETE /sessions/{s}` | delete an ended session from history (409 if live) |
 | `POST /sessions/{s}/agents` | `{kind, task?, worktree?, warn_pct?, stop_pct?, sub_warn_pct?}` → add an agent (reopens an ended session). `worktree` = a name: the agent starts in `.tofu/worktrees/<name>` on branch `tofu/<name>` |
@@ -685,15 +688,22 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - **Projects:** folders on each device; versioned (git remote) or unversioned. **New project** (name + location + optional
   `git init`) or **existing folder**, both chosen with a folder picker that browses the device's home folder (ADR 0006);
   any path can also be pasted. Clone comes later.
-- **Sessions list (chats):** live first, then history; per session: title, project, agent icons with state dots, attention dot.
-- **Session view (desktop, default = reader):** its agents side by side (Rex-like splits), each as a chat with a button to switch to its terminal.
-  While an agent works its latest calls stay visible, and fold when it goes on. With room for it (≥ 940 px per agent), the goal and steps have a
+- **Sidebar (sessions list):** on top, **Recent**: the last 5 sessions touched (by end or last activity), live or ended. Below, **Projects**:
+  every project of every device, the most recently active first, each with its sessions (live first, then history, 5 before "Show more").
+  A project is open while it has a live session unless the user opened or closed it (remembered per device). Per session: title, agent
+  icons with state dots, attention dot; the project name only under Recent.
+- **Session view (desktop, default = reader):** its agents as **tabs**, like a browser: one tab per agent (kind icon, name, state dot; a tab
+  whose agent needs input is tinted amber and says so), only the selected agent shown, **+** (add agent, resume) at the end of the strip, × on a
+  tab stops that agent. The selected tab is remembered per session on each device. Alt+1…9 picks a tab (9 = the last) and Ctrl+Tab /
+  Ctrl+Shift+Tab step through them (browsers keep Ctrl+Tab; the desktop app gets it), also from inside a terminal; arrow keys, Home and End
+  move along the strip. The strip also holds the shown agent's worktree, budget meter and its chat/terminal switch (kept per agent).
+  While an agent works its latest calls stay visible, and fold when it goes on. With room for it (≥ 940 px), the goal and steps have a
   column of their own, and a call opens its diff, output or image there instead of below. Esc closes it, or stops the agent;
-  a thin row of subagents (name + status dot; click one to read it) under each agent's header; side panel: usage, card, files.
+  a thin row of subagents (name + status dot; click one to read it) above the agent's chat; side panel: usage, card, files.
 - **Goal and steps** are always in sight: the column above, or a line on top of the chat that opens. **Images** show as thumbnails even when the
   calls around them are folded; a tap opens them at full size.
 - An agent that never reports (no `tofu integrate`) gets a hint and a button to its terminal after 20 s.
-- **Session view (phone, default = reader):** chat-style messages from the transcript; what happens between messages folded into one line
+- **Session view (phone, default = reader):** the same tab strip, where only the shown tab has its name; chat-style messages from the transcript; what happens between messages folded into one line
   ("Read 5 files, ran 3 commands"), each call opening to its command, diff or output; the agent's question replaces the message box, with its
   options as buttons; send / stop button; a button to switch to the terminal.
 - **Ended sessions** keep their conversation readable, with **Resume**.
@@ -1052,6 +1062,10 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 ---
 
 ## 27. Changelog
+
+- **v0.18:** A session's agents are tabs instead of side-by-side splits; the sidebar lists the last 5 sessions, then every project with its
+  sessions (§13.1). Sessions in which nothing happened are not kept when they end (§10.0, ADR 0021); `POST /sessions` whose first agent fails
+  to start now answers with the error and keeps nothing, instead of `201` with a `warning`.
 
 - **v0.17.1:** The Android app tells of new versions and downloads them from the GitHub releases, which now carry the APK (§13.5, ADR 0020).
 - **v0.17:** One token per paired device (S2, S4, ADR 0019): pairing links carry a one-time code instead of the token, `POST /pair/codes`,
