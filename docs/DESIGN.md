@@ -947,7 +947,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 | **7. Desktop app** | Tauri desktop wrap, multi-daemon client, `tailscale status` discovery, native Windows notifications. | Laptop app shows PC + laptop sessions in one list. |
 | **8. Worktrees + usage/budgets** ✅ | worktrees, Add agent with task + worktree + budget, usage per task and subagent from transcripts, budgets in % of the 5-hour window, usage view, `tofu usage`. | Reaching its budget interrupts a running agent and blocks new input from Tofu until raised. |
 | **9. Board + restore + extension sharing** ✅ | `.tofu/` cards/roadmap UI, start-from-card, `tofu init`, `tofu restore`; sharing skills, MCP servers and plugins between agents and devices (§19.1). | Card created on PC → visible on laptop after git pull → session started from it. A skill picked on the PC works in an agent on the laptop; a shared MCP server asks for its keys there and none are sent. |
-| **10. Android app** | Tauri Android build, pairing via QR, Tofu's own notifications by UnifiedPush, encrypted for the phone (ADR 0014). | APK installed on the phone; works over Tailscale. |
+| **10. Android app** ✅ | Tauri Android build, pairing via QR, Tofu's own notifications by UnifiedPush, encrypted for the phone (ADR 0014). | APK installed on the phone; works over Tailscale. |
 | **P2 backlog** | board MCP server, WoL, Tofu config export/import, POSIX path display, deep links, ACP mode. | — |
 
 ---
