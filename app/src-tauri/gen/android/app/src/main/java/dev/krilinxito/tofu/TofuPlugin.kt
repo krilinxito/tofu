@@ -129,15 +129,21 @@ class TofuPlugin(private val activity: Activity) : Plugin(activity) {
       invoke.resolve(answer("failed", "nothing to save"))
       return
     }
-    try {
-      Vault.save(activity, data)
-      invoke.resolve(answer("ok"))
-    } catch (e: IllegalStateException) {
-      invoke.resolve(answer("no_lock"))
-    } catch (e: Exception) {
-      invoke.resolve(answer("failed", e.toString()))
+    // Off the UI thread: the first save makes the RSA key, which takes a moment.
+    saver.execute {
+      try {
+        Vault.save(activity, data)
+        invoke.resolve(answer("ok"))
+      } catch (e: IllegalStateException) {
+        invoke.resolve(answer("no_lock"))
+      } catch (e: Exception) {
+        invoke.resolve(answer("failed", e.toString()))
+      }
     }
   }
+
+  // One at a time, in order: the last save wins.
+  private val saver = java.util.concurrent.Executors.newSingleThreadExecutor()
 
   /** Asks for the fingerprint or PIN and answers with the paired devices
    * ({status: ok, devices: JSON}). Nothing stored: no prompt, no devices. */
