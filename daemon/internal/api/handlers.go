@@ -284,8 +284,11 @@ func (s *Server) pty(w http.ResponseWriter, r *http.Request) {
 	cols, _ := strconv.Atoi(r.URL.Query().Get("cols"))
 	rows, _ := strconv.Atoi(r.URL.Query().Get("rows"))
 	slog.Info("pty attach", "agent", a.ID, "mux", a.MuxSession)
-	// Serve ends when the client goes away or the daemon stops.
-	if err := s.Attach(s.Ctx, conn, argv, cols, rows); err != nil {
+	// Serve ends when the client goes away, the daemon stops or the token
+	// stops being valid.
+	ctx, stop := s.revocable(s.Ctx, r, conn)
+	defer stop()
+	if err := s.Attach(ctx, conn, argv, cols, rows); err != nil {
 		slog.Warn("pty bridge", "agent", a.ID, "err", err)
 	}
 	slog.Info("pty detach", "agent", a.ID)

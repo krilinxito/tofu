@@ -28,7 +28,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 		return // Accept already wrote the response
 	}
 	defer conn.CloseNow()
-	ctx, stop := context.WithCancel(s.Ctx)
+	ctx, stop := s.revocable(s.Ctx, r, conn)
 	defer stop()
 	snap, changes, cancel, err := s.Registry.Subscribe(ctx)
 	if err != nil {
@@ -53,7 +53,9 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 	for {
 		select {
 		case <-ctx.Done():
-			conn.Close(websocket.StatusGoingAway, "")
+			if context.Cause(ctx) != errRevoked {
+				conn.Close(websocket.StatusGoingAway, "")
+			}
 			return
 		case e, ok := <-changes:
 			if !ok {

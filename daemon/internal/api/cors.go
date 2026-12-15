@@ -49,6 +49,59 @@ func (o OriginPolicy) WSPatterns() []string {
 	return ps
 }
 
+// CSP is the Content-Security-Policy of the web app the daemon serves
+// (§12 S9). It is the desktop app's (tauri.conf.json) without Tauri's own
+// sources, plus frame-ancestors: the page may talk to this device's loopback,
+// other daemons on the tailnet and config.cors_origins, and nothing may frame it.
+func (o OriginPolicy) CSP() string {
+	connect := []string{"'self'", "blob:", "http://127.0.0.1:*", "ws://127.0.0.1:*", "http://localhost:*", "ws://localhost:*",
+		"https://*.ts.net", "wss://*.ts.net"}
+	// Players play file links (S15), which may be on another daemon.
+	media := []string{"'self'", "blob:", "http://127.0.0.1:*", "http://localhost:*", "https://*.ts.net"}
+	for _, e := range o.Extra {
+		origin, ws, ok := cspOrigin(e)
+		if ok {
+			connect = append(connect, origin, ws)
+			media = append(media, origin)
+		}
+	}
+	return strings.Join([]string{
+		"default-src 'self'",
+		"script-src 'self' 'wasm-unsafe-eval'",
+		"style-src 'self' 'unsafe-inline'",
+		"img-src 'self' blob: data:",
+		"font-src 'self' data:",
+		"media-src " + strings.Join(media, " "),
+		"worker-src 'self' blob:",
+		"connect-src " + strings.Join(connect, " "),
+		"object-src 'none'",
+		"frame-src 'none'",
+		"base-uri 'none'",
+		"form-action 'self'",
+		"frame-ancestors 'none'",
+	}, "; ")
+}
+
+// cspOrigin turns a configured origin into CSP sources for it and its
+// WebSockets. Anything that isn't a plain http(s) origin is left out, so a
+// bad config can't add directives.
+func cspOrigin(e string) (origin, ws string, ok bool) {
+	u, err := url.Parse(strings.TrimSuffix(e, "/"))
+	if err != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", "", false
+	}
+	if strings.ContainsAny(u.Host, " ;,'\"\t\r\n") {
+		return "", "", false
+	}
+	switch u.Scheme {
+	case "https":
+		return "https://" + u.Host, "wss://" + u.Host, true
+	case "http":
+		return "http://" + u.Host, "ws://" + u.Host, true
+	}
+	return "", "", false
+}
+
 // cors answers preflights and adds CORS headers for allowed origins. It runs
 // before auth: preflights carry no token. No cookies are used, so
 // Access-Control-Allow-Credentials is never sent.

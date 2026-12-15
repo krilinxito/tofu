@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/coder/websocket"
 	"github.com/krilinxito/tofu/daemon/internal/agent"
@@ -51,6 +52,8 @@ type Server struct {
 	Ctx context.Context
 	// Attach serves a PTY bridge; replaced in tests.
 	Attach func(ctx context.Context, conn *websocket.Conn, argv []string, cols, rows int) error
+	// TokenRecheck is how often open WebSockets check their token; 0 = 2 s.
+	TokenRecheck time.Duration
 
 	links links
 }
@@ -158,14 +161,17 @@ func (s *Server) Handler() http.Handler {
 	root.Handle("/api/", s.Origins.cors(auth.Middleware(s.Auth, s.OwnerLogin, api)))
 	// The web app holds no data; everything it shows comes from the
 	// authenticated API.
-	root.Handle("/", uiHandler())
+	root.Handle("/", uiHandler(s.Origins.CSP()))
 	return securityHeaders(root)
 }
 
-func uiHandler() http.Handler {
+// uiHandler serves the web app with its CSP. Only here: file links and
+// images (S13, S15) keep their own `sandbox` policy.
+func uiHandler(csp string) http.Handler {
 	ui, _ := fs.Sub(uiFS, "ui")
 	if _, err := fs.Stat(ui, "index.html"); err != nil {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Security-Policy", csp)
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			io.WriteString(w, `<!doctype html><title>Tofu</title><p style="font:16px system-ui;margin:3em">`+
 				`The web app isn't built into this daemon. Run <code>scripts/build.sh</code>, or <code>pnpm dev</code> in <code>web/</code>.`)
@@ -173,6 +179,7 @@ func uiHandler() http.Handler {
 	}
 	files := http.FileServerFS(ui)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", csp)
 		// Hashed assets are immutable; index.html must always be fresh.
 		if strings.HasPrefix(r.URL.Path, "/assets/") {
 			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")

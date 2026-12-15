@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.16 (Phases 3 to 10 implemented). Living document: change it as decisions change.
+> **Status:** v0.16.1 (Phases 3 to 10 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -179,7 +179,7 @@ tofu/
 
 | Area | Choice | Notes |
 |---|---|---|
-| Daemon language | **Go 1.26+** (minimum set by `modernc.org/sqlite`, `golang.org/x/sys`) | Single static binary per OS, no runtime. |
+| Daemon language | **Go 1.27.5+** (`go.mod`; kept on the latest patch release, checked with `govulncheck`) | Single static binary per OS, no runtime. |
 | PTY (cross-OS) | **`github.com/aymanbagabas/go-pty`** [DECISION] | Unix PTY + Windows ConPTY behind one API. Alternative: `creack/pty` (Unix) + a ConPTY lib. ConPTY needs Windows 10 1809+. |
 | WebSocket | `github.com/coder/websocket` | |
 | HTTP router | stdlib `net/http` (Go 1.22 patterns) | |
@@ -581,6 +581,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 
 - **S1.** Daemon binds **127.0.0.1 only**. Remote access exclusively through `tailscale serve --bg 47800`.
 - **S2.** **Token on every request.** A random 256-bit token in `%APPDATA%\tofu\token` (mode 0600 / user-only ACL). `Authorization: Bearer <token>` required for all non-internal endpoints, including loopback (agents and other local processes can reach loopback). One exception: file links (S15).
+  Open WebSockets (`/pty`, `/events`) check their token every 2 s and close (1008) once it stops working, e.g. after `tofu token rotate`
+  in another process; closing never stops an agent (ADR 0018).
 - **S3.** Remote requests additionally require `Tailscale-User-Login` == `config.owner_login` (ADR 0016). A request is remote when it came through a proxy:
   it carries `Forwarded`, an `X-Forwarded-*` or any `Tailscale-*` header (the daemon binds loopback, so serve connects from loopback too). A remote
   request without `Tailscale-User-Login` is refused with 403: serve sets no identity headers for tagged devices, and Funnel requests carry none, so
@@ -604,7 +606,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   `https://*.ts.net`, `http://127.0.0.1:*`/`http://localhost:*` (dev), the desktop app's `http://tauri.localhost`, plus `config.cors_origins`. No cookies are used, so
   CORS never carries credentials; every call still needs the bearer token. WebSocket `OriginPatterns` use the same list.
 - **S9.** The desktop app's page has a CSP: scripts only from the app itself, connections only to `http(s)/ws(s)` on `127.0.0.1` and `*.ts.net`. It can call
-  only the app's own few commands. Links open in the browser; the window itself never leaves the page (ADR 0011).
+  only the app's own few commands. Links open in the browser; the window itself never leaves the page (ADR 0011). The page the daemon serves has
+  the same CSP without Tauri's sources, plus `frame-ancestors 'none'` and the `config.cors_origins`; file links and images keep their `sandbox`
+  policy (ADR 0018).
 - **S11.** **Extension sharing** (Phase 9, §19.1). A skill, plugin or MCP server can run code, so installing one is like installing a program:
   it happens only after the user confirms it on a screen that shows what will change, never automatically. It needs a second exception to S5,
   limited to the agents' skill folders (ADR 0013, AGENTS.md rule 5): Tofu writes `~/.claude/skills/<name>/` and `~/.gemini/config/skills/<name>/` only,
@@ -1025,6 +1029,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.16.1:** Open WebSockets close within seconds once their token stops working (S2); the daemon's page has a CSP (S9); Go 1.27.5 (§7)
+  (ADR 0018).
 - **v0.16:** The Android app keeps its tokens behind the fingerprint or PIN (S17, ADR 0017): an encrypted vault instead of `localStorage`, a lock at
   start and after 2 minutes away, the pairing code behind another unlock, no backups, `FLAG_SECURE`.
 - **v0.15.1:** Remote requests without a Tailscale identity are refused (S3, ADR 0016): tagged devices and Funnel no longer get in with the token

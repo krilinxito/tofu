@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -60,5 +61,50 @@ func TestCORSMiddleware(t *testing.T) {
 	}
 	if w := do("GET", "", false); w.Code != 418 || w.Header().Get("Vary") != "" {
 		t.Fatalf("same-origin/no-origin: %d %v", w.Code, w.Header())
+	}
+}
+
+func TestCSP(t *testing.T) {
+	o := OriginPolicy{Extra: []string{"https://x.example/", "http://box:8080", "https://evil.example; script-src *", "javascript:alert(1)", "https://u@h.example"}}
+	csp := o.CSP()
+	for _, want := range []string{
+		"frame-ancestors 'none'", "default-src 'self'", "object-src 'none'", "base-uri 'none'",
+		"https://*.ts.net", "wss://*.ts.net", "ws://127.0.0.1:*",
+		"https://x.example wss://x.example", "http://box:8080 ws://box:8080",
+	} {
+		if !strings.Contains(csp, want) {
+			t.Errorf("missing %q in %s", want, csp)
+		}
+	}
+	for _, bad := range []string{"evil", "javascript", "h.example", "script-src *", "tauri", "ipc:"} {
+		if strings.Contains(csp, bad) {
+			t.Errorf("%q leaked into %s", bad, csp)
+		}
+	}
+	if strings.Count(csp, "script-src") != 1 {
+		t.Error("a directive was injected:", csp)
+	}
+}
+
+// The page gets the CSP; files and API answers keep theirs.
+func TestUICSP(t *testing.T) {
+	e := newEnv(t)
+	for _, p := range []string{"/", "/index.html", "/nope"} {
+		res, err := http.Get(e.srv.URL + p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if c := res.Header.Get("Content-Security-Policy"); !strings.Contains(c, "frame-ancestors 'none'") {
+			t.Errorf("%s: %q", p, c)
+		}
+	}
+	res, err := http.Get(e.srv.URL + "/api/v1/sessions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if c := res.Header.Get("Content-Security-Policy"); strings.Contains(c, "frame-ancestors") {
+		t.Error("the API got the page's CSP:", c)
 	}
 }
