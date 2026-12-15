@@ -11,7 +11,11 @@
   // New session: device → project → agents → title (DESIGN §13.3). The
   // session runs on the chosen device; any paired client can open it.
 
-  let deviceURL = $state(app.devices.find((d) => d.online)?.url ?? app.devices[0]?.url ?? '')
+  // Opened from a project's + in the sidebar: that device and project.
+  const preset = untrack(() => app.newIn)
+  let deviceURL = $state(
+    (preset && app.dev(preset.device)?.url) || (app.devices.find((d) => d.online)?.url ?? app.devices[0]?.url ?? ''),
+  )
   let projectID = $state('')
   let kinds = $state<string[]>([])
   let title = $state('')
@@ -47,6 +51,7 @@
   })
 
   function defaultProject(d: Dev, ps: Project[]): string {
+    if (preset?.device === d.url && ps.some((p) => p.id === preset.project)) return preset.project
     const recent = [...d.sessions].sort((a, b) => b.updated_at - a.updated_at)[0]?.project
     if (recent && ps.some((p) => p.id === recent)) return recent
     return ps.find((p) => p.id !== 'scratch')?.id ?? ps[0]?.id ?? ''

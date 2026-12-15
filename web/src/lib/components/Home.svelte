@@ -59,7 +59,7 @@
     {:else}
       <p class="line">{m.line}</p>
     {/if}
-    <button class="btn primary big" onclick={() => (app.sheet = 'new')}>New session</button>
+    <button class="btn primary big" onclick={() => app.newSession()}>New session</button>
   {/if}
 </div>
 

@@ -108,7 +108,7 @@ The session opens and the agent starts in its own terminal on that computer.
 
 At the top, **Recent**: the last five sessions you touched, running or ended. Below, **Projects**: each project with its sessions, running
 ones first. A project opens by itself while something runs in it; click its name to open or close it, and Tofu remembers your choice.
-**Show more** lists a project's older sessions.
+**Show more** lists a project's older sessions. The **+** next to a project starts a new session in it.
 
 ### The chat view and the terminal
 

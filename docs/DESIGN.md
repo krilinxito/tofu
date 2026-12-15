@@ -690,7 +690,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   any path can also be pasted. Clone comes later.
 - **Sidebar (sessions list):** on top, **Recent**: the last 5 sessions touched (by end or last activity), live or ended. Below, **Projects**:
   every project of every device, the most recently active first, each with its sessions (live first, then history, 5 before "Show more").
-  A project is open while it has a live session unless the user opened or closed it (remembered per device). Per session: title, agent
+  A project is open while it has a live session unless the user opened or closed it (remembered per device); its **+** opens New session
+  with that device and project chosen. Per session: title, agent
   icons with state dots, attention dot; the project name only under Recent.
 - **Session view (desktop, default = reader):** its agents as **tabs**, like a browser: one tab per agent (kind icon, name, state dot; a tab
   whose agent needs input is tinted amber and says so), only the selected agent shown, **+** (add agent, resume) at the end of the strip, × on a
@@ -1064,7 +1065,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 ## 27. Changelog
 
 - **v0.18:** A session's agents are tabs instead of side-by-side splits; the sidebar lists the last 5 sessions, then every project with its
-  sessions (§13.1). Sessions in which nothing happened are not kept when they end (§10.0, ADR 0021); `POST /sessions` whose first agent fails
+  sessions and a + to start one there (§13.1). Sessions in which nothing happened are not kept when they end (§10.0, ADR 0021); `POST /sessions` whose first agent fails
   to start now answers with the error and keeps nothing, instead of `201` with a `warning`.
 
 - **v0.17.1:** The Android app tells of new versions and downloads them from the GitHub releases, which now carry the APK (§13.5, ADR 0020).

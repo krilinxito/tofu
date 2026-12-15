@@ -62,7 +62,7 @@
       <Logo size={34} />
       <span class="wordmark">tofu</span>
     </button>
-    <button class="btn icon" title="New session" onclick={() => (app.sheet = 'new')}>
+    <button class="btn icon" title="New session" onclick={() => app.newSession()}>
       <Icon name="plus" size={18} />
     </button>
   </header>
@@ -98,15 +98,25 @@
       <p class="section label">Projects</p>
       {#each groups as g (g.key)}
         {@const open = isOpenGroup(g)}
-        <button class="project" class:empty-project={!g.sessions.length} aria-expanded={open} onclick={() => fold(g)}>
-          <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
-          <Icon name="folder" size={14} />
-          <span class="pname">{g.name}</span>
-          {#if multi}<span class="muted small">{deviceName(g.device)}</span>{/if}
-          <span class="grow"></span>
-          {#if g.attention}<Dot state="needs_input" attention />{/if}
-          {#if g.live}<span class="count" title="Live sessions">{g.live}</span>{/if}
-        </button>
+        <div class="project-row">
+          <button class="project" class:empty-project={!g.sessions.length} aria-expanded={open} onclick={() => fold(g)}>
+            <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
+            <Icon name="folder" size={14} />
+            <span class="pname">{g.name}</span>
+            {#if multi}<span class="muted small">{deviceName(g.device)}</span>{/if}
+            <span class="grow"></span>
+            {#if g.attention}<Dot state="needs_input" attention />{/if}
+            {#if g.live}<span class="count" title="Live sessions">{g.live}</span>{/if}
+          </button>
+          <button
+            class="new-in"
+            title={`New session in ${g.name}`}
+            aria-label={`New session in ${g.name}`}
+            onclick={() => app.newSession({ device: g.device, project: g.project })}
+          >
+            <Icon name="plus" size={14} />
+          </button>
+        </div>
         {#if open}
           <div class="children">
             {#each more[g.key] ? g.sessions : g.sessions.slice(0, SHOWN) as s (s.device + s.id)}
@@ -325,8 +335,44 @@
     font-size: 13.5px;
     text-align: left;
   }
-  .project:hover {
+  .project-row {
+    position: relative;
+    display: flex;
+    align-items: center;
+    border-radius: 10px;
+  }
+  .project-row:hover {
     background: var(--bg-hover);
+  }
+  .project-row .project {
+    flex: 1;
+    min-width: 0;
+  }
+  .new-in {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 24px;
+    height: 24px;
+    margin-right: 4px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--muted);
+    opacity: 0;
+  }
+  .project-row:hover .new-in,
+  .new-in:focus-visible {
+    opacity: 1;
+  }
+  .new-in:hover {
+    background: var(--bg-active);
+    color: var(--fg);
+  }
+  @media (hover: none), (max-width: 760px) {
+    .new-in {
+      opacity: 1;
+    }
   }
   .project.empty-project {
     color: var(--muted);

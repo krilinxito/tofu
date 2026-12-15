@@ -52,6 +52,12 @@ class App {
     if (h !== location.hash) history.pushState(null, '', h || location.pathname + location.search)
   }
   sheet = $state<null | 'new'>(null)
+  /** Where the New session sheet starts: a device and project, or the usual choice. */
+  newIn = $state<{ device: string; project: string } | null>(null)
+  newSession(at: { device: string; project: string } | null = null) {
+    this.newIn = at
+    this.sheet = 'new'
+  }
   theme = $state<Theme>((localStorage.getItem('tofu.theme') as Theme) || 'system')
   /** Bumped on visibility/online changes so terminals reconnect. */
   wake = $state(0)
