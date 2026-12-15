@@ -13,6 +13,8 @@ const usage = `tofu: run coding agents in parallel and control them from anywher
 
 Usage:
   tofu daemon                              run the daemon (foreground)
+  tofu start                               run it in the background, if it isn't running
+  tofu stop                                stop it (agents keep running)
 
   tofu new <project> [agent] [--title T]   start a session, optionally with its first agent
   tofu add <session> <agent>               add an agent to a session (claude | agy | shell)
@@ -51,6 +53,10 @@ func main() {
 		err = runIntegrate(args)
 	case "daemon":
 		err = runDaemon(args)
+	case "start":
+		err = runStart(args)
+	case "stop":
+		err = runStop(args)
 	case "new":
 		err = runNew(args)
 	case "add":

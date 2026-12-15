@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.9 (Phases 3, 4, 5, 5.1 and 6 implemented). Living document: change it as decisions change.
+> **Status:** v0.10 (Phases 3 to 7 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -513,6 +513,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | Method & path | Purpose |
 |---|---|
 | `GET /device` | name, os, version, tags, agents installed (+versions), MCP server names, power/battery, online peers seen |
+| `GET /peers` | the owner's other machines on Tailscale: `{peers: [{name, url, os, online, tofu}]}`; `tofu` = a daemon answers there (S16) |
+| `POST /stop` | ends the daemon, for `tofu stop` and the installer. Only from this device; agents keep running |
 | `GET /settings` · `PATCH /settings` | `{notify: {on, url, topic, details, idle_after_minutes}, power: {keep_awake, release_after_minutes}, status}`; PATCH takes `on`, `url`, `topic` ("" = new one), `details`, `keep_awake` (ADR 0009) |
 | `POST /notify/test` | sends a test notification; 502 if the server refuses |
 | `GET /projects` · `POST /projects` `{root, slug?}` · `DELETE /projects/{p}` | registered projects; delete refuses builtin/config projects and projects with live sessions; never touches files |
@@ -578,9 +580,10 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   web pages also reach loopback). Payloads are not stored: `events` keeps only state names.
 - **S8.** No agent credential files are ever read (`~/.claude/.credentials*`, `~/.gemini/**/oauth*`, etc. are on a deny list for the file API too).
 - **S10.** **CORS** (ADR 0005): the API answers cross-origin requests only from allowed origins: the daemon's own,
-  `https://*.ts.net`, `http://127.0.0.1:*`/`http://localhost:*` (dev), plus `config.cors_origins`. No cookies are used, so
+  `https://*.ts.net`, `http://127.0.0.1:*`/`http://localhost:*` (dev), the desktop app's `http://tauri.localhost`, plus `config.cors_origins`. No cookies are used, so
   CORS never carries credentials; every call still needs the bearer token. WebSocket `OriginPatterns` use the same list.
-- **S9.** Tauri CSP `connect-src`: `'self' http://127.0.0.1:47800 ws://127.0.0.1:47800 https://*.ts.net wss://*.ts.net`.
+- **S9.** The desktop app's page has a CSP: scripts only from the app itself, connections only to `http(s)/ws(s)` on `127.0.0.1` and `*.ts.net`. It can call
+  only the app's own few commands. Links open in the browser; the window itself never leaves the page (ADR 0011).
 - **S11.** **Extension sharing** (Phase 9, §19.1). A skill, plugin or MCP server can run code, so installing one is like installing a program:
   it happens only after the user confirms it on a screen that shows what will change, never automatically. It needs a second exception to S5,
   limited to the agents' skill folders and MCP config. That exception MUST be recorded as an ADR and in AGENTS.md rule 5 before any code is written.
@@ -595,6 +598,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   PNG, JPEG, GIF or WebP; they are served with that type, `nosniff` and a `sandbox` CSP.
 - **S15.** **File links** (ADR 0010). Players and downloads can't send the token, so the daemon gives them a random address for one file. It dies an
   hour after its last use, with the token, and with the daemon. S3, S5 and S8 are checked on every use, and secret files never get one.
+- **S16.** **Looking for other devices** (`GET /peers`): only machines of the same Tailscale login, not shared or tagged ones. The daemon asks them without any
+  token and follows no redirects. Pairing always needs the other device's link.
 
 ---
 
@@ -649,12 +654,18 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 
 ### 13.3 Multi-daemon client (ADR 0005)
 - Client keeps a list of daemons `{name, url, token}` in local storage. From Phase 2 the **browser** app does this too:
-  the daemon that served the page is added automatically; others are added by pairing link. From Phase 7 the desktop app
-  also seeds it from `tailscale status --json` peers (via a Tauri command).
+  the daemon that served the page is added automatically; others are added by pairing link. From Phase 7 the desktop
+  app adds its own device by itself, and Settings lists the user's other computers that run Tofu (`GET /peers`), to be paired with their link.
 - "New session" starts with a **device picker** (online paired devices, with tags), then that device's projects, then one
   or more agents. The session runs on the chosen device; any client can open it.
 - The client follows each daemon's `/events` and polls `/sessions` every 3 s only while that stream is down; the store merges by `(device, sessionId)`.
 - Cross-device calls go straight from the browser to each daemon (CORS, §12 S10).
+
+### 13.4 Desktop app (Phase 7, ADR 0011)
+- Tauri 2 with the bundled web client. One installer per user with the daemon inside (`scripts/build-app.sh`), in `%LOCALAPPDATA%\Programs\Tofu`.
+- On opening it runs `tofu start --json`, which starts the daemon if needed, and shows why if it can't (e.g. psmux missing).
+- Closing the window leaves it in the tray; Quit ends the app, never the daemon or the agents. A second copy shows the first.
+- Settings → This app: notifications on this computer, and opening at sign-in (in the tray).
 
 ---
 
@@ -669,6 +680,11 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - One per session, at most one every 60 s: a new one replaces the last. It is cleared from the phone when nothing in the session is waiting.
 - Quiet while the user is using Tofu on any device (activity in the last 60 s); questions and finished turns are told when they leave.
 - A failed delivery is retried after 30 s and shown in Settings.
+
+### 14.1 On the desktop (Phase 7, ADR 0011)
+- The app turns the sessions of all paired devices into Windows notifications: `needs_input`, `error`, `auth_required` or `over_limit` lasting 3 s, and
+  finished turns of 30 s or more. Not while Tofu is the window in front. One per session, cleared when nothing in it is waiting; a click opens the session.
+- On by default; names are shown, because nothing leaves the computer. Independent of the phone's.
 
 ---
 
@@ -833,6 +849,7 @@ enabled = true
 | Command | Purpose |
 |---|---|
 | `tofu daemon` | run the daemon (foreground) |
+| `tofu start` · `tofu stop` | run it in the background (log: `daemon.log` in the data folder) · stop it; agents keep running |
 | `tofu install` / `tofu uninstall` | autostart (Scheduled Task at logon / systemd --user / launchd) + `tailscale serve` hint |
 | `tofu integrate [--agent claude\|agy] [--remove]` | install/remove hooks + statusline chaining (idempotent, backs up files to `*.tofu.bak`) |
 | `tofu doctor` | checks: mux binary + version, Git Bash path, agents + versions, integrations, Tailscale, port, token, config |
@@ -928,6 +945,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.10:** Phase 7. Desktop app for Windows with the daemon in its installer (§13.4, ADR 0011), Windows notifications (§14.1), other computers found by the
+  daemon instead of the app (`GET /peers`, S16), `tofu start`/`tofu stop`, `POST /stop`. S9 spelled out.
 - **v0.9:** Phase 6. Viewers, live tree, editor and secret files (§16, ADR 0010, S6, S15). New endpoints `PUT …/file`, `file/link`, `secrets`; clients say
   what they watch over `/events`. fsnotify became a look each second at what is on screen; Shiki dropped.
 - **v0.8:** Phase 4. Notifications through ntfy and keep-awake (§14, §15.3, S14, ADR 0009), `GET/PATCH /settings`, `POST /notify/test`, a `settings`

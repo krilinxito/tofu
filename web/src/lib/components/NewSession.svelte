@@ -117,7 +117,7 @@
             <span class="opt-main">
               <span>{d.name || d.url}</span>
               <span class="muted small">
-                {d.online === false ? d.error : [d.url === location.origin ? 'this device' : '', ...(d.info?.tags ?? [])].filter(Boolean).join(' · ') || d.info?.os || ''}
+                {d.online === false ? d.error : [app.isLocal(d.url) ? 'this device' : '', ...(d.info?.tags ?? [])].filter(Boolean).join(' · ') || d.info?.os || ''}
               </span>
             </span>
             {#if d.url === deviceURL}<Icon name="check" size={16} />{/if}

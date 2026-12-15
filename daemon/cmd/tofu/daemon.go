@@ -134,6 +134,8 @@ func runDaemon(args []string) error {
 		Registry: reg, Projects: projects, Auth: e.auth, OwnerLogin: owner, Ctx: ctx,
 		Origins: api.OriginPolicy{Extra: e.cfg.CORSOrigins},
 		Home:    userHome(),
+		Peers:   tailnet.Peers,
+		Stop:    stop,
 		Device: api.DeviceInfo{
 			Name: e.cfg.Device.Name, Version: Version, Tags: e.cfg.Device.Tags, Mux: mx.Name(), Agents: agents, URL: self.URL(),
 		},

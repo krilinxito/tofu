@@ -33,6 +33,7 @@ type env struct {
 	attached chan []string
 	sent     *sender
 	notifier *notify.Watcher
+	api      *Server
 }
 
 type sender struct {
@@ -92,6 +93,7 @@ func newEnv(t *testing.T) *env {
 			return c.Close(websocket.StatusNormalClosure, "")
 		},
 	}
+	e.api = s
 	e.srv = httptest.NewServer(s.Handler())
 	t.Cleanup(e.srv.Close)
 	return e

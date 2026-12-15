@@ -3,6 +3,8 @@ import { ApiError, Daemon, type Paired } from './api'
 import { applyEvent, EventStream, type Watch } from './events'
 import { loadPaired, parseFragment, savePaired, upsert } from './pairing'
 import type { Mood } from './mood'
+import { inApp, native } from './native'
+import { Notices } from './notices'
 import { fromHash, toHash, type Route } from './route'
 import { sortSessions, type DeviceSession } from './sessions'
 import type { DeviceInfo, Project } from './types'
@@ -65,7 +67,15 @@ class App {
   /** A short confirmation with the cat's face (Toast.svelte). */
   toast = $state<{ text: string; mood: Mood; id: number } | null>(null)
 
+  /** The desktop app's own daemon, '' in a browser or until it answers. */
+  localURL = $state('')
+  /** Why this device's daemon can't be used, '' if it can. */
+  localError = $state('')
+  /** Windows notifications, in the desktop app. */
+  notices = $state(inApp && localStorage.getItem('tofu.notices') !== 'off')
+
   #timer = 0
+  #noticeTimer = 0
   #toastTimer = 0
   #busy = new Set<string>()
   #streams = new Map<string, EventStream>()
@@ -85,6 +95,7 @@ class App {
     window.addEventListener('popstate', () => (this.#route = fromHash(location.hash)))
     this.devices = paired.map(makeDev)
     this.applyTheme()
+    if (inApp) this.#startApp()
     this.refresh()
     this.devices.forEach((d) => this.#listen(d))
     this.#timer = window.setInterval(() => !document.hidden && this.refresh(true), POLL_MS)
@@ -96,6 +107,46 @@ class App {
     watchActivity(window, () => this.#streams.forEach((s) => s.active()))
     const mq = matchMedia('(max-width: 760px)')
     mq.addEventListener('change', () => (this.narrow = mq.matches))
+  }
+
+  #startApp() {
+    this.connectLocal()
+    const notices = new Notices()
+    // Looks even when they are off, so that turning them on tells nothing old.
+    this.#noticeTimer = window.setInterval(() => {
+      const ready = this.devices.filter((d) => d.live)
+      const watching = !document.hidden && document.hasFocus()
+      const { show, clear } = notices.look(ready.flatMap((d) => d.sessions), ready, Date.now(), watching)
+      clear.forEach((id) => native.clear(id).catch(() => {}))
+      if (this.notices) show.forEach((n) => native.notify(n).catch(() => {}))
+    }, 1000)
+    native.onOpen((id) => {
+      const s = this.devices.flatMap((d) => d.sessions).find((x) => x.id === id)
+      if (s) this.route = { name: 'session', device: s.device, id }
+    })
+  }
+
+  /** Pairs the desktop app with this device's daemon, starting it if needed. */
+  async connectLocal() {
+    this.localError = ''
+    try {
+      const l = await native.local()
+      this.localURL = l.url
+      const known = this.dev(l.url)
+      if (known?.api.dev.token !== l.token) this.#use({ url: l.url, token: l.token, name: l.name }, true)
+      this.refresh()
+    } catch (e) {
+      this.localError = String(e)
+    }
+  }
+
+  isLocal(url: string) {
+    return url === (inApp ? this.localURL : location.origin)
+  }
+
+  setNotices(on: boolean) {
+    this.notices = on
+    localStorage.setItem('tofu.notices', on ? 'on' : 'off')
   }
 
   wakeUp() {
@@ -190,15 +241,19 @@ class App {
     return d.projects
   }
 
-  pair(p: Paired) {
-    const list = upsert(this.paired(), p)
-    savePaired(list)
+  #use(p: Paired, first = false) {
     const existing = this.dev(p.url)
     if (existing) {
       existing.api = new Daemon(p)
       existing.info = null
-    } else this.devices.push(makeDev(p))
+    } else if (first) this.devices.unshift(makeDev(p))
+    else this.devices.push(makeDev(p))
+    savePaired(upsert(this.paired(), p))
     this.#listen(this.dev(p.url)!)
+  }
+
+  pair(p: Paired) {
+    this.#use(p)
     this.notify(`Paired with ${p.name || p.url}`, 'wink')
     this.refresh()
   }
@@ -236,6 +291,7 @@ class App {
     const root = document.documentElement
     if (this.theme === 'system') root.removeAttribute('data-theme')
     else root.dataset.theme = this.theme
+    if (inApp) native.theme(this.theme).catch(() => {})
   }
 
   /** Whether the dark palette is in effect right now. */
@@ -245,6 +301,7 @@ class App {
 
   stop() {
     clearInterval(this.#timer)
+    clearInterval(this.#noticeTimer)
     this.#streams.forEach((s) => s.stop())
   }
 }

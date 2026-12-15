@@ -1,6 +1,9 @@
 package tailnet
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 // Shape of `tailscale status --json` (1.106), trimmed and scrubbed.
 const sample = `{
@@ -25,5 +28,26 @@ func TestParse(t *testing.T) {
 	}
 	if (Self{}).URL() != "" {
 		t.Fatal("empty URL")
+	}
+}
+
+func TestParsePeers(t *testing.T) {
+	out := `{"Self": {"DNSName": "pc.tail0000.ts.net.", "UserID": 123}, "Peer": {
+	  "a": {"DNSName": "phone.tail0000.ts.net.", "OS": "android", "UserID": 123, "Online": false},
+	  "b": {"DNSName": "laptop.tail0000.ts.net.", "OS": "windows", "UserID": 123, "Online": true, "Unknown": {}},
+	  "c": {"DNSName": "theirs.tail1111.ts.net.", "UserID": 456, "Online": true},
+	  "d": {"DNSName": "server.tail0000.ts.net.", "UserID": 123, "Tags": ["tag:ci"], "Online": true},
+	  "e": {"DNSName": "", "UserID": 123}}}`
+	want := []Peer{
+		{Name: "laptop", URL: "https://laptop.tail0000.ts.net", OS: "windows", Online: true},
+		{Name: "phone", URL: "https://phone.tail0000.ts.net", OS: "android"},
+	}
+	if got := parsePeers([]byte(out)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("%+v", got)
+	}
+	for _, bad := range []string{``, `{}`, `nope`, `{"Peer": {"a": {"DNSName": "x.ts.net"}}}`} {
+		if got := parsePeers([]byte(bad)); got != nil {
+			t.Errorf("%q: %+v", bad, got)
+		}
 	}
 }

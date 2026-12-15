@@ -23,6 +23,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/ptybridge"
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/settings"
+	"github.com/krilinxito/tofu/daemon/internal/tailnet"
 )
 
 type Server struct {
@@ -35,6 +36,10 @@ type Server struct {
 	Settings   *settings.Manager
 	Notifier   *notify.Watcher
 	Power      *power.Keeper
+	// Peers lists the owner's other machines; nil = none.
+	Peers func(context.Context) []tailnet.Peer
+	// Stop ends the daemon; nil = it can't be asked to.
+	Stop func()
 	// Home is the folder the picker may browse (ADR 0006); "" disables it.
 	Home string
 	// Ctx ends PTY bridges when the daemon shuts down.
@@ -72,6 +77,8 @@ func (s *Server) Handler() http.Handler {
 	const agentPath = v1 + "/sessions/{s}/agents/{a}"
 	api := http.NewServeMux()
 	api.HandleFunc("GET "+v1+"/device", s.device)
+	api.HandleFunc("GET "+v1+"/peers", s.peers)
+	api.Handle("POST "+v1+"/stop", loopbackOnly(http.HandlerFunc(s.stop)))
 	api.HandleFunc("GET "+v1+"/settings", s.getSettings)
 	api.HandleFunc("PATCH "+v1+"/settings", s.patchSettings)
 	api.HandleFunc("POST "+v1+"/notify/test", s.testNotify)

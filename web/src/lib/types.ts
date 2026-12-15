@@ -22,6 +22,15 @@ export interface DeviceInfo {
   url: string // tailnet https address, '' if unknown
 }
 
+/** Another of the user's computers on their tailnet. */
+export interface Peer {
+  name: string
+  url: string
+  os: string
+  online: boolean
+  tofu: boolean // a daemon answers there
+}
+
 export interface Project {
   id: string
   name: string

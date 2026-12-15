@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+// AppOrigin is the desktop app's on Windows. Names under localhost never
+// leave the machine, so no website can have it.
+const AppOrigin = "http://tauri.localhost"
+
 // OriginPolicy decides which browser origins may call the API (§12 S10).
 type OriginPolicy struct {
 	Extra []string // config.cors_origins, full origins like "https://x.example"
@@ -23,6 +27,8 @@ func (o OriginPolicy) Allowed(origin string) bool {
 		return true
 	case u.Scheme == "http" && (host == "127.0.0.1" || host == "localhost"):
 		return true
+	case origin == AppOrigin:
+		return true
 	}
 	for _, e := range o.Extra {
 		if strings.EqualFold(strings.TrimSuffix(e, "/"), origin) {
@@ -34,7 +40,7 @@ func (o OriginPolicy) Allowed(origin string) bool {
 
 // WSPatterns are host patterns for websocket.AcceptOptions.OriginPatterns.
 func (o OriginPolicy) WSPatterns() []string {
-	ps := []string{"*.ts.net", "127.0.0.1:*", "localhost:*", "127.0.0.1", "localhost"}
+	ps := []string{"*.ts.net", "127.0.0.1:*", "localhost:*", "127.0.0.1", "localhost", "tauri.localhost"}
 	for _, e := range o.Extra {
 		if u, err := url.Parse(e); err == nil && u.Host != "" {
 			ps = append(ps, u.Host)

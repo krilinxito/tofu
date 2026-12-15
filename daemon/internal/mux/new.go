@@ -49,7 +49,11 @@ func findBinary(name string) (string, error) {
 	if p := fallbackBinary(name); p != "" {
 		return p, nil
 	}
-	return "", fmt.Errorf("%s not found in PATH (set [mux] binary in config.toml)", name)
+	hint := "install it, or set [mux] binary in config.toml"
+	if name == "psmux" {
+		hint = "install it with: winget install marlocarlo.psmux"
+	}
+	return "", fmt.Errorf("%s isn't installed (%s)", name, hint)
 }
 
 // confFor renders Tofu's multiplexer config (DESIGN §8.3).

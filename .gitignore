@@ -9,6 +9,7 @@ node_modules/
 # tauri
 /app/src-tauri/target/
 /app/src-tauri/gen/
+/app/src-tauri/binaries/
 # local
 .env
 *.tofu.bak

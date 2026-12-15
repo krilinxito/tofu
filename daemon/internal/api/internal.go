@@ -33,7 +33,7 @@ func loopbackOnly(next http.Handler) http.Handler {
 			proxied = proxied || strings.HasPrefix(h, "Tailscale-") || strings.HasPrefix(h, "X-Forwarded-")
 		}
 		if err != nil || ip == nil || !ip.IsLoopback() || proxied {
-			writeErr(w, http.StatusForbidden, "forbidden", "only for agents on this device")
+			writeErr(w, http.StatusForbidden, "forbidden", "only from this device")
 			return
 		}
 		next.ServeHTTP(w, r)

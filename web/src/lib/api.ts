@@ -5,6 +5,7 @@ import type {
   DeviceSettings,
   DirListing,
   Entry,
+  Peer,
   Project,
   Prompt,
   SecretChange,
@@ -122,6 +123,10 @@ export class Daemon {
   async writeFile(project: string, path: string, etag: string, text: string) {
     const body = new Blob([text])
     return (await this.json<{ etag: string }>('PUT', filePath(project, 'file', path), body, undefined, etag)).etag
+  }
+  /** The user's other computers on Tailscale. */
+  async peers() {
+    return (await this.json<{ peers: Peer[] }>('GET', '/peers')).peers
   }
   /** An address for this one file that works without the token for a while:
    *  for players and downloads, which can't send it (ADR 0010). */

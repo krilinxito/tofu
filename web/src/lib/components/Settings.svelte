@@ -4,9 +4,13 @@
   import { pairLink, parseLink } from '../pairing'
   import Alerts from './Alerts.svelte'
   import Icon from './Icon.svelte'
+  import Peers from './Peers.svelte'
+  import ThisApp from './ThisApp.svelte'
+  import { inApp } from '../native'
   import type { IconName } from '../icons'
 
   let link = $state('')
+  let linkField = $state<HTMLInputElement>()
   let linkError = $state('')
   let pairURL = $state(app.devices.find((d) => d.info?.url)?.url ?? app.devices[0]?.url ?? '')
   let copied = $state(false)
@@ -25,7 +29,7 @@
   function add() {
     const p = parseLink(link)
     if (!p) {
-      linkError = 'Not a pairing link. Run `tofu pair` on that device.'
+      linkError = 'Not a pairing link. Copy it from Settings on that device, or run `tofu pair` there.'
       return
     }
     app.pair(p)
@@ -67,20 +71,29 @@
             <span class="muted small mono">{d.url}</span>
           </span>
           <span class="muted small">{d.online === false ? d.error : d.info ? `v${d.info.version} · ${d.info.mux}` : ''}</span>
+          {#if !inApp || !app.isLocal(d.url)}
           <button class="btn icon danger" title="Forget this device" onclick={() => confirm(`Forget ${d.name}?`) && app.unpair(d.url)}>
             <Icon name="x" size={15} />
           </button>
+          {/if}
         </div>
       {/each}
+      {#if app.localError}
+        <div class="row">
+          <span class="main error">{app.localError}</span>
+          <button class="btn" onclick={() => app.connectLocal()}>Try again</button>
+        </div>
+      {/if}
+      <Peers onpick={() => linkField?.focus()} />
       <form class="add" onsubmit={(e) => (e.preventDefault(), add())}>
-        <input class="field" placeholder="Paste a pairing link" bind:value={link} />
+        <input class="field" placeholder="Paste a pairing link" bind:value={link} bind:this={linkField} />
         <button class="btn primary" disabled={!link.trim()}>Add</button>
       </form>
       {#if linkError}<p class="error">{linkError}</p>{/if}
     </section>
 
     <section>
-      <h3 class="label">Pair a phone</h3>
+      <h3 class="label">Pair another device</h3>
       {#if app.devices.length > 1}
         <div class="seg">
           {#each app.devices as d (d.url)}
@@ -92,7 +105,7 @@
         <div class="pair">
           <div class="qr">{@html qr}</div>
           <div class="pair-text">
-            <p>Scan with your phone's camera. It must be on your tailnet.</p>
+            <p>Scan with your phone's camera, or paste the link in Tofu on another computer. It must be on your tailnet.</p>
             <button class="btn" onclick={copy}><Icon name={copied ? 'check' : 'copy'} size={14} />{copied ? 'Copied' : 'Copy link'}</button>
             <p class="muted small">The code contains this device's token. Show it only to your own devices.</p>
           </div>
@@ -106,6 +119,7 @@
     </section>
 
     <Alerts />
+    {#if inApp}<ThisApp />{/if}
 
     <section>
       <h3 class="label">Theme</h3>

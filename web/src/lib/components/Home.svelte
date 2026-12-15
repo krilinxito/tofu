@@ -3,6 +3,7 @@
   import { homeMood } from '../mood'
   import { parseLink } from '../pairing'
   import Cat from './Cat.svelte'
+  import { inApp } from '../native'
 
   let link = $state('')
   let error = $state('')
@@ -21,7 +22,15 @@
 
 <div class="home">
   <Cat mood={m.mood} size={168} />
-  {#if app.devices.length === 0}
+  {#if inApp && app.devices.length === 0}
+    <span class="wordmark">tofu</span>
+    {#if app.localError}
+      <p class="error">{app.localError}</p>
+      <button class="btn primary" onclick={() => app.connectLocal()}>Try again</button>
+    {:else}
+      <p class="muted">Waking up…</p>
+    {/if}
+  {:else if app.devices.length === 0}
     <span class="wordmark">tofu</span>
     <h1 class="title">Pair this browser</h1>
     <p class="muted">Run <code>tofu pair</code> on your computer and open the link it prints.</p>

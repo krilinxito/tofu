@@ -10,7 +10,7 @@ func TestOriginPolicy(t *testing.T) {
 	o := OriginPolicy{Extra: []string{"https://tofu.example.com"}}
 	for _, ok := range []string{
 		"https://pc.tail0000.ts.net", "https://laptop.tail0000.ts.net", "http://127.0.0.1:47800",
-		"http://localhost:5173", "https://tofu.example.com",
+		"http://localhost:5173", "https://tofu.example.com", "http://tauri.localhost",
 	} {
 		if !o.Allowed(ok) {
 			t.Errorf("%s should be allowed", ok)
@@ -18,7 +18,7 @@ func TestOriginPolicy(t *testing.T) {
 	}
 	for _, bad := range []string{
 		"", "null", "http://pc.tail0000.ts.net", "https://evil.example", "https://ts.net.evil.example",
-		"https://evilts.net", "http://192.168.1.5:47800", "https://localhost", "file://", "https://tofu.example.com.evil.io",
+		"https://evilts.net", "http://192.168.1.5:47800", "https://localhost", "file://", "http://tauri.localhost.evil.io", "http://x.tauri.localhost", "https://tofu.example.com.evil.io",
 	} {
 		if o.Allowed(bad) {
 			t.Errorf("%s should be refused", bad)
