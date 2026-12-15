@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { loadPaired, pairLink, parseFragment, parseLink, savePaired, upsert } from './pairing'
+import { ApiError } from './api'
+import { deviceLabel, loadPaired, pairError, pairLink, parseFragment, parseLink, savePaired, upsert } from './pairing'
 
 const T = 'a'.repeat(64)
 
@@ -34,14 +35,41 @@ describe('pairing', () => {
     }
   })
 
-  it('parses links and round-trips', () => {
+  it('parses one-time codes first', () => {
+    const C = '0123456789abcdef'.repeat(2)
+    expect(parseFragment(`#code=${C.toUpperCase()}&name=pc`)).toEqual({ code: C, name: 'pc' })
+    expect(parseFragment(`#code=${C}&pair=${T}`)).toEqual({ code: C, name: '' })
+    for (const bad of ['#code=short', `#code=${C}0`, `#code=${'g'.repeat(32)}`]) expect(parseFragment(bad)).toBeNull()
+    const link = pairLink('https://pc.tail0000.ts.net/', C, 'desk pc')
+    expect(link).toBe(`https://pc.tail0000.ts.net/#code=${C}&name=desk+pc`)
+    expect(parseLink(link)).toEqual({ url: 'https://pc.tail0000.ts.net', code: C, name: 'desk pc' })
+  })
+
+  it('parses links', () => {
     const d = parseLink(`https://pc.tail0000.ts.net/#pair=${T}&name=desk`)
     expect(d).toEqual({ url: 'https://pc.tail0000.ts.net', token: T, name: 'desk' })
-    expect(parseLink(pairLink('https://pc.tail0000.ts.net/', d!))).toEqual(d)
     expect(parseLink(`https://laptop.tail0000.ts.net/#pair=${T}`)?.name).toBe('laptop')
     expect(parseLink('not a url')).toBeNull()
     expect(parseLink(`javascript:alert(1)#pair=${T}`)).toBeNull()
     expect(parseLink('https://pc.tail0000.ts.net/')).toBeNull()
+  })
+
+  it('names this device', () => {
+    const phone = 'Mozilla/5.0 (Linux; Android 11; Redmi Note 8 Build/RKQ1.201004.002; wv) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36'
+    expect(deviceLabel(phone, 'phone')).toBe('Tofu on Redmi Note 8')
+    expect(deviceLabel('Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/120.0 Mobile', 'phone')).toBe('Tofu on a phone')
+    const win = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
+    expect(deviceLabel(win, 'browser')).toBe('Chrome on Windows')
+    expect(deviceLabel(win + ' Edg/120.0', 'browser')).toBe('Edge on Windows')
+    expect(deviceLabel(win, 'desktop')).toBe('Tofu app on Windows')
+    expect(deviceLabel('Mozilla/5.0 (X11; Linux x86_64; rv:121.0) Gecko/20100101 Firefox/121.0', 'browser')).toBe('Firefox on Linux')
+  })
+
+  it('explains pairing failures', () => {
+    expect(pairError(new ApiError(403, 'bad_code', 'x'))).toMatch(/used or has expired/)
+    expect(pairError(new ApiError(429, 'too_many', 'x'))).toMatch(/Wait a minute/)
+    expect(pairError(new ApiError(403, 'forbidden', 'x'))).toMatch(/owner/)
+    expect(pairError(new TypeError('Failed to fetch'))).toMatch(/Tailscale/)
   })
 
   it('upserts by origin, keeping a known name', () => {

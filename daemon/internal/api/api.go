@@ -20,6 +20,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/ext"
 	"github.com/krilinxito/tofu/daemon/internal/notify"
+	"github.com/krilinxito/tofu/daemon/internal/paired"
 	"github.com/krilinxito/tofu/daemon/internal/power"
 	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/ptybridge"
@@ -29,9 +30,12 @@ import (
 )
 
 type Server struct {
-	Registry   *session.Registry
-	Projects   *project.Manager
-	Auth       *auth.Store
+	Registry *session.Registry
+	Projects *project.Manager
+	Auth     *auth.Store
+	// Paired is the devices paired with this daemon (ADR 0019); nil = only
+	// the token file works, and only from this computer.
+	Paired     *paired.Registry
 	OwnerLogin string
 	Device     DeviceInfo
 	Origins    OriginPolicy
@@ -91,6 +95,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET "+v1+"/settings", s.getSettings)
 	api.HandleFunc("PATCH "+v1+"/settings", s.patchSettings)
 	api.HandleFunc("POST "+v1+"/notify/test", s.testNotify)
+	api.HandleFunc("POST "+v1+"/pair/codes", s.newPairCode)
+	api.HandleFunc("GET "+v1+"/devices", s.listDevices)
+	api.HandleFunc("PATCH "+v1+"/devices/{id}", s.renameDevice)
+	api.HandleFunc("DELETE "+v1+"/devices/{id}", s.revokeDevice)
 	api.HandleFunc("GET "+v1+"/phones", s.listPhones)
 	api.HandleFunc("POST "+v1+"/phones", s.addPhone)
 	api.HandleFunc("DELETE "+v1+"/phones/{id}", s.removePhone)
@@ -158,7 +166,9 @@ func (s *Server) Handler() http.Handler {
 	root := http.NewServeMux()
 	root.Handle("/internal/", loopbackOnly(internal))
 	root.Handle("GET "+linkPath+"{link}/{name}", auth.OwnerOnly(s.OwnerLogin, http.HandlerFunc(s.linkedFile)))
-	root.Handle("/api/", s.Origins.cors(auth.Middleware(s.Auth, s.OwnerLogin, api)))
+	// The pairing code is the credential here, so no token (ADR 0019).
+	root.Handle("POST "+v1+"/pair/redeem", s.Origins.cors(auth.OwnerOnly(s.OwnerLogin, http.HandlerFunc(s.redeem))))
+	root.Handle("/api/", s.Origins.cors(auth.Middleware(s.gate(), s.OwnerLogin, api)))
 	// The web app holds no data; everything it shows comes from the
 	// authenticated API.
 	root.Handle("/", uiHandler(s.Origins.CSP()))

@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -16,15 +17,55 @@ const (
 	tailscaleLoginHeader = "Tailscale-User-Login"
 )
 
-// Middleware requires the bearer token on every request (S2) and, for
-// requests that came through `tailscale serve`, the owner's login (S3).
-func Middleware(s *Store, ownerLogin string, next http.Handler) http.Handler {
-	return OwnerOnly(ownerLogin, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !s.Check(Presented(r)) {
-			deny(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token")
-			return
+// DeviceLookup finds the paired device a token belongs to (ADR 0019).
+type DeviceLookup interface {
+	Lookup(token string) (device string, ok bool)
+}
+
+// Gate decides which tokens work: a paired device's from anywhere, and this
+// computer's own (the token file, for the CLI and the desktop app) only from
+// this computer (ADR 0019).
+type Gate struct {
+	File    *Store
+	Devices DeviceLookup // nil = none
+}
+
+// Check returns the paired device a token belongs to ("" for the token
+// file) and whether it works for a request that is remote or not.
+func (g Gate) Check(token string, remote bool) (device string, ok bool) {
+	if g.Devices != nil {
+		if id, ok := g.Devices.Lookup(token); ok {
+			return id, true
 		}
-		next.ServeHTTP(w, r)
+	}
+	return "", !remote && g.File.Check(token)
+}
+
+type deviceKey struct{}
+
+// DeviceOf is the paired device a request came from; "" with the token
+// file, from this computer.
+func DeviceOf(r *http.Request) string {
+	id, _ := r.Context().Value(deviceKey{}).(string)
+	return id
+}
+
+// Middleware requires a working token on every request (S2) and, for
+// requests that came through `tailscale serve`, the owner's login (S3).
+func Middleware(g Gate, ownerLogin string, next http.Handler) http.Handler {
+	return OwnerOnly(ownerLogin, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tok := Presented(r)
+		remote := Proxied(r)
+		id, ok := g.Check(tok, remote)
+		switch {
+		case ok:
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), deviceKey{}, id)))
+		case remote && g.File.Check(tok):
+			// A device paired before ADR 0019 holds this computer's own token.
+			deny(w, http.StatusUnauthorized, "pair_again", "this device must be paired again")
+		default:
+			deny(w, http.StatusUnauthorized, "unauthorized", "missing or invalid token")
+		}
 	}))
 }
 

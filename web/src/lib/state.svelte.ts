@@ -1,8 +1,8 @@
 import { watchActivity } from './alerts'
-import { ApiError, Daemon, type Paired } from './api'
+import { ApiError, Daemon, redeem, type Paired } from './api'
 import { applyEvent, EventStream, type Watch } from './events'
 import { openVault, Relock, RELOCK_MS, type Locked } from './lock'
-import { KEY as PAIRED_KEY, loadPaired, parseFragment, savePaired, upsert } from './pairing'
+import { deviceLabel, KEY as PAIRED_KEY, loadPaired, parseFragment, savePaired, upsert, type Invite } from './pairing'
 import type { Mood } from './mood'
 import { inApp, native, onPhone, phone, vault, type Opened, type Update } from './native'
 import { Push } from './push.svelte'
@@ -107,10 +107,12 @@ class App {
     const f = onPhone ? null : parseFragment(location.hash)
     if (f) {
       // The daemon that served this page: its origin is its API address.
-      paired = upsert(paired, { url: location.origin, token: f.token, name: f.name })
-      savePaired(paired)
-      this.notify(`Paired with ${f.name || location.hostname}`, 'wink')
       history.replaceState(null, '', location.pathname + location.search)
+      if (f.token) {
+        paired = upsert(paired, { url: location.origin, token: f.token, name: f.name })
+        savePaired(paired)
+        this.notify(`Paired with ${f.name || location.hostname}`, 'wink')
+      }
     }
     this.#route = fromHash(location.hash)
     window.addEventListener('popstate', () => (this.#route = fromHash(location.hash)))
@@ -130,6 +132,12 @@ class App {
     watchActivity(window, () => this.#streams.forEach((s) => s.active()))
     const mq = matchMedia('(max-width: 760px)')
     mq.addEventListener('change', () => (this.narrow = mq.matches))
+    if (f?.code) {
+      const name = f.name || location.hostname
+      this.pair({ url: location.origin, code: f.code, name }).catch((e) =>
+        this.notify(`Couldn't pair with ${name}: ${e instanceof Error ? e.message : e}`, 'grumpy'),
+      )
+    }
   }
 
   #startApp() {
@@ -364,7 +372,12 @@ class App {
       d.error = ''
     } catch (e) {
       d.online = false
-      d.error = e instanceof ApiError && e.status === 401 ? 'Token rejected: pair again' : 'Unreachable'
+      d.error =
+        e instanceof ApiError && e.code === 'pair_again'
+          ? 'Paired the old way: pair this device again'
+          : e instanceof ApiError && e.status === 401
+            ? 'Token rejected: pair again'
+            : 'Unreachable'
       d.info = e instanceof ApiError ? d.info : null
     } finally {
       clearTimeout(t)
@@ -389,7 +402,15 @@ class App {
     this.#listen(this.dev(p.url)!)
   }
 
-  pair(p: Paired) {
+  /** Pairs with a computer. A link's one-time code is exchanged for a token
+   * of this device's own (ADR 0019); throws if the computer refuses it. */
+  async pair(i: Invite) {
+    let p: Paired
+    if (i.code) {
+      const r = await redeem(i.url, i.code, deviceLabel(navigator.userAgent, onPhone ? 'phone' : inApp ? 'desktop' : 'browser'))
+      p = { url: i.url, token: r.token, name: i.name || r.name }
+    } else if (i.token) p = { url: i.url, token: i.token, name: i.name }
+    else throw new Error('not a pairing link')
     this.#use(p)
     this.notify(`Paired with ${p.name || p.url}`, 'wink')
     this.refresh()
@@ -404,7 +425,13 @@ class App {
 
   unpair(url: string) {
     const d = this.dev(url)
-    if (d) this.push?.forget(d.api)
+    // Then ends this device's token on that computer; with the computer's own
+    // token (an old pairing, or the desktop app) there's nothing to end.
+    if (d)
+      Promise.resolve(this.push?.forget(d.api))
+        .catch(() => {})
+        .then(() => d.api.revokeDevice('self'))
+        .catch(() => {})
     this.#store(this.paired().filter((p) => p.url !== url))
     this.#streams.get(url)?.stop()
     this.#streams.delete(url)

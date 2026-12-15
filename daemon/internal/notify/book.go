@@ -30,7 +30,7 @@ func (b *Book) load(ctx context.Context) error {
 	}
 	list := make([]Phone, 0, len(ps))
 	for _, p := range ps {
-		list = append(list, Phone{Endpoint: p.Endpoint, Key: p.Key, Auth: p.Auth, Device: p.Device, Name: p.Name})
+		list = append(list, Phone{Endpoint: p.Endpoint, Key: p.Key, Auth: p.Auth, Device: p.Device, Name: p.Name, Paired: p.PairedDevice})
 	}
 	b.mu.Lock()
 	b.list = list
@@ -56,7 +56,7 @@ func (b *Book) Add(ctx context.Context, p Phone) (string, error) {
 	if err := p.Check(); err != nil {
 		return "", err
 	}
-	err := b.st.PutPhone(ctx, store.Phone{Endpoint: p.Endpoint, Key: p.Key, Auth: p.Auth, Device: p.Device, Name: p.Name})
+	err := b.st.PutPhone(ctx, store.Phone{Endpoint: p.Endpoint, Key: p.Key, Auth: p.Auth, Device: p.Device, Name: p.Name, PairedDevice: p.Paired})
 	if err != nil {
 		return "", err
 	}
@@ -84,4 +84,12 @@ func (b *Book) Forget(endpoint string) {
 		return
 	}
 	b.load(ctx)
+}
+
+// ForgetDevice drops the phones a revoked paired device registered.
+func (b *Book) ForgetDevice(ctx context.Context, device string) error {
+	if err := b.st.DeletePhonesOf(ctx, device); err != nil {
+		return err
+	}
+	return b.load(ctx)
 }

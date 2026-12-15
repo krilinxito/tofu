@@ -103,6 +103,12 @@ CREATE TABLE phones (
   endpoint TEXT PRIMARY KEY, key TEXT NOT NULL, auth TEXT NOT NULL,
   device TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL
 );
+`, `
+CREATE TABLE devices (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE,
+  created INTEGER NOT NULL, last_used INTEGER NOT NULL DEFAULT 0
+);
+ALTER TABLE phones ADD COLUMN paired_device TEXT NOT NULL DEFAULT '';
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

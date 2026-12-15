@@ -19,6 +19,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/ext"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/notify"
+	"github.com/krilinxito/tofu/daemon/internal/paired"
 	"github.com/krilinxito/tofu/daemon/internal/power"
 	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/session"
@@ -135,13 +136,23 @@ func runDaemon(args []string) error {
 	}
 	notifier := notify.New(notify.Deps{Settings: set.Get, Sender: notify.Ntfy{}, Device: e.cfg.Device.Name, URL: self.URL(),
 		Phones: phones.List, Forget: phones.Forget})
+	devices, err := paired.New(ctx, st)
+	if err != nil {
+		return err
+	}
+	// A revoked device's phone stops getting notifications (ADR 0019).
+	devices.OnRevoke = func(ctx context.Context, id string) {
+		if err := phones.ForgetDevice(ctx, id); err != nil {
+			slog.Warn("forget a revoked device's phone", "err", err)
+		}
+	}
 	keeper := power.NewKeeper(power.New(), set.Get, nil)
 	defer keeper.Stop()
 	go watchSessions(ctx, reg, notifier, keeper)
 
 	srv := &api.Server{
 		Settings: set, Notifier: notifier, Phones: phones, Power: keeper,
-		Registry: reg, Projects: projects, Auth: e.auth, OwnerLogin: owner, Ctx: ctx,
+		Registry: reg, Projects: projects, Auth: e.auth, Paired: devices, OwnerLogin: owner, Ctx: ctx,
 		Origins: api.OriginPolicy{Extra: e.cfg.CORSOrigins},
 		Home:    userHome(),
 		Ext:     extensions(e.dataDir),

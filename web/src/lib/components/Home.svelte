@@ -1,7 +1,7 @@
 <script lang="ts">
   import { app } from '../state.svelte'
   import { homeMood } from '../mood'
-  import { parseLink } from '../pairing'
+  import { pairError, parseLink } from '../pairing'
   import Cat from './Cat.svelte'
   import { inApp, onPhone } from '../native'
   import ScanButton from './ScanButton.svelte'
@@ -11,13 +11,18 @@
 
   const m = $derived(homeMood({ devices: app.devices, live: app.sessions.live }))
 
-  function add() {
+  async function add() {
     const p = parseLink(link)
     if (!p) {
       error = 'That isn’t a pairing link.'
       return
     }
-    app.pair(p)
+    error = ''
+    try {
+      await app.pair(p)
+    } catch (e) {
+      error = pairError(e)
+    }
   }
 </script>
 

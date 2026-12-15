@@ -39,8 +39,11 @@ Usage:
   tofu integrate [--agent claude|agy] [--remove]
                                            let agents report their state (hooks + statusline)
 
-  tofu pair                                print the link that pairs a browser or phone
-  tofu token [rotate]                      print the API token, or rotate it
+  tofu pair                                print a one-time link (5 min) that pairs a phone,
+                                           browser or computer
+  tofu devices [revoke <id>]               paired devices, or revoke one
+  tofu token [rotate]                      print this computer's own token (CLI and desktop
+                                           app only), or rotate it
   tofu version
 
 Sessions and agents accept a full id or its last 6 characters.
@@ -92,6 +95,8 @@ func main() {
 		err = runToken(args)
 	case "pair":
 		err = runPair(args)
+	case "devices":
+		err = runDevices(args)
 	case "version", "--version", "-v":
 		fmt.Println("tofu", Version)
 	case "help", "--help", "-h":

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/krilinxito/tofu/daemon/internal/auth"
 	"github.com/krilinxito/tofu/daemon/internal/notify"
 )
 
@@ -38,6 +39,8 @@ func (s *Server) addPhone(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotImplemented, "unsupported", "this daemon can't send to phones")
 		return
 	}
+	// Revoking the device that registered it forgets it (ADR 0019).
+	p.Paired = auth.DeviceOf(r)
 	id, err := s.Phones.Add(r.Context(), p.Phone)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, "bad_request", err.Error())

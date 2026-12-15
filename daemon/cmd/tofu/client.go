@@ -308,22 +308,22 @@ func runProject(args []string) error {
 	return fmt.Errorf("unknown project command %q", args[0])
 }
 
-// runPair prints the link that pairs a browser or phone with this daemon
-// (§12 S4). The token travels in the URL fragment, which is never sent to
-// a server.
+// runPair prints a link that pairs a browser, phone or computer with this
+// daemon (§12 S4, ADR 0019). It carries a one-time code that works for five
+// minutes, in the URL fragment, which is never sent to a server.
 func runPair(args []string) error {
 	if len(args) > 0 {
 		return errors.New("usage: tofu pair")
 	}
-	e, err := loadEnv()
+	e, c, err := connect()
 	if err != nil {
 		return err
 	}
-	t, err := e.auth.Ensure()
-	if err != nil {
+	var code struct{ Code string }
+	if err := c.do("POST", "/pair/codes", nil, &code); err != nil {
 		return err
 	}
-	frag := "#pair=" + t + "&name=" + url.QueryEscape(e.cfg.Device.Name)
+	frag := "#code=" + code.Code + "&name=" + url.QueryEscape(e.cfg.Device.Name)
 	self, ok := tailnet.Status(context.Background())
 	fmt.Println("Open on this computer:")
 	fmt.Println("  " + e.cfg.APIURL() + "/" + frag)
@@ -333,8 +333,52 @@ func runPair(args []string) error {
 	} else {
 		fmt.Println("Tailscale isn't running, so there's no remote link yet.")
 	}
-	fmt.Fprintln(os.Stderr, "The link contains this device's token: share it only with your own devices.")
+	fmt.Fprintln(os.Stderr, "The link works once, for 5 minutes. Show it only to your own devices.")
 	return nil
+}
+
+// runDevices lists the paired devices, or revokes one: its token, open
+// connections, file links and notifications end (ADR 0019).
+func runDevices(args []string) error {
+	_, c, err := connect()
+	if err != nil {
+		return err
+	}
+	switch {
+	case len(args) == 0:
+		var out struct {
+			Devices []struct {
+				ID, Name string
+				Created  int64 `json:"created"`
+				LastUsed int64 `json:"last_used"`
+			}
+		}
+		if err := c.do("GET", "/devices", nil, &out); err != nil {
+			return err
+		}
+		if len(out.Devices) == 0 {
+			fmt.Println("No paired devices. Pair one with: tofu pair")
+			return nil
+		}
+		for _, d := range out.Devices {
+			fmt.Printf("%s  %-24s  paired %s  last used %s\n", d.ID, d.Name, day(d.Created), day(d.LastUsed))
+		}
+		return nil
+	case len(args) == 2 && args[0] == "revoke":
+		if err := c.do("DELETE", "/devices/"+url.PathEscape(args[1]), nil, nil); err != nil {
+			return err
+		}
+		fmt.Println("revoked")
+		return nil
+	}
+	return errors.New("usage: tofu devices [revoke <id>]")
+}
+
+func day(unix int64) string {
+	if unix == 0 {
+		return "never"
+	}
+	return time.Unix(unix, 0).Format("2006-01-02 15:04")
 }
 
 func port(listen string) string {
@@ -362,6 +406,6 @@ func runToken(args []string) error {
 		return err
 	}
 	fmt.Println(t)
-	fmt.Fprintf(os.Stderr, "pair a browser with: tofu pair\n")
+	fmt.Fprintf(os.Stderr, "this token works only on this computer; pair other devices with: tofu pair\n")
 	return nil
 }

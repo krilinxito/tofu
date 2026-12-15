@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.16.1 (Phases 3 to 10 implemented). Living document: change it as decisions change.
+> **Status:** v0.17 (Phases 3 to 10 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -477,6 +477,10 @@ CREATE TABLE usage (                -- one row per agent ('' owner) and per suba
 );
 CREATE TABLE account_quota (pool TEXT, bucket TEXT, ts INTEGER, used_pct REAL, resets_at INTEGER); -- bucket = 5h | week
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- changes made in the app (ADR 0009)
+CREATE TABLE phones (endpoint TEXT PRIMARY KEY, key TEXT, auth TEXT, device TEXT, name TEXT, created INTEGER,
+  paired_device TEXT);                -- push (ADR 0014); paired_device = who registered it (ADR 0019)
+CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT, token_hash TEXT UNIQUE, created INTEGER, last_used INTEGER);
+                                    -- paired devices (S2, ADR 0019): a SHA-256 of the token, never the token
 ```
 
 Retention: ended sessions (with their agents, subagents, events, usage) after `sessions.retention_days` (30); `events` and `account_quota` 30 days.
@@ -526,7 +530,10 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST /stop` | ends the daemon, for `tofu stop` and the installer. Only from this device; agents keep running |
 | `GET /settings` · `PATCH /settings` | `{notify: {on, url, topic, details, idle_after_minutes}, power: {keep_awake, release_after_minutes}, budget: {warn_pct, stop_pct, sub_warn_pct}, status}`; PATCH takes `on`, `url`, `topic` ("" = new one), `details`, `keep_awake`, `budget` (ADR 0009, ADR 0012) |
 | `POST /notify/test` | sends a test notification; 502 if the server refuses |
-| `GET /phones` · `POST /phones` · `DELETE /phones/{id}` | phones with the Tofu app that get notifications by push (ADR 0014). POST `{endpoint, key, auth, device, name, test}`: an https endpoint and the RFC 8291 keys; `device` is how the phone knows this daemon; `test` sends one at once. GET lists `{id, name}` only |
+| `GET /phones` · `POST /phones` · `DELETE /phones/{id}` | phones with the Tofu app that get notifications by push (ADR 0014). POST `{endpoint, key, auth, device, name, test}`: an https endpoint and the RFC 8291 keys; `device` is how the phone knows this daemon; `test` sends one at once. GET lists `{id, name}` only. A phone is forgotten when the paired device that registered it is revoked |
+| `POST /pair/codes` | `{code, expires}`: a one-time pairing code (S4, ADR 0019) |
+| `POST /pair/redeem` | `{code, name}` → `{token, device, name}`. **No token**: the code is the credential. 403 `bad_code` (wrong, used or expired), 429 `too_many` |
+| `GET /devices` · `PATCH /devices/{id}` `{name}` · `DELETE /devices/{id}` | paired devices `{id, name, created, last_used, current}` (never a token) · rename · revoke. `self` = the asking device |
 | `GET /projects` · `POST /projects` `{root, slug?}` · `DELETE /projects/{p}` | registered projects; delete refuses builtin/config projects and projects with live sessions; never touches files |
 | `POST /projects` `{parent, name, git?}` | new project: creates folder `name` inside `parent` (which must be inside the user's home, ADR 0006), optional `git init`, registers it |
 | `GET /fs/dirs?path=` | folder picker (ADR 0006): sub-folder **names** of `~/path` only, never files; hidden folders and AppData skipped |
@@ -580,19 +587,28 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 ## 12. Auth and security
 
 - **S1.** Daemon binds **127.0.0.1 only**. Remote access exclusively through `tailscale serve --bg 47800`.
-- **S2.** **Token on every request.** A random 256-bit token in `%APPDATA%\tofu\token` (mode 0600 / user-only ACL). `Authorization: Bearer <token>` required for all non-internal endpoints, including loopback (agents and other local processes can reach loopback). One exception: file links (S15).
+- **S2.** **Token on every request.** `Authorization: Bearer <token>` required for all non-internal endpoints, including loopback (agents and
+  other local processes can reach loopback). Two exceptions: file links (S15) and redeeming a pairing code (S4). Two kinds of token (ADR 0019):
+  - **This computer's own**, a random 256-bit token in `%APPDATA%\tofu\token` (mode 0600 / user-only ACL), for the CLI and the desktop app.
+    It works only for requests that did not come through a proxy (S3); from afar it gets 401 `pair_again`.
+  - **A paired device's**, 256 random bits from a pairing code; the daemon keeps only its SHA-256 hash (`devices` table). It works from here
+    and from afar, until revoked.
   Open WebSockets (`/pty`, `/events`) check their token every 2 s and close (1008) once it stops working, e.g. after `tofu token rotate`
-  in another process; closing never stops an agent (ADR 0018).
+  in another process or revoking a device; closing never stops an agent (ADR 0018).
 - **S3.** Remote requests additionally require `Tailscale-User-Login` == `config.owner_login` (ADR 0016). A request is remote when it came through a proxy:
   it carries `Forwarded`, an `X-Forwarded-*` or any `Tailscale-*` header (the daemon binds loopback, so serve connects from loopback too). A remote
   request without `Tailscale-User-Login` is refused with 403: serve sets no identity headers for tagged devices, and Funnel requests carry none, so
   the token alone is never enough from afar. (Serve strips spoofed identity headers from incoming tailnet traffic.) The owner without a token gets
   401, which `GET /peers` relies on (S16). If `owner_login` is unset, the daemon uses the login this device is signed in to Tailscale with
   (`tailscale status --json`); with neither, every remote request is refused.
-- **S4.** **Pairing.** `tofu pair` and Settings → Pair show a link + QR `https://pc.<tailnet>.ts.net/#pair=<token>&name=<device>` (the token
-  is in the fragment, so it never reaches a server or log). Opening it stores `{name, url, token}` in that client; the Android
-  app (ADR 0014) reads the same QR code with its camera, or takes the link pasted. Browsers and the desktop app keep it in `localStorage`;
-  the Android app keeps it encrypted behind the fingerprint or PIN (S17). Tokens can be rotated (`tofu token rotate`).
+- **S4.** **Pairing** (ADR 0019). `tofu pair` and Settings → Pair another device show a link + QR
+  `https://pc.<tailnet>.ts.net/#code=<code>&name=<device>`: a one-time code (128 bits, 5 minutes, gone on first use, kept hashed in memory
+  only), in the fragment, so it never reaches a server or log. Any paired client may make one. The new device redeems it
+  (`POST /pair/redeem`, no token, behind S3, refused for origins CORS doesn't allow, 429 after 10 wrong codes in a minute) for a token of its
+  own and stores `{name, url, token}`. The Android app (ADR 0014) reads the same QR code with its camera, or takes the link pasted. Browsers and
+  the desktop app keep it in `localStorage`; the Android app keeps it encrypted behind the fingerprint or PIN (S17). Settings lists each
+  computer's paired devices; revoking one ends its token, sockets, file links and phone notifications, and no other device's. Forgetting a
+  computer revokes this device there. This computer's own token can be rotated (`tofu token rotate`).
 - **S5.** File API paths are resolved and MUST stay inside a registered project root (reject `..`, symlinks escaping root, UNC paths).
   **One exception (ADR 0006):** the folder picker (`GET /fs/dirs`, `POST /projects {parent,…}`) works inside the user's home
   folder. It lists folder names only (never files or contents), skips and refuses hidden folders (dot-names, Windows
@@ -623,7 +639,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   if it is a regular file inside that conversation's own folder (no links out of it, no network paths). Whatever the source, the bytes must be a
   PNG, JPEG, GIF or WebP; they are served with that type, `nosniff` and a `sandbox` CSP.
 - **S15.** **File links** (ADR 0010). Players and downloads can't send the token, so the daemon gives them a random address for one file. It dies an
-  hour after its last use, with the token, and with the daemon. S3, S5 and S8 are checked on every use, and secret files never get one.
+  hour after its last use, with the token that made it (rotated, or its device revoked), and with the daemon. S2, S3, S5 and S8 are checked on
+  every use, and secret files never get one.
 - **S17.** **The phone's lock** (ADR 0017). The Android app keeps the paired devices in a file encrypted with a key from Android Keystore that opens
   only with the fingerprint or the phone's PIN (on every use on Android 11+, for 15 s after an unlock before). It asks at start and after 2 minutes
   in the background; while locked the page holds no token, closes every socket and shows only the lock screen. The pairing code needs the
@@ -944,8 +961,9 @@ enabled = true
 | `tofu attach <agent>` | attach in the current terminal (agent id or 6-char aid) |
 | `tofu end <session>` · `tofu rm <session>` | end all agents · delete from history |
 | `tofu project add <path> [--slug S]` · `ls` · `rm <slug>` | manage projects |
-| `tofu pair` | print pairing string/QR |
-| `tofu token rotate` | new token |
+| `tofu pair` | print a one-time pairing link (S4) |
+| `tofu devices [revoke <id>]` | paired devices, or revoke one |
+| `tofu token rotate` | new token for this computer (CLI and desktop app) |
 | `tofu init [path]` | create `.tofu/` and `.gitattributes` in a repo and register it (§19) |
 | `tofu layout <project>` | write `.tofu/layout.json` from the project's live sessions (§19) |
 | `tofu restore <repo\|path> [--into DIR] [--start]` | §19 |
@@ -1029,6 +1047,9 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.17:** One token per paired device (S2, S4, ADR 0019): pairing links carry a one-time code instead of the token, `POST /pair/codes`,
+  `POST /pair/redeem`, `GET/PATCH/DELETE /devices`, `tofu devices`; this computer's own token works only here; revoking a device ends its
+  sockets, file links and phone notifications. Every device pairs again.
 - **v0.16.1:** Open WebSockets close within seconds once their token stops working (S2); the daemon's page has a CSP (S9); Go 1.27.5 (§7)
   (ADR 0018).
 - **v0.16:** The Android app keeps its tokens behind the fingerprint or PIN (S17, ADR 0017): an encrypted vault instead of `localStorage`, a lock at

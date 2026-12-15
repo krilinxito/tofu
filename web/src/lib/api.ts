@@ -45,6 +45,41 @@ export class ApiError extends Error {
   }
 }
 
+/** A device paired with a computer (ADR 0019). */
+export interface PairedDevice {
+  id: string
+  name: string
+  created: number // unix seconds
+  last_used: number
+  current: boolean // the device asking
+}
+
+async function failure(res: Response): Promise<ApiError> {
+  let code = 'http_' + res.status
+  let msg = res.statusText
+  try {
+    const j = await res.json()
+    code = j?.error?.code ?? code
+    msg = j?.error?.message ?? msg
+  } catch {
+    /* not JSON */
+  }
+  return new ApiError(res.status, code, msg)
+}
+
+/** Exchanges a one-time pairing code for this device's own token
+ * (ADR 0019). The code is the credential: no token is sent. */
+export async function redeem(url: string, code: string, name: string): Promise<{ token: string; name: string }> {
+  const res = await fetch(`${url}/api/v1/pair/redeem`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ code, name }),
+    cache: 'no-store',
+  })
+  if (!res.ok) throw await failure(res)
+  return (await res.json()) as { token: string; name: string }
+}
+
 /** Typed client for one daemon. Every request carries the bearer token. */
 export class Daemon {
   constructor(public readonly dev: Paired) {}
@@ -73,18 +108,7 @@ export class Daemon {
       body: body === undefined || bytes ? (body as Blob | undefined) : JSON.stringify(body),
       signal,
     })
-    if (!res.ok) {
-      let code = 'http_' + res.status
-      let msg = res.statusText
-      try {
-        const j = await res.json()
-        code = j?.error?.code ?? code
-        msg = j?.error?.message ?? msg
-      } catch {
-        /* not JSON */
-      }
-      throw new ApiError(res.status, code, msg)
-    }
+    if (!res.ok) throw await failure(res)
     return res
   }
 
@@ -104,6 +128,20 @@ export class Daemon {
   }
   testNotify() {
     return this.json<void>('POST', '/notify/test')
+  }
+  /** A one-time code that pairs another device (ADR 0019). */
+  newPairCode() {
+    return this.json<{ code: string; expires: number }>('POST', '/pair/codes')
+  }
+  async pairedDevices() {
+    return (await this.json<{ devices: PairedDevice[] }>('GET', '/devices')).devices
+  }
+  renameDevice(id: string, name: string) {
+    return this.json<void>('PATCH', `/devices/${encodeURIComponent(id)}`, { name })
+  }
+  /** Ends a device's access; 'self' is this one. */
+  revokeDevice(id: string) {
+    return this.json<void>('DELETE', `/devices/${encodeURIComponent(id)}`)
   }
   /** Phones that get notifications by push (ADR 0014). */
   async phones() {

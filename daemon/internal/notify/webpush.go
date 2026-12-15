@@ -39,6 +39,9 @@ type Phone struct {
 	// Device is how the phone knows this daemon, so a tap opens the session.
 	Device string `json:"device"`
 	Name   string `json:"name,omitempty"`
+	// Paired is the paired device that registered it (ADR 0019); set by the
+	// daemon, never by the client.
+	Paired string `json:"-"`
 }
 
 // Check tells whether a subscription can be used.

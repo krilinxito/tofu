@@ -167,7 +167,9 @@ func (s *Server) linkFile(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) linkedFile(w http.ResponseWriter, r *http.Request) {
 	x, ok := s.links.use(r.PathValue("link"))
-	if !ok || !s.Auth.Check(x.token) {
+	// The link dies with the token that made it: rotated, or its device
+	// revoked; one made with this computer's own token works only here.
+	if _, valid := s.gate().Check(x.token, auth.Proxied(r)); !ok || !valid {
 		writeErr(w, http.StatusNotFound, "not_found", "this link has expired")
 		return
 	}

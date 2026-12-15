@@ -120,7 +120,8 @@ func TestLinks(t *testing.T) {
 		hdr  map[string]string
 		want int
 	}{
-		{"owner", map[string]string{"Tailscale-User-Login": "me@example.com", "X-Forwarded-For": "100.64.0.9"}, 200},
+		// Made with this computer's own token: it works only here (ADR 0019).
+		{"owner from afar", map[string]string{"Tailscale-User-Login": "me@example.com", "X-Forwarded-For": "100.64.0.9"}, 404},
 		{"another tailnet user", map[string]string{"Tailscale-User-Login": "other@example.com"}, 403},
 		{"tagged device", map[string]string{"X-Forwarded-For": "100.64.0.9"}, 403},
 		{"funnel", map[string]string{"Tailscale-Funnel-Request": "?1"}, 403},

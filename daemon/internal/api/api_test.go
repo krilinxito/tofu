@@ -16,6 +16,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/config"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/notify"
+	"github.com/krilinxito/tofu/daemon/internal/paired"
 	"github.com/krilinxito/tofu/daemon/internal/power"
 	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/session"
@@ -94,7 +95,13 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.notifier = notify.New(notify.Deps{Settings: set.Get, Sender: e.sent, Phones: book.List, Forget: book.Forget})
+	devs, err := paired.New(context.Background(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	devs.OnRevoke = func(ctx context.Context, id string) { book.ForgetDevice(ctx, id) }
 	s := &Server{
+		Paired:   devs,
 		Settings: set, Notifier: e.notifier, Phones: book, Power: power.NewKeeper(noSleep{}, set.Get, nil),
 		Registry: e.reg,
 		Projects: pm, Auth: as, OwnerLogin: "me@example.com",

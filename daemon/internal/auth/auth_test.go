@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -66,9 +67,20 @@ func TestShortTokenRejected(t *testing.T) {
 	}
 }
 
+// devices is a fake DeviceLookup: token -> device id.
+type devices map[string]string
+
+func (d devices) Lookup(token string) (string, bool) {
+	id, ok := d[token]
+	return id, ok
+}
+
+const phoneToken = "p0000000000000000000000000000000000000000000000000000000000000000"
+
 func TestMiddleware(t *testing.T) {
 	s, tok := newStore(t)
-	h := Middleware(s, "owner@example.com", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	g := Gate{File: s, Devices: devices{phoneToken: "phone1"}}
+	h := Middleware(g, "owner@example.com", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusTeapot)
 	}))
 	cases := []struct {
@@ -82,14 +94,16 @@ func TestMiddleware(t *testing.T) {
 		{"good token", map[string]string{"Authorization": "Bearer " + tok}, 418},
 		{"ws subprotocol", map[string]string{"Upgrade": "websocket", "Sec-WebSocket-Protocol": "tofu, tofu.token." + tok}, 418},
 		{"subprotocol without upgrade", map[string]string{"Sec-WebSocket-Protocol": "tofu.token." + tok}, 401},
-		{"owner via tailscale", map[string]string{"Authorization": "Bearer " + tok, "Tailscale-User-Login": "Owner@Example.com"}, 418},
+		{"owner via tailscale, device token", map[string]string{"Authorization": "Bearer " + phoneToken, "Tailscale-User-Login": "Owner@Example.com"}, 418},
+		{"owner via tailscale, this computer's token", map[string]string{"Authorization": "Bearer " + tok, "Tailscale-User-Login": "Owner@Example.com"}, 401},
+		{"device token locally", map[string]string{"Authorization": "Bearer " + phoneToken}, 418},
 		{"owner via tailscale without token", map[string]string{"Tailscale-User-Login": "owner@example.com"}, 401},
-		{"stranger via tailscale", map[string]string{"Authorization": "Bearer " + tok, "Tailscale-User-Login": "eve@example.com"}, 403},
-		{"tagged device", map[string]string{"Authorization": "Bearer " + tok, "X-Forwarded-For": "100.64.0.9"}, 403},
-		{"funnel", map[string]string{"Authorization": "Bearer " + tok, "Tailscale-Funnel-Request": "?1", "X-Forwarded-For": "203.0.113.5"}, 403},
-		{"forwarded", map[string]string{"Authorization": "Bearer " + tok, "Forwarded": "for=203.0.113.5"}, 403},
-		{"forwarded host only", map[string]string{"Authorization": "Bearer " + tok, "X-Forwarded-Host": "pc.ts.net"}, 403},
-		{"other tailscale header", map[string]string{"Authorization": "Bearer " + tok, "Tailscale-User-Name": "Owner"}, 403},
+		{"stranger via tailscale", map[string]string{"Authorization": "Bearer " + phoneToken, "Tailscale-User-Login": "eve@example.com"}, 403},
+		{"tagged device", map[string]string{"Authorization": "Bearer " + phoneToken, "X-Forwarded-For": "100.64.0.9"}, 403},
+		{"funnel", map[string]string{"Authorization": "Bearer " + phoneToken, "Tailscale-Funnel-Request": "?1", "X-Forwarded-For": "203.0.113.5"}, 403},
+		{"forwarded", map[string]string{"Authorization": "Bearer " + phoneToken, "Forwarded": "for=203.0.113.5"}, 403},
+		{"forwarded host only", map[string]string{"Authorization": "Bearer " + phoneToken, "X-Forwarded-Host": "pc.ts.net"}, 403},
+		{"other tailscale header", map[string]string{"Authorization": "Bearer " + phoneToken, "Tailscale-User-Name": "Owner"}, 403},
 		{"local page with origin", map[string]string{"Authorization": "Bearer " + tok, "Origin": "http://127.0.0.1:47800"}, 418},
 	}
 	for _, c := range cases {
@@ -107,7 +121,7 @@ func TestMiddleware(t *testing.T) {
 
 func TestNoOwnerRejectsAllTailnetRequests(t *testing.T) {
 	s, tok := newStore(t)
-	h := Middleware(s, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	h := Middleware(Gate{File: s}, "", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Header.Set("Authorization", "Bearer "+tok)
 	r.Header.Set("Tailscale-User-Login", "anyone@example.com")
@@ -122,8 +136,8 @@ func TestNoOwnerRejectsAllTailnetRequests(t *testing.T) {
 // without the token, owner or not.
 func TestRemoteNeedsOwnerIdentity(t *testing.T) {
 	s, tok := newStore(t)
-	h := Middleware(s, "owner@example.com", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
-	bearer := "Bearer " + tok
+	h := Middleware(Gate{File: s, Devices: devices{phoneToken: "phone1"}}, "owner@example.com", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	local, remoteToken := "Bearer "+tok, "Bearer "+phoneToken
 	remote := func(login string) map[string]string {
 		m := map[string]string{"X-Forwarded-For": "100.64.0.9", "X-Forwarded-Proto": "https"}
 		if login != "" {
@@ -148,8 +162,10 @@ func TestRemoteNeedsOwnerIdentity(t *testing.T) {
 		for k, v := range c.hdr {
 			r.Header.Set(k, v)
 		}
-		if c.token {
-			r.Header.Set("Authorization", bearer)
+		if c.token && c.hdr == nil {
+			r.Header.Set("Authorization", local)
+		} else if c.token {
+			r.Header.Set("Authorization", remoteToken)
 		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
@@ -174,6 +190,46 @@ func TestProxied(t *testing.T) {
 		}
 		if got := Proxied(r); got != c.want {
 			t.Errorf("%q: got %v", c.hdr, got)
+		}
+	}
+}
+
+// This computer's own token never works from afar, and says so (ADR 0019);
+// requests report which device they came from.
+func TestGate(t *testing.T) {
+	s, tok := newStore(t)
+	var got string
+	h := Middleware(Gate{File: s, Devices: devices{phoneToken: "phone1"}}, "owner@example.com", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = DeviceOf(r)
+	}))
+	owner := map[string]string{"Tailscale-User-Login": "owner@example.com", "X-Forwarded-For": "100.64.0.9"}
+	for _, c := range []struct {
+		name, token string
+		hdr         map[string]string
+		want        int
+		device      string
+	}{
+		{"file token here", tok, nil, 200, ""},
+		{"device token here", phoneToken, nil, 200, "phone1"},
+		{"device token from afar", phoneToken, owner, 200, "phone1"},
+		{"file token from afar", tok, owner, 401, ""},
+	} {
+		got = "unset"
+		r := httptest.NewRequest("GET", "/", nil)
+		for k, v := range c.hdr {
+			r.Header.Set(k, v)
+		}
+		r.Header.Set("Authorization", "Bearer "+c.token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != c.want {
+			t.Errorf("%s: %d", c.name, w.Code)
+		}
+		if c.want == 200 && got != c.device {
+			t.Errorf("%s: device %q", c.name, got)
+		}
+		if c.name == "file token from afar" && !strings.Contains(w.Body.String(), "pair_again") {
+			t.Errorf("%s: %s", c.name, w.Body)
 		}
 	}
 }

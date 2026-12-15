@@ -51,6 +51,7 @@ func TestRemoteRequestsThroughRouter(t *testing.T) {
 		return c
 	}
 	bearer := "Bearer " + e.token
+	device := "Bearer " + e.pairDevice(t, "phone")
 	for _, c := range []struct {
 		name string
 		hdr  map[string]string
@@ -58,10 +59,11 @@ func TestRemoteRequestsThroughRouter(t *testing.T) {
 	}{
 		{"local with token", map[string]string{"Authorization": bearer}, 200},
 		{"local without token", nil, 401},
-		{"remote owner with token", with(owner, "Authorization", bearer), 200},
+		{"remote owner with token", with(owner, "Authorization", device), 200},
+		{"remote owner with this computer's token", with(owner, "Authorization", bearer), 401},
 		{"remote owner without token", owner, 401},
-		{"remote other user with token", with(with(serve, "Tailscale-User-Login", "eve@example.com"), "Authorization", bearer), 403},
-		{"remote without identity with token", with(serve, "Authorization", bearer), 403},
+		{"remote other user with token", with(with(serve, "Tailscale-User-Login", "eve@example.com"), "Authorization", device), 403},
+		{"remote without identity with token", with(serve, "Authorization", device), 403},
 	} {
 		res, _ := e.raw(t, "GET", "/api/v1/sessions", "", c.hdr)
 		if res.StatusCode != c.want {

@@ -1,6 +1,6 @@
 <script lang="ts">
   // Pairs the Android app by reading the QR code shown on a computer (ADR 0014).
-  import { parseLink } from '../pairing'
+  import { pairError, parseLink } from '../pairing'
   import { phone } from '../native'
   import { app } from '../state.svelte'
   import Icon from './Icon.svelte'
@@ -15,9 +15,9 @@
       if (!text) return
       const p = parseLink(text)
       if (!p) error = 'That code isn’t a Tofu pairing link.'
-      else app.pair(p)
+      else await app.pair(p)
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
+      error = pairError(e)
     }
   }
 </script>
