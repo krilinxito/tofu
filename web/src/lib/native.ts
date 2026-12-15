@@ -15,6 +15,8 @@ export interface Update {
   current: string
   version: string
   notes?: string
+  /** On the phone: where the newer APK is (ADR 0020). */
+  url?: string
 }
 
 /** This device's daemon, as `tofu start --json` tells it. */
@@ -100,6 +102,10 @@ export const phone = {
   disable: () => invoke<PushState>('plugin:tofu|disable'),
   onPush: (f: (s: PushState) => void) => addPluginListener('tofu', 'push', f),
   onOpen: (f: (o: Opened) => void) => addPluginListener('tofu', 'open', f),
+  /** This app's version and GitHub's newest release, as JSON (ADR 0020). */
+  updateInfo: () => invoke<{ current: string; release: string }>('plugin:tofu|update_info'),
+  /** Opens a release's APK in the browser, which installs it. */
+  openUpdate: (url: string) => invoke('plugin:tofu|open_update', { url }),
   /** Reads a QR code with the camera; '' if the user cancelled. */
   async scan(): Promise<string> {
     const qr = await import('@tauri-apps/plugin-barcode-scanner')

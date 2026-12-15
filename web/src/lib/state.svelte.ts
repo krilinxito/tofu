@@ -7,6 +7,7 @@ import type { Mood } from './mood'
 import { inApp, native, onPhone, phone, vault, type Opened, type Update } from './native'
 import { Push } from './push.svelte'
 import { Notices } from './notices'
+import { pickUpdate } from './update'
 import { fromHash, toHash, type Route } from './route'
 import { sortSessions, type DeviceSession } from './sessions'
 import type { DeviceInfo, Project } from './types'
@@ -31,7 +32,7 @@ export type View = 'reader' | 'terminal'
 export type Theme = 'system' | 'light' | 'dark'
 
 const POLL_MS = 3000 // only for devices whose event stream is down
-const UPDATE_MS = 6 * 3600_000 // how often the desktop app asks for a newer version
+const UPDATE_MS = 6 * 3600_000 // how often the apps ask for a newer version
 const RELOCK_CHECK_MS = RELOCK_MS + 1000
 
 function makeDev(p: Paired): Dev {
@@ -78,7 +79,7 @@ class App {
   /** Windows notifications, in the desktop app. */
   notices = $state(inApp && localStorage.getItem('tofu.notices') !== 'off')
 
-  /** What the desktop app knows about its updates (ADR 0015); null until it asks. */
+  /** What the app knows about its updates (ADR 0015, ADR 0020); null until it asks. */
   update = $state<Update | null>(null)
 
   /** Notifications by push, in the Android app. */
@@ -164,9 +165,12 @@ class App {
   async checkUpdate(quiet = false) {
     try {
       const was = this.update?.version
-      this.update = await native.checkUpdate()
+      if (onPhone) {
+        const r = await phone.updateInfo()
+        this.update = pickUpdate(r.release, r.current)
+      } else this.update = await native.checkUpdate()
       if (quiet && this.update.version && this.update.version !== was) {
-        this.notify(`Tofu ${this.update.version} is ready. Update it in Settings`, 'happy')
+        this.notify(`Tofu ${this.update.version} is ${onPhone ? 'out' : 'ready'}. Update it in Settings`, 'happy')
       }
     } catch (e) {
       if (!quiet) throw e
@@ -181,6 +185,9 @@ class App {
     }
     phone.opened().then(open, () => {})
     phone.onOpen(open).catch(() => {})
+    // Soon after opening, and then a few times a day (ADR 0020).
+    window.setTimeout(() => this.checkUpdate(true), 15_000)
+    window.setInterval(() => this.checkUpdate(true), UPDATE_MS)
     this.push?.start().catch(() => {})
     this.unlock()
   }

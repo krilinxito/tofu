@@ -1,8 +1,8 @@
 package dev.krilinxito.tofu
 
 // What the page can ask of the phone (ADR 0014): notifications by push,
-// which session a tapped notification opens, and the paired devices locked
-// behind the fingerprint or PIN (ADR 0017, Vault.kt).
+// which session a tapped notification opens, the paired devices locked
+// behind the fingerprint or PIN (ADR 0017, Vault.kt), and updates (ADR 0020).
 
 import android.Manifest
 import android.app.Activity
@@ -144,6 +144,41 @@ class TofuPlugin(private val activity: Activity) : Plugin(activity) {
 
   // One at a time, in order: the last save wins.
   private val saver = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+  // Updates (ADR 0020, Updates.kt).
+
+  /** {current, release}: this app's version and GitHub's newest release (JSON). */
+  @Command
+  fun updateInfo(invoke: Invoke) {
+    updates.execute {
+      try {
+        val o = JSObject()
+        o.put("current", Updates.current(activity))
+        o.put("release", Updates.latest())
+        invoke.resolve(o)
+      } catch (e: Exception) {
+        invoke.reject("Can't reach GitHub: ${e.message ?: e}")
+      }
+    }
+  }
+
+  /** Opens a release's APK in the browser; nothing but this repository's. */
+  @Command
+  fun openUpdate(invoke: Invoke) {
+    val url = invoke.getArgs().getString("url", null) ?: ""
+    if (!Updates.allowed(url)) {
+      invoke.reject("not a Tofu release")
+      return
+    }
+    try {
+      Updates.open(activity, url)
+      invoke.resolve()
+    } catch (e: Exception) {
+      invoke.reject("No app can open the download: ${e.message ?: e}")
+    }
+  }
+
+  private val updates = java.util.concurrent.Executors.newSingleThreadExecutor()
 
   /** Asks for the fingerprint or PIN and answers with the paired devices
    * ({status: ok, devices: JSON}). Nothing stored: no prompt, no devices. */

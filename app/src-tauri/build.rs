@@ -15,6 +15,9 @@ fn main() {
             "vault_unlock",
             "vault_confirm",
             "vault_reset",
+            // Updates from the GitHub releases (ADR 0020).
+            "update_info",
+            "open_update",
             "register_listener",
             "remove_listener",
         ])

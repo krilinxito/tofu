@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.17 (Phases 3 to 10 implemented). Living document: change it as decisions change.
+> **Status:** v0.17.1 (Phases 3 to 10 implemented). Living document: change it as decisions change.
 > **For users:** how to use Tofu is in [MANUAL.md](MANUAL.md); this document is how it is built.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
@@ -635,7 +635,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   and is read only if it is a regular `.jsonl` file below `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`) or agy's `brain/` folder.
   The web client treats agents' markdown as untrusted: HTML is shown as text, only `http(s)`/`mailto` links open, and images aren't loaded.
 - **S14.** **What leaves the device.** Only notifications, only after the user turns them on, and only to the ntfy server they chose (§14). The topic is
-  a secret: shown in Settings, never logged.
+  a secret: shown in Settings, never logged. The apps also ask GitHub for the newest release (ADR 0015, ADR 0020), sending nothing about the user.
 - **S13.** **Images of a conversation** are named by item and position, never by path. agy's are files whose path is in the transcript: one is read only
   if it is a regular file inside that conversation's own folder (no links out of it, no network paths). Whatever the source, the bytes must be a
   PNG, JPEG, GIF or WebP; they are served with that type, `nosniff` and a `sandbox` CSP.
@@ -726,6 +726,11 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - **Updates (ADR 0015):** the app installs new versions from the GitHub releases of `krilinxito/tofu`, signed with a key that stays on the user's
   computer. It looks 15 s after opening and every 6 hours, says so in a toast, and Settings → This app shows the version with **Update and restart**
   (or **Check now**). `scripts/release.sh` publishes the version in `tauri.conf.json`. Agents keep running through an update.
+
+### 13.5 Android app updates (ADR 0020)
+- Releases carry the signed APK (`Tofu_<version>_android.apk`). The app reads GitHub's newest release 15 s after opening, every 6 hours and on
+  **Check now** (Settings → This phone); with a newer one, a toast and a **Download** button that opens it in the browser. Android installs it
+  over the app only if it is signed with the same key, keeping the paired devices. No install permission: the browser asks for its own, once.
 
 ---
 
@@ -1048,6 +1053,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.17.1:** The Android app tells of new versions and downloads them from the GitHub releases, which now carry the APK (§13.5, ADR 0020).
 - **v0.17:** One token per paired device (S2, S4, ADR 0019): pairing links carry a one-time code instead of the token, `POST /pair/codes`,
   `POST /pair/redeem`, `GET/PATCH/DELETE /devices`, `tofu devices`; this computer's own token works only here; revoking a device ends its
   sockets, file links and phone notifications. Every device pairs again.

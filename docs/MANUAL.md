@@ -253,6 +253,14 @@ addresses won't resolve.
   again; nothing is lost on the computers.
 - The app's data is never backed up or moved to a new phone, and screenshots of it are blocked.
 
+### Updating the phone app
+
+The app looks for a new version by itself (a toast tells you), or press **Check now** in **Settings → This phone**. With one out, press
+**Download**: your browser downloads it, and opening the file installs it over the app. Your computers stay paired. The first time, Android asks
+you to allow installing apps from your browser.
+
+Android only accepts an update signed with the same key as the app you have, so nobody else can slip in a different app this way.
+
 ---
 
 ## 12. Keeping the computer awake
