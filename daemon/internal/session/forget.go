@@ -64,6 +64,33 @@ func (r *Registry) sweepLocked(ctx context.Context) error {
 	return nil
 }
 
+// ForgetEmpty forgets every ended session in which nothing happened, that
+// ended at least emptyGrace ago: those from before this rule, and those whose
+// wait was lost when the daemon stopped. It runs with the hourly pruning.
+func (r *Registry) ForgetEmpty(ctx context.Context) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	xs, err := r.d.Store.ListSessions(ctx, "", true)
+	if err != nil {
+		return 0, err
+	}
+	cutoff := r.d.Now().Add(-emptyGrace).Unix()
+	n := 0
+	for _, x := range xs {
+		if x.EndedAt == 0 || x.EndedAt > cutoff {
+			continue
+		}
+		gone, err := r.forgetLocked(ctx, x.ID)
+		if err != nil {
+			return n, err
+		}
+		if gone {
+			n++
+		}
+	}
+	return n, nil
+}
+
 // talked reports whether an agent had a conversation: something in its
 // transcript, or tokens counted against the subscription. When that can't be
 // told for sure, it says yes, so history is never lost by mistake.

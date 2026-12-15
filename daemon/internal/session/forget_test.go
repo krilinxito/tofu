@@ -177,3 +177,30 @@ func TestAddAgentFailureForgetsEmptySession(t *testing.T) {
 		t.Fatal("kept")
 	}
 }
+
+// Sessions that ended empty before the rule, or whose wait was lost in a
+// restart, are swept with the hourly pruning; recent ones get their grace.
+func TestForgetEmptySweepsHistory(t *testing.T) {
+	r, _, st, c := setup(t)
+	old := store.Session{ID: NewULID(c.t), ProjectID: "proj", CreatedAt: c.t.Unix(), UpdatedAt: c.t.Unix(), EndedAt: c.t.Unix()}
+	st.InsertSession(ctx, old)
+	st.InsertAgent(ctx, store.Agent{ID: NewULID(c.t), SessionID: old.ID, Kind: "claude", State: StateEnded, EndedAt: c.t.Unix()})
+	talked, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
+	converse(t, r, talked.Agents[0].ID)
+	r.End(ctx, talked.ID)
+	live, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
+	c.t = c.t.Add(emptyGrace)
+	fresh := store.Session{ID: NewULID(c.t), ProjectID: "proj", CreatedAt: c.t.Unix(), UpdatedAt: c.t.Unix(), EndedAt: c.t.Unix()}
+	st.InsertSession(ctx, fresh)
+
+	if n, err := r.ForgetEmpty(ctx); err != nil || n != 1 {
+		t.Fatalf("forgot %d %v", n, err)
+	}
+	if !gone(t, r, old.ID) || gone(t, r, talked.ID) || gone(t, r, live.ID) || gone(t, r, fresh.ID) {
+		t.Fatal("only the old empty session goes")
+	}
+	c.t = c.t.Add(emptyGrace)
+	if n, _ := r.ForgetEmpty(ctx); n != 1 || !gone(t, r, fresh.ID) {
+		t.Fatal("after its grace the other one goes too")
+	}
+}

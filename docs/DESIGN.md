@@ -391,7 +391,8 @@ Project      folder on this host (usually a git/GitHub repo; non-git allowed, sh
   ended session reopens it. A session in which nothing happened is not kept (ADR 0021): when it ends and none of its agents had
   a conversation (its transcript holds no message, and no tokens were counted), it is deleted instead. A session the user ends
   (End, stopping its last agent, an agent that fails to start) goes at once; one whose agents exited by themselves goes after a
-  minute, so Reconcile can still revive agents the multiplexer failed to list. When Tofu can't tell, it keeps it. Ended sessions are pruned after `sessions.retention_days` (default 30, 0 = keep). Pruning and
+  minute, so Reconcile can still revive agents the multiplexer failed to list; the hourly pruning (and the daemon's start) also forgets
+  any ended session that is empty and ended over a minute ago, older ones included. When Tofu can't tell, it keeps it. Ended sessions are pruned after `sessions.retention_days` (default 30, 0 = keep). Pruning and
   manual delete remove only Tofu's rows, never the agents' own transcripts.
 - **Agents** keep a pointer to the agent's own conversation (`agent_session_id`, `transcript_path`, from Phase 3), so ended
   agents can be resumed (`claude --resume <id>`, `agy --conversation <id>`): same agent row, new process, same conversation. Refused while another agent has that conversation open. Conversations stay on the host that ran them (§19).

@@ -118,6 +118,11 @@ func (r *Registry) Watch(ctx context.Context, every time.Duration, retentionDays
 			if err := r.d.Store.PruneQuota(ctx, lastPrune.AddDate(0, 0, -eventDays).Unix()); err != nil {
 				slog.Warn("prune quota readings", "err", err)
 			}
+			if n, err := r.ForgetEmpty(ctx); err != nil {
+				slog.Warn("forget empty sessions", "err", err)
+			} else if n > 0 {
+				slog.Info("forgot ended sessions where nothing happened", "count", n)
+			}
 			if n, err := r.Prune(ctx, retentionDays); err != nil {
 				slog.Warn("prune", "err", err)
 			} else if n > 0 {

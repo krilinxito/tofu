@@ -148,7 +148,8 @@ Tofu never makes agents talk to each other: you direct each one.
 
 - **End session** stops all its agents. **Stop agent** (the × on its tab) stops one.
 - A session where nothing happened (no agent got a message) is not kept: when it ends it disappears, since there would be nothing to read or
-  resume. If its agents quit by themselves, it goes a minute later.
+  resume. If its agents quit by themselves, it goes a minute later. Empty sessions already in the history are cleaned up the same way
+  when Tofu starts, and every hour.
 - Ended sessions stay in the history (30 days by default) with their conversation readable. **Resume** continues the same conversation in a
   new process. **Delete from history** removes it from Tofu; the agent's own log files are never deleted.
 - Closing the app, the browser or the phone never stops an agent. Neither does stopping or updating the daemon.

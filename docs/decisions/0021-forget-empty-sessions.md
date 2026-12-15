@@ -20,7 +20,8 @@ message, so the agent looked resumable while `claude --resume <id>` found no con
 - **When:** at once when the user ends it (End, stopping its last agent) or when its agent fails to start (`POST /sessions` then answers with
   the error instead of `201` with a `warning`). A session whose agents exited by themselves, or that Reconcile no longer finds, is forgotten
   one minute later, in Reconcile: the multiplexer may fail to list an agent for a moment, and Reconcile revives agents that come back
-  (ADR 0002). The wait lives in memory; a session still waiting when the daemon stops stays in history.
+  (ADR 0002). The wait lives in memory; with the hourly pruning (and at start) the daemon also forgets every ended session that is empty and
+  ended over a minute ago, which covers waits lost to a restart and the sessions that ended empty before this rule.
 - Clients learn of it from `session.deleted`. A session view whose session disappears goes back home and says why.
 
 ## Alternatives
@@ -29,5 +30,5 @@ message, so the agent looked resumable while `claude --resume <id>` found no con
 - **Check `resumable` only (conversation id + transcript path):** that is exactly what Claude reports before any message, the case to fix.
 - **Delete at once in every case:** simpler, but a moment's multiplexer hiccup would delete the session of an agent that is still running,
   which then shows as an untracked pane.
-- **Sweep history periodically for empty sessions:** reads every ended session's transcript again and again; the end of a session is the one
-  moment the question needs asking.
+- **Only a periodic sweep of history:** simpler, but an empty session would linger for up to an hour after the user ended it. The sweep runs
+  hourly as a backstop; reading the end of each transcript once an hour is cheap.
