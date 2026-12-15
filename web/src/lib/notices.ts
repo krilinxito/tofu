@@ -13,9 +13,10 @@ const LONG_TURN = 30_000
 const SAYS = {
   needs: 'needs you',
   auth: 'needs you to sign in',
-  limit: 'is over its limit',
+  limit: 'reached its budget',
   error: 'hit an error',
   done: 'finished',
+  budget: 'is past its budget warning',
 }
 type Kind = keyof typeof SAYS
 
@@ -39,7 +40,8 @@ function kindOf(a: Agent): Kind | '' {
   if (a.state === 'auth_required') return 'auth'
   if (a.state === 'over_limit') return 'limit'
   if (a.state === 'error') return 'error'
-  return a.attention ? 'done' : ''
+  if (a.attention) return 'done'
+  return a.alert ? 'budget' : ''
 }
 
 export class Notices {

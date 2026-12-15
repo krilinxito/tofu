@@ -83,9 +83,6 @@ func (s *Store) DeleteSession(ctx context.Context, id string) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE agent_id IN (SELECT id FROM agents WHERE session_id = ?)`, id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM usage_samples WHERE agent_id IN (SELECT id FROM agents WHERE session_id = ?)`, id); err != nil {
-		return err
-	}
 	res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, id)
 	if err != nil {
 		return err

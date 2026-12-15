@@ -1,0 +1,83 @@
+// How usage and budgets read (DESIGN §18). Shares are percentage points of
+// a subscription window, estimated by the daemon.
+import type { Agent, Budget, QuotaWindow, Subagent, Tokens } from './types'
+
+export function pct(v: number): string {
+  if (!v) return '0 %'
+  if (v < 0.1) return '<0.1 %'
+  if (v < 10) return `${v.toFixed(1)} %`
+  return `${Math.round(v)} %`
+}
+
+export function tokenCount(t?: Tokens): string {
+  const n = t ? t.input + t.output + t.cache_read + t.cache_write : 0
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`
+  if (n >= 1e3) return `${Math.round(n / 1e3)}k`
+  return String(n)
+}
+
+export const poolName: Record<string, string> = {
+  claude: 'Claude',
+  'agy-gemini': 'Antigravity · Gemini',
+  'agy-3p': 'Antigravity · other models',
+}
+
+export type Level = 'ok' | 'warn' | 'over'
+
+/** Where an agent stands against its budget. */
+export function level(a: Pick<Agent, 'usage' | 'budget' | 'stopped'>): Level {
+  const used = a.usage?.share_5h ?? 0
+  const b = a.budget
+  if (a.stopped || (b?.stop_pct && used >= b.stop_pct)) return 'over'
+  if (b?.warn_pct && used >= b.warn_pct) return 'warn'
+  return 'ok'
+}
+
+/** A subagent past the warning its agent's budget sets for each one. */
+export function subOver(s: Subagent, b?: Budget): boolean {
+  return !!b?.sub_warn_pct && (s.usage?.share_5h ?? 0) >= b.sub_warn_pct
+}
+
+/** How full the bar is: the share of the budget's stop (or warning) used. */
+export function fill(used: number, b?: Budget): number {
+  const top = b?.stop_pct || b?.warn_pct || 0
+  if (!top) return 0
+  return Math.min(1, Math.max(0, used / top))
+}
+
+/** A worktree name from a task: short, lowercase, letters, digits and -. */
+export function worktreeSlug(task: string): string {
+  const words = task
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter(Boolean)
+  let out = ''
+  for (const w of words) {
+    const next = out ? `${out}-${w}` : w
+    if (next.length > 30) break
+    out = next
+  }
+  return out || 'task'
+}
+
+export const validWorktree = (s: string) => /^[a-z0-9][a-z0-9-]{0,39}$/.test(s)
+
+/** "in 1h 30m" until a window resets. */
+export function resetsIn(w: QuotaWindow, now = Date.now() / 1000): string {
+  const d = w.Resets - now
+  if (!w.Resets || d <= 0) return ''
+  const h = Math.floor(d / 3600)
+  const m = Math.max(1, Math.floor((d % 3600) / 60))
+  if (h >= 24) return `in ${Math.floor(h / 24)}d ${h % 24}h`
+  return h ? `in ${h}h ${m}m` : `in ${m}m`
+}
+
+/** Takes a typed percentage: "20", "20 %", "7,5". */
+export function parsePct(s: string): number | null {
+  const v = Number(s.replace('%', '').replace(',', '.').trim())
+  return s.trim() !== '' && Number.isFinite(v) && v >= 0 && v <= 1000 ? v : null
+}

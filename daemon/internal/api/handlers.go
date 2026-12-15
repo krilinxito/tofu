@@ -182,13 +182,11 @@ func (s *Server) deleteSession(w http.ResponseWriter, r *http.Request) {
 // --- agents ---
 
 func (s *Server) addAgent(w http.ResponseWriter, r *http.Request) {
-	var body struct {
-		Kind string `json:"kind"`
-	}
-	if !readJSON(w, r, &body) {
+	var o session.AddOpts
+	if !readJSON(w, r, &o) {
 		return
 	}
-	a, err := s.Registry.AddAgent(r.Context(), r.PathValue("s"), body.Kind)
+	a, err := s.Registry.AddAgent(r.Context(), r.PathValue("s"), o)
 	if err != nil {
 		writeFail(w, err)
 		return
@@ -198,6 +196,19 @@ func (s *Server) addAgent(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) getAgent(w http.ResponseWriter, r *http.Request) {
 	a, err := s.Registry.Agent(r.Context(), r.PathValue("s"), r.PathValue("a"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) patchAgent(w http.ResponseWriter, r *http.Request) {
+	var p session.BudgetPatch
+	if !readJSON(w, r, &p) {
+		return
+	}
+	a, err := s.Registry.SetBudget(r.Context(), r.PathValue("s"), r.PathValue("a"), p)
 	if err != nil {
 		writeFail(w, err)
 		return

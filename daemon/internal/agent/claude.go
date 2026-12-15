@@ -106,6 +106,7 @@ func claudeStatusline(b []byte) (Batch, error) {
 	return Batch{
 		Conversation: f.str("session_id"), Transcript: f.str("transcript_path"),
 		Events: []Event{{Type: Registered}, {Type: Activity, Marker: get[float64](f.obj("cost"), "total_api_duration_ms")}},
+		Quota:  claudeQuota(f),
 	}, nil
 }
 

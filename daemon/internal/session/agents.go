@@ -10,12 +10,43 @@ import (
 
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
+	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
+// AddOpts is a new agent: its kind and, optionally, a task to start with,
+// a worktree to work in (made if missing) and its own budget.
+type AddOpts struct {
+	Kind       string   `json:"kind"`
+	Task       string   `json:"task,omitempty"`
+	Worktree   string   `json:"worktree,omitempty"`
+	WarnPct    *float64 `json:"warn_pct,omitempty"`
+	StopPct    *float64 `json:"stop_pct,omitempty"`
+	SubWarnPct *float64 `json:"sub_warn_pct,omitempty"`
+}
+
+func (o *AddOpts) check() error {
+	o.Task = strings.TrimSpace(o.Task)
+	if len(o.Task) > maxTask {
+		return fmt.Errorf("%w: the task is too long", errs.BadRequest)
+	}
+	if o.Task != "" && o.Kind == "shell" {
+		return fmt.Errorf("%w: a shell takes no task", errs.BadRequest)
+	}
+	for _, v := range []*float64{o.WarnPct, o.StopPct, o.SubWarnPct} {
+		if v != nil && !(*v >= 0 && *v <= 1000) {
+			return fmt.Errorf("%w: a budget is a percentage from 0 to 1000", errs.BadRequest)
+		}
+	}
+	return nil
+}
+
 // AddAgent starts an agent in a session, reopening the session if it ended.
-func (r *Registry) AddAgent(ctx context.Context, sessionRef, kind string) (store.Agent, error) {
-	if err := r.checkKind(kind); err != nil {
+func (r *Registry) AddAgent(ctx context.Context, sessionRef string, o AddOpts) (store.Agent, error) {
+	if err := r.checkKind(o.Kind); err != nil {
+		return store.Agent{}, err
+	}
+	if err := o.check(); err != nil {
 		return store.Agent{}, err
 	}
 	r.mu.Lock()
@@ -28,26 +59,40 @@ func (r *Registry) AddAgent(ctx context.Context, sessionRef, kind string) (store
 	if err != nil {
 		return store.Agent{}, err
 	}
-	a, err := r.addAgentLocked(ctx, x, proj, kind)
+	a, err := r.addAgentLocked(ctx, x, proj, o)
 	r.publish(ctx, EventUpdated, x.ID)
+	if err == nil {
+		a, err = r.fill(ctx, a)
+	}
 	return a, err
 }
 
-func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj store.Project, kind string) (store.Agent, error) {
+func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj store.Project, o AddOpts) (store.Agent, error) {
 	now := r.d.Now()
 	id, err := r.freshAgentID(ctx, proj.ID, now)
 	if err != nil {
 		return store.Agent{}, err
 	}
 	a := store.Agent{
-		ID: id, SessionID: x.ID, Kind: kind, State: StateStarting,
-		MuxSession: MuxName(proj.ID, id), MuxWindow: WindowName(kind, id), Cwd: proj.Root,
+		ID: id, SessionID: x.ID, Kind: o.Kind, State: StateStarting,
+		MuxSession: MuxName(proj.ID, id), MuxWindow: WindowName(o.Kind, id), Cwd: proj.Root,
+		Task: o.Task, WarnPct: o.WarnPct, StopPct: o.StopPct, SubWarnPct: o.SubWarnPct,
 		CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
+	}
+	if o.Worktree != "" {
+		w, err := project.AddWorktree(ctx, proj.Root, o.Worktree)
+		if err != nil {
+			return store.Agent{}, err
+		}
+		a.Cwd, a.Worktree, a.Branch = w.Path, w.Name, w.Branch
 	}
 	if err := r.d.Store.InsertAgent(ctx, a); err != nil {
 		return a, err
 	}
-	return r.startLocked(ctx, a, proj, r.d.Commands[kind])
+	if a.Task != "" {
+		r.tasks[a.ID] = a.Task // typed in once it is ready, see giveTask
+	}
+	return r.startLocked(ctx, a, proj, r.d.Commands[o.Kind])
 }
 
 // startLocked runs an agent's command in its own multiplexer session.
@@ -135,6 +180,30 @@ func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (sto
 	}
 	r.publish(ctx, EventUpdated, a.SessionID)
 	return a, err
+}
+
+// RemoveWorktree takes away a worktree no running agent works in.
+func (r *Registry) RemoveWorktree(ctx context.Context, projectID, name string, force bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	proj, err := r.d.Store.GetProject(ctx, projectID)
+	if err != nil {
+		return err
+	}
+	live, err := r.d.Store.ListLiveAgents(ctx)
+	if err != nil {
+		return err
+	}
+	for _, a := range live {
+		x, err := r.d.Store.GetSession(ctx, a.SessionID)
+		if err != nil {
+			return err
+		}
+		if x.ProjectID == proj.ID && a.Worktree == name {
+			return fmt.Errorf("%w: an agent is still working in this worktree", errs.Conflict)
+		}
+	}
+	return project.RemoveWorktree(ctx, proj.Root, name, force)
 }
 
 // freshAgentID returns a ULID whose multiplexer name has never been used.
@@ -236,6 +305,13 @@ func (r *Registry) Keys(ctx context.Context, sessionRef, agentRef string, keys [
 	a, err := r.liveAgent(ctx, sessionRef, agentRef)
 	if err != nil {
 		return err
+	}
+	for _, k := range keys {
+		if k != "Escape" && k != "C-c" {
+			if err := refused(a); err != nil {
+				return err
+			}
+		}
 	}
 	return r.d.Mux.SendKeys(ctx, a.MuxSession, keys...)
 }

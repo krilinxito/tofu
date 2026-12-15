@@ -58,7 +58,7 @@ func TestMixedSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agy, err := r.AddAgent(ctx, v.ID, "agy")
+	agy, err := r.AddAgent(ctx, v.ID, AddOpts{Kind: "agy"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +107,7 @@ func TestCreateValidation(t *testing.T) {
 	if err != nil || v.State != StateEmpty || len(v.Agents) != 0 {
 		t.Fatalf("empty session: %+v %v", v, err)
 	}
-	if _, err := r.AddAgent(ctx, v.ID, "vim"); !errors.Is(err, errs.BadRequest) {
+	if _, err := r.AddAgent(ctx, v.ID, AddOpts{Kind: "vim"}); !errors.Is(err, errs.BadRequest) {
 		t.Fatal(err)
 	}
 }
@@ -124,7 +124,7 @@ func TestAgentStartFailure(t *testing.T) {
 func TestLifecycleEndReopenDelete(t *testing.T) {
 	r, f, _, c := setup(t)
 	v, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
-	r.AddAgent(ctx, v.ID, "agy")
+	r.AddAgent(ctx, v.ID, AddOpts{Kind: "agy"})
 
 	if err := r.Delete(ctx, v.ID); !errors.Is(err, errs.Conflict) {
 		t.Fatal("deleting a live session must be refused")
@@ -150,7 +150,7 @@ func TestLifecycleEndReopenDelete(t *testing.T) {
 		t.Fatal("input to an ended agent must be refused")
 	}
 	// Adding an agent reopens it.
-	if _, err := r.AddAgent(ctx, v.ID, "claude"); err != nil {
+	if _, err := r.AddAgent(ctx, v.ID, AddOpts{Kind: "claude"}); err != nil {
 		t.Fatal(err)
 	}
 	if g, _ := r.Get(ctx, v.ID); g.EndedAt != 0 || len(g.Agents) != 3 {
@@ -238,7 +238,7 @@ func TestSummaryState(t *testing.T) {
 func TestReconcileEndsVanishedAgentsAndSessions(t *testing.T) {
 	r, f, _, _ := setup(t)
 	v, _ := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
-	r.AddAgent(ctx, v.ID, "agy")
+	r.AddAgent(ctx, v.ID, AddOpts{Kind: "agy"})
 	v, _ = r.Get(ctx, v.ID)
 
 	f.Remove(v.Agents[0].MuxSession) // claude exited

@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -127,15 +128,26 @@ func runNew(args []string) error {
 }
 
 func runAdd(args []string) error {
-	if len(args) != 2 {
-		return errors.New("usage: tofu add <session> <agent>")
+	pos, flags, err := splitFlags(args, "task", "worktree", "warn", "stop")
+	if err != nil || len(pos) != 2 {
+		return errors.New("usage: tofu add <session> <agent> [--task T] [--worktree NAME] [--warn PCT] [--stop PCT]")
+	}
+	o := session.AddOpts{Kind: pos[1], Task: flags["task"], Worktree: flags["worktree"]}
+	for name, dst := range map[string]**float64{"warn": &o.WarnPct, "stop": &o.StopPct} {
+		if v, ok := flags[name]; ok {
+			f, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64)
+			if err != nil {
+				return fmt.Errorf("--%s takes a percentage, like 20", name)
+			}
+			*dst = &f
+		}
 	}
 	_, c, err := connect()
 	if err != nil {
 		return err
 	}
 	var a store.Agent
-	if err := c.do("POST", "/sessions/"+url.PathEscape(args[0])+"/agents", map[string]string{"kind": args[1]}, &a); err != nil {
+	if err := c.do("POST", "/sessions/"+url.PathEscape(pos[0])+"/agents", o, &a); err != nil {
 		return err
 	}
 	fmt.Printf("added %s %s  →  tofu attach %s\n", a.Kind, short(a.ID), short(a.ID))

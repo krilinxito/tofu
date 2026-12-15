@@ -74,6 +74,7 @@ type Batch struct {
 	// come from an agent nested inside this one.
 	Switch bool
 	Events []Event
+	Quota  []Quota // the account's subscription windows, if reported
 }
 
 // Parse reads a payload loosely: unknown fields and events are ignored and

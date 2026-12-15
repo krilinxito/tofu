@@ -71,11 +71,12 @@ type event struct {
 }
 
 const (
-	evNeeds = "needs"
-	evAuth  = "auth"
-	evLimit = "limit"
-	evError = "error"
-	evDone  = "done"
+	evNeeds  = "needs"
+	evAuth   = "auth"
+	evLimit  = "limit"
+	evError  = "error"
+	evDone   = "done"
+	evBudget = "budget"
 )
 
 func New(d Deps) *Watcher {
@@ -229,6 +230,9 @@ func kindOf(a store.Agent) string {
 			return evDone
 		}
 	}
+	if a.Alert != "" { // past a budget warning, and the user hasn't looked yet
+		return evBudget
+	}
 	return ""
 }
 
@@ -287,8 +291,9 @@ var says = []struct {
 }{
 	{evNeeds, " needs you", "raising_hand", PriorityHigh},
 	{evAuth, " needs you to sign in", "key", PriorityHigh},
-	{evLimit, " reached its limit", "hourglass", PriorityHigh},
+	{evLimit, " reached its budget", "hourglass", PriorityHigh},
 	{evError, " stopped with an error", "warning", PriorityHigh},
+	{evBudget, " is past its budget warning", "hourglass_flowing_sand", PriorityDefault},
 	{evDone, " finished", "white_check_mark", PriorityDefault},
 }
 

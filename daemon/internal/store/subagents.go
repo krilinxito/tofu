@@ -17,6 +17,7 @@ type Subagent struct {
 	Transcript  string `json:"-"`
 	StartedAt   int64  `json:"started_at"`
 	EndedAt     int64  `json:"ended_at,omitempty"`
+	Usage       *Use   `json:"usage,omitempty"` // filled in by the session registry
 }
 
 const subagentCols = `agent_id, id, COALESCE(type,''), COALESCE(description,''), COALESCE(state,''),

@@ -199,6 +199,9 @@ func (r *Registry) Input(ctx context.Context, sessionRef, agentRef, text string,
 	if err != nil {
 		return err
 	}
+	if err := refused(a); err != nil {
+		return err
+	}
 	defer r.typingLock(a.ID)()
 	newline := "Enter"
 	if a.Kind != "shell" {
@@ -296,6 +299,9 @@ var errDialogChanged = fmt.Errorf("%w: the question changed; look again", errs.C
 func (r *Registry) Answer(ctx context.Context, sessionRef, agentRef string, ans Answer) (*agent.Prompt, error) {
 	a, err := r.liveAgent(ctx, sessionRef, agentRef)
 	if err != nil {
+		return nil, err
+	}
+	if err := refused(a); err != nil && !ans.Cancel {
 		return nil, err
 	}
 	defer r.typingLock(a.ID)()

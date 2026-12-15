@@ -20,6 +20,15 @@ import (
 type Settings struct {
 	Notify Notify `json:"notify"`
 	Power  Power  `json:"power"`
+	Budget Budget `json:"budget"`
+}
+
+// Budget is every agent's budget unless it has its own, in percent of the
+// 5-hour subscription window; 0 = none.
+type Budget struct {
+	WarnPct    float64 `json:"warn_pct"`
+	StopPct    float64 `json:"stop_pct"`
+	SubWarnPct float64 `json:"sub_warn_pct"`
 }
 
 type Notify struct {
@@ -48,6 +57,11 @@ type Patch struct {
 	Power struct {
 		KeepAwake *bool `json:"keep_awake,omitempty"`
 	} `json:"power"`
+	Budget struct {
+		WarnPct    *float64 `json:"warn_pct,omitempty"`
+		StopPct    *float64 `json:"stop_pct,omitempty"`
+		SubWarnPct *float64 `json:"sub_warn_pct,omitempty"`
+	} `json:"budget"`
 }
 
 const (
@@ -72,7 +86,11 @@ func defaults(c *config.Config) Settings {
 	s := Settings{
 		Notify: Notify{On: c.Notify.Topic != "", URL: DefaultURL, Topic: c.Notify.Topic, IdleAfter: 3},
 		Power:  Power{KeepAwake: true, ReleaseAfter: 2},
+		Budget: Budget{WarnPct: 15, StopPct: 30, SubWarnPct: 5},
 	}
+	apply(&s.Budget.WarnPct, c.Budget.WarnPct)
+	apply(&s.Budget.StopPct, c.Budget.StopPct)
+	apply(&s.Budget.SubWarnPct, c.Budget.SubWarnPct)
 	if c.Notify.URL != "" {
 		s.Notify.URL = c.Notify.URL
 	}
@@ -101,7 +119,7 @@ func New(ctx context.Context, st keyValue, c *config.Config) (*Manager, error) {
 	}
 	s, err := m.clean(m.changed.over(m.def))
 	if err != nil {
-		return nil, fmt.Errorf("[notify] in config.toml: %w", err)
+		return nil, fmt.Errorf("config.toml: %w", err)
 	}
 	// Cleaned once here, so Get can't fail later.
 	if m.changed.Notify.URL == nil {
@@ -117,6 +135,9 @@ func (p Patch) over(s Settings) Settings {
 	apply(&s.Notify.Topic, p.Notify.Topic)
 	apply(&s.Notify.Details, p.Notify.Details)
 	apply(&s.Power.KeepAwake, p.Power.KeepAwake)
+	apply(&s.Budget.WarnPct, p.Budget.WarnPct)
+	apply(&s.Budget.StopPct, p.Budget.StopPct)
+	apply(&s.Budget.SubWarnPct, p.Budget.SubWarnPct)
 	return s
 }
 
@@ -142,6 +163,9 @@ func (m *Manager) Update(ctx context.Context, p Patch) (Settings, error) {
 	keep(&next.Notify.Topic, p.Notify.Topic)
 	keep(&next.Notify.Details, p.Notify.Details)
 	keep(&next.Power.KeepAwake, p.Power.KeepAwake)
+	keep(&next.Budget.WarnPct, p.Budget.WarnPct)
+	keep(&next.Budget.StopPct, p.Budget.StopPct)
+	keep(&next.Budget.SubWarnPct, p.Budget.SubWarnPct)
 	s := next.over(m.def)
 	if s.Notify.Topic == "" && (s.Notify.On || p.Notify.Topic != nil) {
 		t := newTopic()
@@ -180,11 +204,20 @@ func (m *Manager) clean(s Settings) (Settings, error) {
 		return s, fmt.Errorf("the ntfy server must look like %s", DefaultURL)
 	}
 	s.Notify.URL = u.String()
+	for _, v := range []float64{s.Budget.WarnPct, s.Budget.StopPct, s.Budget.SubWarnPct} {
+		if !ValidPct(v) {
+			return s, fmt.Errorf("a budget is a percentage from 0 to 1000")
+		}
+	}
 	if s.Notify.Topic != "" && !topicRe.MatchString(s.Notify.Topic) {
 		return s, fmt.Errorf("a topic has only letters, digits, - and _ (64 at most)")
 	}
 	return s, nil
 }
+
+// ValidPct reports whether v can be a budget. Above 100 % of a 5-hour
+// window is fine: a long task may run through several windows.
+func ValidPct(v float64) bool { return v >= 0 && v <= 1000 }
 
 // newTopic is unguessable: it is all that protects what is sent.
 func newTopic() string { return "tofu-" + strings.ToLower(rand.Text()) }

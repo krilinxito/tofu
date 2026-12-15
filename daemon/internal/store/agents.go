@@ -7,7 +7,6 @@ import (
 )
 
 // Agent is one agent process (claude | agy | shell) inside a session.
-// Limits and worktree are in the schema but only used from later phases.
 type Agent struct {
 	ID         string `json:"id"`
 	SessionID  string `json:"session"`
@@ -22,32 +21,59 @@ type Agent struct {
 	// session_id, agy conversationId); Transcript is its log file.
 	Conversation string `json:"conversation,omitempty"`
 	Transcript   string `json:"-"`
-	CreatedAt    int64  `json:"created_at"`
-	UpdatedAt    int64  `json:"updated_at"`
-	EndedAt      int64  `json:"ended_at,omitempty"`
+	// Task is what the user gave it to do when adding it; Worktree and
+	// Branch where it works, if not in the project's own checkout.
+	Task     string `json:"task,omitempty"`
+	Worktree string `json:"worktree,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	// Budget in percent of the 5-hour window (DESIGN §18); nil = the default.
+	WarnPct    *float64 `json:"-"`
+	StopPct    *float64 `json:"-"`
+	SubWarnPct *float64 `json:"-"`
+	// Stopped: it reached its budget, and Tofu refuses to send it anything.
+	Stopped bool `json:"stopped,omitempty"`
+	// Alert is a budget warning the user hasn't seen: "warn" (the agent's)
+	// or "sub" (one of its subagents').
+	Alert     string `json:"alert,omitempty"`
+	CreatedAt int64  `json:"created_at"`
+	UpdatedAt int64  `json:"updated_at"`
+	EndedAt   int64  `json:"ended_at,omitempty"`
 	// Filled in by the session registry.
 	Subagents []Subagent `json:"subagents"`
 	Resumable bool       `json:"resumable,omitempty"` // ended, but its conversation can go on
+	Usage     Use        `json:"usage"`               // its own and its subagents' together
+	Budget    Budget     `json:"budget"`              // with the defaults filled in
+}
+
+// Budget is an agent's budget as it applies; 0 = none.
+type Budget struct {
+	WarnPct    float64 `json:"warn_pct"`
+	StopPct    float64 `json:"stop_pct"`
+	SubWarnPct float64 `json:"sub_warn_pct"`
+	Custom     bool    `json:"custom,omitempty"` // set for this agent, not the defaults
 }
 
 const agentCols = `id, session_id, kind, state, COALESCE(attention,0),
 COALESCE(mux_session,''), COALESCE(mux_window,''), COALESCE(mux_pane,''), COALESCE(cwd,''),
-COALESCE(agent_session_id,''), COALESCE(transcript_path,''), COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0)`
+COALESCE(agent_session_id,''), COALESCE(transcript_path,''), COALESCE(task,''), COALESCE(worktree,''), COALESCE(branch,''),
+warn_pct, stop_pct, sub_warn_pct, stopped, alert, COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0)`
 
 func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 	var a Agent
 	err := sc.Scan(&a.ID, &a.SessionID, &a.Kind, &a.State, &a.Attention,
 		&a.MuxSession, &a.MuxWindow, &a.MuxPane, &a.Cwd, &a.Conversation, &a.Transcript,
+		&a.Task, &a.Worktree, &a.Branch, &a.WarnPct, &a.StopPct, &a.SubWarnPct, &a.Stopped, &a.Alert,
 		&a.CreatedAt, &a.UpdatedAt, &a.EndedAt)
 	return a, err
 }
 
 func (s *Store) InsertAgent(ctx context.Context, a Agent) error {
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO agents (id, session_id, kind, state, attention, mux_session, mux_window, mux_pane, cwd, created_at, updated_at, ended_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0))`,
+INSERT INTO agents (id, session_id, kind, state, attention, mux_session, mux_window, mux_pane, cwd,
+  task, worktree, branch, warn_pct, stop_pct, sub_warn_pct, created_at, updated_at, ended_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, 0))`,
 		a.ID, a.SessionID, a.Kind, a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Cwd,
-		a.CreatedAt, a.UpdatedAt, a.EndedAt)
+		a.Task, a.Worktree, a.Branch, a.WarnPct, a.StopPct, a.SubWarnPct, a.CreatedAt, a.UpdatedAt, a.EndedAt)
 	return err
 }
 
@@ -55,8 +81,10 @@ VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0))`,
 func (s *Store) UpdateAgent(ctx context.Context, a Agent) error {
 	res, err := s.db.ExecContext(ctx, `
 UPDATE agents SET state = ?, attention = ?, mux_session = ?, mux_window = ?, mux_pane = ?,
-  agent_session_id = ?, transcript_path = ?, updated_at = ?, ended_at = NULLIF(?, 0) WHERE id = ?`,
-		a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Conversation, a.Transcript, a.UpdatedAt, a.EndedAt, a.ID)
+  agent_session_id = ?, transcript_path = ?, task = NULLIF(?, ''), warn_pct = ?, stop_pct = ?, sub_warn_pct = ?,
+  stopped = ?, alert = ?, updated_at = ?, ended_at = NULLIF(?, 0) WHERE id = ?`,
+		a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Conversation, a.Transcript,
+		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.ID)
 	if err != nil {
 		return err
 	}

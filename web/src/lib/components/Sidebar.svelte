@@ -78,6 +78,14 @@
     <span class="grow"></span>
     <button
       class="btn icon"
+      title="Usage"
+      class:on={app.route.name === 'usage'}
+      onclick={() => (app.route = { name: 'usage' })}
+    >
+      <Icon name="gauge" />
+    </button>
+    <button
+      class="btn icon"
       title="Settings"
       class:on={app.route.name === 'settings'}
       onclick={() => (app.route = { name: 'settings' })}

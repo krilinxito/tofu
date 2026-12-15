@@ -1,9 +1,11 @@
 <script lang="ts">
   import { ago } from '../sessions'
-  import type { Subagent } from '../types'
+  import type { Budget, Subagent } from '../types'
+  import { pct, subOver, tokenCount } from '../usage'
   import Dot from './Dot.svelte'
 
-  let { subs, open, onopen }: { subs: Subagent[]; open?: string; onopen: (id: string) => void } = $props()
+  let { subs, open, onopen, budget }: { subs: Subagent[]; open?: string; onopen: (id: string) => void; budget?: Budget } =
+    $props()
 
   const label = (s: Subagent) => s.description || s.type || 'Subagent'
   // Running first; finished ones stay a while, dimmed.
@@ -13,9 +15,18 @@
 {#if shown.length}
   <div class="subs" aria-label="Subagents">
     {#each shown as s (s.id)}
-      <button class="sub" class:done={!!s.ended_at} class:open={open === s.id} onclick={() => onopen(s.id)} title={`${s.type ? `${s.type}: ` : ''}${label(s)}${s.ended_at ? ` (done, ${ago(s.ended_at)})` : ''}`}>
+      {@const over = subOver(s, budget)}
+      <button
+        class="sub"
+        class:done={!!s.ended_at}
+        class:open={open === s.id}
+        class:over
+        onclick={() => onopen(s.id)}
+        title={`${s.type ? `${s.type}: ` : ''}${label(s)}${s.ended_at ? ` (done, ${ago(s.ended_at)})` : ''}${s.usage ? ` · ≈ ${pct(s.usage.share_5h)} of the 5-hour window, ${tokenCount(s.usage.tokens)} tokens` : ''}${over ? ' · past the warning for each subagent' : ''}`}
+      >
         <Dot state={s.ended_at ? 'ended' : 'working'} />
         <span class="text">{label(s)}</span>
+        {#if s.usage && s.usage.share_5h >= 0.05}<span class="share">≈ {pct(s.usage.share_5h)}</span>{/if}
       </button>
     {/each}
   </div>
@@ -52,6 +63,15 @@
   }
   .done {
     color: var(--muted);
+  }
+  .share {
+    flex: none;
+    font-weight: 650;
+    color: var(--muted);
+  }
+  .over,
+  .over .share {
+    color: var(--amber);
   }
   .text {
     overflow: hidden;

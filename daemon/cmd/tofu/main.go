@@ -17,10 +17,14 @@ Usage:
   tofu stop                                stop it (agents keep running)
 
   tofu new <project> [agent] [--title T]   start a session, optionally with its first agent
-  tofu add <session> <agent>               add an agent to a session (claude | agy | shell)
+  tofu add <session> <agent> [--task T] [--worktree NAME] [--warn PCT] [--stop PCT]
+                                           add an agent to a session (claude | agy | shell),
+                                           with a first message, its own worktree and budget
   tofu ls [-a]                             sessions and their agents (-a: include history)
   tofu attach <agent>                      attach this terminal to an agent
   tofu end <session>                       stop all of a session's agents
+  tofu usage [--json]                      what agents used of the subscriptions; run by an
+                                           agent, also its own task's budget and what's left
   tofu rm <session>                        delete an ended session from history
 
   tofu project ls
@@ -59,6 +63,8 @@ func main() {
 		err = runStop(args)
 	case "new":
 		err = runNew(args)
+	case "usage":
+		err = runUsage(os.Args[2:])
 	case "add":
 		err = runAdd(args)
 	case "ls":

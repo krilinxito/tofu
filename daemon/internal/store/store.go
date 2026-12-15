@@ -77,6 +77,27 @@ CREATE TABLE usage_samples (
 CREATE TABLE account_quota (agent TEXT, bucket TEXT, ts INTEGER, used_pct REAL, resets_at INTEGER);
 `, `
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+`, `
+ALTER TABLE agents DROP COLUMN soft_limit_usd;
+ALTER TABLE agents DROP COLUMN hard_limit_usd;
+ALTER TABLE agents ADD COLUMN task TEXT;
+ALTER TABLE agents ADD COLUMN warn_pct REAL;
+ALTER TABLE agents ADD COLUMN stop_pct REAL;
+ALTER TABLE agents ADD COLUMN sub_warn_pct REAL;
+ALTER TABLE agents ADD COLUMN stopped INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE agents ADD COLUMN alert TEXT NOT NULL DEFAULT '';
+DROP TABLE usage_samples;
+CREATE TABLE usage (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  owner TEXT NOT NULL,
+  path TEXT NOT NULL DEFAULT '', read_to INTEGER NOT NULL DEFAULT 0, last_id TEXT NOT NULL DEFAULT '', last TEXT NOT NULL DEFAULT '{}',
+  input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0, cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  share_5h REAL NOT NULL DEFAULT 0, share_week REAL NOT NULL DEFAULT 0, warned INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (agent_id, owner)
+);
+ALTER TABLE account_quota RENAME COLUMN agent TO pool;
+CREATE INDEX account_quota_pool ON account_quota(pool, bucket, ts);
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

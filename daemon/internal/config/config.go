@@ -24,6 +24,7 @@ type Config struct {
 	Sessions   Sessions         `toml:"sessions"`
 	Notify     Notify           `toml:"notify"`
 	Power      Power            `toml:"power"`
+	Budget     Budget           `toml:"budget"`
 	Agents     map[string]Agent `toml:"agents"`
 	// CORSOrigins are extra browser origins allowed to call the API (§12 S10).
 	CORSOrigins []string `toml:"cors_origins"`
@@ -68,6 +69,14 @@ type Notify struct {
 type Power struct {
 	KeepAwake    *bool `toml:"keep_awake"`
 	ReleaseAfter *int  `toml:"release_after_minutes"`
+}
+
+// Budget is the starting default for every agent, in percent of the
+// 5-hour subscription window (DESIGN §18); 0 turns one off.
+type Budget struct {
+	WarnPct    *float64 `toml:"warn_pct"`
+	StopPct    *float64 `toml:"stop_pct"`
+	SubWarnPct *float64 `toml:"subagent_warn_pct"`
 }
 
 type Project struct {

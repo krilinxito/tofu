@@ -115,6 +115,9 @@ func (r *Registry) Watch(ctx context.Context, every time.Duration, retentionDays
 			if err := r.d.Store.PruneEvents(ctx, lastPrune.AddDate(0, 0, -eventDays).Unix()); err != nil {
 				slog.Warn("prune events", "err", err)
 			}
+			if err := r.d.Store.PruneQuota(ctx, lastPrune.AddDate(0, 0, -eventDays).Unix()); err != nil {
+				slog.Warn("prune quota readings", "err", err)
+			}
 			if n, err := r.Prune(ctx, retentionDays); err != nil {
 				slog.Warn("prune", "err", err)
 			} else if n > 0 {

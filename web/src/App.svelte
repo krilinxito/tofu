@@ -8,6 +8,7 @@
   import Settings from './lib/components/Settings.svelte'
   import Sidebar from './lib/components/Sidebar.svelte'
   import Toast from './lib/components/Toast.svelte'
+  import UsageView from './lib/components/UsageView.svelte'
   import { setAttention } from './lib/favicon'
 
   onMount(() => {
@@ -52,6 +53,8 @@
         <Projects device={app.route.device} project={app.route.project} />
       {:else if app.route.name === 'settings'}
         <Settings />
+      {:else if app.route.name === 'usage'}
+        <UsageView />
       {:else}
         <Home />
       {/if}

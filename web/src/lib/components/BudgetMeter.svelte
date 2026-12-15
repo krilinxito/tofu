@@ -1,0 +1,285 @@
+<script lang="ts">
+  import type { Daemon } from '../api'
+  import type { Agent, BudgetPatch } from '../types'
+  import { fill, level, parsePct, pct, subOver, tokenCount } from '../usage'
+  import Icon from './Icon.svelte'
+
+  // An agent's share of the 5-hour window against its budget, and the
+  // budget itself, which can change while the agent works.
+  let { api, session, agent, onchange }: { api: Daemon; session: string; agent: Agent; onchange?: (a: Agent) => void } =
+    $props()
+
+  let open = $state(false)
+  let error = $state('')
+  const used = $derived(agent.usage?.share_5h ?? 0)
+  const lv = $derived(level(agent))
+  const b = $derived(agent.budget)
+  // The big bar's scale: the stop, or what was used if it went past it.
+  const top = $derived(Math.max(b?.stop_pct || b?.warn_pct || 10, used) * 1.08)
+  // A mark past the end of the bar (a warning above the stop) isn't drawn.
+  const at = (v: number) => (v > 0 && v <= top ? `${(v / top) * 100}%` : '')
+  const subs = $derived((agent.subagents ?? []).filter((s) => s.usage).sort((x, y) => y.usage!.share_5h - x.usage!.share_5h))
+
+  async function save(p: BudgetPatch) {
+    error = ''
+    try {
+      onchange?.(await api.changeAgent(session, agent.id, p))
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+  function field(key: 'warn_pct' | 'stop_pct' | 'sub_warn_pct', e: Event) {
+    const el = e.currentTarget as HTMLInputElement
+    const v = parsePct(el.value)
+    if (v === null) {
+      el.value = String(b?.[key] ?? 0)
+      return
+    }
+    if (v !== b?.[key]) save({ [key]: v })
+  }
+</script>
+
+<div class="wrap">
+  <button
+    class="chip {lv}"
+    title="Its share of your 5-hour window, against its budget"
+    aria-expanded={open}
+    onclick={() => (open = !open)}
+  >
+    <span class="mini"><span style:width="{fill(used, b) * 100}%"></span></span>
+    ≈ {pct(used)}
+  </button>
+
+  {#if open}
+    <div class="scrim" role="presentation" onclick={() => (open = false)}></div>
+    <div class="pop surface" role="dialog" aria-label="Budget">
+      <header>
+        <Icon name="gauge" size={16} />
+        <strong>Budget</strong>
+        <span class="muted small">of your 5-hour window</span>
+        <span class="grow"></span>
+        <button class="btn icon small-btn" title="Close" onclick={() => (open = false)}><Icon name="x" size={14} /></button>
+      </header>
+
+      <div class="bar {lv}" aria-hidden="true">
+        <span class="used" style:width="{(used / top) * 100}%"></span>
+        {#if at(b?.warn_pct ?? 0)}<span class="mark warn" style:left={at(b.warn_pct)}></span>{/if}
+        {#if at(b?.stop_pct ?? 0)}<span class="mark stop" style:left={at(b.stop_pct)}></span>{/if}
+      </div>
+      <p class="facts">
+        <strong>≈ {pct(used)}</strong> used · {pct(agent.usage?.share_week ?? 0)} of the week · {tokenCount(agent.usage?.tokens)} tokens
+        {#if b?.stop_pct}<br /><span class="muted">{pct(Math.max(0, b.stop_pct - used))} left before it stops</span>{/if}
+      </p>
+
+      <div class="fields">
+        <label>Warn me at <input inputmode="decimal" value={b?.warn_pct ?? 0} onchange={(e) => field('warn_pct', e)} /> %</label>
+        <label>Stop it at <input inputmode="decimal" value={b?.stop_pct ?? 0} onchange={(e) => field('stop_pct', e)} /> %</label>
+        <label
+          >Each subagent warns at <input inputmode="decimal" value={b?.sub_warn_pct ?? 0} onchange={(e) => field('sub_warn_pct', e)} /> %</label
+        >
+      </div>
+      <p class="muted small hint">
+        0 turns one off. {b?.custom ? 'This agent has its own budget.' : 'These are your defaults (Settings).'}
+        {#if b?.custom}<button class="link" onclick={() => save({ default: true })}>Use the defaults</button>{/if}
+      </p>
+
+      {#if subs.length}
+        <ul class="subs">
+          {#each subs.slice(0, 6) as s (s.id)}
+            <li class:warn={subOver(s, b)}>
+              <span class="name">{s.description || s.type || 'Subagent'}</span>
+              <span class="num">≈ {pct(s.usage!.share_5h)}</span>
+              <span class="muted num">{tokenCount(s.usage!.tokens)}</span>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+      {#if error}<p class="error">{error}</p>{/if}
+      <p class="muted small hint">
+        An estimate: each time the window goes up, the rise is split among the agents working then, by their tokens.
+      </p>
+    </div>
+  {/if}
+</div>
+
+<style>
+  .wrap {
+    position: relative;
+  }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 24px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--fg-soft);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .chip:hover,
+  .chip[aria-expanded='true'] {
+    background: var(--bg-hover);
+  }
+  .mini {
+    width: 28px;
+    height: 5px;
+    border-radius: 3px;
+    background: var(--line);
+    overflow: hidden;
+  }
+  .mini span {
+    display: block;
+    height: 100%;
+    background: var(--fg-soft);
+  }
+  .warn .mini span,
+  .bar.warn .used {
+    background: var(--amber);
+  }
+  .over .mini span,
+  .bar.over .used {
+    background: var(--red);
+  }
+  .chip.warn {
+    color: var(--amber);
+  }
+  .chip.over {
+    color: var(--red);
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+  }
+  .pop {
+    position: absolute;
+    right: 0;
+    top: 30px;
+    z-index: 20;
+    width: min(330px, calc(100vw - 24px));
+    padding: 12px 14px;
+    border-radius: 16px;
+    font-size: 13px;
+    color: var(--fg);
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-bottom: 10px;
+  }
+  .grow {
+    flex: 1;
+  }
+  .small {
+    font-size: 12px;
+  }
+  .small-btn {
+    width: 24px;
+    height: 24px;
+  }
+  .bar {
+    position: relative;
+    height: 10px;
+    border-radius: 5px;
+    background: var(--bg-hover);
+  }
+  .used {
+    display: block;
+    height: 100%;
+    border-radius: 5px;
+    background: var(--ink);
+  }
+  .mark {
+    position: absolute;
+    top: -3px;
+    bottom: -3px;
+    width: 2px;
+    margin-left: -1px;
+    border-radius: 1px;
+  }
+  .mark.warn {
+    background: var(--amber);
+  }
+  .mark.stop {
+    background: var(--red);
+  }
+  .facts {
+    margin: 9px 0 10px;
+    line-height: 1.5;
+  }
+  .fields {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .fields label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--fg-soft);
+    font-weight: 650;
+  }
+  .fields input {
+    width: 54px;
+    margin-left: auto;
+    padding: 4px 7px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--fg);
+    font: inherit;
+    text-align: right;
+  }
+  .hint {
+    margin: 8px 0 0;
+    line-height: 1.45;
+  }
+  .link {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: var(--fg);
+    font: inherit;
+    font-weight: 700;
+    text-decoration: underline;
+  }
+  .subs {
+    list-style: none;
+    margin: 10px 0 0;
+    padding: 8px 0 0;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .subs li {
+    display: flex;
+    gap: 8px;
+    font-size: 12px;
+  }
+  .subs li.warn {
+    color: var(--amber);
+  }
+  .name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .num {
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
+  }
+  .bar {
+    overflow: visible;
+  }
+  .error {
+    margin: 8px 0 0;
+    color: var(--red);
+  }
+</style>

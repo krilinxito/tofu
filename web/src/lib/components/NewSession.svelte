@@ -69,7 +69,7 @@
     try {
       const [first, ...rest] = kinds
       const { session, warning } = await dev.api.createSession(projectID, title.trim(), first)
-      for (const k of rest) await dev.api.addAgent(session.id, k)
+      for (const k of rest) await dev.api.addAgent(session.id, { kind: k })
       await app.refreshDev(dev)
       app.route = { name: 'session', device: dev.url, id: session.id }
       if (warning) alert(warning)

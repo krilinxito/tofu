@@ -1,0 +1,41 @@
+import { describe, expect, it } from 'vitest'
+import { fill, level, parsePct, pct, resetsIn, subOver, tokenCount, validWorktree, worktreeSlug } from './usage'
+
+const use = (share_5h: number) => ({ tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 }, share_5h, share_week: 0 })
+const budget = { warn_pct: 15, stop_pct: 30, sub_warn_pct: 5 }
+
+describe('usage', () => {
+  it('formats', () => {
+    expect([pct(0), pct(0.04), pct(4.04), pct(12.6)]).toEqual(['0 %', '<0.1 %', '4.0 %', '13 %'])
+    expect(tokenCount({ input: 1_000_000, output: 200_000, cache_read: 0, cache_write: 0 })).toBe('1.2M')
+    expect(tokenCount({ input: 300, output: 0, cache_read: 1500, cache_write: 0 })).toBe('2k')
+    expect(tokenCount(undefined)).toBe('0')
+  })
+  it('tells where an agent stands', () => {
+    expect(level({ usage: use(3), budget })).toBe('ok')
+    expect(level({ usage: use(15), budget })).toBe('warn')
+    expect(level({ usage: use(31), budget })).toBe('over')
+    expect(level({ usage: use(1), budget, stopped: true })).toBe('over')
+    expect(level({ usage: use(99), budget: { warn_pct: 0, stop_pct: 0, sub_warn_pct: 0 } })).toBe('ok')
+    expect(subOver({ id: 's', type: '', description: '', state: 'working', started_at: 0, usage: use(5) }, budget)).toBe(true)
+    expect(fill(15, budget)).toBe(0.5)
+    expect(fill(60, budget)).toBe(1)
+    expect(fill(5, { warn_pct: 10, stop_pct: 0, sub_warn_pct: 0 })).toBe(0.5)
+  })
+  it('names worktrees after tasks', () => {
+    expect(worktreeSlug('Arregla el login de Google, ¡ya!')).toBe('arregla-el-login-de-google-ya')
+    expect(worktreeSlug('Write tests for the whole usage tracker and more words')).toBe('write-tests-for-the-whole')
+    expect(worktreeSlug('¿?')).toBe('task')
+    expect(validWorktree(worktreeSlug('Añadir modo oscuro'))).toBe(true)
+    expect(validWorktree('../x')).toBe(false)
+    expect(validWorktree('Fix')).toBe(false)
+  })
+  it('reads percentages', () => {
+    expect([parsePct('20'), parsePct('7,5 %'), parsePct(''), parsePct('-1'), parsePct('x')]).toEqual([20, 7.5, null, null, null])
+  })
+  it('says when a window resets', () => {
+    const w = { Pool: 'claude', Window: '5h', Used: 1, Resets: 1000 + 5400, at: 0 }
+    expect(resetsIn(w, 1000)).toBe('in 1h 30m')
+    expect(resetsIn({ ...w, Resets: 0 }, 1000)).toBe('')
+  })
+})

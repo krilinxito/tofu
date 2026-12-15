@@ -15,6 +15,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 	"github.com/krilinxito/tofu/daemon/internal/transcript"
+	"github.com/krilinxito/tofu/daemon/internal/usage"
 )
 
 // Agent states (DESIGN §10.1), driven by what agents report (state.go).
@@ -46,6 +47,8 @@ type Deps struct {
 	Now      func() time.Time
 	// Transcripts are the folders agents' conversation logs may be read from.
 	Transcripts transcript.Dirs
+	// Budget is the default budget of every agent (DESIGN §18).
+	Budget func() store.Budget
 }
 
 type Registry struct {
@@ -54,6 +57,10 @@ type Registry struct {
 
 	tracks map[string]*track // by agent id; guarded by mu
 	hub    hub
+	// What agents use of the subscriptions; guarded by mu.
+	usage   *usage.Tracker
+	scanned map[string]time.Time // when each agent's transcripts were last read
+	tasks   map[string]string    // tasks to type into agents once they are ready
 
 	typing sync.Map // agent id → *sync.Mutex: one message or answer at a time
 	// Goals and steps of the conversations being read.
@@ -82,7 +89,7 @@ func New(d Deps) *Registry {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Registry{d: d, tracks: map[string]*track{}}
+	return &Registry{d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{}, tasks: map[string]string{}}
 }
 
 // MuxName is the multiplexer session name for an agent (ADR 0002).
@@ -122,7 +129,7 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 	}
 	var addErr error
 	if o.Agent != "" {
-		_, addErr = r.addAgentLocked(ctx, x, proj, o.Agent)
+		_, addErr = r.addAgentLocked(ctx, x, proj, AddOpts{Kind: o.Agent})
 	}
 	r.publish(ctx, EventCreated, x.ID)
 	v, err := r.view(ctx, x.ID)
@@ -181,10 +188,9 @@ func (r *Registry) viewOf(ctx context.Context, x store.Session) (View, error) {
 		agents = []store.Agent{}
 	}
 	for i := range agents {
-		if agents[i].Subagents, err = r.d.Store.ListSubagents(ctx, agents[i].ID, recentSubagents); err != nil {
+		if agents[i], err = r.fill(ctx, agents[i]); err != nil {
 			return View{}, err
 		}
-		agents[i].Resumable = resumable(agents[i])
 	}
 	return View{Session: x, Agents: agents, State: summaryState(x, agents)}, nil
 }

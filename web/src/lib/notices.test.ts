@@ -25,6 +25,17 @@ describe('notices', () => {
     const ask = [session([agent('needs_input', 0)])]
     expect(run([[0, ask], [2, ask], [3, ask], [60, ask], [61, [session([agent('working', 61)])]]])).toEqual(['', '', 'Claude Code needs you | Fix login · web', '', 'clear s1'])
   })
+  it('tells about budgets: past the warning, and stopped', () => {
+    const warned = [session([agent('working', 0, { alert: 'warn' })])]
+    const stopped = [session([agent('over_limit', 9)])]
+    expect(run([[0, warned], [4, warned], [9, stopped], [13, stopped], [20, [session([agent('working', 20)])]]])).toEqual([
+      '',
+      'Claude Code is past its budget warning | Fix login · web',
+      '',
+      'Claude Code reached its budget | Fix login · web',
+      'clear s1',
+    ])
+  })
   it('says nothing about what resolves itself', () => {
     expect(run([[0, [session([agent('needs_input', 0)])]], [2, [session([agent('working', 2)])]], [9, [session([agent('working', 2)])]]])).toEqual(['', '', ''])
   })

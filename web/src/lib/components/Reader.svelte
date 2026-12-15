@@ -239,7 +239,7 @@
   const trouble: Record<string, string> = {
     error: 'Something went wrong',
     auth_required: 'Sign in from the terminal',
-    over_limit: 'Over its limit',
+    over_limit: 'Stopped at its budget',
   }
   const line = $derived.by((): { mood: Mood; text: string } | null => {
     // Between an answer and the agent's next move it's working too.
@@ -344,7 +344,15 @@
         </div>
       {:else if talks}
         <form class="composer" onsubmit={(e) => (e.preventDefault(), send())}>
-          <textarea bind:this={box} bind:value={text} rows="1" placeholder={`Message ${name}`} {onkeydown} maxlength="20000"></textarea>
+          <textarea
+            bind:this={box}
+            bind:value={text}
+            rows="1"
+            placeholder={agent.stopped ? 'Raise its budget to send it more' : `Message ${name}`}
+            disabled={agent.stopped}
+            {onkeydown}
+            maxlength="20000"
+          ></textarea>
           {#if agent.state === 'working' && !text.trim()}
             <button type="button" class="round" title="Stop" disabled={stopping} onclick={stop}><Icon name="square" size={13} stroke={2.4} /></button>
           {:else}

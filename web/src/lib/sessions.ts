@@ -25,7 +25,7 @@ export const stateLabel: Record<AgentState | 'empty', string> = {
   needs_input: 'Needs you',
   error: 'Error',
   auth_required: 'Sign-in needed',
-  over_limit: 'Over limit',
+  over_limit: 'Over budget',
   ended: 'Ended',
   empty: 'No agents',
 }

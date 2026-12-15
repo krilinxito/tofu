@@ -49,6 +49,88 @@ export interface Subagent {
   state: 'working' | 'ended' | string
   started_at: number
   ended_at?: number
+  usage?: Use
+}
+
+export interface Tokens {
+  input: number
+  output: number
+  cache_read: number
+  cache_write: number
+}
+
+/** What an agent or subagent used: tokens, and its estimated share of the
+ *  subscription windows in percentage points (DESIGN §18). */
+export interface Use {
+  tokens: Tokens
+  share_5h: number
+  share_week: number
+}
+
+/** In percent of the 5-hour window; 0 = none. */
+export interface Budget {
+  warn_pct: number
+  stop_pct: number
+  sub_warn_pct: number
+  custom?: boolean // the agent's own, not the defaults
+}
+
+export interface BudgetPatch {
+  task?: string
+  warn_pct?: number
+  stop_pct?: number
+  sub_warn_pct?: number
+  default?: boolean
+}
+
+export interface AddAgentOpts {
+  kind: string
+  task?: string
+  worktree?: string
+  warn_pct?: number
+  stop_pct?: number
+  sub_warn_pct?: number
+}
+
+export interface Worktree {
+  name: string
+  path: string
+  branch: string
+}
+
+/** The newest reading of one subscription window. */
+export interface QuotaWindow {
+  Pool: string // claude | agy-gemini | agy-3p
+  Window: '5h' | 'week' | string
+  Used: number
+  Resets: number // unix s, 0 = unknown
+  at: number
+}
+
+export interface RunningTask {
+  session: string
+  project: string
+  title: string
+  agent: Agent
+}
+
+export interface PastTask extends Use {
+  agent: string
+  session: string
+  project: string
+  kind: string
+  task: string
+  started_at: number
+  ended_at: number
+  subagents: number
+  stopped?: boolean
+}
+
+export interface UsageReport {
+  windows: QuotaWindow[]
+  running: RunningTask[]
+  past: PastTask[]
+  budget: Budget
 }
 
 export interface Agent {
@@ -66,6 +148,13 @@ export interface Agent {
   updated_at: number
   ended_at?: number
   resumable?: boolean // ended, and its conversation can be continued
+  task?: string // what the user gave it when adding it
+  worktree?: string
+  branch?: string
+  stopped?: boolean // reached its budget: Tofu sends it nothing until it is raised
+  alert?: 'warn' | 'sub' | string // a budget warning the user hasn't seen
+  usage: Use
+  budget: Budget
 }
 
 /** One entry of a conversation (daemon/internal/agent/transcript.go). */
@@ -175,12 +264,14 @@ export interface NotifySettings {
 export interface DeviceSettings {
   notify: NotifySettings
   power: { keep_awake: boolean; release_after_minutes: number }
+  budget: Budget
   status: { awake: boolean; awake_error?: string; notify_error?: string }
 }
 
 export interface SettingsPatch {
   notify?: Partial<Pick<NotifySettings, 'on' | 'url' | 'topic' | 'details'>>
   power?: { keep_awake?: boolean }
+  budget?: Partial<Omit<Budget, 'custom'>>
 }
 
 /** A secret file without its values (daemon/internal/files/secrets.go). */

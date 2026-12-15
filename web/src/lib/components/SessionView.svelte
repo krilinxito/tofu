@@ -3,6 +3,9 @@
   import { ROW } from '../keys'
   import { ago, kindLabel, kindShort, sessionTitle, since, stateLabel } from '../sessions'
   import type { Agent } from '../types'
+  import { pct } from '../usage'
+  import AddAgent from './AddAgent.svelte'
+  import BudgetMeter from './BudgetMeter.svelte'
   import Cat from './Cat.svelte'
   import Dot from './Dot.svelte'
   import Files from './Files.svelte'
@@ -23,6 +26,7 @@
   let tab = $state('')
   let showFiles = $state(false)
   let addOpen = $state(false)
+  let adding = $state('') // the kind in the Add agent dialog
   let editing = $state(false)
   let title = $state('')
   let ctrl = $state(false)
@@ -63,11 +67,24 @@
 
   const addAgent = (kind: string) => {
     addOpen = false
+    // Coding agents get a task, a worktree and a budget; a shell starts as is.
+    if (kind !== 'shell') {
+      adding = kind
+      return
+    }
     act(async () => {
-      const a = await dev!.api.addAgent(s!.id, kind)
+      const a = await dev!.api.addAgent(s!.id, { kind })
       tab = a.id
     })
   }
+  const added = (a: Agent) => {
+    adding = ''
+    tab = a.id
+    if (dev) app.refreshDev(dev)
+  }
+  // Past its budget: give it some more of the window.
+  const raise = (a: Agent) =>
+    act(() => dev!.api.changeAgent(s!.id, a.id, { stop_pct: Math.ceil((a.usage?.share_5h ?? 0) + 10) }))
   const resume = (a: Agent) => {
     addOpen = false
     act(async () => {
@@ -146,7 +163,10 @@
         <span class="sub muted">{s.project}{app.devices.length > 1 || app.narrow ? ` · ${dev.name}` : ''}</span>
       </div>
       <span class="grow"></span>
-      {#if app.narrow && current && !ended}{@render switcher(current)}{/if}
+      {#if app.narrow && current && !ended}
+        {#if current.kind !== 'shell'}<BudgetMeter api={dev.api} session={s.id} agent={current} />{/if}
+        {@render switcher(current)}
+      {/if}
       <button class="btn icon" class:on={showFiles} title="Files" onclick={() => (showFiles = !showFiles)}>
         <Icon name="folder" />
       </button>
@@ -224,8 +244,14 @@
                     <Dot state={a.state} attention={a.attention} />
                     <span>{kindLabel[a.kind] ?? a.kind}</span>
                     <span class="muted small">{stateLabel[a.state]}</span>
+                    {#if a.worktree}
+                      <span class="tree muted small" title={`Works in its own worktree, on branch ${a.branch}`}>
+                        <Icon name="git-branch" size={12} />{a.worktree}
+                      </span>
+                    {/if}
                     <span class="grow"></span>
                     {#if a.state !== 'ended'}
+                      {#if a.kind !== 'shell'}<BudgetMeter api={dev.api} session={s.id} agent={a} />{/if}
                       {@render switcher(a, true)}
                       <button class="btn icon small-btn" title="Stop agent" onclick={() => stopAgent(a)}>
                         <Icon name="x" size={14} />
@@ -233,7 +259,17 @@
                     {/if}
                   </div>
                 {/if}
+                {#if a.stopped && a.state !== 'ended'}
+                  <div class="stopped">
+                    <span
+                      >Stopped at its budget: it used ≈ {pct(a.usage?.share_5h ?? 0)} of your 5-hour window. Tofu sends it
+                      nothing until you raise it.</span
+                    >
+                    <button class="btn outline" onclick={() => raise(a)}>Raise to {Math.ceil((a.usage?.share_5h ?? 0) + 10)} %</button>
+                  </div>
+                {/if}
                 <Subagents
+                  budget={a.budget}
                   subs={a.subagents ?? []}
                   open={sub?.id}
                   onopen={(x) => (sub?.id === x ? delete reading[a.id] : (reading[a.id] = x))}
@@ -280,6 +316,9 @@
         {/if}
       </div>
 
+      {#if adding}
+        <AddAgent {dev} session={s.id} project={s.project} bind:kind={adding} onclose={() => (adding = '')} ondone={added} />
+      {/if}
       {#if showFiles}
         <aside class="files" class:full={app.narrow}>
           <Files api={dev.api} project={s.project} layout="stack" onclose={() => (showFiles = false)} />
@@ -432,6 +471,28 @@
   .small-btn {
     width: 24px;
     height: 24px;
+  }
+  .tree {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .stopped {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 14px;
+    font-size: 13px;
+    color: var(--fg);
+    background: color-mix(in srgb, var(--red) 12%, var(--bg));
+    border-bottom: 1px solid var(--line);
+  }
+  .stopped span {
+    flex: 1;
+  }
+  .stopped .btn {
+    flex: none;
+    height: 30px;
   }
   .tabs {
     display: flex;

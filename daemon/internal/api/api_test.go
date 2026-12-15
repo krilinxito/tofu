@@ -73,12 +73,16 @@ func newEnv(t *testing.T) *env {
 	os.MkdirAll(filepath.Join(dir, "home", "code", "app", ".git"), 0o755)
 	os.MkdirAll(filepath.Join(dir, "home", ".claude"), 0o755)
 	e := &env{token: tok, fake: f, dir: dir, attached: make(chan []string, 1)}
-	e.reg = session.New(session.Deps{Store: st, Mux: f, Transcripts: transcript.Dirs{filepath.Join(dir, "logs")},
-		Commands: map[string]string{"claude": "claude", "agy": "agy", "shell": ""}})
 	set, err := settings.New(context.Background(), st, &config.Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.reg = session.New(session.Deps{Store: st, Mux: f, Transcripts: transcript.Dirs{filepath.Join(dir, "logs")},
+		Commands: map[string]string{"claude": "claude", "agy": "agy", "shell": ""},
+		Budget: func() store.Budget {
+			b := set.Get().Budget
+			return store.Budget{WarnPct: b.WarnPct, StopPct: b.StopPct, SubWarnPct: b.SubWarnPct}
+		}})
 	e.sent = &sender{}
 	e.notifier = notify.New(notify.Deps{Settings: set.Get, Sender: e.sent})
 	s := &Server{

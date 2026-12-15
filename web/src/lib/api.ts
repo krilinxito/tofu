@@ -1,6 +1,8 @@
 import type {
+  AddAgentOpts,
   Agent,
   Answer,
+  BudgetPatch,
   DeviceInfo,
   DeviceSettings,
   DirListing,
@@ -13,6 +15,8 @@ import type {
   Session,
   SettingsPatch,
   TranscriptPage,
+  UsageReport,
+  Worktree,
 } from './types'
 
 /** A daemon this browser is paired with (DESIGN §13.3). */
@@ -159,8 +163,21 @@ export class Daemon {
   deleteSession(id: string) {
     return this.json<void>('DELETE', `/sessions/${enc(id)}`)
   }
-  addAgent(session: string, kind: string) {
-    return this.json<Agent>('POST', `/sessions/${enc(session)}/agents`, { kind })
+  addAgent(session: string, o: AddAgentOpts) {
+    return this.json<Agent>('POST', `/sessions/${enc(session)}/agents`, o)
+  }
+  /** Changes an agent's task or budget while it runs. */
+  changeAgent(session: string, agent: string, p: BudgetPatch) {
+    return this.json<Agent>('PATCH', agentPath(session, agent), p)
+  }
+  usage(project = '') {
+    return this.json<UsageReport>('GET', '/usage' + (project ? `?project=${enc(project)}` : ''))
+  }
+  async worktrees(project: string) {
+    return (await this.json<{ worktrees: Worktree[] }>('GET', `/projects/${enc(project)}/worktrees`)).worktrees
+  }
+  removeWorktree(project: string, name: string, force = false) {
+    return this.json<void>('DELETE', `/projects/${enc(project)}/worktrees/${enc(name)}${force ? '?force=1' : ''}`)
   }
   killAgent(session: string, agent: string) {
     return this.json<Agent>('DELETE', agentPath(session, agent))

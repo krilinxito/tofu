@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/agent"
@@ -48,6 +49,9 @@ func (r *Registry) trackOf(ctx context.Context, a store.Agent) (*track, error) {
 		return t, nil
 	}
 	t := &track{base: a.State, waits: map[wait]bool{}, running: map[string]bool{}}
+	if a.State == StateOverLimit {
+		t.base = StateIdle // Tofu sent it Esc when it stopped it
+	}
 	if a.State == StateNeedsInput {
 		t.base, t.waits[wait{}] = StateWorking, true
 	}
@@ -142,7 +146,13 @@ func (r *Registry) Observe(ctx context.Context, agentID, kind string, at time.Ti
 			r.applyState(&a, t, e, old.State)
 		}
 	}
-	return r.saveObserved(ctx, old, a, t, subsChanged)
+	if err := r.saveObserved(ctx, old, a, t, subsChanged, false); err != nil {
+		return err
+	}
+	if err := r.measure(ctx, a, b.Quota); err != nil {
+		slog.Warn("usage", "agent", a.ID, "err", err)
+	}
+	return nil
 }
 
 // link keeps the agent tied to its own conversation. It returns false for
@@ -325,11 +335,15 @@ func either(a, b string) string {
 
 // saveObserved stores and publishes an agent if a report changed it. Agents
 // report several times a second, so unchanged ones must cost nothing.
-func (r *Registry) saveObserved(ctx context.Context, old, a store.Agent, t *track, subsChanged bool) error {
+// force says something else about the agent changed.
+func (r *Registry) saveObserved(ctx context.Context, old, a store.Agent, t *track, subsChanged, force bool) error {
 	now := r.d.Now().Unix()
 	a.State = t.state()
+	if a.Stopped && (a.State == StateIdle || a.State == StateWorking) {
+		a.State = StateOverLimit // see checkBudget
+	}
 	moved := a.State != old.State
-	if !moved && !subsChanged && a.Attention == old.Attention && a.Conversation == old.Conversation && a.Transcript == old.Transcript {
+	if !moved && !subsChanged && !force && a.Attention == old.Attention && a.Conversation == old.Conversation && a.Transcript == old.Transcript {
 		return nil
 	}
 	if moved {
@@ -347,7 +361,24 @@ func (r *Registry) saveObserved(ctx context.Context, old, a store.Agent, t *trac
 		}
 	}
 	r.publish(ctx, EventUpdated, a.SessionID)
+	r.giveTask(a)
 	return nil
+}
+
+// giveTask types the task the user gave a new agent, as their first
+// message, once the agent is ready for it. Called with mu held.
+func (r *Registry) giveTask(a store.Agent) {
+	task, ok := r.tasks[a.ID]
+	if !ok || a.State != StateIdle {
+		return
+	}
+	delete(r.tasks, a.ID)
+	go func() {
+		ctx := context.Background()
+		if err := r.Input(ctx, a.SessionID, a.ID, task, true); err != nil {
+			slog.Warn("giving an agent its task", "agent", a.ID, "err", err)
+		}
+	}()
 }
 
 // touchSession moves a session to the top of the list.
@@ -416,7 +447,7 @@ func (r *Registry) settleLocked(ctx context.Context, live []store.Agent) error {
 				}
 			}
 		}
-		if err := r.saveObserved(ctx, old, a, t, named); err != nil {
+		if err := r.saveObserved(ctx, old, a, t, named, false); err != nil {
 			return err
 		}
 	}
@@ -437,8 +468,8 @@ func (r *Registry) Seen(ctx context.Context, ref string) (View, error) {
 	}
 	changed := false
 	for _, a := range agents {
-		if a.Attention {
-			a.Attention, changed = false, true
+		if a.Attention || a.Alert != "" {
+			a.Attention, a.Alert, changed = false, "", true
 			if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
 				return View{}, err
 			}

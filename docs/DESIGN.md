@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.10 (Phases 3 to 7 implemented). Living document: change it as decisions change.
+> **Status:** v0.11 (Phases 3 to 8 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -24,7 +24,7 @@
 
 ## 1. Summary
 
-Tofu is a Go daemon (`tofu`) that runs on each Windows machine, keeps agent sessions alive inside a terminal multiplexer (**psmux** on Windows, **tmux** elsewhere), and serves a web UI over **Tailscale**. The same Svelte frontend runs in a **Tauri** desktop app (PC, laptop) and a **Tauri Android** app (phone). Sessions are shown as a readable chat built from agent transcripts, on the phone and on the desktop; the full terminal is one click away. The desktop also gets files, git (lazygit), a small editor, a kanban board per project and token tracking with limits.
+Tofu is a Go daemon (`tofu`) that runs on each Windows machine, keeps agent sessions alive inside a terminal multiplexer (**psmux** on Windows, **tmux** elsewhere), and serves a web UI over **Tailscale**. The same Svelte frontend runs in a **Tauri** desktop app (PC, laptop) and a **Tauri Android** app (phone). Sessions are shown as a readable chat built from agent transcripts, on the phone and on the desktop; the full terminal is one click away. The desktop also gets files, git (lazygit), a small editor, a kanban board per project and usage per task with budgets.
 
 Tofu is a window onto the agents, not a harness. Agents always run as their official, unmodified CLIs.
 
@@ -39,7 +39,7 @@ Tofu is a window onto the agents, not a harness. Agents always run as their offi
 - **G4. Parallelism without chaos.** Per-session state (working / needs input / done), notifications when an agent needs you.
 - **G5. One place for everything around the agent.** Files, viewers, editor, git, plans.
 - **G6. Know what runs where.** Device per session, device capabilities (e.g. Adobe MCPs on the PC).
-- **G7. Control spend.** Token/cost usage per session, soft and hard limits.
+- **G7. Control spend.** Each task's share of the subscription's 5-hour and weekly windows, with a budget that warns and stops (§18).
 - **G8. Work offline.** Local mode works with no network.
 
 ### Non-goals
@@ -158,7 +158,7 @@ tofu/
 │       ├── session/          # registry, state machine
 │       ├── adapters/         # adapter interface; claude/, agy/
 │       ├── ingest/           # hook + statusline intake
-│       ├── usage/            # samples, limits, enforcement
+│       ├── usage/            # transcript token reader, quota split (§18)
 │       ├── files/            # tree, read/write, watcher, path guard
 │       ├── board/            # .tofu/ cards & roadmap
 │       ├── device/           # device info, MCP discovery, discovery of peers
@@ -310,7 +310,7 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 | Statusline | In `~/.gemini/antigravity-cli/settings.json`: `"statusLine": {"type":"command","command":"tofu statusline agy --chain \"<previous>\"","stack_with_default":true}`. Run via `sh -c` (`cmd /c` on Windows), sent whenever agent state changes. |
 | Statusline fields used | `conversation_id`, `conversation_title`, `transcript_path`, `model.id`, `workspace.current_dir`, `version`, `context_window.*` (same shape as Claude), `agent_state` (`idle`, `working`, `tool_use`, `reviewing`, `authenticating`, `initializing`, `error`), `tool_confirmation_pending`, `pending_input_count`, `subagents[]`, `task_count`, `quota.<bucket>.{remaining_fraction\|remaining_amount, reset_time, reset_in_seconds}`, `cost.{total_usd, estimated}`, `email`, `plan_tier`. |
 | Needs-input signal | `tool_confirmation_pending == true`, also set when a subagent asks. (`pending_input_count` counts messages the user queued, so it is not a signal.) Questions (`ask_question`) only show as `tool_use`, so while agy works the screen is checked for a dialog too (§9.6). |
-| Account quota | `agy usage --json` (agy ≥ 1.5.22), polled at most every 5 min while agy sessions exist. |
+| Account quota | From the statusline's `quota` (§18). `agy usage --json` (agy ≥ 1.5.22) gives the same buckets (`gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`) and is not polled. agy reports no cost. |
 | Transcript | `transcript_path` (`~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/`): the hook gives `transcript_full.jsonl`, next to it is a shortened `transcript.jsonl` with the arguments JSON-encoded twice; the parser reads both. The results of a step's *n* calls are the next *n* steps. Format undocumented → fixtures + loose parser. |
 | Resume | `agy --conversation <id>` (verified on 1.5.30; it reports the same conversation id again). |
 | Input | The input box drops `“ ” ’ — … • → €` and similar; Tofu replaces them (ADR 0008). |
@@ -452,7 +452,10 @@ CREATE TABLE agents (
   mux_session TEXT, mux_window TEXT, mux_pane TEXT,
   agent_session_id TEXT,              -- Claude session_id / agy conversationId
   transcript_path TEXT, cwd TEXT, worktree TEXT, branch TEXT,
-  soft_limit_usd REAL, hard_limit_usd REAL,
+  task TEXT,                          -- typed in once the agent is ready (§18)
+  warn_pct REAL, stop_pct REAL, sub_warn_pct REAL, -- its own budget; NULL = the default
+  stopped INTEGER NOT NULL DEFAULT 0, -- reached its budget
+  alert TEXT NOT NULL DEFAULT '',     -- warn | sub: past a warning, until the user looks
   created_at INTEGER, updated_at INTEGER, ended_at INTEGER
 );
 CREATE TABLE subagents (
@@ -463,15 +466,20 @@ CREATE TABLE subagents (
   PRIMARY KEY (agent_id, id)
 );
 CREATE TABLE events (id INTEGER PRIMARY KEY, agent_id TEXT, ts INTEGER, kind TEXT, payload TEXT);
-CREATE TABLE usage_samples (
-  agent_id TEXT, ts INTEGER, cost_usd REAL, cost_estimated INTEGER,
-  input_tokens INTEGER, output_tokens INTEGER, ctx_used_pct REAL, model TEXT
+CREATE TABLE usage (                -- one row per agent ('' owner) and per subagent (§18)
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  owner TEXT NOT NULL,                -- '' = the agent, else the subagent id
+  path TEXT, read_to INTEGER, last_id TEXT, last TEXT, -- where its transcript was read to
+  input_tokens INTEGER, output_tokens INTEGER, cache_read_tokens INTEGER, cache_write_tokens INTEGER,
+  share_5h REAL, share_week REAL,     -- its estimated % of each window
+  warned INTEGER,
+  PRIMARY KEY (agent_id, owner)
 );
-CREATE TABLE account_quota (agent TEXT, bucket TEXT, ts INTEGER, used_pct REAL, resets_at INTEGER);
+CREATE TABLE account_quota (pool TEXT, bucket TEXT, ts INTEGER, used_pct REAL, resets_at INTEGER); -- bucket = 5h | week
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- changes made in the app (ADR 0009)
 ```
 
-Retention: ended sessions (with their agents, subagents, events, usage) after `sessions.retention_days` (30); `events` 30 days; `usage_samples` downsampled to 1/min after 24 h.
+Retention: ended sessions (with their agents, subagents, events, usage) after `sessions.retention_days` (30); `events` and `account_quota` 30 days.
 
 ### 10.3 Project state in the repo (`.tofu/`, synced with git)
 
@@ -483,7 +491,8 @@ Retention: ended sessions (with their agents, subagents, events, usage) after `s
 │   └── <ulid>.md         # one card per file (fewer merge conflicts across devices)
 ├── sessions/
 │   └── <ulid>.md         # handoff summaries written at session end (optional)
-└── layout.json           # windows to recreate on restore
+├── layout.json           # windows to recreate on restore
+└── worktrees/<name>/     # agents' worktrees (§18); never synced: listed in .git/info/exclude
 ```
 
 Card file:
@@ -515,7 +524,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `GET /device` | name, os, version, tags, agents installed (+versions), MCP server names, power/battery, online peers seen |
 | `GET /peers` | the owner's other machines on Tailscale: `{peers: [{name, url, os, online, tofu}]}`; `tofu` = a daemon answers there (S16) |
 | `POST /stop` | ends the daemon, for `tofu stop` and the installer. Only from this device; agents keep running |
-| `GET /settings` · `PATCH /settings` | `{notify: {on, url, topic, details, idle_after_minutes}, power: {keep_awake, release_after_minutes}, status}`; PATCH takes `on`, `url`, `topic` ("" = new one), `details`, `keep_awake` (ADR 0009) |
+| `GET /settings` · `PATCH /settings` | `{notify: {on, url, topic, details, idle_after_minutes}, power: {keep_awake, release_after_minutes}, budget: {warn_pct, stop_pct, sub_warn_pct}, status}`; PATCH takes `on`, `url`, `topic` ("" = new one), `details`, `keep_awake`, `budget` (ADR 0009, ADR 0012) |
 | `POST /notify/test` | sends a test notification; 502 if the server refuses |
 | `GET /projects` · `POST /projects` `{root, slug?}` · `DELETE /projects/{p}` | registered projects; delete refuses builtin/config projects and projects with live sessions; never touches files |
 | `POST /projects` `{parent, name, git?}` | new project: creates folder `name` inside `parent` (which must be inside the user's home, ADR 0006), optional `git init`, registers it |
@@ -526,11 +535,11 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST /sessions/{s}/end` | kill all its agents; session becomes history |
 | `POST /sessions/{s}/seen` | the user has it on screen: clears `attention` |
 | `DELETE /sessions/{s}` | delete an ended session from history (409 if live) |
-| `POST /sessions/{s}/agents` | `{kind, worktree?, prompt?, limits?}` → add an agent (reopens an ended session) |
+| `POST /sessions/{s}/agents` | `{kind, task?, worktree?, warn_pct?, stop_pct?, sub_warn_pct?}` → add an agent (reopens an ended session). `worktree` = a name: the agent starts in `.tofu/worktrees/<name>` on branch `tofu/<name>` |
 | `GET /sessions/{s}/agents/{a}` · `DELETE …/agents/{a}` | detail · kill that agent's multiplexer session |
-| `PATCH /sessions/{s}/agents/{a}` | `{soft_limit_usd?, hard_limit_usd?}` |
-| `POST …/agents/{a}/input` | `{text, submit: true}` → typed, line breaks included, then Enter. 409 while a dialog is open |
-| `POST …/agents/{a}/keys` | `{keys: ["Escape"]}` (allow-listed key names) |
+| `PATCH /sessions/{s}/agents/{a}` | `{task?, warn_pct?, stop_pct?, sub_warn_pct?, default?}`: its budget, live. Raised past what it used, a stopped agent may go on |
+| `POST …/agents/{a}/input` | `{text, submit: true}` → typed, line breaks included, then Enter. 409 while a dialog is open or the agent reached its budget |
+| `POST …/agents/{a}/keys` | `{keys: ["Escape"]}` (allow-listed key names; only `Escape` and `C-c` once it reached its budget) |
 | `GET …/agents/{a}/transcript?sub=&conversation=&before=&after=&limit=&wait=` | `{items, start, end, conversation, reset, progress}` (§9.6): the latest page, the one before `before`, or what came after `after`. `wait` (s, max 25) holds the request until there is something new. `sub` = a subagent |
 | `GET …/agents/{a}/transcript/image?conversation=&item=&n=&sub=` | the `n`-th image of an item (§9.6, S13) |
 | `GET …/agents/{a}/prompt` | `{prompt}`: the dialog on screen `{id, title, body, multi, options[], submit?}`, or null |
@@ -544,11 +553,12 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `GET /projects/{p}/secrets?path=` | a secret file without its values: `{etag, editable, binary?, lines: [{id, kind, key?, text?, off?, empty?}]}` (S6) |
 | `POST /projects/{p}/secrets/reveal?path=` `{line}` · `PATCH …/secrets?path=` | one value · `{line, value}`, `{line, remove}` or `{key, value}`. Both need `If-Match` |
 | `GET/PUT/DELETE /projects/{p}/cards[/{id}]` · `GET/PUT /projects/{p}/roadmap` | board |
-| `POST /projects/{p}/worktrees` · `DELETE …/{name}` | `git worktree add/remove` |
-| `GET /usage?range=` | per-session and account quota |
+| `GET /projects/{p}/worktrees` · `POST …` `{name}` · `DELETE …/{name}?force=1` | Tofu's worktrees (`.tofu/worktrees/`) · add · remove (409 while a live agent works there; `force` drops changes) |
+| `GET /usage?project=` | `{windows, running, past, budget}`: account windows, running tasks with their share, tasks of the last 30 days (§18) |
 | `GET /extensions` | (Phase 9, §19.1) skills, plugins and MCP servers per agent on this device; secret values never included |
 | `GET /extensions/{agent}/{type}/{name}` · `PUT …` | (Phase 9, §19.1) export one item · install it here |
 | `POST /internal/hook/{agent}` · `POST /internal/statusline/{agent}` | **loopback only**, at the root (`TOFU_API/internal/…`), no token. Headers `X-Tofu-Agent`, `X-Tofu-Time`. Answers before processing (S7) |
+| `GET /internal/usage` | **loopback only**, header `X-Tofu-Agent`: the `/usage` report plus `self`, the asking agent's task. For `tofu usage` inside an agent |
 
 ### 11.2 WebSockets
 
@@ -642,9 +652,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - **Ended sessions** keep their conversation readable, with **Resume**.
 - **Files:** tree + viewer (md, pdf, image, audio waveform, video, text/code, secrets) + CodeMirror editor (§16).
 - **Board:** kanban per project (todo/doing/review/done) + roadmap; "start session from card".
-- **Usage:** per session, per project, account quotas (Claude `rate_limits`, agy `quota`).
+- **Usage:** account windows, running tasks with their share, past tasks, default budget (§18). Each agent's header has its budget meter.
 - **Extensions** (Phase 9, §19.1): skills, plugins and MCP servers as rows, device + agent as columns; pick what to share and where.
-- **Settings:** daemons, pairing, limits defaults, ntfy, integrations status (`tofu doctor` output).
+- **Settings:** daemons, pairing, ntfy, integrations status (`tofu doctor` output).
 
 ### 13.2 Phone requirements
 - Extra key row: Esc, Tab, Ctrl, ↑ ↓ ← →, `|`, `/`, `~`.
@@ -730,13 +740,29 @@ Decisions in ADR 0010.
 
 ---
 
-## 18. Usage and limits
+## 18. Usage and budgets (Phase 8, ADR 0012)
 
-- Metric: **`cost_usd`** per session (Claude `cost.total_cost_usd`; agy `cost.total_usd`, flagged `estimated`). On subscriptions this is an API-price-equivalent, used as a budget unit. Tokens recorded alongside.
-- Limits: per session (`soft_limit_usd`, `hard_limit_usd`), defaults per project in `.tofu/project.toml`, global defaults in config.
-- **Soft:** badge + notification once.
-- **Hard:** send `InterruptKeys()` to the pane, state `over_limit`, Tofu UI refuses new input until the limit is raised. (The user can still type in the terminal directly; Tofu is a guard rail, not a jail.)
-- Account quota panel: Claude `rate_limits` from statusline; agy `quota` from statusline + `agy usage --json`.
+The user is on subscriptions, so the unit is the account's own: **the 5-hour window and the week**, in %. Dollars are not used.
+
+- **Account windows:** Claude's statusline `rate_limits.five_hour` / `seven_day` (`used_percentage`, `resets_at`); agy's `quota.<group>-5h` /
+  `-weekly` (`1 - remaining_fraction`, `reset_time`). One pool per window family: `claude`, `agy-gemini`, `agy-3p` (an agy model is `gemini` or not).
+  Each reading is stored in `account_quota`.
+- **Tokens:** read from the transcripts, incrementally, the agent's and each subagent's (Claude `message.usage`, the last line of a `message.id`
+  wins; agy `input_tokens`, `cache_read_tokens`, `output_tokens` per step). Only files inside the agents' own transcript folders.
+- **Share (an estimate):** each rise of a window is split among the agents and subagents of that pool that worked since the last reading, by
+  weighted tokens (input + 1.25 × cache write + 0.1 × cache read + 5 × output). A reset (later `resets_at`) starts the window from 0; a fall only
+  sets the base. With one agent running, its share is exact.
+- **Budget per task**, in % of the 5-hour window: `warn_pct` (default 15), `stop_pct` (30), `sub_warn_pct` (5, per subagent). Defaults in Settings
+  (`[budget]` in config). Changed live from the agent's meter or with `PATCH …/agents/{a}`; 0 turns one off.
+  - **Warn:** `alert` set, notification once, cleared when the user opens the session.
+  - **Stop:** `Escape` sent once, `stopped`, state `over_limit`; Tofu refuses input (except Escape and C-c) until the budget is raised. (The user can
+    still type in the terminal; Tofu is a guard rail, not a jail.)
+  - **Subagents only warn:** stopping one would need a decision hook (§20, AGENTS.md rule 2).
+- **Parallel work:** "Add agent" takes a task (typed in once the agent is ready), an optional worktree and a budget, so a job can be split into
+  agents that can each be stopped. A worktree is `.tofu/worktrees/<name>` on branch `tofu/<name>` (`[a-z0-9-]`, ≤ 40), listed in
+  `.git/info/exclude`; removing one is refused while an agent works there.
+- **`tofu usage [--json]`:** what is left, the asking agent's own share and budget, what similar tasks cost. Read-only; an agent runs it only if
+  the user asks it to. Nothing is injected into agents.
 
 ---
 
@@ -823,9 +849,10 @@ root = 'C:\Users\you\code\tofu'
 [sessions]
 retention_days = 30                 # ended sessions kept in history; 0 = forever
 
-[limits]
-default_soft_usd = 2.0
-default_hard_usd = 5.0
+[budget]                            # in % of the 5-hour window; starting values, Settings win (ADR 0012)
+warn_pct = 15
+stop_pct = 30
+subagent_warn_pct = 5
 
 [notify]                            # starting values; changes made in Settings win (ADR 0009)
 ntfy_url = "https://ntfy.sh"
@@ -856,7 +883,8 @@ enabled = true
 | `tofu hook <agent>` | (called by agents) forward hook stdin to daemon |
 | `tofu statusline <agent> [--chain CMD]` | (called by agents) forward statusline, print line |
 | `tofu new <project> [agent] [--title T]` | new session (+ first agent) |
-| `tofu add <session> <agent>` | add an agent to a session |
+| `tofu add <session> <agent> [--task T] [--worktree NAME] [--warn %] [--stop %]` | add an agent to a session |
+| `tofu usage [--json]` | account windows, running and past tasks; inside an agent, its own share and budget (§18) |
 | `tofu ls [-a]` | sessions and their agents (`-a`: include history) |
 | `tofu attach <agent>` | attach in the current terminal (agent id or 6-char aid) |
 | `tofu end <session>` · `tofu rm <session>` | end all agents · delete from history |
@@ -886,7 +914,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 | **5.1 Chat on the desktop** | the reader as default view everywhere, live steps, goal and step list, images, details beside the chat. | On the PC, a session opens as a chat; a list of steps advances live with both agents; an image the agent opens is visible. |
 | **6. Files** | viewers (md, pdf, image, audio waveform, video, code), watcher, secret masking, editor with ETag. | View a new screenshot, a PDF and an audio waveform from the phone; edit `.env` safely. |
 | **7. Desktop app** | Tauri desktop wrap, multi-daemon client, `tailscale status` discovery, native Windows notifications. | Laptop app shows PC + laptop sessions in one list. |
-| **8. Worktrees + usage/limits** | worktree endpoints, usage samples, soft/hard limits, quota panel. | A hard limit interrupts a running agent and blocks new input from Tofu. |
+| **8. Worktrees + usage/budgets** ✅ | worktrees, Add agent with task + worktree + budget, usage per task and subagent from transcripts, budgets in % of the 5-hour window, usage view, `tofu usage`. | Reaching its budget interrupts a running agent and blocks new input from Tofu until raised. |
 | **9. Board + restore + extension sharing** | `.tofu/` cards/roadmap UI, start-from-card, `tofu init`, `tofu restore`; sharing skills, MCP servers and plugins between agents and devices (§19.1). | Card created on PC → visible on laptop after git pull → session started from it. A skill picked on the PC works in an agent on the laptop; a shared MCP server asks for its keys there and none are sent. |
 | **10. Android app** | Tauri Android build, pairing via QR, Tofu's own notifications (name, icon, buttons) instead of the ntfy app's; how they are delivered is still open. | APK installed on the phone; works over Tailscale. |
 | **P2 backlog** | board MCP server, WoL, Tofu config export/import, POSIX path display, deep links, ACP mode. | — |
@@ -903,7 +931,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 | Host is off when needed | Medium | Decide per task; offline state; optional WoL |
 | Laptop sleeps / battery while hosting | Medium | Keep-awake, battery badge, lid setting docs |
 | Reboot / Windows Update kills sessions | High | `tofu restore` layout; `claude --resume`; Windows Update active hours |
-| Usage limits hit faster in parallel | Medium | Limits and quota panel (§18) |
+| Usage limits hit faster in parallel | Medium | Budgets per task and the usage view (§18) |
 | Git Bash path conversion / CRLF bugs | Medium | `MSYS_NO_PATHCONV`, `.gitattributes`, native paths in daemon |
 | Same project active on two hosts | Medium | Per-project "active on" indicator; branch/worktree per host |
 | Terms changes | Low–Med | §20 rules; review on upgrades |
@@ -916,7 +944,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 1. **Secrets sync:** sops+age in git, or manual copy?
 2. **ntfy:** starts with public ntfy.sh and a secret topic (ADR 0009). Self-host on the VPS later? A server with login would need a token setting.
 3. **Frontend:** keep Svelte 5 [DECISION], or React?
-4. **Token limits scope:** per session only, or also per project per day?
+4. ~~**Token limits scope**~~: per task, in % of the 5-hour window (ADR 0012).
 5. **Board scope:** one board per project (current spec) OK?
 6. **Agents updating cards** via the Tofu MCP server (P2): yes/no?
 7. **Binary name:** keep `tofu` (OpenTofu collision) or `tofud`?
@@ -945,6 +973,9 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.11:** Phase 8. Budgets in % of the subscription's 5-hour window instead of dollars (§18, ADR 0012): each window's rises split among the agents
+  working by their tokens, warn/stop per task, warn-only per subagent. Add agent with task, worktree and budget; worktree endpoints; `GET /usage`,
+  `/internal/usage`, `tofu usage`. `usage_samples` replaced by `usage`; `agy usage --json` not polled.
 - **v0.10:** Phase 7. Desktop app for Windows with the daemon in its installer (§13.4, ADR 0011), Windows notifications (§14.1), other computers found by the
   daemon instead of the app (`GET /peers`, S16), `tofu start`/`tofu stop`, `POST /stop`. S9 spelled out.
 - **v0.9:** Phase 6. Viewers, live tree, editor and secret files (§16, ADR 0010, S6, S15). New endpoints `PUT …/file`, `file/link`, `secrets`; clients say

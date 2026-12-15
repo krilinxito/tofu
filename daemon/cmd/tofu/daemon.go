@@ -100,18 +100,22 @@ func runDaemon(args []string) error {
 		}
 	}
 	sort.Strings(agents)
+	set, err := settings.New(ctx, st, e.cfg)
+	if err != nil {
+		return err
+	}
 	reg := session.New(session.Deps{
 		Store: st, Mux: mx, Device: e.cfg.Device.Name, APIURL: e.cfg.APIURL(), Commands: cmds,
 		Transcripts: transcript.DefaultDirs(userHome(), os.Getenv("CLAUDE_CONFIG_DIR")),
+		Budget: func() store.Budget {
+			b := set.Get().Budget
+			return store.Budget{WarnPct: b.WarnPct, StopPct: b.StopPct, SubWarnPct: b.SubWarnPct}
+		},
 	})
 	if err := reg.Reconcile(ctx); err != nil {
 		slog.Warn("initial reconcile", "err", err)
 	}
 	go reg.Watch(ctx, 2*time.Second, e.cfg.Retention())
-	set, err := settings.New(ctx, st, e.cfg)
-	if err != nil {
-		return err
-	}
 
 	// Remote access (§12 S3) is limited to owner_login; by default that's the
 	// Tailscale login this device is signed in with.
