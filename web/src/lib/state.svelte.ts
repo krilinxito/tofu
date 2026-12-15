@@ -1,9 +1,10 @@
 import { watchActivity } from './alerts'
 import { ApiError, Daemon, type Paired } from './api'
 import { applyEvent, EventStream, type Watch } from './events'
-import { loadPaired, parseFragment, savePaired, upsert } from './pairing'
+import { openVault, Relock, RELOCK_MS, type Locked } from './lock'
+import { KEY as PAIRED_KEY, loadPaired, parseFragment, savePaired, upsert } from './pairing'
 import type { Mood } from './mood'
-import { inApp, native, onPhone, phone, type Opened, type Update } from './native'
+import { inApp, native, onPhone, phone, vault, type Opened, type Update } from './native'
 import { Push } from './push.svelte'
 import { Notices } from './notices'
 import { fromHash, toHash, type Route } from './route'
@@ -31,6 +32,7 @@ export type Theme = 'system' | 'light' | 'dark'
 
 const POLL_MS = 3000 // only for devices whose event stream is down
 const UPDATE_MS = 6 * 3600_000 // how often the desktop app asks for a newer version
+const RELOCK_CHECK_MS = RELOCK_MS + 1000
 
 function makeDev(p: Paired): Dev {
   return { url: p.url, name: p.name, api: new Daemon(p), online: null, error: '', info: null, sessions: [], projects: null, live: false }
@@ -82,6 +84,16 @@ class App {
   /** Notifications by push, in the Android app. */
   push = onPhone ? new Push(() => this.devices.map((d) => d.api)) : null
 
+  /** The Android app is locked (ADR 0017): no devices, nothing shown. null = open. */
+  locked = $state<Locked | null>(onPhone ? { reason: 'locked', message: '' } : null)
+  /** The fingerprint or PIN prompt is up. */
+  unlocking = $state(false)
+  #relock = new Relock()
+  #relockTimer = 0
+  /** A notification tapped while locked: opened after unlocking. */
+  #pendingOpen: Opened | null = null
+  #saving: Promise<unknown> = Promise.resolve()
+
   #timer = 0
   #noticeTimer = 0
   #toastTimer = 0
@@ -90,8 +102,9 @@ class App {
   #onfile = new Map<string, (path: string) => void>()
 
   start() {
-    let paired = loadPaired()
-    const f = parseFragment(location.hash)
+    // On the phone the devices stay in the vault until the user unlocks.
+    let paired = onPhone ? [] : loadPaired()
+    const f = onPhone ? null : parseFragment(location.hash)
     if (f) {
       // The daemon that served this page: its origin is its API address.
       paired = upsert(paired, { url: location.origin, token: f.token, name: f.name })
@@ -110,6 +123,7 @@ class App {
     this.#timer = window.setInterval(() => !document.hidden && this.refresh(true), POLL_MS)
     document.addEventListener('visibilitychange', () => {
       this.hidden = document.hidden
+      if (onPhone) this.#phoneVisibility()
       if (!document.hidden) this.wakeUp()
     })
     window.addEventListener('online', () => this.wakeUp())
@@ -153,11 +167,100 @@ class App {
 
   #startPhone() {
     const open = (o: Opened) => {
-      if (o.device && o.session && this.dev(o.device)) this.route = { name: 'session', device: o.device, id: o.session }
+      // Tapped while locked: it opens once the user has unlocked.
+      if (this.locked) this.#pendingOpen = o
+      else this.#open(o)
     }
     phone.opened().then(open, () => {})
     phone.onOpen(open).catch(() => {})
     this.push?.start().catch(() => {})
+    this.unlock()
+  }
+
+  #open(o: Opened) {
+    if (o.device && o.session && this.dev(o.device)) this.route = { name: 'session', device: o.device, id: o.session }
+  }
+
+  /** Asks for the fingerprint or PIN and opens the paired devices. */
+  async unlock() {
+    if (!onPhone || !this.locked || this.unlocking) return
+    this.unlocking = true
+    this.#relock.busy = true
+    let r: Awaited<ReturnType<typeof openVault>>
+    try {
+      r = await openVault(vault, localStorage)
+    } catch (e) {
+      r = { reason: 'failed', message: String(e) }
+    } finally {
+      this.unlocking = false
+      this.#relock.busy = false
+      this.#relock.reset()
+    }
+    if (!Array.isArray(r)) {
+      this.locked = r
+      return
+    }
+    this.locked = null
+    this.devices = r.map(makeDev)
+    this.devices.forEach((d) => this.#listen(d))
+    this.refresh()
+    this.push?.sync()
+    const o = this.#pendingOpen
+    this.#pendingOpen = null
+    if (o) this.#open(o)
+  }
+
+  /** Locks: forgets the tokens, closes every connection and hides everything.
+   * Agents keep running; only this phone's view of them goes. */
+  lock() {
+    if (!onPhone || this.locked) return
+    this.#streams.forEach((s) => s.stop())
+    this.#streams.clear()
+    this.#onfile.clear()
+    this.devices = []
+    this.sheet = null
+    this.locked = { reason: 'locked', message: '' }
+  }
+
+  /** "Pair again" after the key was lost: an empty, open app. */
+  startOver() {
+    if (this.locked?.reason !== 'invalidated' && this.locked?.reason !== 'failed') return
+    vault.reset().catch(() => {})
+    localStorage.removeItem(PAIRED_KEY)
+    this.locked = null
+    this.devices = []
+    this.route = { name: 'settings' }
+  }
+
+  #phoneVisibility() {
+    clearTimeout(this.#relockTimer)
+    const now = Date.now()
+    if (document.hidden) {
+      this.#relock.hide(now)
+      // Timers may sleep in the background; coming back checks too.
+      this.#relockTimer = window.setTimeout(() => this.#relock.due(Date.now()) && this.lock(), RELOCK_CHECK_MS)
+      return
+    }
+    // Back after a while: lock and ask. A prompt the user cancelled isn't
+    // asked again by itself (the prompt may hide the page); they tap Unlock.
+    if (this.#relock.show(now)) {
+      this.lock()
+      this.unlock()
+    } else if (this.locked?.reason === 'no_lock') this.unlock() // maybe they set one now
+  }
+
+  /** Saves the paired devices: in the vault on the phone (never while
+   * locked, when the list is empty), in localStorage elsewhere. */
+  #store(list: Paired[]) {
+    if (!onPhone) return savePaired(list)
+    if (this.locked) return
+    const data = JSON.stringify(list)
+    this.#saving = this.#saving
+      .then(() => vault.save(data))
+      .then(
+        (r) => r.status !== 'ok' && this.notify(r.status === 'no_lock' ? 'Turn on a screen lock to keep devices' : `Couldn't save the devices: ${r.message}`, 'grumpy'),
+        (e) => this.notify(`Couldn't save the devices: ${e}`, 'grumpy'),
+      )
   }
 
   /** Pairs the desktop app with this device's daemon, starting it if needed. */
@@ -282,7 +385,7 @@ class App {
       existing.info = null
     } else if (first) this.devices.unshift(makeDev(p))
     else this.devices.push(makeDev(p))
-    savePaired(upsert(this.paired(), p))
+    this.#store(upsert(this.paired(), p))
     this.#listen(this.dev(p.url)!)
   }
 
@@ -302,7 +405,7 @@ class App {
   unpair(url: string) {
     const d = this.dev(url)
     if (d) this.push?.forget(d.api)
-    savePaired(this.paired().filter((p) => p.url !== url))
+    this.#store(this.paired().filter((p) => p.url !== url))
     this.#streams.get(url)?.stop()
     this.#streams.delete(url)
     this.devices = this.devices.filter((d) => d.url !== url)
@@ -315,7 +418,7 @@ class App {
 
   private rename(d: Dev, name: string) {
     d.name = name
-    savePaired(this.paired().map((p) => (p.url === d.url ? { ...p, name } : p)))
+    this.#store(this.paired().map((p) => (p.url === d.url ? { ...p, name } : p)))
   }
 
   setTheme(t: Theme) {

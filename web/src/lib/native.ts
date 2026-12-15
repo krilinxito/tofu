@@ -62,6 +62,36 @@ export interface Opened {
   session?: string
 }
 
+/** What the vault answers (ADR 0017). */
+export interface VaultAnswer {
+  status: 'ok' | 'cancelled' | 'no_lock' | 'invalidated' | 'failed'
+  message?: string
+  /** The paired devices as JSON, from unlock. */
+  devices?: string
+}
+
+/** The paired devices, encrypted with a key that opens only with the
+ * fingerprint or the phone's PIN (TofuPlugin.kt, Vault.kt). */
+export interface Vault {
+  status(): Promise<{ secure: boolean; stored: boolean }>
+  /** Encrypts; no prompt. */
+  save(data: string): Promise<VaultAnswer>
+  /** Prompts and decrypts. Nothing stored: no prompt, `[]`. */
+  unlock(): Promise<VaultAnswer>
+  /** Prompts only, before showing something sensitive. */
+  confirm(): Promise<VaultAnswer>
+  /** Forgets the devices and the key. */
+  reset(): Promise<VaultAnswer>
+}
+
+export const vault: Vault = {
+  status: () => invoke('plugin:tofu|vault_status'),
+  save: (data) => invoke('plugin:tofu|vault_save', { data }),
+  unlock: () => invoke('plugin:tofu|vault_unlock'),
+  confirm: () => invoke('plugin:tofu|vault_confirm'),
+  reset: () => invoke('plugin:tofu|vault_reset'),
+}
+
 export const phone = {
   opened: () => invoke<Opened>('plugin:tofu|opened'),
   state: () => invoke<PushState>('plugin:tofu|state'),

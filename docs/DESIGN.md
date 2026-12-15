@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.15.1 (Phases 3 to 10 implemented). Living document: change it as decisions change.
+> **Status:** v0.16 (Phases 3 to 10 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -589,7 +589,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   (`tailscale status --json`); with neither, every remote request is refused.
 - **S4.** **Pairing.** `tofu pair` and Settings → Pair show a link + QR `https://pc.<tailnet>.ts.net/#pair=<token>&name=<device>` (the token
   is in the fragment, so it never reaches a server or log). Opening it stores `{name, url, token}` in that client; the Android
-  app (ADR 0014) reads the same QR code with its camera, or takes the link pasted. Tokens can be rotated (`tofu token rotate`).
+  app (ADR 0014) reads the same QR code with its camera, or takes the link pasted. Browsers and the desktop app keep it in `localStorage`;
+  the Android app keeps it encrypted behind the fingerprint or PIN (S17). Tokens can be rotated (`tofu token rotate`).
 - **S5.** File API paths are resolved and MUST stay inside a registered project root (reject `..`, symlinks escaping root, UNC paths).
   **One exception (ADR 0006):** the folder picker (`GET /fs/dirs`, `POST /projects {parent,…}`) works inside the user's home
   folder. It lists folder names only (never files or contents), skips and refuses hidden folders (dot-names, Windows
@@ -619,6 +620,11 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   PNG, JPEG, GIF or WebP; they are served with that type, `nosniff` and a `sandbox` CSP.
 - **S15.** **File links** (ADR 0010). Players and downloads can't send the token, so the daemon gives them a random address for one file. It dies an
   hour after its last use, with the token, and with the daemon. S3, S5 and S8 are checked on every use, and secret files never get one.
+- **S17.** **The phone's lock** (ADR 0017). The Android app keeps the paired devices in a file encrypted with a key from Android Keystore that opens
+  only with the fingerprint or the phone's PIN (on every use on Android 11+, for 15 s after an unlock before). It asks at start and after 2 minutes
+  in the background; while locked the page holds no token, closes every socket and shows only the lock screen. The pairing code needs the
+  fingerprint or PIN again. No screen lock: nothing is stored. The app's data is never backed up or transferred (`allowBackup="false"`, backup and
+  data-extraction rules), and its window is `FLAG_SECURE`.
 - **S16.** **Looking for other devices** (`GET /peers`): only machines of the same Tailscale login, not shared or tagged ones. The daemon asks them without any
   token and follows no redirects. Pairing always needs the other device's link.
 
@@ -1019,6 +1025,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.16:** The Android app keeps its tokens behind the fingerprint or PIN (S17, ADR 0017): an encrypted vault instead of `localStorage`, a lock at
+  start and after 2 minutes away, the pairing code behind another unlock, no backups, `FLAG_SECURE`.
 - **v0.15.1:** Remote requests without a Tailscale identity are refused (S3, ADR 0016): tagged devices and Funnel no longer get in with the token
   alone. `/internal` and the API share one check for "came through a proxy" (S7).
 - **v0.15:** The desktop app updates itself from the GitHub releases (§13.4, ADR 0015).

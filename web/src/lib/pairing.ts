@@ -49,17 +49,24 @@ export function upsert(list: Paired[], d: Paired): Paired[] {
   return out
 }
 
-const KEY = 'tofu.devices'
+/** Where browsers and the desktop app keep the paired devices. The Android
+ * app kept them here before 0.13; now it only moves them out (lock.ts). */
+export const KEY = 'tofu.devices'
 
-export function loadPaired(storage: Storage = localStorage): Paired[] {
+/** The paired devices in `json`; bad entries are dropped. */
+export function parsePaired(json: string | null): Paired[] {
   try {
-    const v = JSON.parse(storage.getItem(KEY) ?? '[]')
+    const v = JSON.parse(json ?? '[]')
     return Array.isArray(v)
       ? v.filter((d) => d && typeof d.url === 'string' && TOKEN.test(d.token)).map((d) => ({ url: d.url, token: d.token, name: String(d.name ?? '') }))
       : []
   } catch {
     return []
   }
+}
+
+export function loadPaired(storage: Storage = localStorage): Paired[] {
+  return parsePaired(storage.getItem(KEY))
 }
 
 export function savePaired(list: Paired[], storage: Storage = localStorage) {

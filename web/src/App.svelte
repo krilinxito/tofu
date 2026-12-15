@@ -3,6 +3,7 @@
   import { app } from './lib/state.svelte'
   import Extensions from './lib/components/Extensions.svelte'
   import Home from './lib/components/Home.svelte'
+  import Lock from './lib/components/Lock.svelte'
   import NewSession from './lib/components/NewSession.svelte'
   import Projects from './lib/components/Projects.svelte'
   import SessionView from './lib/components/SessionView.svelte'
@@ -41,34 +42,39 @@
   const showMain = $derived(!app.narrow || app.route.name !== 'home' || app.devices.length === 0)
 </script>
 
-<div class="app" class:narrow={app.narrow}>
-  {#if showSide && app.devices.length > 0}
-    <Sidebar />
-    {#if !app.narrow && showMain}<Resizer name="side" panel="before" min={200} max={480} />{/if}
-  {/if}
-  {#if showMain}
-    <main>
-      {#if app.route.name === 'session'}
-        {#key app.route.device + app.route.id}
-          <SessionView device={app.route.device} id={app.route.id} />
-        {/key}
-      {:else if app.route.name === 'projects'}
-        <Projects device={app.route.device} project={app.route.project} board={app.route.board} />
-      {:else if app.route.name === 'settings'}
-        <Settings />
-      {:else if app.route.name === 'usage'}
-        <UsageView />
-      {:else if app.route.name === 'extensions'}
-        <Extensions />
-      {:else}
-        <Home />
-      {/if}
-    </main>
-  {/if}
-</div>
+{#if app.locked}
+  <!-- Nothing else is mounted, so every terminal's socket closes too. -->
+  <Lock />
+{:else}
+  <div class="app" class:narrow={app.narrow}>
+    {#if showSide && app.devices.length > 0}
+      <Sidebar />
+      {#if !app.narrow && showMain}<Resizer name="side" panel="before" min={200} max={480} />{/if}
+    {/if}
+    {#if showMain}
+      <main>
+        {#if app.route.name === 'session'}
+          {#key app.route.device + app.route.id}
+            <SessionView device={app.route.device} id={app.route.id} />
+          {/key}
+        {:else if app.route.name === 'projects'}
+          <Projects device={app.route.device} project={app.route.project} board={app.route.board} />
+        {:else if app.route.name === 'settings'}
+          <Settings />
+        {:else if app.route.name === 'usage'}
+          <UsageView />
+        {:else if app.route.name === 'extensions'}
+          <Extensions />
+        {:else}
+          <Home />
+        {/if}
+      </main>
+    {/if}
+  </div>
 
-{#if app.sheet === 'new'}
-  <NewSession />
+  {#if app.sheet === 'new'}
+    <NewSession />
+  {/if}
 {/if}
 <Toast />
 

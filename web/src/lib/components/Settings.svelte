@@ -8,7 +8,7 @@
   import ThisApp from './ThisApp.svelte'
   import ThisPhone from './ThisPhone.svelte'
   import ScanButton from './ScanButton.svelte'
-  import { inApp, onPhone } from '../native'
+  import { inApp, onPhone, vault } from '../native'
   import type { IconName } from '../icons'
 
   let link = $state('')
@@ -16,12 +16,26 @@
   let linkError = $state('')
   let pairURL = $state(app.devices.find((d) => d.info?.url)?.url ?? app.devices[0]?.url ?? '')
   let copied = $state(false)
+  // On the phone the code is shown only after the fingerprint or PIN (ADR 0017).
+  let revealed = $state(!onPhone)
+  let revealError = $state('')
+
+  async function reveal() {
+    revealError = ''
+    try {
+      const r = await vault.confirm()
+      if (r.status === 'ok') revealed = true
+      else if (r.status !== 'cancelled') revealError = r.message || "Couldn't check it's you."
+    } catch (e) {
+      revealError = String(e)
+    }
+  }
 
   const pairDev = $derived(app.dev(pairURL))
   // Phones reach a daemon through `tailscale serve` (DESIGN §12 S4).
   const phoneLink = $derived(pairDev?.info?.url ? pairLink(pairDev.info.url, { ...pairDev.api.dev, name: pairDev.name }) : '')
   const qr = $derived.by(() => {
-    if (!phoneLink) return ''
+    if (!phoneLink || !revealed) return ''
     const q = qrcode(0, 'M')
     q.addData(phoneLink)
     q.make()
@@ -104,7 +118,13 @@
           {/each}
         </div>
       {/if}
-      {#if phoneLink}
+      {#if phoneLink && !revealed}
+        <div class="row">
+          <span class="main muted small">The code contains this device's token.</span>
+          <button class="btn" onclick={reveal}><Icon name="eye" size={14} />Show pairing code</button>
+        </div>
+        {#if revealError}<p class="error">{revealError}</p>{/if}
+      {:else if phoneLink}
         <div class="pair">
           <div class="qr">{@html qr}</div>
           <div class="pair-text">
