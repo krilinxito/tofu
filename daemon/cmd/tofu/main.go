@@ -30,6 +30,11 @@ Usage:
   tofu project ls
   tofu project add <path> [--slug S]       register a folder as a project
   tofu project rm <slug>                   unregister (never deletes files)
+  tofu init [path]                         set a folder up for Tofu (.tofu/ with the board) and register it
+  tofu layout <project>                    save its open sessions to .tofu/layout.json
+  tofu restore <address | folder> [--into DIR] [--start]
+                                           clone or pull a project, set this device up for it
+                                           and (--start) open its saved sessions
 
   tofu integrate [--agent claude|agy] [--remove]
                                            let agents report their state (hooks + statusline)
@@ -73,6 +78,12 @@ func main() {
 		err = runEnd(args)
 	case "rm":
 		err = runRm(args)
+	case "init":
+		err = runInit(args)
+	case "layout":
+		err = runLayout(args)
+	case "restore":
+		err = runRestore(args)
 	case "project":
 		err = runProject(args)
 	case "attach":

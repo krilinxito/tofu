@@ -17,6 +17,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/agent"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
+	"github.com/krilinxito/tofu/daemon/internal/ext"
 	"github.com/krilinxito/tofu/daemon/internal/notify"
 	"github.com/krilinxito/tofu/daemon/internal/power"
 	"github.com/krilinxito/tofu/daemon/internal/project"
@@ -42,6 +43,8 @@ type Server struct {
 	Stop func()
 	// Home is the folder the picker may browse (ADR 0006); "" disables it.
 	Home string
+	// Ext reads and installs the agents' extensions (ADR 0013); nil = off.
+	Ext *ext.Manager
 	// Ctx ends PTY bridges when the daemon shuts down.
 	Ctx context.Context
 	// Attach serves a PTY bridge; replaced in tests.
@@ -91,6 +94,18 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET "+v1+"/projects/{p}/worktrees", s.listWorktrees)
 	api.HandleFunc("POST "+v1+"/projects/{p}/worktrees", s.addWorktree)
 	api.HandleFunc("DELETE "+v1+"/projects/{p}/worktrees/{name}", s.removeWorktree)
+	api.HandleFunc("GET "+v1+"/projects/{p}/cards", s.listCards)
+	api.HandleFunc("POST "+v1+"/projects/{p}/cards", s.addCard)
+	api.HandleFunc("GET "+v1+"/projects/{p}/cards/{id}", s.getCard)
+	api.HandleFunc("PUT "+v1+"/projects/{p}/cards/{id}", s.putCard)
+	api.HandleFunc("DELETE "+v1+"/projects/{p}/cards/{id}", s.deleteCard)
+	api.HandleFunc("POST "+v1+"/projects/{p}/cards/{id}/start", s.startCard)
+	api.HandleFunc("GET "+v1+"/projects/{p}/roadmap", s.getRoadmap)
+	api.HandleFunc("PUT "+v1+"/projects/{p}/roadmap", s.putRoadmap)
+	api.HandleFunc("GET "+v1+"/extensions", s.listExtensions)
+	api.HandleFunc("GET "+v1+"/extensions/{agent}/{type}/{name}", s.getExtension)
+	api.HandleFunc("PUT "+v1+"/extensions/{agent}/{type}/{name}", s.putExtension)
+	api.HandleFunc("PUT "+v1+"/extensions/{agent}/{type}/{name}/local", s.markExtension)
 	api.HandleFunc("GET "+v1+"/projects/{p}/file", s.file)
 	api.HandleFunc("PUT "+v1+"/projects/{p}/file", s.writeFile)
 	api.HandleFunc("POST "+v1+"/projects/{p}/file/link", s.linkFile)

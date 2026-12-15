@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/agent"
+	"github.com/krilinxito/tofu/daemon/internal/repo"
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
@@ -41,5 +42,21 @@ func TestPrintUsage(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
+	}
+}
+
+func TestLayoutOf(t *testing.T) {
+	vs := []session.View{
+		{Session: store.Session{Title: "Search"}, Agents: []store.Agent{{Kind: "claude", Worktree: "search", Task: "secret plan"}, {Kind: "shell", EndedAt: 5}}},
+		{Session: store.Session{Title: "Done"}, Agents: []store.Agent{{Kind: "agy", EndedAt: 9}}},
+	}
+	l := layoutOf(vs)
+	if len(l.Sessions) != 1 || len(l.Sessions[0].Agents) != 1 || l.Sessions[0].Agents[0] != (repo.LayoutAgent{Kind: "claude", Worktree: "search"}) {
+		t.Fatalf("%+v", l)
+	}
+	var b strings.Builder
+	printLayout(&b, l)
+	if b.String() != "  Search: claude in worktree search\n" {
+		t.Fatalf("%q", b.String())
 	}
 }

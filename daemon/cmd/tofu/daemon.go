@@ -16,6 +16,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/api"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
 	"github.com/krilinxito/tofu/daemon/internal/config"
+	"github.com/krilinxito/tofu/daemon/internal/ext"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/notify"
 	"github.com/krilinxito/tofu/daemon/internal/power"
@@ -138,6 +139,7 @@ func runDaemon(args []string) error {
 		Registry: reg, Projects: projects, Auth: e.auth, OwnerLogin: owner, Ctx: ctx,
 		Origins: api.OriginPolicy{Extra: e.cfg.CORSOrigins},
 		Home:    userHome(),
+		Ext:     extensions(e.dataDir),
 		Peers:   tailnet.Peers,
 		Stop:    stop,
 		Device: api.DeviceInfo{
@@ -183,6 +185,18 @@ func watchSessions(ctx context.Context, reg *session.Registry, n *notify.Watcher
 			return
 		case <-t.C:
 		}
+	}
+}
+
+// extensions reads and installs the agents' extensions (ADR 0013).
+func extensions(dataDir string) *ext.Manager {
+	h := userHome()
+	if h == "" {
+		return nil
+	}
+	return &ext.Manager{
+		Home: h, ClaudeDir: os.Getenv("CLAUDE_CONFIG_DIR"), Run: ext.Exec, Installed: ext.HasCommand,
+		BackupDir: filepath.Join(dataDir, "backups"), MarksFile: filepath.Join(dataDir, "extensions-local.json"),
 	}
 }
 

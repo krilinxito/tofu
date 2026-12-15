@@ -193,3 +193,33 @@ func RemoveWorktree(ctx context.Context, root, name string, force bool) error {
 	}
 	return nil
 }
+
+// WorktreeSlug makes a worktree name from free text, such as a card's
+// title: lower case ASCII letters, digits and dashes, at most 40. It may
+// return "" when nothing usable is left.
+func WorktreeSlug(s string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(s) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
+			b.WriteRune(r)
+			dash = false
+		case b.Len() > 0 && !dash:
+			b.WriteByte('-')
+			dash = true
+		}
+		if b.Len() >= 40 {
+			break
+		}
+	}
+	out := strings.TrimRight(b.String(), "-")
+	if len(out) > 40 {
+		out = strings.TrimRight(out[:40], "-")
+	}
+	return out
+}
+
+// ExcludeWorktrees lists Tofu's worktrees folder in the repository's
+// .git/info/exclude, for `tofu init`.
+func ExcludeWorktrees(ctx context.Context, root string) error { return exclude(ctx, root) }

@@ -1,0 +1,29 @@
+[
+  {
+    "id": "example-plugin@example-market",
+    "version": "0.5.0",
+    "scope": "user",
+    "enabled": true,
+    "installPath": "C:\\Users\\you\\.claude\\plugins\\cache\\example-market\\example-plugin\\0.5.0",
+    "installedAt": "2026-12-14T00:04:11.244Z",
+    "lastUpdated": "2026-12-14T00:04:11.244Z",
+    "mcpServers": { "example": { "type": "http", "url": "https://example.com/mcp" } },
+    "mcpServerNamespace": "example",
+    "projectEnabled": true
+  },
+  {
+    "id": "icons@synced",
+    "version": "1.0.0",
+    "scope": "synced",
+    "enabled": true,
+    "installPath": "C:\\Users\\you\\.claude\\plugins\\synced\\bucket\\plugin"
+  },
+  {
+    "id": "cc-plugin-agents-md@builtin",
+    "version": "unknown",
+    "scope": "user",
+    "enabled": true,
+    "hasUserConfig": true,
+    "displayName": "AGENTS.md"
+  }
+]

@@ -122,3 +122,18 @@ func TestWorktreeRefusals(t *testing.T) {
 		t.Fatalf("subfolder: %v", err)
 	}
 }
+
+func TestWorktreeSlug(t *testing.T) {
+	for in, want := range map[string]string{
+		"Add PDF viewer":           "add-pdf-viewer",
+		"  ¿Arreglar  login?":      "arreglar-login",
+		"ñandú":                    "and",
+		"!!!":                      "",
+		strings.Repeat("abc ", 20): "abc-abc-abc-abc-abc-abc-abc-abc-abc-abc",
+	} {
+		got := WorktreeSlug(in)
+		if got != want || (got != "" && !worktreeName.MatchString(got)) {
+			t.Errorf("%q → %q, want %q", in, got, want)
+		}
+	}
+}

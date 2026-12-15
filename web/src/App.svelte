@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { app } from './lib/state.svelte'
+  import Extensions from './lib/components/Extensions.svelte'
   import Home from './lib/components/Home.svelte'
   import NewSession from './lib/components/NewSession.svelte'
   import Projects from './lib/components/Projects.svelte'
@@ -50,11 +51,13 @@
           <SessionView device={app.route.device} id={app.route.id} />
         {/key}
       {:else if app.route.name === 'projects'}
-        <Projects device={app.route.device} project={app.route.project} />
+        <Projects device={app.route.device} project={app.route.project} board={app.route.board} />
       {:else if app.route.name === 'settings'}
         <Settings />
       {:else if app.route.name === 'usage'}
         <UsageView />
+      {:else if app.route.name === 'extensions'}
+        <Extensions />
       {:else}
         <Home />
       {/if}

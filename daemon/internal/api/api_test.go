@@ -124,7 +124,8 @@ func (e *env) do(t *testing.T, method, path string, body any, out any) int {
 
 func TestRequiresToken(t *testing.T) {
 	e := newEnv(t)
-	for _, p := range []string{"/api/v1/sessions", "/api/v1/projects", "/api/v1/device", "/api/v1/nope"} {
+	for _, p := range []string{"/api/v1/sessions", "/api/v1/projects", "/api/v1/device", "/api/v1/nope", "/api/v1/extensions",
+		"/api/v1/extensions/claude/skill/x"} {
 		res, err := http.Get(e.srv.URL + p)
 		if err != nil {
 			t.Fatal(err)

@@ -1,0 +1,28 @@
+{
+  "numStartups": 3,
+  "mcpServers": {
+    "demo": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "pkg"
+      ],
+      "env": {
+        "API_KEY": "x"
+      }
+    },
+    "web": {
+      "type": "http",
+      "url": "https://example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer x"
+      }
+    }
+  },
+  "projects": {
+    "C:/code/app": {
+      "mcpServers": {}
+    }
+  }
+}

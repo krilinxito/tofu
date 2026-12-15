@@ -1,0 +1,14 @@
+[
+  {
+    "name": "claude-plugins-official",
+    "source": "github",
+    "repo": "anthropics/claude-plugins-official",
+    "installLocation": "C:\\Users\\you\\.claude\\plugins\\marketplaces\\claude-plugins-official"
+  },
+  {
+    "name": "example-market",
+    "source": "github",
+    "repo": "example/plugin",
+    "installLocation": "C:\\Users\\you\\.claude\\plugins\\marketplaces\\example-market"
+  }
+]

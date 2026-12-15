@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.11 (Phases 3 to 8 implemented). Living document: change it as decisions change.
+> **Status:** v0.12 (Phases 3 to 9 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -314,7 +314,7 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 | Transcript | `transcript_path` (`~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/`): the hook gives `transcript_full.jsonl`, next to it is a shortened `transcript.jsonl` with the arguments JSON-encoded twice; the parser reads both. The results of a step's *n* calls are the next *n* steps. Format undocumented → fixtures + loose parser. |
 | Resume | `agy --conversation <id>` (verified on 1.5.30; it reports the same conversation id again). |
 | Input | The input box drops `“ ” ’ — … • → €` and similar; Tofu replaces them (ADR 0008). |
-| MCP config | `~/.antigravity/mcp_config.json` [VERIFY path on Windows]. |
+| MCP config | `~/.gemini/config/mcp_config.json` (`mcpServers`; an HTTP server's address is `serverUrl`), changed with `agy mcp add\|remove`. User skills: `~/.gemini/config/skills/<name>/SKILL.md` (also `~/.agents/skills`). Verified on 1.5.30 (§19.1). |
 | Interrupt | `Escape` (verified on 1.5.30). |
 
 ### 9.4 Statusline chaining
@@ -485,13 +485,13 @@ Retention: ended sessions (with their agents, subagents, events, usage) after `s
 
 ```
 .tofu/
-├── project.toml          # name, default agent, port range base, device hints
+├── project.toml          # name, default_agent, requires = ["adobe"] (device tags)
 ├── roadmap.md            # milestones (## headings + checklist)
 ├── cards/
 │   └── <ulid>.md         # one card per file (fewer merge conflicts across devices)
 ├── sessions/
 │   └── <ulid>.md         # handoff summaries written at session end (optional)
-├── layout.json           # windows to recreate on restore
+├── layout.json           # sessions and their agents (title, kind, worktree; never tasks) for tofu restore --start
 └── worktrees/<name>/     # agents' worktrees (§18); never synced: listed in .git/info/exclude
 ```
 
@@ -552,11 +552,15 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST /projects/{p}/file/link?path=` | `{path}`: an address for this one file that needs no token (S15). `?download=1` saves it |
 | `GET /projects/{p}/secrets?path=` | a secret file without its values: `{etag, editable, binary?, lines: [{id, kind, key?, text?, off?, empty?}]}` (S6) |
 | `POST /projects/{p}/secrets/reveal?path=` `{line}` · `PATCH …/secrets?path=` | one value · `{line, value}`, `{line, remove}` or `{key, value}`. Both need `If-Match` |
-| `GET/PUT/DELETE /projects/{p}/cards[/{id}]` · `GET/PUT /projects/{p}/roadmap` | board |
+| `GET/POST /projects/{p}/cards` · `GET/PUT/DELETE …/cards/{id}` | the board (§17): cards as `{id, title, status, milestone, session, device, branch, created, body, etag}`. PUT and DELETE need `If-Match` |
+| `POST …/cards/{id}/start` | `{kind, worktree?, warn_pct?, stop_pct?}` → `{session, card}`: a session titled with the card, an agent with the card as its task (own worktree `tofu/<slug>` if asked), the card moves to `doing` |
+| `GET/PUT /projects/{p}/roadmap` | `{text, etag, milestones: [{title, items: [{text, done}]}]}`; PUT `{text}` with `If-Match` ("" when there is no file) |
 | `GET /projects/{p}/worktrees` · `POST …` `{name}` · `DELETE …/{name}?force=1` | Tofu's worktrees (`.tofu/worktrees/`) · add · remove (409 while a live agent works there; `force` drops changes) |
 | `GET /usage?project=` | `{windows, running, past, budget}`: account windows, running tasks with their share, tasks of the last 30 days (§18) |
-| `GET /extensions` | (Phase 9, §19.1) skills, plugins and MCP servers per agent on this device; secret values never included |
-| `GET /extensions/{agent}/{type}/{name}` · `PUT …` | (Phase 9, §19.1) export one item · install it here |
+| `GET /extensions` | `{agents, items: [{agent, type, name, description, managed?, local, hash}]}`: skills, MCP servers and plugins of the agents installed here (§19.1). `hash` compares copies across devices |
+| `GET /extensions/{agent}/{type}/{name}` | export one item: a skill's files, an MCP server with the **names** of its env variables and headers, a plugin's id and marketplace. 403 if kept on this device or synced by the agent |
+| `PUT /extensions/{agent}/{type}/{name}` | `{…export, values?, replace?}` → installs it here (409 if there and not `replace`). Body up to 8 MB |
+| `PUT /extensions/{agent}/{type}/{name}/local` | `{local}`: keep it on this device only |
 | `POST /internal/hook/{agent}` · `POST /internal/statusline/{agent}` | **loopback only**, at the root (`TOFU_API/internal/…`), no token. Headers `X-Tofu-Agent`, `X-Tofu-Time`. Answers before processing (S7) |
 | `GET /internal/usage` | **loopback only**, header `X-Tofu-Agent`: the `/usage` report plus `self`, the asking agent's task. For `tofu usage` inside an agent |
 
@@ -596,7 +600,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   only the app's own few commands. Links open in the browser; the window itself never leaves the page (ADR 0011).
 - **S11.** **Extension sharing** (Phase 9, §19.1). A skill, plugin or MCP server can run code, so installing one is like installing a program:
   it happens only after the user confirms it on a screen that shows what will change, never automatically. It needs a second exception to S5,
-  limited to the agents' skill folders and MCP config. That exception MUST be recorded as an ADR and in AGENTS.md rule 5 before any code is written.
+  limited to the agents' skill folders (ADR 0013, AGENTS.md rule 5): Tofu writes `~/.claude/skills/<name>/` and `~/.gemini/config/skills/<name>/` only,
+  moving what it replaces to its own backups. MCP servers and plugins are installed with the agents' own commands; their config files are only read.
 
 - **S12.** **Transcripts.** Clients never name a file: they ask for an agent's or subagent's conversation. Its path comes from the agent's own reports,
   and is read only if it is a regular `.jsonl` file below `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`) or agy's `brain/` folder.
@@ -701,7 +706,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 ## 15. Devices
 
 ### 15.1 Device info
-`config.device`: `name` (e.g. `pc`, `laptop`), `tags` (e.g. `["adobe","gpu"]`). Daemon adds OS, agent versions, MCP server names (Claude: `~/.claude.json` + project `.mcp.json`; agy: `~/.antigravity/mcp_config.json` [VERIFY]), battery/AC (laptop).
+`config.device`: `name` (e.g. `pc`, `laptop`), `tags` (e.g. `["adobe","gpu"]`). Daemon adds OS, agent versions, MCP server names (Claude: `~/.claude.json` + project `.mcp.json`; agy: `~/.gemini/config/mcp_config.json`), battery/AC (laptop).
 
 ### 15.2 Placement hints
 `.tofu/project.toml` MAY declare `requires = ["adobe"]`. "New session" suggests matching devices and warns if none is online.
@@ -735,7 +740,11 @@ Decisions in ADR 0010.
 ## 17. Board and roadmap
 
 - Source of truth: `.tofu/cards/*.md` and `.tofu/roadmap.md` (§10.3). Daemon parses on change; UI writes back the same files.
-- "Start session from card": creates worktree `tofu/<card-slug>` (optional), window, agent; first prompt = card title + body; card → `doing`, linked to the session.
+- One file per card (fewer merge conflicts across devices); writes go through a temp file and need the card's ETag. Unknown front-matter keys are
+  kept. Ids are ULIDs; paths are checked like any file path (S5), and a `.tofu/cards` that links out of the project is refused.
+- The Board tab of a project: four columns (drag a card on the desktop), milestone filter, roadmap with progress per milestone, edited as text.
+- "Start session from card": a session titled with the card, an agent of the chosen kind with title + notes as its task (typed in once it is
+  ready, §18), optionally in its own worktree `tofu/<card-slug>`, with a budget; card → `doing` with `session`, `device`, `branch`.
 - **P2:** a small Tofu MCP server (`tofu mcp`) exposing `board.get_card`, `board.update_status`, `board.add_note` so agents can update their own card. MCP is an allowed extension point for both agents (§20).
 
 ---
@@ -776,7 +785,11 @@ The user is on subscriptions, so the unit is the account's own: **the 5-hour win
 | Agent conversations | Stay on the host (paths are host-specific). Handoff via `.tofu/sessions/<id>.md` |
 | Tofu config | `tofu config export/import` (P2) |
 
-`tofu restore <repo-url|path>`: clone/pull → check agents and required MCPs (`requires`) → install integrations → recreate windows from `layout.json`.
+`tofu restore <repo-url|path> [--into DIR] [--start]`: clone (or `pull --ff-only` a folder that is there) → show the agents found → `tofu integrate`
+→ register the project → warn when this device lacks a tag in `requires` → show `layout.json`, and with `--start` open its sessions and agents.
+`tofu layout <project>` writes `layout.json` from the project's live sessions (title, kind, worktree; never tasks). `tofu init [path]` creates
+`.tofu/` (project.toml, roadmap.md, cards/), adds `.tofu/** text eol=lf` to `.gitattributes`, excludes worktrees, and registers the project. All
+three are idempotent.
 
 ### 19.1 Extension sharing (Phase 9)
 
@@ -789,20 +802,21 @@ one-off and started by the user; there is no background sync [DECISION].
 
 | Type | How it is shared |
 |---|---|
-| Skill | Copy its folder. Claude: `~/.claude/skills/<name>/`. agy: [VERIFY] location and whether the same `SKILL.md` format works. |
-| MCP server | Copy its definition, translated between the agents' formats. Values in `env` and `headers` never leave the device: only their names are sent, and the user fills them in on the target. Arguments and URLs can hold secrets and local paths too, so the user reviews them before they are sent. Claude: `mcpServers` in `~/.claude.json` (read only that key). agy: [VERIFY] path (§9.3); `~/.gemini/config/mcp_config.json` exists on the PC. |
-| Plugin | Copy no files: install the same marketplace + plugin on the target with the agent's own CLI [VERIFY command]. Claude → Claude only, unless agy turns out to have an equivalent. |
+| Skill | Copy its folder (≤ 200 files, 5 MB). Claude: `~/.claude/skills/<name>/` (`$CLAUDE_CONFIG_DIR/skills`). agy: `~/.gemini/config/skills/<name>/`, same `SKILL.md` format. Written to a new folder first; the one it replaces goes to `backups/skills/<agent>/` in Tofu's data folder (a copy next to it would load as a second skill). |
+| MCP server | Its definition, translated between the agents' formats (`url` ↔ `serverUrl`). Values in `env` and `headers` never leave the device: only their names are sent, and the user types them on the target. The confirm screen shows the command and the address. Read: `mcpServers` of `~/.claude.json` (only that key) and agy's `mcp_config.json`. Installed with `claude mcp add-json --scope user <name> -` (definition on stdin) and `agy mcp add [--type http] [--env K=V] [--header "K: V"] <name> …`. agy has no SSE servers. |
+| Plugin | Claude → Claude only: `claude plugin marketplace add <repo>` when the target lacks the marketplace, then `claude plugin install --scope user <id>`. Only marketplaces from GitHub or an https URL. agy's plugins are not shared yet. Claude's built-in plugins are not listed. |
 
 **Rules**
 - **Never shared:** logins and tokens, conversations, the rest of the agents' settings, and Tofu's own hooks and statusline (they hold a
   path that is specific to each device; `tofu integrate` installs them).
-- Items the agent already syncs by itself (`~/.claude/skills/synced`, `~/.claude/plugins/synced` [VERIFY]) are listed as managed elsewhere and never modified.
-- An item can be marked **only on this device** (e.g. the Adobe MCPs, A3), so it isn't offered to others.
+- Items the agent already syncs by itself (`~/.claude/skills/synced/<bucket>/<name>`, plugins with scope `synced`) are listed as synced and never copied or modified.
+- An item can be marked **only on this device** (e.g. the Adobe MCPs, A3), so it isn't offered to others (`extensions-local.json` in the data folder).
 - If the target has a different item with the same name, show the difference and ask. Replaced files are backed up first.
 - Names and paths in a copied skill are checked like any file API path (S5): no `..`, no absolute paths, no links out of the folder; size limit.
 - Agents that are already running may need a restart to see the change; say so.
 
-**Build order:** inventory (read-only) → skills → MCP servers → plugins.
+**In the client:** Extensions (puzzle icon): one table per type, a row per item, a column per agent of each device: has it, another version
+(replace it), kept on its device, or an empty spot to copy into. The dialog shows the source, the files or command, asks for the values, and copies.
 
 ---
 
@@ -891,8 +905,9 @@ enabled = true
 | `tofu project add <path> [--slug S]` · `ls` · `rm <slug>` | manage projects |
 | `tofu pair` | print pairing string/QR |
 | `tofu token rotate` | new token |
-| `tofu init` | create `.tofu/` and `.gitattributes` in a repo |
-| `tofu restore <repo>` | §19 |
+| `tofu init [path]` | create `.tofu/` and `.gitattributes` in a repo and register it (§19) |
+| `tofu layout <project>` | write `.tofu/layout.json` from the project's live sessions (§19) |
+| `tofu restore <repo\|path> [--into DIR] [--start]` | §19 |
 | `tofu mcp` | (P2) board MCP server over stdio |
 
 ---
@@ -915,7 +930,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 | **6. Files** | viewers (md, pdf, image, audio waveform, video, code), watcher, secret masking, editor with ETag. | View a new screenshot, a PDF and an audio waveform from the phone; edit `.env` safely. |
 | **7. Desktop app** | Tauri desktop wrap, multi-daemon client, `tailscale status` discovery, native Windows notifications. | Laptop app shows PC + laptop sessions in one list. |
 | **8. Worktrees + usage/budgets** ✅ | worktrees, Add agent with task + worktree + budget, usage per task and subagent from transcripts, budgets in % of the 5-hour window, usage view, `tofu usage`. | Reaching its budget interrupts a running agent and blocks new input from Tofu until raised. |
-| **9. Board + restore + extension sharing** | `.tofu/` cards/roadmap UI, start-from-card, `tofu init`, `tofu restore`; sharing skills, MCP servers and plugins between agents and devices (§19.1). | Card created on PC → visible on laptop after git pull → session started from it. A skill picked on the PC works in an agent on the laptop; a shared MCP server asks for its keys there and none are sent. |
+| **9. Board + restore + extension sharing** ✅ | `.tofu/` cards/roadmap UI, start-from-card, `tofu init`, `tofu restore`; sharing skills, MCP servers and plugins between agents and devices (§19.1). | Card created on PC → visible on laptop after git pull → session started from it. A skill picked on the PC works in an agent on the laptop; a shared MCP server asks for its keys there and none are sent. |
 | **10. Android app** | Tauri Android build, pairing via QR, Tofu's own notifications (name, icon, buttons) instead of the ntfy app's; how they are delivered is still open. | APK installed on the phone; works over Tailscale. |
 | **P2 backlog** | board MCP server, WoL, Tofu config export/import, POSIX path display, deep links, ACP mode. | — |
 
@@ -972,6 +987,10 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 ---
 
 ## 27. Changelog
+
+- **v0.12:** Phase 9. Board (§17): cards and roadmap endpoints, start a session from a card, Board tab. `tofu init`, `tofu layout`, `tofu restore`
+  (§19). Extension sharing (§19.1, ADR 0013): Tofu writes only skill folders and installs MCP servers and plugins with the agents' own commands;
+  `GET/PUT /extensions…`, Extensions view. agy's MCP and skills paths verified (§9.3).
 
 - **v0.11:** Phase 8. Budgets in % of the subscription's 5-hour window instead of dollars (§18, ADR 0012): each window's rises split among the agents
   working by their tokens, warn/stop per task, warn-only per subagent. Add agent with task, worktree and budget; worktree endpoints; `GET /usage`,

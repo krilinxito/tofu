@@ -15,3 +15,7 @@ Real payloads from throwaway sessions, used by the adapter and state tests. Scru
 
 To capture again without touching the real config, start the agents with `--settings <file>` (both support it) and, for agy hooks, a
 workspace `.agents/hooks.json`. Check the result for personal data before committing.
+- Extension sharing (Phase 9, ADR 0013), 2026-12-14, Claude Code 2.1.x and agy 1.5.x: `claude/claude-json-mcp.json` (the `mcpServers` of
+  `~/.claude.json` after `claude mcp add-json --scope user`), `agy/mcp_config.json` (after `agy mcp add`), `claude/plugin-list.json`
+  (`claude plugin list --json`) and `claude/marketplace-list.json` (`claude plugin marketplace list --json`). Made in a temporary home
+  folder with example values; the plugin lists are rewritten with example names.

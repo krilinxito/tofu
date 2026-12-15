@@ -3,17 +3,26 @@ import type {
   Agent,
   Answer,
   BudgetPatch,
+  Card,
+  CardChange,
   DeviceInfo,
   DeviceSettings,
   DirListing,
   Entry,
+  ExtExport,
+  ExtInstall,
+  ExtItem,
+  ExtList,
+  ExtType,
   Peer,
   Project,
   Prompt,
+  Roadmap,
   SecretChange,
   SecretFile,
   Session,
   SettingsPatch,
+  StartCard,
   TranscriptPage,
   UsageReport,
   Worktree,
@@ -178,6 +187,41 @@ export class Daemon {
   }
   removeWorktree(project: string, name: string, force = false) {
     return this.json<void>('DELETE', `/projects/${enc(project)}/worktrees/${enc(name)}${force ? '?force=1' : ''}`)
+  }
+  async cards(project: string, signal?: AbortSignal) {
+    return (await this.json<{ cards: Card[] }>('GET', `/projects/${enc(project)}/cards`, undefined, signal)).cards
+  }
+  addCard(project: string, c: CardChange) {
+    return this.json<Card>('POST', `/projects/${enc(project)}/cards`, c)
+  }
+  /** Fails with 409 when the card changed since etag. */
+  changeCard(project: string, id: string, etag: string, c: CardChange) {
+    return this.json<Card>('PUT', `/projects/${enc(project)}/cards/${enc(id)}`, c, undefined, etag)
+  }
+  removeCard(project: string, id: string, etag: string) {
+    return this.json<void>('DELETE', `/projects/${enc(project)}/cards/${enc(id)}`, undefined, undefined, etag)
+  }
+  /** A session whose agent works on the card; the card moves to doing. */
+  startCard(project: string, id: string, o: StartCard) {
+    return this.json<{ session: Session; card: Card }>('POST', `/projects/${enc(project)}/cards/${enc(id)}/start`, o)
+  }
+  roadmap(project: string, signal?: AbortSignal) {
+    return this.json<Roadmap>('GET', `/projects/${enc(project)}/roadmap`, undefined, signal)
+  }
+  saveRoadmap(project: string, etag: string, text: string) {
+    return this.json<Roadmap>('PUT', `/projects/${enc(project)}/roadmap`, { text }, undefined, etag)
+  }
+  extensions(signal?: AbortSignal) {
+    return this.json<ExtList>('GET', '/extensions', undefined, signal)
+  }
+  exportExtension(i: { agent: string; type: ExtType; name: string }) {
+    return this.json<ExtExport>('GET', `/extensions/${enc(i.agent)}/${i.type}/${enc(i.name)}`)
+  }
+  installExtension(agent: string, type: ExtType, name: string, body: ExtInstall) {
+    return this.json<ExtItem>('PUT', `/extensions/${enc(agent)}/${type}/${enc(name)}`, body)
+  }
+  keepLocal(i: ExtItem, local: boolean) {
+    return this.json<void>('PUT', `/extensions/${enc(i.agent)}/${i.type}/${enc(i.name)}/local`, { local })
   }
   killAgent(session: string, agent: string) {
     return this.json<Agent>('DELETE', agentPath(session, agent))

@@ -292,3 +292,79 @@ export interface SecretLine {
 }
 
 export type SecretChange = { line: number; value: string } | { line: number; remove: true } | { key: string; value: string }
+
+/** A card of a project's board: a file in .tofu/cards (DESIGN §17). */
+export type CardStatus = 'todo' | 'doing' | 'review' | 'done'
+export interface Card {
+  id: string
+  title: string
+  status: CardStatus
+  milestone?: string
+  session?: string
+  device?: string
+  branch?: string
+  created?: string
+  body: string
+  etag: string
+}
+export interface CardChange {
+  title?: string
+  status?: CardStatus
+  milestone?: string
+  body?: string
+}
+export interface Milestone {
+  title: string
+  items: { text: string; done: boolean }[]
+}
+/** .tofu/roadmap.md; etag is "" while there is no file. */
+export interface Roadmap {
+  text: string
+  etag: string
+  milestones: Milestone[]
+}
+export interface StartCard {
+  kind: string
+  worktree: boolean
+  warn_pct?: number
+  stop_pct?: number
+}
+
+// Extension sharing (DESIGN §19.1, ADR 0013)
+export type ExtType = 'skill' | 'mcp' | 'plugin'
+
+export interface ExtItem {
+  agent: string
+  type: ExtType
+  name: string
+  description?: string
+  managed?: string // "synced": the agent syncs it itself
+  local: boolean // kept on its device only
+  hash: string
+}
+
+export interface ExtList {
+  agents: string[]
+  items: ExtItem[]
+}
+
+export interface ExtServer {
+  transport: 'stdio' | 'http' | 'sse'
+  command?: string
+  args?: string[]
+  url?: string
+  env?: string[] // names only: values never leave a device
+  headers?: string[]
+}
+
+export interface ExtExport {
+  type: ExtType
+  files?: { path: string; data: string }[] // data is base64
+  server?: ExtServer
+  plugin?: { id: string; version?: string; marketplace: { name: string; source: string; repo?: string; url?: string } }
+}
+
+export interface ExtInstall extends ExtExport {
+  values?: Record<string, string>
+  replace?: boolean
+}

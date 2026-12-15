@@ -9,8 +9,10 @@ describe('routes', () => {
       { name: 'projects', device: undefined, project: undefined },
       { name: 'projects', device: 'http://127.0.0.1:47800', project: undefined },
       { name: 'projects', device: 'http://127.0.0.1:47800', project: 'tofu' },
+      { name: 'projects', device: 'http://127.0.0.1:47800', project: 'tofu', board: true },
       { name: 'settings' },
       { name: 'usage' },
+      { name: 'extensions' },
     ]
     for (const r of rs) expect(fromHash(toHash(r))).toEqual(r)
   })

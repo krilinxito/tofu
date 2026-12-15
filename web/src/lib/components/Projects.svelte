@@ -2,6 +2,7 @@
   import { untrack } from 'svelte'
   import { app } from '../state.svelte'
   import type { Project } from '../types'
+  import Board from './Board.svelte'
   import Files from './Files.svelte'
   import Icon from './Icon.svelte'
   import ProjectDialog from './ProjectDialog.svelte'
@@ -9,7 +10,7 @@
   // Projects are folders on each device, versioned (git remote) or not
   // (DESIGN §10.0, §13.1). Clone / new repo come later.
 
-  let { device, project }: { device?: string; project?: string } = $props()
+  let { device, project, board = false }: { device?: string; project?: string; board?: boolean } = $props()
 
   const devURL = $derived(device ?? app.devices.find((d) => d.online)?.url ?? app.devices[0]?.url)
   const dev = $derived(app.dev(devURL))
@@ -27,7 +28,8 @@
       .catch((e) => (error = e.message))
   })
 
-  const select = (p?: string, d = devURL) => (app.route = { name: 'projects', device: d, project: p })
+  const select = (p?: string, d = devURL, b = false) => (app.route = { name: 'projects', device: d, project: p, board: b || undefined })
+  const proj = $derived(list?.find((p) => p.id === project))
 
   async function added(p: Project) {
     adding = false
@@ -47,7 +49,7 @@
   }
 </script>
 
-<div class="projects" class:narrow={app.narrow} class:picked={!!project}>
+<div class="projects" class:narrow={app.narrow} class:picked={!!project} class:wide={board && !!project}>
   <div class="list-col">
     <header>
       {#if app.narrow}
@@ -100,12 +102,23 @@
 
   {#if dev && project}
     <div class="files-col">
-      <Files
-        api={dev.api}
-        {project}
-        layout={app.narrow ? 'stack' : 'split'}
-        onclose={app.narrow ? () => select() : undefined}
-      />
+      <div class="views">
+        {#if app.narrow || board}
+          <button class="btn icon" title="Back to projects" onclick={() => select()}><Icon name="arrow-left" size={17} /></button>
+        {/if}
+        <span class="name">{proj?.name ?? project}</span>
+        <div class="tabs">
+          <button class:sel={!board} onclick={() => select(project)}><Icon name="folder" size={15} /> Files</button>
+          <button class:sel={board} onclick={() => select(project, devURL, true)}><Icon name="square-kanban" size={15} /> Board</button>
+        </div>
+      </div>
+      <div class="view">
+        {#if board}
+          {#if proj}<Board {dev} project={proj} />{/if}
+        {:else}
+          <Files api={dev.api} {project} layout={app.narrow ? 'stack' : 'split'} />
+        {/if}
+      </div>
     </div>
   {:else if !app.narrow}
     <div class="files-col empty muted">Pick a project to browse its files</div>
@@ -133,8 +146,12 @@
     width: 100%;
     border: 0;
   }
-  .narrow.picked .list-col {
+  .narrow.picked .list-col,
+  .wide .list-col {
     display: none;
+  }
+  .wide .views {
+    padding-left: 6px;
   }
   header {
     display: flex;
@@ -213,6 +230,57 @@
   .files-col {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .views {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 52px;
+    padding: 0 12px 0 16px;
+    border-bottom: 1px solid var(--line);
+    flex: none;
+  }
+  .narrow .views {
+    padding-left: 6px;
+  }
+  .name {
+    font-weight: 750;
+    font-size: 16px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+  }
+  .views .tabs {
+    display: inline-flex;
+    gap: 2px;
+    margin-left: auto;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+    flex: none;
+  }
+  .views .tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 12px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--fg-soft);
+    font-weight: 700;
+  }
+  .views .tabs button.sel {
+    background: var(--bg-raise);
+    color: var(--fg);
+    box-shadow: 0 0 0 var(--stroke) var(--ink);
+  }
+  .view {
+    flex: 1;
+    min-height: 0;
   }
   .empty {
     display: flex;

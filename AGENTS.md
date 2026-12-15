@@ -18,6 +18,9 @@ Tofu is a personal workspace for running coding agents in parallel on Windows an
 4. Daemon binds `127.0.0.1` only. Every non-internal endpoint requires the bearer token (DESIGN §12).
 5. File API paths must stay inside registered project roots. Add a test for every path-handling change.
    The only exception is the folder picker (ADR 0006): folder names only, inside the user's home folder, hidden folders refused.
+   The second exception is extension sharing (ADR 0013): Tofu writes only skill folders, `~/.claude/skills/<name>/` and
+   `~/.gemini/config/skills/<name>/`, after the user confirms on screen, backing up what it replaces. MCP servers and plugins are
+   installed with the agents' own commands; Tofu never edits their config files, and reads MCP servers without their secret values.
 
 ## Platform
 - Primary: **Windows 10/11**, shell in panes = **Git Bash**, multiplexer = **psmux**. Secondary: Linux/macOS with tmux.

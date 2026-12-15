@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "demo": {
+      "args": [
+        "-y",
+        "pkg"
+      ],
+      "command": "npx",
+      "disabled": false,
+      "env": {
+        "API_KEY": "x"
+      }
+    },
+    "web": {
+      "disabled": false,
+      "headers": {
+        "Authorization": "Bearer x"
+      },
+      "serverUrl": "https://example.com/mcp"
+    }
+  }
+}
