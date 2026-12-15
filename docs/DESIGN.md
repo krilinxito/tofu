@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.15 (Phases 3 to 10 implemented). Living document: change it as decisions change.
+> **Status:** v0.15.1 (Phases 3 to 10 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -581,7 +581,12 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 
 - **S1.** Daemon binds **127.0.0.1 only**. Remote access exclusively through `tailscale serve --bg 47800`.
 - **S2.** **Token on every request.** A random 256-bit token in `%APPDATA%\tofu\token` (mode 0600 / user-only ACL). `Authorization: Bearer <token>` required for all non-internal endpoints, including loopback (agents and other local processes can reach loopback). One exception: file links (S15).
-- **S3.** Remote requests additionally require `Tailscale-User-Login` == `config.owner_login`. (Serve strips spoofed identity headers from incoming tailnet traffic; identity headers aren't set for tagged devices.) If `owner_login` is unset, the daemon uses the login this device is signed in to Tailscale with (`tailscale status --json`); with neither, every remote request is refused.
+- **S3.** Remote requests additionally require `Tailscale-User-Login` == `config.owner_login` (ADR 0016). A request is remote when it came through a proxy:
+  it carries `Forwarded`, an `X-Forwarded-*` or any `Tailscale-*` header (the daemon binds loopback, so serve connects from loopback too). A remote
+  request without `Tailscale-User-Login` is refused with 403: serve sets no identity headers for tagged devices, and Funnel requests carry none, so
+  the token alone is never enough from afar. (Serve strips spoofed identity headers from incoming tailnet traffic.) The owner without a token gets
+  401, which `GET /peers` relies on (S16). If `owner_login` is unset, the daemon uses the login this device is signed in to Tailscale with
+  (`tailscale status --json`); with neither, every remote request is refused.
 - **S4.** **Pairing.** `tofu pair` and Settings → Pair show a link + QR `https://pc.<tailnet>.ts.net/#pair=<token>&name=<device>` (the token
   is in the fragment, so it never reaches a server or log). Opening it stores `{name, url, token}` in that client; the Android
   app (ADR 0014) reads the same QR code with its camera, or takes the link pasted. Tokens can be rotated (`tofu token rotate`).
@@ -591,7 +596,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   hidden/system, AppData), and follows links only if they stay inside home.
 - **S6.** Secrets: files matching `.env*`, `*.pem`, `*.key` open with values masked; they are revealed, copied and (`.env*` only) changed one at a time, and never leave the daemon
   otherwise (§16, ADR 0010).
-- **S7.** `/internal/*` accepts loopback only, and refuses requests with `Tailscale-*`, `X-Forwarded-*`, `Forwarded` or `Origin` headers (serve and
+- **S7.** `/internal/*` accepts loopback only, and refuses requests that came through a proxy (S3) or carry `Origin` (serve and
   web pages also reach loopback). Payloads are not stored: `events` keeps only state names.
 - **S8.** No agent credential files are ever read (`~/.claude/.credentials*`, `~/.gemini/**/oauth*`, etc. are on a deny list for the file API too).
 - **S10.** **CORS** (ADR 0005): the API answers cross-origin requests only from allowed origins: the daemon's own,
@@ -1014,6 +1019,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.15.1:** Remote requests without a Tailscale identity are refused (S3, ADR 0016): tagged devices and Funnel no longer get in with the token
+  alone. `/internal` and the API share one check for "came through a proxy" (S7).
 - **v0.15:** The desktop app updates itself from the GitHub releases (§13.4, ADR 0015).
 - **v0.14.1:** The cat is the user's drawings again, with SVG eyes that blink and look around (§13.0): the
   hand-drawn vector cat's lines did not meet and it had lost its nose.

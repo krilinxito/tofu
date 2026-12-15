@@ -115,8 +115,19 @@ func TestLinks(t *testing.T) {
 	if res, _ := e.raw(t, "GET", l.Path+"?download=1", "", nil); !strings.HasPrefix(res.Header.Get("Content-Disposition"), "attachment") {
 		t.Fatal(res.Header)
 	}
-	if res, _ := e.raw(t, "GET", l.Path, "", map[string]string{"Tailscale-User-Login": "other@example.com"}); res.StatusCode != 403 {
-		t.Fatal("another tailnet user:", res.StatusCode)
+	for _, c := range []struct {
+		name string
+		hdr  map[string]string
+		want int
+	}{
+		{"owner", map[string]string{"Tailscale-User-Login": "me@example.com", "X-Forwarded-For": "100.64.0.9"}, 200},
+		{"another tailnet user", map[string]string{"Tailscale-User-Login": "other@example.com"}, 403},
+		{"tagged device", map[string]string{"X-Forwarded-For": "100.64.0.9"}, 403},
+		{"funnel", map[string]string{"Tailscale-Funnel-Request": "?1"}, 403},
+	} {
+		if res, _ := e.raw(t, "GET", l.Path, "", c.hdr); res.StatusCode != c.want {
+			t.Errorf("%s: %d, want %d", c.name, res.StatusCode, c.want)
+		}
 	}
 	if res, _ := e.raw(t, "GET", "/api/v1/open/nope/a.txt", "", nil); res.StatusCode != 404 {
 		t.Fatal(res.StatusCode)

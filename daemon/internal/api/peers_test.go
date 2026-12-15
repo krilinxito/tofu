@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,43 @@ func TestPeers(t *testing.T) {
 	}
 	if !out.Peers[0].Tofu || out.Peers[1].Tofu || out.Peers[2].Tofu {
 		t.Fatalf("%+v", out.Peers)
+	}
+}
+
+// GET /peers asks other daemons through their `tailscale serve`, without a
+// token: the owner must get the 401 that says "Tofu is here" (S3, S16).
+func TestRemoteRequestsThroughRouter(t *testing.T) {
+	e := newEnv(t)
+	serve := map[string]string{"X-Forwarded-For": "100.64.0.9", "X-Forwarded-Proto": "https"}
+	owner := map[string]string{"X-Forwarded-For": "100.64.0.9", "Tailscale-User-Login": "me@example.com"}
+	with := func(m map[string]string, k, v string) map[string]string {
+		c := map[string]string{k: v}
+		for a, b := range m {
+			c[a] = b
+		}
+		return c
+	}
+	bearer := "Bearer " + e.token
+	for _, c := range []struct {
+		name string
+		hdr  map[string]string
+		want int
+	}{
+		{"local with token", map[string]string{"Authorization": bearer}, 200},
+		{"local without token", nil, 401},
+		{"remote owner with token", with(owner, "Authorization", bearer), 200},
+		{"remote owner without token", owner, 401},
+		{"remote other user with token", with(with(serve, "Tailscale-User-Login", "eve@example.com"), "Authorization", bearer), 403},
+		{"remote without identity with token", with(serve, "Authorization", bearer), 403},
+	} {
+		res, _ := e.raw(t, "GET", "/api/v1/sessions", "", c.hdr)
+		if res.StatusCode != c.want {
+			t.Errorf("%s: %d, want %d", c.name, res.StatusCode, c.want)
+		}
+	}
+	// What answersAsTofu looks for.
+	if res, body := e.raw(t, "GET", "/api/v1/device", "", owner); res.StatusCode != 401 || !strings.Contains(body, `"missing or invalid token"`) {
+		t.Fatal("the owner's peer lookup no longer recognizes Tofu:", res.StatusCode, body)
 	}
 }
 

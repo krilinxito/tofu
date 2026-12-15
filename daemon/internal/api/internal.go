@@ -6,10 +6,10 @@ import (
 	"net"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/agent"
+	"github.com/krilinxito/tofu/daemon/internal/auth"
 )
 
 // Headers `tofu hook` and `tofu statusline` send with a payload.
@@ -28,11 +28,8 @@ func loopbackOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
 		ip := net.ParseIP(host)
-		proxied := r.Header.Get("Origin") != "" || r.Header.Get("Forwarded") != ""
-		for h := range r.Header {
-			proxied = proxied || strings.HasPrefix(h, "Tailscale-") || strings.HasPrefix(h, "X-Forwarded-")
-		}
-		if err != nil || ip == nil || !ip.IsLoopback() || proxied {
+		fromPage := r.Header.Get("Origin") != ""
+		if err != nil || ip == nil || !ip.IsLoopback() || fromPage || auth.Proxied(r) {
 			writeErr(w, http.StatusForbidden, "forbidden", "only from this device")
 			return
 		}

@@ -83,7 +83,14 @@ func TestMiddleware(t *testing.T) {
 		{"ws subprotocol", map[string]string{"Upgrade": "websocket", "Sec-WebSocket-Protocol": "tofu, tofu.token." + tok}, 418},
 		{"subprotocol without upgrade", map[string]string{"Sec-WebSocket-Protocol": "tofu.token." + tok}, 401},
 		{"owner via tailscale", map[string]string{"Authorization": "Bearer " + tok, "Tailscale-User-Login": "Owner@Example.com"}, 418},
+		{"owner via tailscale without token", map[string]string{"Tailscale-User-Login": "owner@example.com"}, 401},
 		{"stranger via tailscale", map[string]string{"Authorization": "Bearer " + tok, "Tailscale-User-Login": "eve@example.com"}, 403},
+		{"tagged device", map[string]string{"Authorization": "Bearer " + tok, "X-Forwarded-For": "100.64.0.9"}, 403},
+		{"funnel", map[string]string{"Authorization": "Bearer " + tok, "Tailscale-Funnel-Request": "?1", "X-Forwarded-For": "203.0.113.5"}, 403},
+		{"forwarded", map[string]string{"Authorization": "Bearer " + tok, "Forwarded": "for=203.0.113.5"}, 403},
+		{"forwarded host only", map[string]string{"Authorization": "Bearer " + tok, "X-Forwarded-Host": "pc.ts.net"}, 403},
+		{"other tailscale header", map[string]string{"Authorization": "Bearer " + tok, "Tailscale-User-Name": "Owner"}, 403},
+		{"local page with origin", map[string]string{"Authorization": "Bearer " + tok, "Origin": "http://127.0.0.1:47800"}, 418},
 	}
 	for _, c := range cases {
 		r := httptest.NewRequest("GET", "/api/v1/sessions", nil)
@@ -108,5 +115,65 @@ func TestNoOwnerRejectsAllTailnetRequests(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != 403 {
 		t.Fatalf("got %d", w.Code)
+	}
+}
+
+// The table of the security review (DESIGN §12 S3): local or remote, with or
+// without the token, owner or not.
+func TestRemoteNeedsOwnerIdentity(t *testing.T) {
+	s, tok := newStore(t)
+	h := Middleware(s, "owner@example.com", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	bearer := "Bearer " + tok
+	remote := func(login string) map[string]string {
+		m := map[string]string{"X-Forwarded-For": "100.64.0.9", "X-Forwarded-Proto": "https"}
+		if login != "" {
+			m["Tailscale-User-Login"] = login
+		}
+		return m
+	}
+	for _, c := range []struct {
+		name  string
+		hdr   map[string]string
+		token bool
+		want  int
+	}{
+		{"local with token", nil, true, 200},
+		{"local without token", nil, false, 401},
+		{"remote owner with token", remote("owner@example.com"), true, 200},
+		{"remote owner without token", remote("owner@example.com"), false, 401},
+		{"remote other user with token", remote("eve@example.com"), true, 403},
+		{"remote without identity with token", remote(""), true, 403},
+	} {
+		r := httptest.NewRequest("GET", "/api/v1/peers", nil)
+		for k, v := range c.hdr {
+			r.Header.Set(k, v)
+		}
+		if c.token {
+			r.Header.Set("Authorization", bearer)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		if w.Code != c.want {
+			t.Errorf("%s: got %d want %d", c.name, w.Code, c.want)
+		}
+	}
+}
+
+func TestProxied(t *testing.T) {
+	for _, c := range []struct {
+		hdr  string
+		want bool
+	}{
+		{"", false}, {"Origin", false}, {"Authorization", false}, {"X-Tofu-Agent", false},
+		{"Forwarded", true}, {"X-Forwarded-For", true}, {"X-Forwarded-Host", true},
+		{"Tailscale-User-Login", true}, {"Tailscale-Funnel-Request", true}, {"tailscale-user-name", true},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		if c.hdr != "" {
+			r.Header[c.hdr] = []string{"x"}
+		}
+		if got := Proxied(r); got != c.want {
+			t.Errorf("%q: got %v", c.hdr, got)
+		}
 	}
 }
