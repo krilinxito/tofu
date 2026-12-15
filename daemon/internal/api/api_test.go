@@ -37,8 +37,9 @@ type env struct {
 }
 
 type sender struct {
-	msgs []notify.Message
-	fail error
+	msgs   []notify.Message
+	pushed []notify.PushNote
+	fail   error
 }
 
 func (s *sender) Send(_ context.Context, _ notify.Target, m notify.Message) error {
@@ -46,6 +47,10 @@ func (s *sender) Send(_ context.Context, _ notify.Target, m notify.Message) erro
 	return s.fail
 }
 func (s *sender) Clear(context.Context, notify.Target, string) error { return nil }
+func (s *sender) Push(_ context.Context, _ notify.Phone, n notify.PushNote) error {
+	s.pushed = append(s.pushed, n)
+	return s.fail
+}
 
 type noSleep struct{}
 
@@ -84,9 +89,13 @@ func newEnv(t *testing.T) *env {
 			return store.Budget{WarnPct: b.WarnPct, StopPct: b.StopPct, SubWarnPct: b.SubWarnPct}
 		}})
 	e.sent = &sender{}
-	e.notifier = notify.New(notify.Deps{Settings: set.Get, Sender: e.sent})
+	book, err := notify.NewBook(context.Background(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.notifier = notify.New(notify.Deps{Settings: set.Get, Sender: e.sent, Phones: book.List, Forget: book.Forget})
 	s := &Server{
-		Settings: set, Notifier: e.notifier, Power: power.NewKeeper(noSleep{}, set.Get, nil),
+		Settings: set, Notifier: e.notifier, Phones: book, Power: power.NewKeeper(noSleep{}, set.Get, nil),
 		Registry: e.reg,
 		Projects: pm, Auth: as, OwnerLogin: "me@example.com",
 		Device: DeviceInfo{Name: "pc", Mux: "fake"},

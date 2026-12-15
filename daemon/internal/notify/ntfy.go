@@ -27,6 +27,7 @@ type Message struct {
 	Tag      string // an emoji short code
 	Click    string // opened when tapped, if not ""
 	Seq      string
+	Kind     string // the most urgent event: needs, auth, limit, error, budget, done
 }
 
 // Target is where notifications go.
@@ -37,10 +38,14 @@ type Sender interface {
 	Send(ctx context.Context, to Target, m Message) error
 	// Clear takes a delivered notification off the phone.
 	Clear(ctx context.Context, to Target, seq string) error
+	// Push sends a note, encrypted, to the Tofu app on a phone.
+	Push(ctx context.Context, p Phone, n PushNote) error
 }
 
-// Ntfy talks to an ntfy server.
+// Ntfy talks to an ntfy server, and to phones' push endpoints.
 type Ntfy struct{}
+
+func (Ntfy) Push(ctx context.Context, p Phone, n PushNote) error { return sendPush(ctx, p, n) }
 
 var client = &http.Client{
 	Timeout: 10 * time.Second,

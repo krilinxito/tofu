@@ -8,7 +8,8 @@ node_modules/
 /web/dist/
 # tauri
 /app/src-tauri/target/
-/app/src-tauri/gen/
+# gen/android is the Android project (ADR 0014); its own .gitignore keeps builds out.
+/app/src-tauri/gen/schemas/
 /app/src-tauri/binaries/
 # local
 .env

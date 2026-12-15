@@ -8,7 +8,7 @@ pub use other::*;
 
 #[cfg(windows)]
 mod win {
-    use crate::show_window;
+    use crate::desktop::show_window;
     use tauri::{AppHandle, Emitter};
     use windows::core::{Result, HSTRING};
     use windows::Data::Xml::Dom::XmlDocument;

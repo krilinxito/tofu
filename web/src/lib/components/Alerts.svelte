@@ -7,6 +7,7 @@
   import type { DeviceSettings, SettingsPatch } from '../types'
   import Icon from './Icon.svelte'
   import Switch from './Switch.svelte'
+  import { onPhone } from '../native'
 
   let url = $state(app.devices[0]?.url ?? '')
   const dev = $derived(app.dev(url) ?? app.devices[0])
@@ -74,7 +75,8 @@
 
 {#if dev}
   <section>
-    <h3 class="label">Notifications</h3>
+    <h3 class="label">{onPhone ? 'Notifications in the ntfy app' : 'Notifications'}</h3>
+    {#if onPhone}<p class="hint">Not needed in this app: turn on This phone above instead.</p>{/if}
     {#if app.devices.length > 1}
       <div class="seg">
         {#each app.devices as d (d.url)}

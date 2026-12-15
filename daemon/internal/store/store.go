@@ -98,6 +98,11 @@ CREATE TABLE usage (
 );
 ALTER TABLE account_quota RENAME COLUMN agent TO pool;
 CREATE INDEX account_quota_pool ON account_quota(pool, bucket, ts);
+`, `
+CREATE TABLE phones (
+  endpoint TEXT PRIMARY KEY, key TEXT NOT NULL, auth TEXT NOT NULL,
+  device TEXT NOT NULL DEFAULT '', name TEXT NOT NULL DEFAULT '', created INTEGER NOT NULL
+);
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

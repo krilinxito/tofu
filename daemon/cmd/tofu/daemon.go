@@ -129,13 +129,18 @@ func runDaemon(args []string) error {
 	if owner == "" {
 		slog.Warn("no owner_login and no Tailscale login: remote (tailnet) requests will be refused")
 	}
-	notifier := notify.New(notify.Deps{Settings: set.Get, Sender: notify.Ntfy{}, Device: e.cfg.Device.Name, URL: self.URL()})
+	phones, err := notify.NewBook(ctx, st)
+	if err != nil {
+		return err
+	}
+	notifier := notify.New(notify.Deps{Settings: set.Get, Sender: notify.Ntfy{}, Device: e.cfg.Device.Name, URL: self.URL(),
+		Phones: phones.List, Forget: phones.Forget})
 	keeper := power.NewKeeper(power.New(), set.Get, nil)
 	defer keeper.Stop()
 	go watchSessions(ctx, reg, notifier, keeper)
 
 	srv := &api.Server{
-		Settings: set, Notifier: notifier, Power: keeper,
+		Settings: set, Notifier: notifier, Phones: phones, Power: keeper,
 		Registry: reg, Projects: projects, Auth: e.auth, OwnerLogin: owner, Ctx: ctx,
 		Origins: api.OriginPolicy{Extra: e.cfg.CORSOrigins},
 		Home:    userHome(),

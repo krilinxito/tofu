@@ -3,7 +3,8 @@ import { ApiError, Daemon, type Paired } from './api'
 import { applyEvent, EventStream, type Watch } from './events'
 import { loadPaired, parseFragment, savePaired, upsert } from './pairing'
 import type { Mood } from './mood'
-import { inApp, native } from './native'
+import { inApp, native, onPhone, phone, type Opened } from './native'
+import { Push } from './push.svelte'
 import { Notices } from './notices'
 import { fromHash, toHash, type Route } from './route'
 import { sortSessions, type DeviceSession } from './sessions'
@@ -74,6 +75,9 @@ class App {
   /** Windows notifications, in the desktop app. */
   notices = $state(inApp && localStorage.getItem('tofu.notices') !== 'off')
 
+  /** Notifications by push, in the Android app. */
+  push = onPhone ? new Push(() => this.devices.map((d) => d.api)) : null
+
   #timer = 0
   #noticeTimer = 0
   #toastTimer = 0
@@ -96,6 +100,7 @@ class App {
     this.devices = paired.map(makeDev)
     this.applyTheme()
     if (inApp) this.#startApp()
+    if (onPhone) this.#startPhone()
     this.refresh()
     this.devices.forEach((d) => this.#listen(d))
     this.#timer = window.setInterval(() => !document.hidden && this.refresh(true), POLL_MS)
@@ -124,6 +129,15 @@ class App {
       const s = this.devices.flatMap((d) => d.sessions).find((x) => x.id === id)
       if (s) this.route = { name: 'session', device: s.device, id }
     })
+  }
+
+  #startPhone() {
+    const open = (o: Opened) => {
+      if (o.device && o.session && this.dev(o.device)) this.route = { name: 'session', device: o.device, id: o.session }
+    }
+    phone.opened().then(open, () => {})
+    phone.onOpen(open).catch(() => {})
+    this.push?.start().catch(() => {})
   }
 
   /** Pairs the desktop app with this device's daemon, starting it if needed. */
@@ -256,6 +270,7 @@ class App {
     this.#use(p)
     this.notify(`Paired with ${p.name || p.url}`, 'wink')
     this.refresh()
+    this.push?.sync()
   }
 
   notify(text: string, mood: Mood = 'happy') {
@@ -265,6 +280,8 @@ class App {
   }
 
   unpair(url: string) {
+    const d = this.dev(url)
+    if (d) this.push?.forget(d.api)
     savePaired(this.paired().filter((p) => p.url !== url))
     this.#streams.get(url)?.stop()
     this.#streams.delete(url)

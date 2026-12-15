@@ -105,6 +105,16 @@ export class Daemon {
   testNotify() {
     return this.json<void>('POST', '/notify/test')
   }
+  /** Phones that get notifications by push (ADR 0014). */
+  async phones() {
+    return (await this.json<{ phones: { id: string; name: string }[] }>('GET', '/phones')).phones
+  }
+  addPhone(p: { endpoint: string; key: string; auth: string; device: string; name: string; test: boolean }) {
+    return this.json<{ id: string; error?: string }>('POST', '/phones', p)
+  }
+  removePhone(id: string) {
+    return this.json<void>('DELETE', `/phones/${encodeURIComponent(id)}`)
+  }
   async sessions(signal?: AbortSignal) {
     return (await this.json<{ sessions: Session[] }>('GET', '/sessions?all=1', undefined, signal)).sessions
   }

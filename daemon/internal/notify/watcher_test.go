@@ -13,10 +13,12 @@ import (
 )
 
 type fakeSender struct {
-	sent    []Message
-	to      []Target
-	cleared []string
-	fail    error
+	sent     []Message
+	to       []Target
+	cleared  []string
+	fail     error
+	pushed   []PushNote
+	pushFail error
 }
 
 func (f *fakeSender) Send(_ context.Context, to Target, m Message) error {
@@ -29,6 +31,14 @@ func (f *fakeSender) Send(_ context.Context, to Target, m Message) error {
 
 func (f *fakeSender) Clear(_ context.Context, _ Target, seq string) error {
 	f.cleared = append(f.cleared, seq)
+	return nil
+}
+
+func (f *fakeSender) Push(_ context.Context, p Phone, n PushNote) error {
+	if f.pushFail != nil {
+		return f.pushFail
+	}
+	f.pushed = append(f.pushed, n)
 	return nil
 }
 
@@ -220,5 +230,42 @@ func TestRetriesWhenTheServerFails(t *testing.T) {
 	x.pass(2 * time.Second)
 	if len(x.f.cleared) != 1 || len(x.w.agents) != 0 || len(x.w.sessions) != 0 {
 		t.Fatalf("%+v", x.f.cleared)
+	}
+}
+
+func TestPhones(t *testing.T) {
+	x := newWorld(t, "claude")
+	x.set.Notify.On = false // only the phone
+	phone := Phone{Endpoint: "https://ntfy.test/upX?up=1", Device: "https://pc.tail.ts.net"}
+	var forgot []string
+	x.w.d.Phones = func() []Phone {
+		if len(forgot) > 0 {
+			return nil
+		}
+		return []Phone{phone}
+	}
+	x.w.d.Forget = func(e string) { forgot = append(forgot, e) }
+	x.state(0, session.StateNeedsInput)
+	x.pass(10 * time.Second)
+	if len(x.f.sent) != 0 || len(x.f.pushed) != 1 {
+		t.Fatalf("ntfy %v, phone %v", x.f.sent, x.f.pushed)
+	}
+	n := x.f.pushed[0]
+	// Encrypted for the phone, so it names the session and how to open it.
+	if n.Title != "Claude Code needs you" || !n.Urgent || n.Session != "S1" || n.Kind != "needs" || n.Device != phone.Device || !strings.Contains(n.Body, "Fix login") {
+		t.Fatalf("note %+v", n)
+	}
+	x.state(0, session.StateWorking)
+	x.pass(4 * time.Second)
+	if c := x.f.pushed[len(x.f.pushed)-1]; !c.Clear || c.Seq != n.Seq {
+		t.Fatalf("not cleared: %+v", x.f.pushed)
+	}
+	// A phone that went away is forgotten.
+	x.f.pushFail = ErrGone
+	x.pass(2 * time.Minute)
+	x.state(0, session.StateNeedsInput)
+	x.pass(10 * time.Second)
+	if len(forgot) != 1 || forgot[0] != phone.Endpoint || x.w.Err() != "" {
+		t.Fatalf("forgot %v, err %q", forgot, x.w.Err())
 	}
 }

@@ -36,7 +36,9 @@ type Server struct {
 	Origins    OriginPolicy
 	Settings   *settings.Manager
 	Notifier   *notify.Watcher
-	Power      *power.Keeper
+	// Phones get notifications by push (ADR 0014); nil = none.
+	Phones *notify.Book
+	Power  *power.Keeper
 	// Peers lists the owner's other machines; nil = none.
 	Peers func(context.Context) []tailnet.Peer
 	// Stop ends the daemon; nil = it can't be asked to.
@@ -86,6 +88,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET "+v1+"/settings", s.getSettings)
 	api.HandleFunc("PATCH "+v1+"/settings", s.patchSettings)
 	api.HandleFunc("POST "+v1+"/notify/test", s.testNotify)
+	api.HandleFunc("GET "+v1+"/phones", s.listPhones)
+	api.HandleFunc("POST "+v1+"/phones", s.addPhone)
+	api.HandleFunc("DELETE "+v1+"/phones/{id}", s.removePhone)
 
 	api.HandleFunc("GET "+v1+"/projects", s.listProjects)
 	api.HandleFunc("POST "+v1+"/projects", s.addProject)

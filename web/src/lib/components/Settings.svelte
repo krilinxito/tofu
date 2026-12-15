@@ -6,7 +6,9 @@
   import Icon from './Icon.svelte'
   import Peers from './Peers.svelte'
   import ThisApp from './ThisApp.svelte'
-  import { inApp } from '../native'
+  import ThisPhone from './ThisPhone.svelte'
+  import ScanButton from './ScanButton.svelte'
+  import { inApp, onPhone } from '../native'
   import type { IconName } from '../icons'
 
   let link = $state('')
@@ -90,6 +92,7 @@
         <button class="btn primary" disabled={!link.trim()}>Add</button>
       </form>
       {#if linkError}<p class="error">{linkError}</p>{/if}
+      {#if onPhone}<div class="scan"><ScanButton /></div>{/if}
     </section>
 
     <section>
@@ -118,6 +121,7 @@
       <p class="muted small">On the device, run <code>tailscale serve --bg 47800</code> once.</p>
     </section>
 
+    {#if onPhone}<ThisPhone />{/if}
     <Alerts />
     {#if inApp}<ThisApp />{/if}
 
@@ -198,6 +202,12 @@
   .error {
     color: var(--red);
     font-size: 13px;
+  }
+  .scan {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
   }
   .pair {
     display: flex;

@@ -3,7 +3,8 @@
   import { homeMood } from '../mood'
   import { parseLink } from '../pairing'
   import Cat from './Cat.svelte'
-  import { inApp } from '../native'
+  import { inApp, onPhone } from '../native'
+  import ScanButton from './ScanButton.svelte'
 
   let link = $state('')
   let error = $state('')
@@ -30,6 +31,15 @@
     {:else}
       <p class="muted">Waking up…</p>
     {/if}
+  {:else if onPhone && app.devices.length === 0}
+    <span class="wordmark">tofu</span>
+    <h1 class="title">Pair this phone</h1>
+    <p class="muted">On your computer, open Tofu → Settings → Pair another device, and scan the code. Tailscale must be on.</p>
+    <ScanButton big />
+    <form onsubmit={(e) => (e.preventDefault(), add())}>
+      <input class="field" placeholder="…or paste the link here" bind:value={link} />
+    </form>
+    {#if error}<p class="error">{error}</p>{/if}
   {:else if app.devices.length === 0}
     <span class="wordmark">tofu</span>
     <h1 class="title">Pair this browser</h1>

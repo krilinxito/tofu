@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.12.2 (Phases 3 to 9 implemented). Living document: change it as decisions change.
+> **Status:** v0.13 (Phases 3 to 10 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -526,6 +526,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST /stop` | ends the daemon, for `tofu stop` and the installer. Only from this device; agents keep running |
 | `GET /settings` · `PATCH /settings` | `{notify: {on, url, topic, details, idle_after_minutes}, power: {keep_awake, release_after_minutes}, budget: {warn_pct, stop_pct, sub_warn_pct}, status}`; PATCH takes `on`, `url`, `topic` ("" = new one), `details`, `keep_awake`, `budget` (ADR 0009, ADR 0012) |
 | `POST /notify/test` | sends a test notification; 502 if the server refuses |
+| `GET /phones` · `POST /phones` · `DELETE /phones/{id}` | phones with the Tofu app that get notifications by push (ADR 0014). POST `{endpoint, key, auth, device, name, test}`: an https endpoint and the RFC 8291 keys; `device` is how the phone knows this daemon; `test` sends one at once. GET lists `{id, name}` only |
 | `GET /projects` · `POST /projects` `{root, slug?}` · `DELETE /projects/{p}` | registered projects; delete refuses builtin/config projects and projects with live sessions; never touches files |
 | `POST /projects` `{parent, name, git?}` | new project: creates folder `name` inside `parent` (which must be inside the user's home, ADR 0006), optional `git init`, registers it |
 | `GET /fs/dirs?path=` | folder picker (ADR 0006): sub-folder **names** of `~/path` only, never files; hidden folders and AppData skipped |
@@ -583,7 +584,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - **S3.** Remote requests additionally require `Tailscale-User-Login` == `config.owner_login`. (Serve strips spoofed identity headers from incoming tailnet traffic; identity headers aren't set for tagged devices.) If `owner_login` is unset, the daemon uses the login this device is signed in to Tailscale with (`tailscale status --json`); with neither, every remote request is refused.
 - **S4.** **Pairing.** `tofu pair` and Settings → Pair show a link + QR `https://pc.<tailnet>.ts.net/#pair=<token>&name=<device>` (the token
   is in the fragment, so it never reaches a server or log). Opening it stores `{name, url, token}` in that client; the Android
-  app (Phase 10) accepts the same link as `tofu://pair?url=…&token=…`. Tokens can be rotated (`tofu token rotate`).
+  app (ADR 0014) reads the same QR code with its camera, or takes the link pasted. Tokens can be rotated (`tofu token rotate`).
 - **S5.** File API paths are resolved and MUST stay inside a registered project root (reject `..`, symlinks escaping root, UNC paths).
   **One exception (ADR 0006):** the folder picker (`GET /fs/dirs`, `POST /projects {parent,…}`) works inside the user's home
   folder. It lists folder names only (never files or contents), skips and refuses hidden folders (dot-names, Windows
@@ -704,6 +705,13 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - On by default; names are shown, because nothing leaves the computer. Independent of the phone's.
 
 ---
+
+### 14.2 On the phone (Phase 10, ADR 0014)
+- The Android app registers with UnifiedPush (the ntfy app delivers) when the user turns on Settings → This phone, and gives every paired
+  daemon its endpoint. The daemon sends there what it decides above, encrypted for that phone (RFC 8291, `aes128gcm`), naming the session,
+  project and device, since only the phone can read it. Clearing works the same way.
+- The app shows them as Tofu, with the cat's face for what happened (needs you, error, budget, finished); a tap opens the session.
+- On Xiaomi phones ntfy, Tofu and Tailscale need Autostart and no battery restrictions; Private DNS must be off for `*.ts.net` names.
 
 ## 15. Devices
 
@@ -939,7 +947,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 | **7. Desktop app** | Tauri desktop wrap, multi-daemon client, `tailscale status` discovery, native Windows notifications. | Laptop app shows PC + laptop sessions in one list. |
 | **8. Worktrees + usage/budgets** ✅ | worktrees, Add agent with task + worktree + budget, usage per task and subagent from transcripts, budgets in % of the 5-hour window, usage view, `tofu usage`. | Reaching its budget interrupts a running agent and blocks new input from Tofu until raised. |
 | **9. Board + restore + extension sharing** ✅ | `.tofu/` cards/roadmap UI, start-from-card, `tofu init`, `tofu restore`; sharing skills, MCP servers and plugins between agents and devices (§19.1). | Card created on PC → visible on laptop after git pull → session started from it. A skill picked on the PC works in an agent on the laptop; a shared MCP server asks for its keys there and none are sent. |
-| **10. Android app** | Tauri Android build, pairing via QR, Tofu's own notifications (name, icon, buttons) instead of the ntfy app's; how they are delivered is still open. | APK installed on the phone; works over Tailscale. |
+| **10. Android app** | Tauri Android build, pairing via QR, Tofu's own notifications by UnifiedPush, encrypted for the phone (ADR 0014). | APK installed on the phone; works over Tailscale. |
 | **P2 backlog** | board MCP server, WoL, Tofu config export/import, POSIX path display, deep links, ACP mode. | — |
 
 ---
@@ -995,6 +1003,10 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 ---
 
 ## 27. Changelog
+
+- **v0.13:** Phase 10. The Android app (ADR 0014): one Tauri app for desktop and phone, the Android project kept in `app/src-tauri/gen/android`,
+  `scripts/build-apk.sh`; pairing by the QR code (S4); notifications by UnifiedPush through the ntfy app, encrypted for the phone, with
+  `GET/POST/DELETE /phones` (§11.1, §14.2) and a `phones` table.
 
 - **v0.12.2:** Stale readings ignored: an idle Claude session repeated an old weekly figure (14 % between readings of 33 % and 35 %), which made the
   next reading look like a 21-point rise (§18).

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -32,7 +33,11 @@ type Deps struct {
 	Device   string
 	// URL is where the phone opens Tofu; "" = notifications have no link.
 	URL string
-	Now func() time.Time
+	// Phones are the Tofu apps that get notifications by push; Forget drops
+	// one whose endpoint is gone. Both may be nil.
+	Phones func() []Phone
+	Forget func(endpoint string)
+	Now    func() time.Time
 }
 
 // Watcher decides when the user should be told something. It looks at the
@@ -60,8 +65,9 @@ type agentMemory struct {
 }
 
 type sessionMemory struct {
-	last  time.Time // last notification
-	shown *Target   // where one is still on display, if so
+	last   time.Time // last notification
+	shown  *Target   // where one is still on display, if so
+	phones []Phone   // phones that still show one
 }
 
 // event is something worth telling. Its time makes each occurrence unique.
@@ -131,7 +137,12 @@ func (w *Watcher) Test(ctx context.Context) error {
 func (w *Watcher) Look(ctx context.Context, live []session.View) {
 	now := w.d.Now()
 	set := w.d.Settings().Notify
-	on := set.On && set.Topic != ""
+	var phones []Phone
+	if w.d.Phones != nil {
+		phones = w.d.Phones()
+	}
+	topic := set.On && set.Topic != ""
+	on := topic || len(phones) > 0
 	present := w.Present()
 	agents, sessions := map[string]bool{}, map[string]bool{}
 	for _, v := range live {
@@ -160,7 +171,11 @@ func (w *Watcher) Look(ctx context.Context, live []session.View) {
 				ds = append(ds, due{a.Kind, m})
 			}
 		}
-		w.deliver(ctx, v, ds, open, Target{set.URL, set.Topic}, set.Details, now)
+		var to *Target
+		if topic {
+			to = &Target{set.URL, set.Topic}
+		}
+		w.deliver(ctx, v, ds, open, to, phones, set.Details, now)
 	}
 	for id := range w.agents {
 		if !agents[id] {
@@ -238,7 +253,7 @@ func kindOf(a store.Agent) string {
 
 // deliver sends one notification for everything due in a session, or takes
 // the last one away when nothing in it is waiting any more.
-func (w *Watcher) deliver(ctx context.Context, v session.View, ds []due, open bool, to Target, details bool, now time.Time) {
+func (w *Watcher) deliver(ctx context.Context, v session.View, ds []due, open bool, to *Target, phones []Phone, details bool, now time.Time) {
 	m := w.sessions[v.ID]
 	if m == nil {
 		m = &sessionMemory{}
@@ -251,28 +266,86 @@ func (w *Watcher) deliver(ctx context.Context, v session.View, ds []due, open bo
 	if len(ds) == 0 || (!m.last.IsZero() && now.Sub(m.last) < spacing) || now.Before(w.retryAt) {
 		return
 	}
-	msg := w.message(v, ds, details)
-	err := w.d.Sender.Send(ctx, to, msg)
-	w.setErr(err)
-	if err != nil {
-		slog.Warn("notification not sent", "err", err)
-		w.retryAt = now.Add(retry)
+	sent, failed := false, error(nil)
+	if to != nil {
+		if err := w.d.Sender.Send(ctx, *to, w.message(v, ds, details)); err != nil {
+			failed = err
+		} else {
+			sent, m.shown = true, to
+		}
+	}
+	if len(phones) > 0 {
+		// Encrypted for the phone: it may say which session it is.
+		msg := w.message(v, ds, true)
+		for _, p := range phones {
+			n := PushNote{Seq: msg.Seq, Kind: msg.Kind, Title: msg.Title, Body: msg.Body, Urgent: msg.Priority >= PriorityHigh, Device: p.Device, Session: v.ID}
+			err := w.d.Sender.Push(ctx, p, n)
+			switch {
+			case err == nil:
+				sent = true
+				m.phones = addPhone(m.phones, p)
+			case errors.Is(err, ErrGone):
+				w.forget(p)
+			case failed == nil:
+				failed = err
+			}
+		}
+	}
+	w.setErr(failed)
+	if failed != nil {
+		slog.Warn("notification not sent", "err", failed)
+	}
+	if !sent {
+		if failed != nil {
+			w.retryAt = now.Add(retry)
+		}
 		return
 	}
 	for _, d := range ds {
 		d.m.told = true
 	}
-	m.last, m.shown = now, &to
+	m.last = now
+}
+
+func addPhone(ps []Phone, p Phone) []Phone {
+	for _, x := range ps {
+		if x.Endpoint == p.Endpoint {
+			return ps
+		}
+	}
+	return append(ps, p)
+}
+
+func (w *Watcher) forget(p Phone) {
+	slog.Info("a phone stopped getting notifications; forgotten")
+	if w.d.Forget != nil {
+		w.d.Forget(p.Endpoint)
+	}
+}
+
+// TestPhone sends a notification to a phone that just registered.
+func (w *Watcher) TestPhone(ctx context.Context, p Phone) error {
+	return w.d.Sender.Push(ctx, p, PushNote{Seq: "test", Kind: "test", Title: "Tofu works here", Body: "You’ll hear from your agents like this.", Urgent: true})
 }
 
 func (w *Watcher) clear(ctx context.Context, id string, m *sessionMemory) {
-	if m.shown == nil {
-		return
+	// One try each: a notification left behind does no harm.
+	if m.shown != nil {
+		to := *m.shown
+		m.shown = nil
+		if err := w.d.Sender.Clear(ctx, to, seqOf(id)); err != nil {
+			slog.Debug("notification not cleared", "err", err)
+		}
 	}
-	to := *m.shown
-	m.shown = nil // one try: a notification left behind does no harm
-	if err := w.d.Sender.Clear(ctx, to, seqOf(id)); err != nil {
-		slog.Debug("notification not cleared", "err", err)
+	phones := m.phones
+	m.phones = nil
+	for _, p := range phones {
+		err := w.d.Sender.Push(ctx, p, PushNote{Seq: seqOf(id), Clear: true})
+		if errors.Is(err, ErrGone) {
+			w.forget(p)
+		} else if err != nil {
+			slog.Debug("notification not cleared", "err", err)
+		}
 	}
 }
 
@@ -312,7 +385,7 @@ func (w *Watcher) message(v session.View, ds []due, details bool) Message {
 				name = "An agent"
 			}
 			if out.Title == "" {
-				out.Title, out.Tag, out.Priority = name+s.text, s.tag, s.priority
+				out.Title, out.Tag, out.Priority, out.Kind = name+s.text, s.tag, s.priority, s.kind
 			} else {
 				lines = append(lines, name+s.text)
 			}

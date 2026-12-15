@@ -63,3 +63,29 @@ func TestPresence(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+func TestPhones(t *testing.T) {
+	e := newEnv(t)
+	key := "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"
+	bad := map[string]any{"endpoint": "http://ntfy.sh/up", "key": key, "auth": "BTBZMqHH6r4Tts7J_aSIgg"}
+	if c := e.do(t, "POST", "/phones", bad, nil); c != 400 {
+		t.Fatal("plain http accepted", c)
+	}
+	p := map[string]any{"endpoint": "https://ntfy.sh/upAbc?up=1", "key": key, "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+		"device": "https://pc.tail.ts.net", "name": "Redmi", "test": true}
+	var r struct{ ID, Error string }
+	if c := e.do(t, "POST", "/phones", p, &r); c != 200 || r.ID == "" || r.Error != "" || len(e.sent.pushed) != 1 {
+		t.Fatalf("%d %+v %v", c, r, e.sent.pushed)
+	}
+	var l struct{ Phones []phoneView }
+	e.do(t, "GET", "/phones", nil, &l)
+	if len(l.Phones) != 1 || l.Phones[0].ID != r.ID || l.Phones[0].Name != "Redmi" {
+		t.Fatalf("%+v", l)
+	}
+	if c := e.do(t, "DELETE", "/phones/"+r.ID, nil, nil); c != 204 {
+		t.Fatal(c)
+	}
+	if c := e.do(t, "DELETE", "/phones/"+r.ID, nil, nil); c != 404 {
+		t.Fatal(c)
+	}
+}
