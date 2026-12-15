@@ -2,7 +2,7 @@
 
 > A personal, CLI-first workspace for running coding agents (Claude Code, Antigravity CLI) in parallel on Windows, controllable from PC, laptop and phone.
 >
-> **Status:** v0.14 (Phases 3 to 10 implemented). Living document: change it as decisions change.
+> **Status:** v0.14.1 (Phases 3 to 10 implemented). Living document: change it as decisions change.
 > **Conventions:** **MUST / SHOULD / MAY** are requirements. **[VERIFY]** marks a fact that Phase 0 or the relevant phase must confirm before code depends on it. **[DECISION]** marks a choice made in this spec that can still be changed.
 
 ---
@@ -636,10 +636,11 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   happy = success (created, added) · sleepy = nothing running, session ended · surprised = an agent needs you, a load failed ·
   grumpy = error, sign-in or limit trouble, device unreachable, secret file · wink = paired / welcome ·
   walking = agents working · running = loading · stretch = connecting · loaf = all quiet.
-  The app draws the cat in vector parts after the user's artwork (`Cat.svelte`): front, side and top faces, ears, eyes,
-  mouth, whiskers, tail, legs and paws. A mood is a set of parts, and the parts move: it breathes, blinks on its own beat,
-  sways its tail, twitches an ear, lands each new mood with a small squash, and big cats follow the pointer with their eyes.
-  Walking and running swing four short legs. With reduced motion it stays still.
+  Each mood shows the user's own drawing for it (`web/public/cats/<mood>.webp`); SVG adds only what moves (`Cat.svelte`).
+  Where the eyes are round dots they are taken out of the picture and drawn as SVG ellipses fitted to the same pixels, so
+  they blink on their own beat and, on big cats, follow the pointer. The whole cat breathes and lands each new mood with a
+  small squash; happy bounces, surprised hops, grumpy huffs, sleepy lets out z's. Walking and running play the user's
+  six-frame cycles (`docs/brand/cycles.png`, cut into `web/public/cats/*-cycle.webp`). With reduced motion it stays still.
   The home cat (and the top of the phone's session list) shows the most urgent state across all devices; small toasts
   confirm actions; the tab title and favicon show how many agents need you.
 
@@ -1010,6 +1011,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.14.1:** The cat is the user's drawings again, with SVG eyes that blink and look around (§13.0): the
+  hand-drawn vector cat's lines did not meet and it had lost its nose.
 - **v0.14:** The cat is drawn in vector parts and animated (§13.0); panels can be resized by dragging (§13.1); phone
   notifications have Open and Ignore buttons.
 - **v0.13:** Phase 10. The Android app (ADR 0014): one Tauri app for desktop and phone, the Android project kept in `app/src-tauri/gen/android`,
