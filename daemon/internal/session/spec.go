@@ -28,6 +28,9 @@ const (
 	maxMembers = 8
 	maxPerRole = 4
 	maxNote    = 400
+	maxContext = 6000  // a role's instructions
+	maxBrief   = 10000 // what a new agent of a role is told first
+	maxDepth   = 4     // levels of leads under the orchestrator
 )
 
 // checkSpec refuses a model, effort or mode the agent doesn't take.
@@ -83,12 +86,29 @@ func flags(kind, model, effort, mode string) string {
 	return b.String()
 }
 
-// checkTeam refuses an org chart Tofu can't run: one orchestrator, roles
-// named once, agents Tofu can start.
+// checkTeam refuses an org chart Tofu can't run: CheckTeam's shape, with
+// agents this device can start.
 func (r *Registry) checkTeam(t *store.Team) error {
 	if t == nil {
 		return nil
 	}
+	if err := CheckTeam(t); err != nil {
+		return err
+	}
+	for _, m := range t.Members {
+		if err := r.checkKind(m.Kind); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// CheckTeam refuses a team (or a blueprint's) of the wrong shape: one
+// orchestrator, roles named once, each reporting to a role of the team, no
+// loops, at most maxDepth levels under the orchestrator. It tidies what it
+// checks (names lowercased, efforts the model fixes dropped). Which agents
+// a device has is not its business: a blueprint may be used elsewhere.
+func CheckTeam(t *store.Team) error {
 	if len(t.Members) < 2 || len(t.Members) > maxMembers {
 		return fmt.Errorf("%w: a team has an orchestrator and 1 to %d other roles", errs.BadRequest, maxMembers-1)
 	}
@@ -96,6 +116,8 @@ func (r *Registry) checkTeam(t *store.Team) error {
 	for i := range t.Members {
 		m := &t.Members[i]
 		m.Role, m.Note = strings.ToLower(strings.TrimSpace(m.Role)), strings.TrimSpace(m.Note)
+		m.ReportsTo = strings.ToLower(strings.TrimSpace(m.ReportsTo))
+		m.Context, m.Brief = strings.TrimSpace(m.Context), strings.TrimSpace(m.Brief)
 		if !roleName.MatchString(m.Role) {
 			return fmt.Errorf("%w: a role is a short name of letters, digits and - (%q)", errs.BadRequest, m.Role)
 		}
@@ -106,8 +128,8 @@ func (r *Registry) checkTeam(t *store.Team) error {
 		if m.Kind == "shell" {
 			return fmt.Errorf("%w: a shell can't be in a team", errs.BadRequest)
 		}
-		if err := r.checkKind(m.Kind); err != nil {
-			return err
+		if m.Kind != "claude" && m.Kind != "agy" {
+			return fmt.Errorf("%w: unknown agent %q", errs.BadRequest, m.Kind)
 		}
 		if err := checkSpec(m.Kind, m.Model, m.Effort, m.Mode); err != nil {
 			return err
@@ -119,9 +141,40 @@ func (r *Registry) checkTeam(t *store.Team) error {
 		if len(m.Note) > maxNote {
 			return fmt.Errorf("%w: a role's note is too long", errs.BadRequest)
 		}
+		if len(m.Context) > maxContext || len(m.Brief) > maxBrief {
+			return fmt.Errorf("%w: the instructions of %s are too long", errs.BadRequest, m.Role)
+		}
+		if m.X != m.X || m.Y != m.Y || m.X < -1e5 || m.X > 1e5 || m.Y < -1e5 || m.Y > 1e5 {
+			m.X, m.Y = 0, 0
+		}
 	}
 	if !seen[store.Orchestrator] {
 		return fmt.Errorf("%w: a team needs an orchestrator", errs.BadRequest)
+	}
+	for i := range t.Members {
+		m := &t.Members[i]
+		if m.Role == store.Orchestrator {
+			if m.ReportsTo != "" {
+				return fmt.Errorf("%w: the orchestrator reports to nobody", errs.BadRequest)
+			}
+			continue
+		}
+		if m.ReportsTo == store.Orchestrator {
+			m.ReportsTo = "" // the usual lead is left implicit
+		}
+		if m.ReportsTo != "" && (!seen[m.ReportsTo] || m.ReportsTo == m.Role) {
+			return fmt.Errorf("%w: %s reports to %q, which is not another role of the team", errs.BadRequest, m.Role, m.ReportsTo)
+		}
+	}
+	// Every role reaches the orchestrator, in a few steps.
+	for _, m := range t.Members {
+		cur, steps := m, 0
+		for cur.Role != store.Orchestrator {
+			if steps++; steps > maxDepth {
+				return fmt.Errorf("%w: %s is more than %d levels under the orchestrator, or in a loop", errs.BadRequest, m.Role, maxDepth)
+			}
+			cur, _ = t.Member(cur.Lead())
+		}
 	}
 	return nil
 }

@@ -22,6 +22,7 @@ type AddOpts struct {
 	Effort     string   `json:"effort,omitempty"`
 	Mode       string   `json:"mode,omitempty"` // agy only
 	Role       string   `json:"-"`              // set by the team, never by the client
+	Brief      string   `json:"-"`              // the role's brief, typed before Task (ADR 0025)
 	Task       string   `json:"task,omitempty"`
 	Worktree   string   `json:"worktree,omitempty"`
 	WarnPct    *float64 `json:"warn_pct,omitempty"`
@@ -105,7 +106,9 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 		return a, err
 	}
 	if a.Task != "" {
-		r.tasks[a.ID] = a.Task // typed in once it is ready, see giveTask
+		// Typed in once it is ready, see giveTask. The agent keeps only the
+		// task as its own; a team role's brief goes before it.
+		r.tasks[a.ID] = FirstMessage(store.Member{Brief: o.Brief}, a.Task)
 	}
 	return r.startLocked(ctx, a, proj, r.d.Commands[o.Kind]+flags(o.Kind, o.Model, o.Effort, o.Mode))
 }

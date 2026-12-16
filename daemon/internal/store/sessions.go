@@ -20,12 +20,18 @@ type Session struct {
 
 // Team is a session in "orchestra" mode (DESIGN §9.7): an org chart of
 // roles. The orchestrator starts with the session; the other roles start
-// when the orchestrator hands them a task, up to Max agents each.
+// when their lead hands them a task, up to Max agents each. A role reports
+// to the orchestrator or to another role (ADR 0025).
 type Team struct {
 	Members []Member `json:"members"`
 	// ClaudeAuto lets handoffs reach Claude agents without the user's
 	// approval (ADR 0024). Off by default.
 	ClaudeAuto bool `json:"claude_auto,omitempty"`
+	// PlanFirst: the orchestrator settles the architecture with the user
+	// before it hands out work (its brief says so; Tofu enforces nothing).
+	PlanFirst bool `json:"plan_first,omitempty"`
+	// Blueprint names the saved blueprint the team came from, if any.
+	Blueprint string `json:"blueprint,omitempty"`
 }
 
 // Orchestrator is the role that leads a team.
@@ -39,7 +45,43 @@ type Member struct {
 	Effort string `json:"effort,omitempty"`
 	Mode   string `json:"mode,omitempty"` // agy's --mode: accept-edits | auto | plan; "" asks
 	Max    int    `json:"max,omitempty"`  // agents of this role at once; 0 = 1
-	Note   string `json:"note,omitempty"` // what the role is for, told to the orchestrator
+	Note   string `json:"note,omitempty"` // what the role is for, told to its lead
+	// ReportsTo is the role that hands this one its tasks; "" = the
+	// orchestrator. Never set on the orchestrator.
+	ReportsTo string `json:"reports_to,omitempty"`
+	// Context is the user's instructions for this role (the project, how
+	// to work); Subagents says it may start subagents of its own. Both go
+	// into Brief, which the client builds from them and shows.
+	Context   string `json:"context,omitempty"`
+	Subagents bool   `json:"subagents,omitempty"`
+	// Brief is what a new agent of this role is told before its first
+	// task, in the same message (the orchestrator's is the session's task).
+	Brief string `json:"brief,omitempty"`
+	// X and Y place the role in the editor's graph; layout only.
+	X float64 `json:"x,omitempty"`
+	Y float64 `json:"y,omitempty"`
+}
+
+// Lead is the role that hands this one its tasks ("" for the orchestrator).
+func (m Member) Lead() string {
+	switch {
+	case m.Role == Orchestrator:
+		return ""
+	case m.ReportsTo == "":
+		return Orchestrator
+	}
+	return m.ReportsTo
+}
+
+// Reports lists the roles whose lead is role.
+func (t *Team) Reports(role string) []Member {
+	var out []Member
+	for _, m := range t.Members {
+		if m.Lead() == role {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // Member returns the member with a role.

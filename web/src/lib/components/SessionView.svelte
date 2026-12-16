@@ -347,7 +347,15 @@
             </div>
           </div>
         {:else}
-          {#if s.team}<TeamBar {dev} {s} onselect={(id) => select(id, true)} onclear={clearContext} />{/if}
+          {#if s.team}<TeamBar
+              {dev}
+              {s}
+              onselect={(id, sub) => {
+                select(id, !sub)
+                if (sub) reading[id] = sub
+              }}
+              onclear={clearContext}
+            />{/if}
           <div class="strip">
             <!-- svelte-ignore a11y_interactive_supports_focus -->
             <div class="tabs" role="tablist" aria-label="Agents" tabindex="-1" onkeydown={arrows}>

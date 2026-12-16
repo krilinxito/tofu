@@ -4,7 +4,7 @@
   import { app, type Dev } from '../state.svelte'
   import { kindLabel, kindShort } from '../sessions'
   import type { Member, Project } from '../types'
-  import { brief, fromTemplate, teamProblem, templates } from '../team'
+  import { brief, fromTemplate, teamProblem, templates, withBriefs } from '../team'
   import AgentSpec from './AgentSpec.svelte'
   import Icon from './Icon.svelte'
   import ProjectDialog from './ProjectDialog.svelte'
@@ -28,6 +28,8 @@
   let task = $state('')
   let members = $state<Member[]>(fromTemplate(templates[0]))
   let claudeAuto = $state(false)
+  let planFirst = $state(false)
+  let blueprint = $state('')
   let showBrief = $state(false)
   let title = $state('')
   let projects = $state<Project[] | null>(null)
@@ -50,9 +52,13 @@
         : 'Pick an agent.'
       : missing.length
         ? `This device has no ${kindLabel[missing[0]] ?? missing[0]}.`
-        : teamProblem(members) || (task.trim() ? '' : 'Say what the team should get done.'),
+        : teamProblem(members),
   )
-  const team = $derived({ members, claude_auto: claudeAuto || undefined })
+  // Each role's brief goes with the team: the daemon types it before the
+  // role's first task (ADR 0025).
+  const team = $derived(
+    withBriefs({ members, claude_auto: claudeAuto || undefined, plan_first: planFirst || undefined, blueprint: blueprint || undefined }),
+  )
 
   $effect(() => {
     const d = dev
@@ -230,15 +236,22 @@
     {:else if dev}
       <section>
         <span class="label">Team</span>
-        <TeamEditor {dev} bind:members bind:claudeAuto />
+        {#key dev.url}
+          <TeamEditor {dev} project={projectID} bind:members bind:claudeAuto bind:planFirst bind:blueprint />
+        {/key}
       </section>
       <section>
-        <span class="label">Goal</span>
-        <textarea class="field" rows="3" placeholder="What should the team get done?" bind:value={task}></textarea>
+        <span class="label">Goal <span class="muted small">(optional)</span></span>
+        <textarea
+          class="field"
+          rows="3"
+          placeholder={planFirst ? 'What should the team build? Or leave it empty: the orchestrator asks you.' : 'What should the team get done? Or leave it empty: the orchestrator asks you.'}
+          bind:value={task}
+        ></textarea>
         <button class="linkish" aria-expanded={showBrief} onclick={() => (showBrief = !showBrief)}>
           <Icon name={showBrief ? 'chevron-down' : 'chevron-right'} size={12} /> What the orchestrator gets
         </button>
-        {#if showBrief}<pre class="brief">{brief(task || '(your goal)', team)}</pre>{/if}
+        {#if showBrief}<pre class="brief">{brief(task, team)}</pre>{/if}
       </section>
     {/if}
 

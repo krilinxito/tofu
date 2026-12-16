@@ -60,6 +60,75 @@ export function roleSlug(s: string): string {
     .slice(0, 24)
 }
 
+export const MAX_DEPTH = 4 // levels of leads under the orchestrator
+export const MAX_CONTEXT = 6000
+
+/** The role that hands this one its tasks ('' for the orchestrator). */
+export const leadOf = (m: Member) => (m.role === ORCHESTRATOR ? '' : m.reports_to || ORCHESTRATOR)
+
+/** The roles whose lead is role, in the chart's order. */
+export const reportsOf = (members: Member[], role: string) => members.filter((m) => leadOf(m) === role)
+
+/** How many steps a role is under the orchestrator; Infinity in a loop or
+ *  under a role that isn't there. */
+export function depthOf(members: Member[], role: string): number {
+  let cur = members.find((m) => m.role === role)
+  let n = 0
+  while (cur && cur.role !== ORCHESTRATOR) {
+    if (++n > members.length) return Infinity
+    const lead = leadOf(cur)
+    cur = members.find((m) => m.role === lead)
+  }
+  return cur ? n : Infinity
+}
+
+/** The chart top-down, each role after its lead, with its depth. Roles
+ *  that hang from nothing come last, at depth 1. */
+export function inOrder(members: Member[]): { m: Member; depth: number }[] {
+  const out: { m: Member; depth: number }[] = []
+  const seen = new Set<string>()
+  const walk = (role: string, depth: number) => {
+    for (const m of reportsOf(members, role)) {
+      if (seen.has(m.role)) continue
+      seen.add(m.role)
+      out.push({ m, depth })
+      walk(m.role, depth + 1)
+    }
+  }
+  const top = members.find((m) => m.role === ORCHESTRATOR)
+  if (top) {
+    seen.add(top.role)
+    out.push({ m: top, depth: 0 })
+    walk(top.role, 1)
+  }
+  for (const m of members) if (!seen.has(m.role)) out.push({ m, depth: 1 })
+  return out
+}
+
+/** Whether report may report to lead: no loop, not too deep. */
+export function canReport(members: Member[], lead: string, report: string): boolean {
+  if (report === ORCHESTRATOR || lead === report) return false
+  const trial = members.map((m) => (m.role === report ? { ...m, reports_to: lead === ORCHESTRATOR ? '' : lead } : m))
+  return trial.every((m) => depthOf(trial, m.role) <= MAX_DEPTH)
+}
+
+/** The chart with a role gone; its reports move up to its lead. */
+export function withoutRole(members: Member[], role: string): Member[] {
+  const gone = members.find((m) => m.role === role)
+  if (!gone || role === ORCHESTRATOR) return members
+  const up = gone.reports_to ?? ''
+  return members.filter((m) => m !== gone).map((m) => (m.reports_to === role ? { ...m, reports_to: up } : m))
+}
+
+/** The chart with a role renamed, its reports following it. */
+export function renamed(members: Member[], from: string, to: string): Member[] {
+  return members.map((m) => ({
+    ...m,
+    role: m.role === from ? to : m.role,
+    reports_to: m.reports_to === from ? to : m.reports_to,
+  }))
+}
+
 /** What is wrong with an org chart, or '' when it can start. */
 export function teamProblem(members: Member[]): string {
   const roles = members.map((m) => m.role)
@@ -70,30 +139,34 @@ export function teamProblem(members: Member[]): string {
     if (!/^[a-z0-9][a-z0-9-]{0,23}$/.test(r)) return `“${r || '(empty)'}” is not a role name: letters, digits and -.`
     if (roles.indexOf(r) !== roles.lastIndexOf(r)) return `The role “${r}” is there twice.`
   }
+  for (const m of members) {
+    if (m.role === ORCHESTRATOR && m.reports_to) return 'The orchestrator reports to nobody.'
+    if (m.reports_to && m.reports_to !== ORCHESTRATOR && !roles.includes(m.reports_to))
+      return `${m.role} reports to “${m.reports_to}”, which isn't in the team.`
+    if (depthOf(members, m.role) > MAX_DEPTH) return `${m.role} is in a loop or more than ${MAX_DEPTH} levels down.`
+    if ((m.context ?? '').length > MAX_CONTEXT) return `The instructions for ${m.role} are too long.`
+  }
   return ''
 }
 
 const describe = (m: Member) =>
   [kindLabel[m.kind] ?? m.kind, m.model, m.effort ? `effort ${m.effort}` : ''].filter(Boolean).join(', ')
 
-/**
- * The orchestrator's first message: the user's goal, then who is in the
- * team and how to reach them. It is a message from the user, shown and
- * editable before it is sent; Tofu adds nothing behind it.
- */
-export function brief(goal: string, team: Team): string {
-  const others = team.members.filter((m) => m.role !== ORCHESTRATOR)
+const sentence = (s: string) => s.trim().replace(/\.?$/, '.')
+
+/** The lines naming a lead's reports and how to reach them. */
+function teamLines(team: Team, lead: string): string[] {
+  const mine = reportsOf(team.members, lead)
   const lines = [
-    goal.trim(),
-    '',
-    '---',
-    'You are the orchestrator of a team in Tofu. Keep going until the goal above is done; stop to ask me only if you are truly blocked.',
-    '',
     'Your team. Hand each role complete, self-contained tasks: they only see what you write.',
-    ...others.map(
-      (m) =>
-        `- ${m.role}: ${describe(m)}${(m.max ?? 1) > 1 ? `, up to ${m.max} at once` : ''}.${m.note ? ` ${m.note.trim().replace(/\.?$/, '.')}` : ''}`,
-    ),
+    ...mine.map((m) => {
+      const under = reportsOf(team.members, m.role).map((r) => r.role)
+      return (
+        `- ${m.role}: ${describe(m)}${(m.max ?? 1) > 1 ? `, up to ${m.max} at once` : ''}.` +
+        (m.note ? ` ${sentence(m.note)}` : '') +
+        (under.length ? ` It leads ${under.join(', ')}: hand it a whole part and it splits it up.` : '')
+      )
+    }),
     '',
     'Run these in your shell:',
     '- tofu team ask <role> "<task>"   hand out a task; prints its id',
@@ -101,10 +174,107 @@ export function brief(goal: string, team: Team): string {
     '- tofu team                       the team and its tasks',
     '- tofu team stop <agent>          stop an agent you no longer need',
     '',
-    'Roles can work at the same time: hand out several tasks, then wait for each. Check their work before you call the goal done.',
+    mine.length > 1
+      ? 'Roles can work at the same time: hand out several tasks, then wait for each. Check their work before you call it done.'
+      : 'Check its work before you call it done.',
   ]
-  if (others.some((m) => m.kind === 'claude') && !team.claude_auto) {
-    lines.push('Tasks for Claude agents wait until I approve them.')
+  if (mine.some((m) => m.kind === 'claude') && !team.claude_auto) lines.push('Tasks for Claude agents wait until I approve them.')
+  return lines
+}
+
+function ownLines(m: Member): string[] {
+  const lines: string[] = []
+  if (m.context?.trim()) lines.push('', 'My instructions for you:', m.context.trim())
+  lines.push(
+    '',
+    m.subagents
+      ? 'You may start subagents of your own for parts of your work.'
+      : "Don't start subagents of your own: do the work yourself" + (m.role === ORCHESTRATOR ? ' or hand it to your team.' : '.'),
+  )
+  return lines
+}
+
+/**
+ * The orchestrator's first message: the user's goal (optional), then who is
+ * in the team and how to reach them. It is a message from the user, shown
+ * and editable before it is sent; Tofu adds nothing behind it.
+ */
+export function brief(goal: string, team: Team): string {
+  const top = team.members.find((m) => m.role === ORCHESTRATOR) ?? { role: ORCHESTRATOR, kind: '' }
+  const g = goal.trim()
+  const lines = g ? [g, '', '---'] : []
+  lines.push(
+    g
+      ? 'You are the orchestrator of a team in Tofu. Keep going until the goal above is done; stop to ask me only if you are truly blocked.'
+      : 'You are the orchestrator of a team in Tofu. I haven’t told you the goal yet: start by asking me what it is.',
+  )
+  if (team.plan_first) {
+    lines.push(
+      '',
+      'Plan with me first. Before you hand out any work, ask me questions (with your question tool when you have one, one question at a time) until we agree on the architecture: what to build, its parts, and which role does which. Then write the plan down in one message and wait for my OK. Only after that, hand out tasks.',
+    )
   }
+  lines.push(...ownLines(top), '', ...teamLines(team, ORCHESTRATOR))
   return lines.join('\n')
 }
+
+/** What a new agent of a role is told before its first task (ADR 0025). */
+export function roleBrief(team: Team, m: Member): string {
+  const lead = leadOf(m)
+  const lines = [
+    `You are the ${m.role} in a team in Tofu. Your lead, the ${lead}, hands you tasks. Do each one, then end your turn with a short answer: what you did and what your lead must know. Your lead reads that answer.`,
+  ]
+  if (m.note?.trim()) lines.push('', `Your role: ${sentence(m.note)}`)
+  lines.push(...ownLines(m))
+  if (reportsOf(team.members, m.role).length) {
+    lines.push('', 'You lead part of the team. Split your tasks into parts for them.', ...teamLines(team, m.role))
+  }
+  lines.push('', '---', 'Your first task:')
+  return lines.join('\n')
+}
+
+/** The team as it is sent: every role but the orchestrator gets its brief. */
+export function withBriefs(team: Team): Team {
+  return { ...team, members: team.members.map((m) => (m.role === ORCHESTRATOR ? { ...m, brief: undefined } : { ...m, brief: roleBrief(team, m) })) }
+}
+
+/** A team as a blueprint keeps it: the architecture, no policy or briefs. */
+export function architecture(team: Team): Team {
+  return {
+    members: team.members.map(({ brief: _b, ...m }) => m),
+    plan_first: team.plan_first || undefined,
+  }
+}
+
+export const NODE_W = 176
+export const NODE_H = 64
+const GAP_X = 20
+const ROW_H = 104
+const PAD = 12
+
+/** Places the chart as a tree: each lead centred over its reports. */
+export function tidy(members: Member[]): Member[] {
+  const pos = new Map<string, { x: number; y: number }>()
+  let next = PAD
+  const place = (m: Member, depth: number): number => {
+    const kids = reportsOf(members, m.role).filter((k) => !pos.has(k.role))
+    pos.set(m.role, { x: 0, y: PAD + depth * ROW_H })
+    let x: number
+    if (!kids.length) {
+      x = next
+      next += NODE_W + GAP_X
+    } else {
+      const xs = kids.map((k) => place(k, depth + 1))
+      x = (xs[0] + xs[xs.length - 1]) / 2
+    }
+    pos.get(m.role)!.x = x
+    return x
+  }
+  const top = members.find((m) => m.role === ORCHESTRATOR)
+  if (top) place(top, 0)
+  for (const m of members) if (!pos.has(m.role)) place(m, 1)
+  return members.map((m) => ({ ...m, ...pos.get(m.role) }))
+}
+
+/** Whether a chart has places of its own (a blueprint the user arranged). */
+export const placed = (members: Member[]) => members.some((m) => m.x || m.y)

@@ -374,25 +374,39 @@ Enter. Nothing is confirmed unless the screen still shows what the user saw, wit
 
 ---
 
-### 9.7 Teams (orchestra mode, ADR 0024)
+### 9.7 Teams (orchestra mode, ADR 0024, ADR 0025)
 
 A session is **Solo** (the user talks to each agent) or an **Orchestra**: an org chart stored on the session
-(`sessions.team`): one `orchestrator` and 1 to 7 roles under it, each `{role, kind, model?, effort?, mode?, max ≤ 4, note?}`
-(role names `[a-z0-9-]`, up to 24 characters; no shell). `claude_auto` lets handoffs reach Claude agents without asking.
+(`sessions.team`): one `orchestrator` and 1 to 7 roles, each `{role, kind, model?, effort?, mode?, max ≤ 4, note?,
+reports_to?, context?, subagents?, brief?, x?, y?}` (role names `[a-z0-9-]`, up to 24 characters; no shell).
+`reports_to` names the role's **lead** (empty: the orchestrator), up to 4 levels deep, no loops; roles under the same lead
+work side by side. `context` is the user's instructions for the role (≤ 6000), `subagents` says it may start subagents,
+`brief` is what a new agent of the role is told first (≤ 10000, built by the client from those), `x`/`y` its place in the
+graph. `claude_auto` lets handoffs reach Claude agents without asking; `plan_first` marks a team whose orchestrator settles
+the architecture with the user first; `blueprint` names the blueprint it came from.
 
 - **Start.** `POST /sessions` with `team` starts the orchestrator with its model and effort and types in `task`: the user's
-  goal plus a brief naming the team and the commands. The client builds the brief and shows it before starting; the
-  daemon adds nothing. Every agent of a team gets `TOFU_TEAM_KEY`, a random key per start; the daemon keeps its SHA-256.
-- **Handoffs.** Inside an agent, `tofu team ask <role|agent> "<task>"` (orchestrator only) hands out a task: Tofu types it
-  into an idle agent of that role, or starts one if the role has room (409 when all are busy or it is full). A task for
+  goal (optional) plus a brief naming its reports, its instructions and the commands. With `plan_first` the brief asks it to
+  ask the user questions (with its own question tool, §9.6) until the architecture is settled, write the plan down and wait
+  for the user's OK before any handoff; Tofu enforces nothing. The client builds the briefs and shows them before starting;
+  the daemon adds nothing. Every agent of a team gets `TOFU_TEAM_KEY`, a random key per start; the daemon keeps its SHA-256.
+- **Handoffs.** Inside an agent, `tofu team ask <role|agent> "<task>"` hands out a task to one of the caller's **direct
+  reports** (403 otherwise, and for an agent with none): Tofu types it into an idle agent of that role, or starts one if the
+  role has room (409 when all are busy or it is full). A new agent gets its role's `brief` and the task in one message; the
+  agent's own `task` is the task alone. A handoff carries `by`, the role that handed it out. A task for
   a Claude agent waits in `approval` until the user sends it (maybe edited) or refuses it, unless `claude_auto`.
   States: `approval` → `starting` → `sent` → `working` → `done` | `needs_input` | `ended`; `refused`. `tofu team wait <id>`
   blocks up to 9 minutes and prints the agent's answer (the text after the last user message of its transcript,
   ≤ 30k characters). While it blocks, the caller's view carries `waiting: [roles]`; clients show it as "Waiting for <role>"
-  instead of working. Its state stays `working` (§10.1): the flag is only for the eye. `tofu team` lists the team, its agents and tasks; `tofu team stop <agent>` stops one.
-- Tofu never writes to an agent by itself: it relays only what the orchestrator asked to hand out, through the agent's
-  own input. Handoffs are kept in memory (200 at most) and lost on restart.
+  instead of working. Its state stays `working` (§10.1): the flag is only for the eye. `tofu team` lists the team (without
+  briefs and places), its agents and tasks; `tofu team stop <agent>` stops one (the orchestrator, or the agent's lead).
+- Tofu never writes to an agent by itself: it relays only what the orchestrator or a lead asked to hand out, through the
+  agent's own input. Handoffs are kept in memory (200 at most) and lost on restart.
 - An orchestrator with handoffs waiting for approval counts as needing the user (notifications, §14).
+- **Blueprints** (ADR 0025): a saved architecture, `{id, name, team, source}`, where `team` keeps the members (links,
+  instructions, places) and `plan_first`, and nothing else: no goal, no project, no `claude_auto`, no briefs. A device keeps
+  its own in its database (`source: "device"`); a project may hold some in `.tofu/blueprints/<slug>.json` (`source:
+  "project"`, slug `[a-z0-9-]`, ≤ 40), read and written only through the board's path checks (S5), so they travel with git.
 
 ## 10. State and data model
 
@@ -514,6 +528,8 @@ CREATE TABLE phones (endpoint TEXT PRIMARY KEY, key TEXT, auth TEXT, device TEXT
   paired_device TEXT);                -- push (ADR 0014); paired_device = who registered it (ADR 0019)
 CREATE TABLE devices (id TEXT PRIMARY KEY, name TEXT, token_hash TEXT UNIQUE, created INTEGER, last_used INTEGER);
                                     -- paired devices (S2, ADR 0019): a SHA-256 of the token, never the token
+CREATE TABLE blueprints (id TEXT PRIMARY KEY, name TEXT, team TEXT, created_at INTEGER, updated_at INTEGER);
+                                    -- saved team architectures (§9.7, ADR 0025): team JSON, no goal or project
 ```
 
 Retention: ended sessions (with their agents, subagents, events, usage) after `sessions.retention_days` (30); `events` and `account_quota` 30 days.
@@ -573,6 +589,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `GET /fs/dirs?path=` | folder picker (ADR 0006): sub-folder **names** of `~/path` only, never files; hidden folders and AppData skipped |
 | `GET /sessions?project=&all=1` | sessions with their agents (live only unless `all=1`) |
 | `POST /sessions` | `{project, title?, agent?, model?, effort?, mode?, task?, team?}` → session (+ first agent if given, or the team's orchestrator; if it fails to start, the error and no session) |
+| `GET /blueprints` · `POST /blueprints` · `PUT /blueprints/{id}` · `DELETE /blueprints/{id}` | this device's team blueprints (§9.7): list; `{name, team}` → blueprint (201 new, 200 replaced); 400 for a team of the wrong shape |
+| `GET /projects/{p}/blueprints` · `POST /projects/{p}/blueprints` | the project's blueprints in `.tofu/blueprints`; `{name, team, replace?}` writes `<slug>.json` (409 if it exists and `replace` is not set) |
 | `POST /sessions/{s}/handoffs/{h}` | `{approve, text?}`: send a handoff waiting for approval (maybe edited) or refuse it (§9.7) |
 | `GET /models/{kind}` | `{models: [{id, name, base?, effort?}]}`: what an agent kind can start with (Claude's aliases; `agy models`, cached for an hour). `base` and `effort` mark a model that is one effort of another (§9.3) |
 | `GET /sessions/{s}` · `PATCH /sessions/{s}` `{title}` | detail · rename |
@@ -740,8 +758,11 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   **Clear context**, which types the agent's own `/clear` after a confirmation, only while it is idle; the Team panel has one per agent too.
   A subagent can't be cleared by itself: its context lives in its agent's process),
   budget meter and its chat/terminal switch (kept per agent). In an orchestra, tabs are named by role and a **Team** panel above
-  the strip shows the org chart with each role's agents, the tasks handed out and their state, and the handoffs waiting for approval
-  (Send / Edit / Don't send); on a phone it starts folded and its head says how many wait.
+  the strip shows the org chart as a live graph (an indented list on a phone) with each role's agents, a role flagged **asks you**
+  when one of its agents needs the user (a tap opens that tab, where the question is answered) or **to approve**, the subagents at
+  work in the team's agents (a tap opens one), the tasks handed out and their state, and the handoffs waiting for approval
+  (lead → role, Send / Edit / Don't send, and the role's brief a new agent gets first); on a phone it starts folded and its head
+  says what waits.
   While an agent works its latest calls stay visible, and fold when it goes on. With room for it (≥ 940 px), the goal and steps have a
   column of their own, and a call opens its diff, output or image there instead of below. Esc closes it, or stops the agent;
   above the agent's chat, a **Subagents** line ("2 running · 1 done") that opens (by itself while one runs) into one row per subagent: type,
@@ -773,8 +794,11 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - "New session" starts with a **device picker** (online paired devices, with tags), then that device's projects, then **Solo** or
   **Orchestra**. Solo: one or more agents, each with its model, effort and (agy) permissions, and an optional first message.
   Orchestra: an org chart from a template (Claude leads and Neon builds; architect, designer and workers; Neon leads and Opus
-  reviews), editable role by role, the choice for tasks to Claude agents (Ask me first / Automatic, with a warning), the goal, and
-  the brief the orchestrator gets. Add agent has the same model and effort pickers. The session runs on the chosen device; any
+  reviews) or a blueprint (this device's, or the project's), drawn as a graph: cards drag to a place, the dot under a card drags
+  onto another to make it a report, **Tidy** lays it out as a tree (an indented list on a phone). The selected role's details:
+  agent, model, effort, reports to, at once, what it does, instructions, may use subagents, and the brief a new agent of it gets.
+  **Plan first**, the choice for tasks to Claude agents (Ask me first / Automatic, with a warning), the goal (optional), and the
+  brief the orchestrator gets. **Save as blueprint**, save changes, rename, delete, and put it in the project. Add agent has the same model and effort pickers. The session runs on the chosen device; any
   client can open it.
 - The client follows each daemon's `/events` and polls `/sessions` every 3 s only while that stream is down; the store merges by `(device, sessionId)`.
 - **A device that doesn't answer** (off, asleep, off the network): its stream goes silent or closes, polling fails within 8 s, and its live
@@ -973,9 +997,9 @@ taking tasks from another agent with no person looking is a gray area, so those 
 1. Run only the official, unmodified `claude` / `agy` binaries, interactively.
 2. Never read, copy, store or proxy agent credentials or tokens.
 3. Never inject system prompts or tool definitions, and never drive an agent by itself: Tofu types into an agent only what a person, or the
-   orchestrator a person set up (§9.7), wrote, through the agent's own interactive input. Handoffs to Claude agents wait for the user's
+   orchestrator or a lead a person put in the team's chart (§9.7), wrote, through the agent's own interactive input. Handoffs to Claude agents wait for the user's
    approval unless the team allows otherwise. Never use an agent as a model proxy. Integration only via hooks (observe-only), statusline,
-   transcripts, MCP and `tofu team` (ADR 0024).
+   transcripts, MCP and `tofu team` (ADR 0024, ADR 0025).
 4. One account per agent per person. No rotation, no sharing.
 5. Re-read both policies when upgrading agents or adding integrations.
 
@@ -1135,7 +1159,12 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
   budget changed from the meter while the agent ran was never sent (fixed in the client); `GET …/agents/{a}` fills in the budget. `/events`
   sends a ping clients can see, and a device that stops answering shows "Can't reach" with Try again, End when back and Hide here (§11.2,
   §13.3). agy models listed once per effort become one model with an effort picker; `--effort` is never sent next to an id that fixes one
-  (§9.3, `GET /models` `base`/`effort`). Clear context types the agent's `/clear` (§9.3, §13.1).
+  (§9.3, `GET /models` `base`/`effort`). Clear context types the agent's `/clear` (§9.3, §13.1). Teams get levels (ADR 0025, §9.7): a
+  role reports to a lead (`reports_to`), and a lead hands tasks to its own reports only; each role has instructions, a may-use-subagents
+  switch and a brief typed before a new agent's first task; `plan_first` has the orchestrator settle the architecture with the user
+  first, and the goal is optional. **Blueprints** save a team's architecture (no goal, no project) on the device or in the project's
+  `.tofu/blueprints` (`/blueprints`, `/projects/{p}/blueprints`). The org chart is a graph editor, and the Team panel a live graph
+  with roles that ask the user flagged and the subagents at work (§13.1).
 
 - **v0.20:** Each agent starts with a model, an effort and, for agy, a permission mode (`--model`, `--effort`, `--mode`; `GET /models/{kind}`),
   kept on the agent and shown on its tab with what it runs on. Sessions are Solo or an **Orchestra** (§9.7, ADR 0024): an org chart of roles,

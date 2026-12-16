@@ -30,7 +30,8 @@ const teamHelp = `tofu team: work with the other agents of this session's team (
                                     while it says "still working"
   tofu team stop <agent>            stop an agent the team no longer needs
 
-Only the orchestrator hands out tasks. A task for a Claude agent may wait for
+You hand tasks only to the roles that report to you (the orchestrator's are
+the roles with no other lead). A task for a Claude agent may wait for
 the user to approve it. Give each task everything it needs: the other agent
 sees only what you write.`
 
@@ -132,7 +133,13 @@ func printTeam(w io.Writer, v session.TeamView) {
 		if model == "" {
 			model = "default model"
 		}
-		fmt.Fprintf(tw, "  %s\t%s, %s\t%d at most\t%s\n", m.Role, m.Kind, model, max(m.Max, 1), m.Note)
+		lead := ""
+		if l := m.Lead(); l == v.Me {
+			lead = "reports to you"
+		} else if l != "" {
+			lead = "reports to " + l
+		}
+		fmt.Fprintf(tw, "  %s\t%s, %s\t%d at most\t%s\t%s\n", m.Role, m.Kind, model, max(m.Max, 1), lead, m.Note)
 	}
 	tw.Flush()
 	fmt.Fprintln(w, "\nAgents")

@@ -190,6 +190,8 @@ export interface Model {
 export interface Team {
   members: Member[]
   claude_auto?: boolean // handoffs reach Claude agents without asking
+  plan_first?: boolean // the orchestrator settles the architecture with the user first
+  blueprint?: string // the saved blueprint it came from
 }
 
 export interface Member {
@@ -200,6 +202,23 @@ export interface Member {
   mode?: string
   max?: number
   note?: string
+  reports_to?: string // its lead; '' = the orchestrator (ADR 0025)
+  context?: string // the user's instructions for this role
+  subagents?: boolean // it may start subagents of its own
+  brief?: string // what a new agent of the role is told before its first task
+  x?: number // where it sits in the graph
+  y?: number
+}
+
+/** A saved team architecture: roles, who reports to whom, instructions.
+ *  No goal and no project (ADR 0025). */
+export interface Blueprint {
+  id: string
+  name: string
+  team: Team
+  source: 'device' | 'project'
+  created_at?: number
+  updated_at?: number
 }
 
 /** A task the orchestrator handed another agent of its team. */
@@ -207,6 +226,7 @@ export interface Handoff {
   id: string
   session: string
   from: string
+  by?: string // the role that handed it out
   to?: string
   role: string
   kind: string

@@ -1,30 +1,45 @@
 <script lang="ts">
   import { app, type Dev } from '../state.svelte'
   import { agentStateText, ago, kindShort, waitingText, waitsFor } from '../sessions'
-  import { ORCHESTRATOR } from '../team'
+  import { ORCHESTRATOR, inOrder, placed, tidy } from '../team'
   import { canClear } from '../clear'
   import type { Agent, Handoff, Member, Session } from '../types'
   import ContextMeter from './ContextMeter.svelte'
   import Dot from './Dot.svelte'
   import Icon from './Icon.svelte'
+  import TeamGraph from './TeamGraph.svelte'
 
-  // An orchestra at work (DESIGN §9.7, §13.1): its org chart with each role's
-  // agents, the tasks the orchestrator handed out, and the ones for Claude
-  // agents that wait for the user.
+  // An orchestra at work (DESIGN §9.7, §13.1, ADR 0025): its org chart as a
+  // graph with each role's agents, flagged when one asks the user something
+  // (a tap opens its tab, where the question is answered), the subagents at
+  // work, the tasks handed out, and the ones for Claude agents that wait for
+  // the user.
   let {
     dev,
     s,
     onselect,
     onclear,
-  }: { dev: Dev; s: Session; onselect: (agent: string) => void; onclear?: (a: Agent) => void } = $props()
+  }: { dev: Dev; s: Session; onselect: (agent: string, sub?: string) => void; onclear?: (a: Agent) => void } = $props()
 
   const team = $derived(s.team!)
   const live = $derived(s.agents.filter((a) => a.state !== 'ended' && a.role))
   const handoffs = $derived(s.handoffs ?? [])
   const waiting = $derived(handoffs.filter((h) => h.state === 'approval'))
   const recent = $derived(handoffs.filter((h) => h.state !== 'approval').slice(-6).reverse())
-  const lead = $derived(team.members.find((m) => m.role === ORCHESTRATOR))
-  const others = $derived(team.members.filter((m) => m.role !== ORCHESTRATOR))
+  const chart = $derived(placed(team.members) ? team.members : tidy(team.members))
+  // Subagents at work inside the team's agents (DESIGN §9.5).
+  const subs = $derived(live.flatMap((a) => (a.subagents ?? []).filter((x) => x.state !== 'ended').map((x) => ({ a, x }))))
+  const asking = (role: string) => live.filter((a) => a.role === role && a.state === 'needs_input')
+  const approving = (role: string) => waiting.filter((h) => h.role === role).length
+  const memberOf = (role: string) => team.members.find((m) => m.role === role)
+  let showBrief = $state<Record<string, boolean>>({})
+
+  /** A tap on a role opens the agent that needs the user, else its first. */
+  function openRole(role: string) {
+    const mine = live.filter((a) => a.role === role)
+    const a = mine.find((x) => x.state === 'needs_input') ?? mine[0]
+    if (a) onselect(a.id)
+  }
   // On a phone it starts folded; its head still says what waits for you.
   let open = $state(!app.narrow)
   let editing = $state<Record<string, string>>({})
@@ -64,29 +79,61 @@
     <span class="muted">
       {live.length} running{handoffs.length ? ` · ${handoffs.filter((h) => h.state === 'done').length}/${handoffs.length} tasks done` : ''}
     </span>
-    {#if waiting.length}<span class="ask">{waiting.length} to approve</span>{/if}
+    {#if live.some((a) => a.state === 'needs_input')}<span class="ask">asks you</span>{/if}
+    {#if waiting.length}<span class="ask" class:next={live.some((a) => a.state === 'needs_input')}>{waiting.length} to approve</span>{/if}
   </button>
 
   {#if open}
-    <div class="chart">
-      {#if lead}{@render node(lead, true)}{/if}
-      <span class="arrow" aria-hidden="true">→</span>
-      <div class="row">
-        {#each others as m (m.role)}{@render node(m, false)}{/each}
+    {#if app.narrow}
+      <ul class="list" aria-label="Team chart">
+        {#each inOrder(chart) as { m, depth } (m.role)}
+          <li style:padding-left="{depth * 14}px">
+            <div class="lnode" role="button" tabindex="0" onclick={() => openRole(m.role)} onkeydown={(e) => e.key === 'Enter' && openRole(m.role)}>
+              {@render node(m)}
+            </div>
+          </li>
+        {/each}
+      </ul>
+    {:else}
+      <div class="graph">
+        <TeamGraph members={chart} height={78} label="Team chart: open a role's agent" onselect={openRole}>
+          {#snippet node(m)}{@render nodeBody(m)}{/snippet}
+        </TeamGraph>
       </div>
-    </div>
+    {/if}
+
+    {#if subs.length}
+      <ul class="subs" aria-label="Subagents at work">
+        {#each subs as { a, x } (a.id + x.id)}
+          <li>
+            <button class="task" onclick={() => onselect(a.id, x.id)} title="Read what it does">
+              <span class="st working">subagent</span>
+              <span class="who">{a.role ? roleName(a.role) : ''}</span>
+              <span class="what">{x.description || x.type || 'Subagent'}</span>
+              <span class="muted small">{ago(x.started_at)}</span>
+            </button>
+          </li>
+        {/each}
+      </ul>
+    {/if}
 
     {#each waiting as h (h.id)}
       <div class="approve">
         <div class="ahead">
           <Icon name="send" size={14} />
-          <span><b>Orchestrator</b> → <b>{roleName(h.role)}</b></span>
+          <span><b>{roleName(h.by || ORCHESTRATOR)}</b> → <b>{roleName(h.role)}</b></span>
           <span class="muted small">{ago(h.at)}</span>
         </div>
         {#if editing[h.id] !== undefined}
           <textarea class="field" rows="4" bind:value={editing[h.id]}></textarea>
         {:else}
           <p class="text">{h.text}</p>
+        {/if}
+        {#if !h.to && memberOf(h.role)?.brief}
+          <button class="linkish" aria-expanded={!!showBrief[h.id]} onclick={() => (showBrief[h.id] = !showBrief[h.id])}>
+            <Icon name={showBrief[h.id] ? 'chevron-down' : 'chevron-right'} size={12} /> A new {h.role} gets its role's brief first
+          </button>
+          {#if showBrief[h.id]}<pre class="rbrief">{memberOf(h.role)?.brief}</pre>{/if}
         {/if}
         <div class="actions">
           <button class="btn primary" disabled={busy === h.id} onclick={() => answer(h, true)}>Send</button>
@@ -116,28 +163,37 @@
   {/if}
 </div>
 
-{#snippet node(m: Member, top: boolean)}
+{#snippet nodeBody(m: Member)}
+  {@const top = m.role === ORCHESTRATOR}
   {@const mine = live.filter((a) => a.role === m.role)}
-  <div class="node" class:top>
-    <span class="nname">
-      <span class="mono kind">{kindShort[m.kind] ?? m.kind}</span>
-      {top ? 'Orchestrator' : roleName(m.role)}
+  {@const asks = asking(m.role).length}
+  {@const approve = approving(m.role)}
+  {@const w = [...new Set(mine.flatMap(waitsFor))]}
+  <span class="nname">
+    <span class="mono kind">{kindShort[m.kind] ?? m.kind}</span>
+    <span class="rname">{top ? 'Orchestrator' : roleName(m.role)}</span>
+    {#if asks}<span class="flag ask-flag" title="An agent of this role asks you something: tap to answer">asks you</span>
+    {:else if approve}<span class="flag" title="Tasks for it wait for your approval">{approve} to approve</span>{/if}
+  </span>
+  <span class="muted small line">
+    {#if w.length}<span class="waits">{waitingText(w)}</span>{:else}{m.model || 'default'}{!top ? ` · ${mine.length}/${m.max || 1}` : ''}{/if}
+  </span>
+  {#if mine.length}
+    <span class="dots">
+      {#each mine as a (a.id)}
+        <button class="dot" data-nodrag title={`Open ${m.role} · ${agentStateText(a)}`} onclick={() => onselect(a.id)}
+          ><Dot state={a.state} attention={a.attention} waiting={waitsFor(a).length ? waitingText(waitsFor(a)) : ''} /></button
+        >
+        {#if onclear}<span data-nodrag><ContextMeter c={a.context} compact onclear={() => onclear(a)} clearable={canClear(a)} /></span>{/if}
+      {/each}
+      {#if mine.some((a) => a.subagents?.some((x) => x.state !== 'ended'))}
+        <span class="muted small" title="Subagents at work">+{mine.reduce((n, a) => n + (a.subagents?.filter((x) => x.state !== 'ended').length ?? 0), 0)} sub</span>
+      {/if}
     </span>
-    <span class="muted small">{m.model || 'default'}{!top ? ` · ${mine.length}/${m.max || 1}` : ''}</span>
-    {#if mine.length}
-      <span class="dots">
-        {#each mine as a (a.id)}
-          <button class="dot" title={`Open ${m.role} · ${agentStateText(a)}`} onclick={() => onselect(a.id)}
-            ><Dot state={a.state} attention={a.attention} waiting={waitsFor(a).length ? waitingText(waitsFor(a)) : ''} /></button
-          >
-          {#if onclear}<ContextMeter c={a.context} compact onclear={() => onclear(a)} clearable={canClear(a)} />{/if}
-        {/each}
-      </span>
-      {@const w = [...new Set(mine.flatMap(waitsFor))]}
-      {#if w.length}<span class="waits small">{waitingText(w)}</span>{/if}
-    {/if}
-  </div>
+  {/if}
 {/snippet}
+
+{#snippet node(m: Member)}{@render nodeBody(m)}{/snippet}
 
 <style>
   .team {
@@ -166,34 +222,80 @@
     color: #fff;
     font-size: 11.5px;
   }
-  .chart {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+  .ask.next {
+    margin-left: 4px;
+  }
+  .graph {
     padding: 2px 12px 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
   }
-  .row {
+  .graph :global(.scroll) {
+    max-height: 260px;
+  }
+  .list {
+    margin: 0;
+    padding: 2px 12px 8px;
+    list-style: none;
     display: flex;
-    gap: 6px;
+    flex-direction: column;
+    gap: 4px;
   }
-  .arrow {
-    color: var(--muted);
-  }
-  .node {
+  .lnode {
     display: flex;
     flex-direction: column;
     gap: 1px;
-    flex: none;
-    min-width: 110px;
     padding: 6px 10px;
     border: var(--stroke) solid var(--line);
     border-radius: 12px;
     background: var(--bg-raise);
   }
-  .node.top {
-    border-color: var(--ink);
+  .rname {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .flag {
+    margin-left: auto;
+    flex: none;
+    padding: 0 6px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--amber);
+  }
+  .ask-flag {
+    background: var(--amber);
+    color: #fff;
+  }
+  .line {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .subs {
+    margin: 0;
+    padding: 0 6px 4px;
+    list-style: none;
+  }
+  .linkish {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--fg-soft);
+    font-size: 12px;
+  }
+  .rbrief {
+    margin: 4px 0;
+    padding: 6px 8px;
+    max-height: 160px;
+    overflow: auto;
+    white-space: pre-wrap;
+    font-size: 11px;
+    border-radius: 8px;
+    background: var(--bg-hover);
   }
   .nname {
     display: flex;

@@ -117,6 +117,11 @@ ALTER TABLE agents ADD COLUMN effort TEXT NOT NULL DEFAULT '';
 ALTER TABLE agents ADD COLUMN role TEXT NOT NULL DEFAULT '';
 ALTER TABLE agents ADD COLUMN team_key TEXT NOT NULL DEFAULT '';
 ALTER TABLE sessions ADD COLUMN team TEXT NOT NULL DEFAULT '';
+`, `
+CREATE TABLE blueprints (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, team TEXT NOT NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+);
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

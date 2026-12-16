@@ -14,11 +14,13 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/transcript"
 )
 
-// A team (DESIGN §9.7, ADR 0024) works by handoffs: its orchestrator runs
-// `tofu team ask <role> "<task>"`, Tofu types the task into an agent of that
-// role (starting one if needed) and `tofu team wait` gives back its answer.
-// Tofu only carries what the orchestrator wrote; it never writes to an agent
-// on its own, and a handoff to a Claude agent waits for the user's approval
+// A team (DESIGN §9.7, ADR 0024, ADR 0025) works by handoffs: its
+// orchestrator, or a lead the user put in the org chart, runs
+// `tofu team ask <role> "<task>"` for a role that reports to it; Tofu types
+// the task into an agent of that role (starting one if needed, with the
+// role's brief first) and `tofu team wait` gives back its answer. Tofu only
+// carries what the user and the leads wrote; it never writes to an agent on
+// its own, and a handoff to a Claude agent waits for the user's approval
 // unless the team allows otherwise.
 
 // Handoff states.
@@ -38,6 +40,7 @@ type Handoff struct {
 	ID      string `json:"id"`
 	Session string `json:"session"`
 	From    string `json:"from"`
+	By      string `json:"by"`           // the role of From
 	To      string `json:"to,omitempty"` // agent id, once there is one
 	Role    string `json:"role"`
 	Kind    string `json:"kind"`
@@ -101,7 +104,15 @@ func (r *Registry) Team(ctx context.Context, agentID, key string) (TeamView, err
 			live = append(live, o)
 		}
 	}
-	return TeamView{Me: a.Role, Team: *x.Team, Agents: live, Handoffs: r.handoffsOf(x.ID)}, nil
+	// The roles without their briefs and places: each agent got its own
+	// brief already, and the list stays short.
+	t := *x.Team
+	t.Members = slices.Clone(t.Members)
+	for i := range t.Members {
+		m := &t.Members[i]
+		m.Brief, m.Context, m.X, m.Y = "", "", 0, 0
+	}
+	return TeamView{Me: a.Role, Team: t, Agents: live, Handoffs: r.handoffsOf(x.ID)}, nil
 }
 
 // Ask hands a task to an agent of the team: an agent id, or a role, which
@@ -117,8 +128,8 @@ func (r *Registry) Ask(ctx context.Context, agentID, key, to, text string) (Hand
 	if err != nil {
 		return Handoff{}, err
 	}
-	if from.Role != store.Orchestrator {
-		return Handoff{}, fmt.Errorf("%w: only the orchestrator hands out tasks; answer it by finishing your turn", errs.Forbidden)
+	if len(x.Team.Reports(from.Role)) == 0 {
+		return Handoff{}, fmt.Errorf("%w: no role reports to you; answer your lead by finishing your turn", errs.Forbidden)
 	}
 	target, m, err := r.pickTarget(ctx, x, from, strings.TrimSpace(to))
 	if err != nil {
@@ -126,7 +137,7 @@ func (r *Registry) Ask(ctx context.Context, agentID, key, to, text string) (Hand
 	}
 	now := r.d.Now()
 	h := &Handoff{
-		ID: "h-" + strings.ToLower(NewULID(now)[16:]), Session: x.ID, From: from.ID, To: target.ID,
+		ID: "h-" + strings.ToLower(NewULID(now)[16:]), Session: x.ID, From: from.ID, By: from.Role, To: target.ID,
 		Role: m.Role, Kind: m.Kind, Text: text, At: now.Unix(),
 	}
 	if h.Kind == "claude" && !x.Team.ClaudeAuto {
@@ -161,6 +172,8 @@ func (r *Registry) pickTarget(ctx context.Context, x store.Session, from store.A
 				return a, m, fmt.Errorf("%w: %s is not a running agent of the team", errs.Conflict, to)
 			case a.ID == from.ID:
 				return a, m, fmt.Errorf("%w: an agent can't hand itself a task", errs.BadRequest)
+			case m.Lead() != from.Role:
+				return a, m, fmt.Errorf("%w: %s doesn't report to you (%s)", errs.Forbidden, a.Role, reportNames(x.Team, from.Role))
 			case busy(a.ID):
 				return a, m, fmt.Errorf("%w: %s is still on another task; wait for it", errs.Conflict, to)
 			}
@@ -169,13 +182,10 @@ func (r *Registry) pickTarget(ctx context.Context, x store.Session, from store.A
 	}
 	m, ok := x.Team.Member(strings.ToLower(to))
 	if !ok || m.Role == store.Orchestrator {
-		roles := []string{}
-		for _, o := range x.Team.Members {
-			if o.Role != store.Orchestrator {
-				roles = append(roles, o.Role)
-			}
-		}
-		return store.Agent{}, m, fmt.Errorf("%w: no role %q in this team (roles: %s)", errs.BadRequest, to, strings.Join(roles, ", "))
+		return store.Agent{}, m, fmt.Errorf("%w: no role %q in this team (yours: %s)", errs.BadRequest, to, reportNames(x.Team, from.Role))
+	}
+	if m.Lead() != from.Role {
+		return store.Agent{}, m, fmt.Errorf("%w: %s reports to %s, not to you (yours: %s)", errs.Forbidden, m.Role, m.Lead(), reportNames(x.Team, from.Role))
 	}
 	n := 0
 	for _, a := range agents {
@@ -198,15 +208,19 @@ func (r *Registry) pickTarget(ctx context.Context, x store.Session, from store.A
 }
 
 // deliverLocked types a handoff's task into its agent, or starts the agent
-// with it as its task.
+// with it as its task, after the role's brief: the user's words for that
+// role, built and shown by the client (ADR 0025).
 func (r *Registry) deliverLocked(ctx context.Context, x store.Session, h *Handoff, m store.Member) error {
 	if h.To == "" {
 		proj, err := r.d.Store.GetProject(ctx, x.ProjectID)
 		if err != nil {
 			return err
 		}
+		if len(FirstMessage(m, h.Text)) > maxMessage {
+			return fmt.Errorf("%w: the task and %s's brief together are longer than %d characters", errs.BadRequest, m.Role, maxMessage)
+		}
 		a, err := r.addAgentLocked(ctx, x, proj, AddOpts{
-			Kind: m.Kind, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Role: m.Role, Task: h.Text,
+			Kind: m.Kind, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Role: m.Role, Brief: m.Brief, Task: h.Text,
 		})
 		if err != nil {
 			return err
@@ -362,18 +376,19 @@ func (r *Registry) waitingFor(agent string, hs []Handoff) []string {
 	return roles
 }
 
-// Stop ends an agent of the team that the orchestrator no longer needs.
+// StopMember ends an agent of the team that its lead (or the orchestrator)
+// no longer needs.
 func (r *Registry) StopMember(ctx context.Context, agentID, key, target string) error {
 	r.mu.Lock()
 	from, x, err := r.teamCaller(ctx, agentID, key)
-	if err == nil && from.Role != store.Orchestrator {
-		err = fmt.Errorf("%w: only the orchestrator stops agents", errs.Forbidden)
-	}
 	var a store.Agent
 	if err == nil {
 		a, err = r.Agent(ctx, x.ID, target)
 		if err == nil && (a.Role == "" || a.ID == from.ID) {
 			err = fmt.Errorf("%w: it can stop only the other agents of its team", errs.Forbidden)
+		}
+		if m, _ := x.Team.Member(a.Role); err == nil && from.Role != store.Orchestrator && m.Lead() != from.Role {
+			err = fmt.Errorf("%w: only its lead or the orchestrator stops an agent", errs.Forbidden)
 		}
 	}
 	r.mu.Unlock()
@@ -382,6 +397,27 @@ func (r *Registry) StopMember(ctx context.Context, agentID, key, target string) 
 	}
 	_, err = r.KillAgent(ctx, x.ID, a.ID)
 	return err
+}
+
+// FirstMessage is what a new agent of a role is told: the role's brief,
+// then the task. Agents already running get the task alone.
+func FirstMessage(m store.Member, task string) string {
+	if m.Brief == "" {
+		return task
+	}
+	return m.Brief + "\n\n" + task
+}
+
+// reportNames lists the roles that report to role, for error messages.
+func reportNames(t *store.Team, role string) string {
+	var names []string
+	for _, m := range t.Reports(role) {
+		names = append(names, m.Role)
+	}
+	if len(names) == 0 {
+		return "none"
+	}
+	return strings.Join(names, ", ")
 }
 
 // settleHandoff moves a handoff along with its agent's state.

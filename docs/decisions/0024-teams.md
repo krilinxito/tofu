@@ -1,7 +1,7 @@
 # 0024: Teams (orchestra mode), and the model and effort of each agent
 
 ## Status
-Accepted (DESIGN v0.20)
+Accepted (DESIGN v0.20). Amended by ADR 0025: roles report to leads, and a lead hands tasks to its own reports.
 
 ## Context
 The user wants sessions where agents work together until a goal is reached: for example Opus as architect and

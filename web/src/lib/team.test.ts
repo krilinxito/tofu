@@ -1,5 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { brief, fromTemplate, roleSlug, teamProblem, templates } from './team'
+import type { Member } from './types'
+import {
+  architecture,
+  brief,
+  canReport,
+  fromTemplate,
+  inOrder,
+  NODE_W,
+  renamed,
+  roleBrief,
+  roleSlug,
+  teamProblem,
+  templates,
+  tidy,
+  withBriefs,
+  withoutRole,
+} from './team'
+
+const chart = (): Member[] => [
+  { role: 'orchestrator', kind: 'claude', context: 'Keep the API small.' },
+  { role: 'backend', kind: 'agy', note: 'Owns the server', subagents: true },
+  { role: 'db', kind: 'claude', reports_to: 'backend', context: 'Postgres only.' },
+  { role: 'frontend', kind: 'agy', max: 2 },
+]
 
 describe('team', () => {
   it('starts from templates that can run', () => {
@@ -34,5 +57,73 @@ describe('team', () => {
     expect(b).toContain('wait until I approve')
     expect(brief('x', { ...team, claude_auto: true })).not.toContain('approve')
     expect(b).not.toContain('orchestrator:')
+  })
+
+  it('checks the hierarchy', () => {
+    expect(teamProblem(chart())).toBe('')
+    const loop = chart()
+    loop[1].reports_to = 'db'
+    expect(teamProblem(loop)).toMatch(/loop/)
+    const lost = chart()
+    lost[2].reports_to = 'nobody'
+    expect(teamProblem(lost)).toMatch(/isn't in the team/)
+    expect(canReport(chart(), 'db', 'backend')).toBe(false) // a loop
+    expect(canReport(chart(), 'frontend', 'db')).toBe(true)
+    expect(canReport(chart(), 'db', 'orchestrator')).toBe(false)
+  })
+
+  it('keeps reports when a role goes or is renamed', () => {
+    const c = withoutRole(chart(), 'backend')
+    expect(c.find((m) => m.role === 'db')?.reports_to).toBe('')
+    const r = renamed(chart(), 'backend', 'server')
+    expect(r.find((m) => m.role === 'db')?.reports_to).toBe('server')
+    expect(inOrder(chart()).map((x) => `${x.depth}${x.m.role}`)).toEqual(['0orchestrator', '1backend', '2db', '1frontend'])
+  })
+
+  it('briefs the orchestrator with only its own reports', () => {
+    const team = { members: chart() }
+    const b = brief('Ship search', team)
+    expect(b).toContain('- backend: Antigravity. Owns the server. It leads db')
+    expect(b).not.toContain('- db:')
+    expect(b).toContain('My instructions for you:\nKeep the API small.')
+    expect(b).toContain("Don't start subagents of your own")
+    expect(b).not.toContain('approve') // no Claude agent reports to it
+  })
+
+  it('plans first and takes no goal', () => {
+    const b = brief('  ', { members: chart(), plan_first: true })
+    expect(b.startsWith('You are the orchestrator')).toBe(true)
+    expect(b).toContain('start by asking me what it is')
+    expect(b).toContain('Plan with me first')
+    expect(b).toContain('wait for my OK')
+  })
+
+  it('briefs each role', () => {
+    const team = { members: chart() }
+    const lead = roleBrief(team, team.members[1])
+    expect(lead).toContain('You are the backend in a team in Tofu. Your lead, the orchestrator')
+    expect(lead).toContain('Your role: Owns the server.')
+    expect(lead).toContain('You may start subagents')
+    expect(lead).toContain('- db: Claude Code.')
+    expect(lead).toContain('Tasks for Claude agents wait until I approve them.')
+    expect(lead.endsWith('Your first task:')).toBe(true)
+    const db = roleBrief(team, team.members[2])
+    expect(db).toContain('Your lead, the backend')
+    expect(db).toContain('Postgres only.')
+    expect(db).not.toContain('tofu team ask')
+    const sent = withBriefs(team)
+    expect(sent.members[0].brief).toBeUndefined()
+    expect(sent.members[2].brief).toBe(db)
+    expect(architecture({ ...sent, claude_auto: true }).members.every((m) => !m.brief)).toBe(true)
+    expect(architecture({ ...sent, claude_auto: true }).claude_auto).toBeUndefined()
+  })
+
+  it('lays the chart out as a tree', () => {
+    const t = tidy(chart())
+    const at = (r: string) => t.find((m) => m.role === r)!
+    expect(at('db').y).toBeGreaterThan(at('backend').y!)
+    expect(at('backend').x).toBe(at('db').x) // over its only report
+    expect(at('frontend').x).toBeGreaterThanOrEqual(at('db').x! + NODE_W)
+    expect(at('orchestrator').x).toBe((at('backend').x! + at('frontend').x!) / 2)
   })
 })

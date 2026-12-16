@@ -15,6 +15,7 @@ import type {
   ExtItem,
   ExtList,
   ExtType,
+  Blueprint,
   Handoff,
   Model,
   Peer,
@@ -216,6 +217,25 @@ export class Daemon {
   /** What an agent kind can start with (agy's list comes from `agy models`). */
   async models(kind: string) {
     return (await this.json<{ models: Model[] }>('GET', `/models/${enc(kind)}`)).models
+  }
+  /** This device's saved team blueprints (ADR 0025). */
+  async blueprints() {
+    return (await this.json<{ blueprints: Blueprint[] }>('GET', '/blueprints')).blueprints
+  }
+  /** Saves a new blueprint (no id) or replaces one. */
+  saveBlueprint(b: Pick<Blueprint, 'name' | 'team'>, id?: string) {
+    return id ? this.json<Blueprint>('PUT', `/blueprints/${enc(id)}`, b) : this.json<Blueprint>('POST', '/blueprints', b)
+  }
+  deleteBlueprint(id: string) {
+    return this.json<void>('DELETE', `/blueprints/${enc(id)}`)
+  }
+  /** The blueprints in a project's .tofu/blueprints. */
+  async projectBlueprints(project: string) {
+    return (await this.json<{ blueprints: Blueprint[] }>('GET', `/projects/${enc(project)}/blueprints`)).blueprints
+  }
+  /** Writes a blueprint into the project, to share it through git. */
+  exportBlueprint(project: string, b: Pick<Blueprint, 'name' | 'team'>, replace = false) {
+    return this.json<Blueprint>('POST', `/projects/${enc(project)}/blueprints`, { ...b, replace })
   }
   /** Lets a handoff to a Claude agent through (maybe edited), or refuses it. */
   approveHandoff(session: string, id: string, approve: boolean, text?: string) {
