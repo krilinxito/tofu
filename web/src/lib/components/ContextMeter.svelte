@@ -2,8 +2,8 @@
   import type { Context } from '../types'
   import { contextFill, contextLevel, short } from '../usage'
 
-  // How full a context window is (DESIGN §13.1): a thin bar and, unless
-  // compact, "42k / 200k".
+  // How full a context window is (DESIGN §13.1): "Context ▬ 29% 58k/200k",
+  // or on a phone just the bar and the percentage.
   let { c, compact = false }: { c?: Context; compact?: boolean } = $props()
 
   const f = $derived(contextFill(c))
@@ -17,9 +17,11 @@
 </script>
 
 <span class="ctx {lvl}" class:compact {title} aria-label={title}>
+  {#if !compact}<span class="what">Context</span>{/if}
   <span class="bar"><span class="in" style:width={`${f * 100}%`}></span></span>
-  {#if !compact}
-    <span class="num">{c ? `${short(c.used)} / ${c.guessed ? '~' : ''}${short(c.size)}` : '—'}</span>
+  <span class="pct">{c ? `${Math.round(f * 100)}%` : '—'}</span>
+  {#if !compact && c}
+    <span class="num">{short(c.used)}/{c.guessed ? '~' : ''}{short(c.size)}</span>
   {/if}
 </span>
 
@@ -60,7 +62,18 @@
   .over .num {
     color: var(--red);
   }
-  .num {
+  .num,
+  .pct {
     font-variant-numeric: tabular-nums;
+  }
+  .what,
+  .pct {
+    color: var(--fg-soft);
+  }
+  .warn .pct {
+    color: var(--amber);
+  }
+  .over .pct {
+    color: var(--red);
   }
 </style>

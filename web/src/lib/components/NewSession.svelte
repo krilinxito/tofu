@@ -3,13 +3,17 @@
   import { untrack } from 'svelte'
   import { app, type Dev } from '../state.svelte'
   import { kindLabel, kindShort } from '../sessions'
-  import type { Project } from '../types'
+  import type { Member, Project } from '../types'
+  import { brief, fromTemplate, teamProblem, templates } from '../team'
+  import AgentSpec from './AgentSpec.svelte'
   import Icon from './Icon.svelte'
   import ProjectDialog from './ProjectDialog.svelte'
+  import TeamEditor from './TeamEditor.svelte'
   import type { IconName } from '../icons'
 
-  // New session: device → project → agents → title (DESIGN §13.3). The
-  // session runs on the chosen device; any paired client can open it.
+  // New session: device → project → solo (agents with their model and
+  // effort) or orchestra (an org chart) → title (DESIGN §13.1). The session
+  // runs on the chosen device; any paired client can open it.
 
   // Opened from a project's + in the sidebar: that device and project.
   const preset = untrack(() => app.newIn)
@@ -18,6 +22,13 @@
   )
   let projectID = $state('')
   let kinds = $state<string[]>([])
+  type Spec = { model: string; effort: string; mode: string }
+  let specs = $state<Record<string, Spec>>({})
+  let mode = $state<'solo' | 'orchestra'>('solo')
+  let task = $state('')
+  let members = $state<Member[]>(fromTemplate(templates[0]))
+  let claudeAuto = $state(false)
+  let showBrief = $state(false)
   let title = $state('')
   let projects = $state<Project[] | null>(null)
   let busy = $state(false)
@@ -26,6 +37,22 @@
 
   const dev = $derived(app.dev(deviceURL))
   const available = $derived(dev?.info?.agents ?? [])
+  const specOf = (k: string): Spec => specs[k] ?? { model: '', effort: '', mode: '' }
+  $effect(() => {
+    for (const k of kinds) if (!untrack(() => specs[k])) specs[k] = { model: '', effort: '', mode: '' }
+  })
+  // A team can use only the agents this device has.
+  const missing = $derived(mode === 'orchestra' ? members.filter((m) => !available.includes(m.kind)).map((m) => m.kind) : [])
+  const problem = $derived(
+    mode === 'solo'
+      ? kinds.length
+        ? ''
+        : 'Pick an agent.'
+      : missing.length
+        ? `This device has no ${kindLabel[missing[0]] ?? missing[0]}.`
+        : teamProblem(members) || (task.trim() ? '' : 'Say what the team should get done.'),
+  )
+  const team = $derived({ members, claude_auto: claudeAuto || undefined })
 
   $effect(() => {
     const d = dev
@@ -70,13 +97,19 @@
   }
 
   async function start() {
-    if (!dev || !projectID || !kinds.length) return
+    if (!dev || !projectID || problem) return
     busy = true
     error = ''
     try {
-      const [first, ...rest] = kinds
-      const { session } = await dev.api.createSession(projectID, title.trim(), first)
-      for (const k of rest) await dev.api.addAgent(session.id, { kind: k })
+      let session
+      if (mode === 'orchestra') {
+        ;({ session } = await dev.api.createSession({ project: projectID, title: title.trim(), team, task: brief(task, team) }))
+      } else {
+        const [first, ...rest] = kinds
+        const s = (k: string) => ({ model: specOf(k).model || undefined, effort: specOf(k).effort || undefined, mode: specOf(k).mode || undefined })
+        ;({ session } = await dev.api.createSession({ project: projectID, title: title.trim(), agent: first, ...s(first), task: task.trim() || undefined }))
+        for (const k of rest) await dev.api.addAgent(session.id, { kind: k, ...s(k) })
+      }
       await app.refreshDev(dev)
       app.route = { name: 'session', device: dev.url, id: session.id }
       app.sheet = null
@@ -157,15 +190,57 @@
     </section>
 
     <section>
-      <span class="label">Agents</span>
-      <div class="chips">
-        {#each available as k (k)}
-          <button class="chip" class:sel={kinds.includes(k)} onclick={() => toggle(k)}>
-            <span class="mono">{kindShort[k] ?? k}</span>{kindLabel[k] ?? k}
-          </button>
-        {/each}
+      <span class="label">How it works</span>
+      <div class="modes" role="radiogroup" aria-label="How it works">
+        <button class="mode" class:sel={mode === 'solo'} role="radio" aria-checked={mode === 'solo'} onclick={() => (mode = 'solo')}>
+          <Icon name="message-circle" size={18} />
+          <span class="opt-main"><span>Solo</span><span class="muted small">You talk to each agent yourself</span></span>
+        </button>
+        <button class="mode" class:sel={mode === 'orchestra'} role="radio" aria-checked={mode === 'orchestra'} onclick={() => (mode = 'orchestra')}>
+          <Icon name="network" size={18} />
+          <span class="opt-main"><span>Orchestra</span><span class="muted small">An orchestrator hands tasks to its team</span></span>
+        </button>
       </div>
     </section>
+
+    {#if mode === 'solo'}
+      <section>
+        <span class="label">Agents</span>
+        <div class="chips">
+          {#each available as k (k)}
+            <button class="chip" class:sel={kinds.includes(k)} onclick={() => toggle(k)}>
+              <span class="mono">{kindShort[k] ?? k}</span>{kindLabel[k] ?? k}
+            </button>
+          {/each}
+        </div>
+        {#if dev}
+          {#each kinds.filter((k) => k !== 'shell' && specs[k]) as k (k)}
+            <div class="spec">
+              {#if kinds.filter((k) => k !== 'shell').length > 1}<span class="muted small">{kindLabel[k] ?? k}</span>{/if}
+              <AgentSpec {dev} kind={k} bind:model={specs[k].model} bind:effort={specs[k].effort} bind:mode={specs[k].mode} />
+            </div>
+          {/each}
+        {/if}
+      </section>
+      {#if kinds[0] && kinds[0] !== 'shell'}
+        <section>
+          <textarea class="field" rows="2" placeholder="First message (optional)" bind:value={task}></textarea>
+        </section>
+      {/if}
+    {:else if dev}
+      <section>
+        <span class="label">Team</span>
+        <TeamEditor {dev} bind:members bind:claudeAuto />
+      </section>
+      <section>
+        <span class="label">Goal</span>
+        <textarea class="field" rows="3" placeholder="What should the team get done?" bind:value={task}></textarea>
+        <button class="linkish" aria-expanded={showBrief} onclick={() => (showBrief = !showBrief)}>
+          <Icon name={showBrief ? 'chevron-down' : 'chevron-right'} size={12} /> What the orchestrator gets
+        </button>
+        {#if showBrief}<pre class="brief">{brief(task || '(your goal)', team)}</pre>{/if}
+      </section>
+    {/if}
 
     <section>
       <input class="field" placeholder="Title (optional)" bind:value={title} onkeydown={(e) => e.key === 'Enter' && start()} />
@@ -175,8 +250,9 @@
   </div>
 
   <footer>
-    <button class="btn primary" disabled={busy || !projectID || !kinds.length || !dev} onclick={start}>
-      {busy ? 'Starting…' : 'Start'}
+    {#if problem && (mode === 'orchestra' || !kinds.length)}<span class="muted small why">{problem}</span>{/if}
+    <button class="btn primary" disabled={busy || !projectID || !!problem || !dev} onclick={start}>
+      {busy ? 'Starting…' : mode === 'orchestra' ? 'Start the team' : 'Start'}
     </button>
   </footer>
 </div>
@@ -199,7 +275,7 @@
     top: 8vh;
     left: 50%;
     transform: translateX(-50%);
-    width: min(520px, calc(100vw - 24px));
+    width: min(620px, calc(100vw - 24px));
     max-height: 84vh;
     display: flex;
     flex-direction: column;
@@ -310,6 +386,63 @@
   .error {
     color: var(--red);
     font-size: 13px;
+  }
+  .modes {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+  }
+  .mode {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border: var(--stroke) solid var(--line);
+    border-radius: 14px;
+    background: var(--bg-raise);
+    text-align: left;
+    color: var(--fg-soft);
+    font-weight: 700;
+  }
+  .mode.sel {
+    border-color: var(--ink);
+    color: var(--fg);
+  }
+  .spec {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-top: 4px;
+  }
+  textarea.field {
+    resize: vertical;
+    padding: 8px 12px;
+  }
+  .linkish {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    align-self: flex-start;
+    padding: 2px 0;
+    border: 0;
+    background: none;
+    color: var(--fg-soft);
+    font-size: 12.5px;
+    font-weight: 650;
+  }
+  .brief {
+    margin: 0;
+    padding: 10px 12px;
+    max-height: 240px;
+    overflow: auto;
+    border-radius: 12px;
+    background: var(--bg-hover);
+    font-size: 11.5px;
+    white-space: pre-wrap;
+  }
+  .why {
+    margin-right: auto;
+    align-self: center;
   }
   footer {
     display: flex;

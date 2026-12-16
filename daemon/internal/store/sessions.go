@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 )
 
@@ -14,26 +15,68 @@ type Session struct {
 	CreatedAt int64  `json:"created_at"`
 	UpdatedAt int64  `json:"updated_at"`
 	EndedAt   int64  `json:"ended_at,omitempty"`
+	Team      *Team  `json:"team,omitempty"` // nil: no team (DESIGN §9.7)
 }
 
-const sessionCols = `id, project_id, COALESCE(title,''), COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0)`
+// Team is a session in "orchestra" mode (DESIGN §9.7): an org chart of
+// roles. The orchestrator starts with the session; the other roles start
+// when the orchestrator hands them a task, up to Max agents each.
+type Team struct {
+	Members []Member `json:"members"`
+	// ClaudeAuto lets handoffs reach Claude agents without the user's
+	// approval (ADR 0024). Off by default.
+	ClaudeAuto bool `json:"claude_auto,omitempty"`
+}
+
+// Orchestrator is the role that leads a team.
+const Orchestrator = "orchestrator"
+
+// Member is one role in a team and how to start its agents.
+type Member struct {
+	Role   string `json:"role"` // "orchestrator", "reviewer", or the user's own ("frontend")
+	Kind   string `json:"kind"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	Mode   string `json:"mode,omitempty"` // agy's --mode: accept-edits | auto | plan; "" asks
+	Max    int    `json:"max,omitempty"`  // agents of this role at once; 0 = 1
+	Note   string `json:"note,omitempty"` // what the role is for, told to the orchestrator
+}
+
+// Member returns the member with a role.
+func (t *Team) Member(role string) (Member, bool) {
+	for _, m := range t.Members {
+		if m.Role == role {
+			return m, true
+		}
+	}
+	return Member{}, false
+}
+
+const sessionCols = `id, project_id, COALESCE(title,''), COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0), team`
 
 func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	var x Session
-	err := sc.Scan(&x.ID, &x.ProjectID, &x.Title, &x.CreatedAt, &x.UpdatedAt, &x.EndedAt)
+	var team string
+	err := sc.Scan(&x.ID, &x.ProjectID, &x.Title, &x.CreatedAt, &x.UpdatedAt, &x.EndedAt, &team)
+	if err == nil && team != "" {
+		var t Team
+		if json.Unmarshal([]byte(team), &t) == nil {
+			x.Team = &t
+		}
+	}
 	return x, err
 }
 
 func (s *Store) InsertSession(ctx context.Context, x Session) error {
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO sessions (id, project_id, title, created_at, updated_at, ended_at) VALUES (?, ?, ?, ?, ?, NULLIF(?, 0))`,
-		x.ID, x.ProjectID, x.Title, x.CreatedAt, x.UpdatedAt, x.EndedAt)
+INSERT INTO sessions (id, project_id, title, created_at, updated_at, ended_at, team) VALUES (?, ?, ?, ?, ?, NULLIF(?, 0), ?)`,
+		x.ID, x.ProjectID, x.Title, x.CreatedAt, x.UpdatedAt, x.EndedAt, teamJSON(x.Team))
 	return err
 }
 
 func (s *Store) UpdateSession(ctx context.Context, x Session) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET title = ?, updated_at = ?, ended_at = NULLIF(?, 0) WHERE id = ?`,
-		x.Title, x.UpdatedAt, x.EndedAt, x.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET title = ?, updated_at = ?, ended_at = NULLIF(?, 0), team = ? WHERE id = ?`,
+		x.Title, x.UpdatedAt, x.EndedAt, teamJSON(x.Team), x.ID)
 	if err != nil {
 		return err
 	}
@@ -116,4 +159,12 @@ func (s *Store) PruneSessions(ctx context.Context, endedBefore int64) (int, erro
 		}
 	}
 	return len(ids), nil
+}
+
+func teamJSON(t *Team) string {
+	if t == nil {
+		return ""
+	}
+	b, _ := json.Marshal(t)
+	return string(b)
 }

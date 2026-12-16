@@ -78,6 +78,8 @@ type Batch struct {
 	// Window is the size of the model's context window in tokens, from the
 	// statusline; 0 when not reported.
 	Window int64
+	// Model and Effort the agent reports running with (statusline only).
+	Model, Effort string
 }
 
 // Parse reads a payload loosely: unknown fields and events are ignored and

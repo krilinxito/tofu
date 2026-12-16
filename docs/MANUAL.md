@@ -100,9 +100,33 @@ Press **New session** (the + at the top):
 1. **Runs on:** which computer. Only online computers can be picked.
 2. **Project:** a folder on that computer. **New project…** creates a folder (optionally with `git init`) or registers one that exists;
    the folder picker browses your home folder, or paste a full path. The built-in **Scratch** project is for quick chats.
-3. **Agent:** Claude, agy or a shell. Optionally a title, and a first message ("What should it do?") that Tofu types in once the agent is ready.
+3. **How it works:** **Solo** or **Orchestra** (below).
+4. **Solo:** pick Claude, agy or a shell. For each agent, its **Model** and **Effort** ("Default" leaves the agent's own), and for agy its
+   **Permissions** (asks first, accepts edits, auto, plans only). Optionally a first message that Tofu types in once the agent is ready, and a title.
 
-The session opens and the agent starts in its own terminal on that computer.
+The session opens and the agent starts in its own terminal on that computer. Its tab shows the model and effort it really runs on, as the
+agent reports them.
+
+### Orchestra: a team that works on its own
+
+In an orchestra, one agent, the **orchestrator**, splits your goal into tasks and hands them to the rest of its team. Pick a starting point
+(**Claude leads, Neon builds**, **Architect, designer and workers**, **Neon leads, Opus reviews**) and change it as you like, as an org chart:
+
+- the orchestrator on top: Claude or agy, its model and effort;
+- up to 7 **roles** under it, each with a name (worker, designer, reviewer, tests…), an agent, a model and effort, how many may work
+  **at once** (up to 4), and **what it does** in a few words.
+
+Write the **goal** and start. **What the orchestrator gets** shows the message it receives: your goal, who is in its team, and the
+`tofu team` commands it uses to hand out tasks and wait for the answers. It keeps going until the goal is done.
+
+**Tasks for Claude agents:** with **Ask me first** (the default), a task for a Claude agent waits for you: the **Team** panel shows it with
+**Send**, **Edit** and **Don't send**, and you get a notification, also on the phone. **Automatic** sends them without asking. Anthropic's
+terms limit automated use of a subscription, so that choice is yours and at your own risk. Tasks for agy agents always go straight through.
+
+The **Team** panel above the tabs shows the org chart with each role's agents (a dot per agent; click it to open its tab), and the latest
+tasks with their state: starting, sent, working, done, needs you. Each agent's tab carries its role. On the phone the panel starts folded.
+
+If the daemon restarts, the agents keep running but the list of tasks handed out starts empty again.
 
 ### The sidebar
 
@@ -149,14 +173,15 @@ that agent. Each agent can get:
   edit the same files,
 - its own budget (section 8).
 
-Tofu never makes agents talk to each other: you direct each one.
+In a Solo session Tofu never makes agents talk to each other: you direct each one. For a team that does, see Orchestra above.
 
 ### Subagents
 
 When an agent starts helpers of its own, a **Subagents** line shows above its chat ("2 running · 1 done"). It opens by itself while one runs.
 Each row is one subagent: its type, its task, how full its **context window** is, and its tokens. Open a row for the details (time, tokens
 in, out and from the cache, its share of the 5-hour window) and **Read its conversation**. Next to each agent's tab, the same bar shows the
-agent's own context: "58k / 1.0M" means its last step read 58 thousand tokens of a window of a million. It turns amber past 60 % and red
+agent's own context: "Context 6% 58k/1.0M" means its last step read 58 thousand tokens of a window of a million (on the phone, the bar
+and the percentage). It turns amber past 60 % and red
 past 85 %. A `~` means Tofu guessed the window's size (subagents can run on another model).
 
 ### End, resume, history
@@ -322,6 +347,7 @@ Run it in a terminal on the computer. Sessions and agents accept their full id o
 | `tofu attach <agent>` | open an agent's terminal right here (detach with the multiplexer's keys) |
 | `tofu end <session>` · `tofu rm <session>` | stop all its agents · delete it from history |
 | `tofu usage` | subscription windows and tasks; run by an agent, its own budget |
+| `tofu team` · `ask <role> <task>` · `wait <id>` · `stop <agent>` | run by the orchestrator of a team: the team, hand out a task, wait for its answer, stop an agent |
 | `tofu project ls` · `add <path>` · `rm <slug>` | projects (removing never deletes files) |
 | `tofu init` · `tofu layout` · `tofu restore` | set up, save and restore a project across computers (section 7) |
 | `tofu pair` | print a one-time pairing link |

@@ -122,6 +122,9 @@ func (r *Registry) Observe(ctx context.Context, agentID, kind string, at time.Ti
 	if b.Window > 0 {
 		r.windows.Store(a.ID, b.Window)
 	}
+	if b.Model != "" || b.Effort != "" {
+		r.running.Store(a.ID, store.Running{Model: clip(b.Model, 60), Effort: clip(b.Effort, 20)})
+	}
 	if a.Conversation != old.Conversation && old.Conversation != "" {
 		// A new conversation starts clean.
 		*t = track{base: StateIdle, waits: map[wait]bool{}, running: map[string]bool{}, last: t.last}
@@ -363,6 +366,7 @@ func (r *Registry) saveObserved(ctx context.Context, old, a store.Agent, t *trac
 			return err
 		}
 	}
+	r.teamMoved(ctx, a)
 	r.publish(ctx, EventUpdated, a.SessionID)
 	r.giveTask(a)
 	return nil

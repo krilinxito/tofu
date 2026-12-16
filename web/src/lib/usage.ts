@@ -23,6 +23,14 @@ export function short(n: number): string {
   return String(Math.max(0, Math.round(n)))
 }
 
+/** What an agent runs on, for a chip: "Opus 5.5 · high"; '' if unknown. */
+export function modelText(a: Pick<Agent, 'model' | 'effort' | 'running' | 'kind'>): string {
+  if (a.kind === 'shell') return ''
+  const model = a.running?.model || a.model || ''
+  const effort = a.running?.effort || a.effort || ''
+  return [model, effort].filter(Boolean).join(' · ')
+}
+
 /** How full a context window is, 0 to 1. */
 export function contextFill(c?: Context): number {
   return c && c.size > 0 ? Math.min(1, Math.max(0, c.used / c.size)) : 0

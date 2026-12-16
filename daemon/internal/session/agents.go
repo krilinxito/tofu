@@ -18,6 +18,10 @@ import (
 // a worktree to work in (made if missing) and its own budget.
 type AddOpts struct {
 	Kind       string   `json:"kind"`
+	Model      string   `json:"model,omitempty"`
+	Effort     string   `json:"effort,omitempty"`
+	Mode       string   `json:"mode,omitempty"` // agy only
+	Role       string   `json:"-"`              // set by the team, never by the client
 	Task       string   `json:"task,omitempty"`
 	Worktree   string   `json:"worktree,omitempty"`
 	WarnPct    *float64 `json:"warn_pct,omitempty"`
@@ -32,6 +36,9 @@ func (o *AddOpts) check() error {
 	}
 	if o.Task != "" && o.Kind == "shell" {
 		return fmt.Errorf("%w: a shell takes no task", errs.BadRequest)
+	}
+	if err := checkSpec(o.Kind, o.Model, o.Effort, o.Mode); err != nil {
+		return err
 	}
 	for _, v := range []*float64{o.WarnPct, o.StopPct, o.SubWarnPct} {
 		if v != nil && !(*v >= 0 && *v <= 1000) {
@@ -83,6 +90,7 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 		ID: id, SessionID: x.ID, Kind: o.Kind, State: StateStarting,
 		MuxSession: MuxName(proj.ID, id), MuxWindow: WindowName(o.Kind, id), Cwd: proj.Root,
 		Task: o.Task, WarnPct: o.WarnPct, StopPct: o.StopPct, SubWarnPct: o.SubWarnPct,
+		Model: o.Model, Effort: o.Effort, Role: o.Role,
 		CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
 	}
 	if o.Worktree != "" {
@@ -98,17 +106,21 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 	if a.Task != "" {
 		r.tasks[a.ID] = a.Task // typed in once it is ready, see giveTask
 	}
-	return r.startLocked(ctx, a, proj, r.d.Commands[o.Kind])
+	return r.startLocked(ctx, a, proj, r.d.Commands[o.Kind]+flags(o.Model, o.Effort, o.Mode))
 }
 
 // startLocked runs an agent's command in its own multiplexer session.
 func (r *Registry) startLocked(ctx context.Context, a store.Agent, proj store.Project, command string) (store.Agent, error) {
+	env := map[string]string{
+		"TOFU_SESSION_ID": a.SessionID, "TOFU_AGENT_ID": a.ID, "TOFU_DEVICE": r.d.Device,
+		"TOFU_PROJECT": proj.ID, "TOFU_API": r.d.APIURL,
+	}
+	if a.Role != "" { // a fresh key each start: only this process has it
+		key := newTeamKey()
+		env["TOFU_TEAM_KEY"], a.TeamKey = key, hashKey(key)
+	}
 	pane, startErr := r.d.Mux.NewSession(ctx, mux.NewSessionOpts{
-		Session: a.MuxSession, Window: a.MuxWindow, Cwd: a.Cwd, Command: command,
-		Env: map[string]string{
-			"TOFU_SESSION_ID": a.SessionID, "TOFU_AGENT_ID": a.ID, "TOFU_DEVICE": r.d.Device,
-			"TOFU_PROJECT": proj.ID, "TOFU_API": r.d.APIURL,
-		},
+		Session: a.MuxSession, Window: a.MuxWindow, Cwd: a.Cwd, Command: command, Env: env,
 	})
 	if startErr != nil {
 		a.State, a.EndedAt = StateError, r.d.Now().Unix()
@@ -180,7 +192,7 @@ func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (sto
 	delete(r.tracks, a.ID)
 	now := r.d.Now().Unix()
 	a.State, a.EndedAt, a.UpdatedAt, a.Attention = StateStarting, 0, now, false
-	a, err = r.startLocked(ctx, a, proj, r.d.Commands[a.Kind]+" "+resumeFlag[a.Kind]+" "+a.Conversation)
+	a, err = r.startLocked(ctx, a, proj, r.d.Commands[a.Kind]+flags(a.Model, a.Effort, r.modeOf(ctx, a))+" "+resumeFlag[a.Kind]+" "+a.Conversation)
 	if err == nil {
 		err = r.touchSession(ctx, a.SessionID, now)
 	}

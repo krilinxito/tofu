@@ -111,6 +111,12 @@ CREATE TABLE devices (
 ALTER TABLE phones ADD COLUMN paired_device TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
+`, `
+ALTER TABLE agents ADD COLUMN model TEXT NOT NULL DEFAULT '';
+ALTER TABLE agents ADD COLUMN effort TEXT NOT NULL DEFAULT '';
+ALTER TABLE agents ADD COLUMN role TEXT NOT NULL DEFAULT '';
+ALTER TABLE agents ADD COLUMN team_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE sessions ADD COLUMN team TEXT NOT NULL DEFAULT '';
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

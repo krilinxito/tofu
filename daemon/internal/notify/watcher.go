@@ -231,6 +231,9 @@ func (w *Watcher) remember(a store.Agent, now time.Time, idleAfter time.Duration
 }
 
 func kindOf(a store.Agent) string {
+	if a.Approvals > 0 { // its team waits for the user to let a handoff through
+		return evNeeds
+	}
 	switch a.State {
 	case session.StateNeedsInput:
 		return evNeeds

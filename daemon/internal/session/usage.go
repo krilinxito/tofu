@@ -374,6 +374,10 @@ func (r *Registry) fill(ctx context.Context, a store.Agent) (store.Agent, error)
 		byOwner[u.Owner] = u
 	}
 	a.Context = r.contextOf(a, byOwner[""], false)
+	if x, ok := r.running.Load(a.ID); ok && a.EndedAt == 0 {
+		run := x.(store.Running)
+		a.Running = &run
+	}
 	for i := range a.Subagents {
 		if u, ok := byOwner[a.Subagents[i].ID]; ok {
 			a.Subagents[i].Usage = &u.Use

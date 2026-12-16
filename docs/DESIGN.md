@@ -287,7 +287,7 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 
 | Item | Spec |
 |---|---|
-| Launch | `claude` (optionally `--resume <id>`). **Interactive only.** Tofu MUST NOT use `claude -p` / Agent SDK for core flows: their billing has moved between subscription limits and separate credit pools during 2026; interactive Claude Code keeps using normal subscription limits. |
+| Launch | `claude` (optionally `--model <alias\|name>`, `--effort low\|medium\|high\|xhigh\|max`, `--resume <id>`; verified on 2.1.347). **Interactive only.** Tofu MUST NOT use `claude -p` / Agent SDK for core flows: their billing has moved between subscription limits and separate credit pools during 2026; interactive Claude Code keeps using normal subscription limits. |
 | Hooks file | User scope `~/.claude/settings.json` (`%USERPROFILE%\.claude\settings.json`). Tofu merges entries; never removes others. |
 | Hook handler | `{"type":"command","command":"<path>/tofu.exe","args":["hook","claude"],"async":true,"timeout":5}`: no shell, and `async` makes Claude ignore the output (ADR 0007). Reads stdin JSON, adds `TOFU_AGENT_ID` and the start time, POSTs to the daemon, prints nothing, exits 0 within 1 s. Does nothing in sessions Tofu didn't start. |
 | Events used | `SessionStart` (source: startup/resume/clear/compact/fork), `UserPromptSubmit`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `Stop`, `StopFailure`, `Interrupt`, `SubagentStart`, `SubagentStop`, `SessionEnd`. `StopFailure` is mapped from the docs, not captured. |
@@ -303,7 +303,7 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 
 | Item | Spec |
 |---|---|
-| Launch | `agy` (interactive). Headless `agy -p --output-format stream-json` exists but has a known bug of printing nothing without a TTY; not used in core. |
+| Launch | `agy` (interactive; optionally `--model <id>`, `--effort none\|low\|medium\|high\|xhigh\|max`, `--mode accept-edits\|auto\|plan`; verified on 1.5.31). `agy models` lists the model ids and names, one `id<TAB>name` per line (`docs/samples/agy/models.txt`). Headless `agy -p --output-format stream-json` exists but has a known bug of printing nothing without a TTY; not used in core. |
 | Hooks file | Global `~/.gemini/config/hooks.json` (`~/.gemini/antigravity-cli/settings.json` hooks are **not** loaded). Workspace `.agents/hooks.json` MAY be used per project. |
 | Hook format | Top level: hook name → `{ "enabled": true, "<Event>": [ handlers ] }`. Handlers: `{"type":"command","command":"tofu hook agy","timeout":5}`. |
 | Events used | **`SessionStart` only** [DECISION]. Its output is optional, so it can't change agent behavior. `Stop`/`PreToolUse` require a `decision` in the output and are **not** used: a passive observer must not risk altering the loop. |
@@ -372,6 +372,25 @@ Enter. Nothing is confirmed unless the screen still shows what the user saw, wit
 **Messages** are typed as the user would, with real line breaks, and refused while a dialog is open.
 
 ---
+
+### 9.7 Teams (orchestra mode, ADR 0024)
+
+A session is **Solo** (the user talks to each agent) or an **Orchestra**: an org chart stored on the session
+(`sessions.team`): one `orchestrator` and 1 to 7 roles under it, each `{role, kind, model?, effort?, mode?, max ≤ 4, note?}`
+(role names `[a-z0-9-]`, up to 24 characters; no shell). `claude_auto` lets handoffs reach Claude agents without asking.
+
+- **Start.** `POST /sessions` with `team` starts the orchestrator with its model and effort and types in `task`: the user's
+  goal plus a brief naming the team and the commands. The client builds the brief and shows it before starting; the
+  daemon adds nothing. Every agent of a team gets `TOFU_TEAM_KEY`, a random key per start; the daemon keeps its SHA-256.
+- **Handoffs.** Inside an agent, `tofu team ask <role|agent> "<task>"` (orchestrator only) hands out a task: Tofu types it
+  into an idle agent of that role, or starts one if the role has room (409 when all are busy or it is full). A task for
+  a Claude agent waits in `approval` until the user sends it (maybe edited) or refuses it, unless `claude_auto`.
+  States: `approval` → `starting` → `sent` → `working` → `done` | `needs_input` | `ended`; `refused`. `tofu team wait <id>`
+  blocks up to 9 minutes and prints the agent's answer (the text after the last user message of its transcript,
+  ≤ 30k characters). `tofu team` lists the team, its agents and tasks; `tofu team stop <agent>` stops one.
+- Tofu never writes to an agent by itself: it relays only what the orchestrator asked to hand out, through the agent's
+  own input. Handoffs are kept in memory (200 at most) and lost on restart.
+- An orchestrator with handoffs waiting for approval counts as needing the user (notifications, §14).
 
 ## 10. State and data model
 
@@ -450,7 +469,8 @@ CREATE TABLE projects (
 CREATE TABLE sessions (
   id TEXT PRIMARY KEY,                -- ULID = TOFU_SESSION_ID
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-  title TEXT, created_at INTEGER, updated_at INTEGER, ended_at INTEGER
+  title TEXT, created_at INTEGER, updated_at INTEGER, ended_at INTEGER,
+  team TEXT NOT NULL DEFAULT ''       -- JSON org chart (§9.7); '' = solo
 );
 CREATE TABLE agents (
   id TEXT PRIMARY KEY,                -- ULID = TOFU_AGENT_ID
@@ -464,6 +484,9 @@ CREATE TABLE agents (
   warn_pct REAL, stop_pct REAL, sub_warn_pct REAL, -- its own budget; NULL = the default
   stopped INTEGER NOT NULL DEFAULT 0, -- reached its budget
   alert TEXT NOT NULL DEFAULT '',     -- warn | sub: past a warning, until the user looks
+  model TEXT NOT NULL DEFAULT '', effort TEXT NOT NULL DEFAULT '', -- asked for at start; '' = the agent's default
+  role TEXT NOT NULL DEFAULT '',      -- its part in the session's team (§9.7)
+  team_key TEXT NOT NULL DEFAULT '',  -- SHA-256 of its TOFU_TEAM_KEY
   created_at INTEGER, updated_at INTEGER, ended_at INTEGER
 );
 CREATE TABLE subagents (
@@ -547,12 +570,14 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST /projects` `{parent, name, git?}` | new project: creates folder `name` inside `parent` (which must be inside the user's home, ADR 0006), optional `git init`, registers it |
 | `GET /fs/dirs?path=` | folder picker (ADR 0006): sub-folder **names** of `~/path` only, never files; hidden folders and AppData skipped |
 | `GET /sessions?project=&all=1` | sessions with their agents (live only unless `all=1`) |
-| `POST /sessions` | `{project, title?, agent?}` → session (+ first agent if given; if it fails to start, the error and no session) |
+| `POST /sessions` | `{project, title?, agent?, model?, effort?, mode?, task?, team?}` → session (+ first agent if given, or the team's orchestrator; if it fails to start, the error and no session) |
+| `POST /sessions/{s}/handoffs/{h}` | `{approve, text?}`: send a handoff waiting for approval (maybe edited) or refuse it (§9.7) |
+| `GET /models/{kind}` | `{models: [{id, name}]}`: what an agent kind can start with (Claude's aliases; `agy models`, cached for an hour) |
 | `GET /sessions/{s}` · `PATCH /sessions/{s}` `{title}` | detail · rename |
 | `POST /sessions/{s}/end` | kill all its agents; session becomes history, or is deleted if nothing happened in it (§10.0) |
 | `POST /sessions/{s}/seen` | the user has it on screen: clears `attention` |
 | `DELETE /sessions/{s}` | delete an ended session from history (409 if live) |
-| `POST /sessions/{s}/agents` | `{kind, task?, worktree?, warn_pct?, stop_pct?, sub_warn_pct?}` → add an agent (reopens an ended session). `worktree` = a name: the agent starts in `.tofu/worktrees/<name>` on branch `tofu/<name>` |
+| `POST /sessions/{s}/agents` | `{kind, model?, effort?, mode?, task?, worktree?, warn_pct?, stop_pct?, sub_warn_pct?}` → add an agent (reopens an ended session). `worktree` = a name: the agent starts in `.tofu/worktrees/<name>` on branch `tofu/<name>` |
 | `GET /sessions/{s}/agents/{a}` · `DELETE …/agents/{a}` | detail · kill that agent's multiplexer session |
 | `PATCH /sessions/{s}/agents/{a}` | `{task?, warn_pct?, stop_pct?, sub_warn_pct?, default?}`: its budget, live. Raised past what it used, a stopped agent may go on |
 | `POST …/agents/{a}/input` | `{text, submit: true}` → typed, line breaks included, then Enter. 409 while a dialog is open or the agent reached its budget |
@@ -579,6 +604,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `PUT /extensions/{agent}/{type}/{name}` | `{…export, values?, replace?}` → installs it here (409 if there and not `replace`). Body up to 8 MB |
 | `PUT /extensions/{agent}/{type}/{name}/local` | `{local}`: keep it on this device only |
 | `POST /internal/hook/{agent}` · `POST /internal/statusline/{agent}` | **loopback only**, at the root (`TOFU_API/internal/…`), no token. Headers `X-Tofu-Agent` (omitted by statuslines outside Tofu, §18), `X-Tofu-Time`. Answers before processing (S7) |
+| `GET /internal/team` · `POST /internal/team/ask` `{to, text}` · `GET /internal/team/wait?id=&timeout=` · `POST /internal/team/stop` `{agent}` | **loopback only**, headers `X-Tofu-Agent` and `X-Tofu-Key` (the agent's `TOFU_TEAM_KEY`): `tofu team` (§9.7) |
 | `GET /internal/usage` | **loopback only**, header `X-Tofu-Agent`: the `/usage` report plus `self`, the asking agent's task. For `tofu usage` inside an agent |
 
 ### 11.2 WebSockets
@@ -706,8 +732,11 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   whose agent needs input is tinted amber and says so), only the selected agent shown, **+** (add agent, resume) at the end of the strip, × on a
   tab stops that agent. The selected tab is remembered per session on each device. Alt+1…9 picks a tab (9 = the last) and Ctrl+Tab /
   Ctrl+Shift+Tab step through them (browsers keep Ctrl+Tab; the desktop app gets it), also from inside a terminal; arrow keys, Home and End
-  move along the strip. The strip also holds the shown agent's worktree, context meter ("58k / 1.0M", amber past 60 %, red past
-  85 %), budget meter and its chat/terminal switch (kept per agent).
+  move along the strip. The strip also holds the shown agent's worktree, its model and effort (what its statusline reports, else what it
+  was started with), context meter ("Context ▬ 29% 58k/200k", amber past 60 %, red past 85 %; on a phone the bar and the percentage),
+  budget meter and its chat/terminal switch (kept per agent). In an orchestra, tabs are named by role and a **Team** panel above
+  the strip shows the org chart with each role's agents, the tasks handed out and their state, and the handoffs waiting for approval
+  (Send / Edit / Don't send); on a phone it starts folded and its head says how many wait.
   While an agent works its latest calls stay visible, and fold when it goes on. With room for it (≥ 940 px), the goal and steps have a
   column of their own, and a call opens its diff, output or image there instead of below. Esc closes it, or stops the agent;
   above the agent's chat, a **Subagents** line ("2 running · 1 done") that opens (by itself while one runs) into one row per subagent: type,
@@ -736,8 +765,12 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - Client keeps a list of daemons `{name, url, token}` in local storage. From Phase 2 the **browser** app does this too:
   the daemon that served the page is added automatically; others are added by pairing link. From Phase 7 the desktop
   app adds its own device by itself, and Settings lists the user's other computers that run Tofu (`GET /peers`), to be paired with their link.
-- "New session" starts with a **device picker** (online paired devices, with tags), then that device's projects, then one
-  or more agents. The session runs on the chosen device; any client can open it.
+- "New session" starts with a **device picker** (online paired devices, with tags), then that device's projects, then **Solo** or
+  **Orchestra**. Solo: one or more agents, each with its model, effort and (agy) permissions, and an optional first message.
+  Orchestra: an org chart from a template (Claude leads and Neon builds; architect, designer and workers; Neon leads and Opus
+  reviews), editable role by role, the choice for tasks to Claude agents (Ask me first / Automatic, with a warning), the goal, and
+  the brief the orchestrator gets. Add agent has the same model and effort pickers. The session runs on the chosen device; any
+  client can open it.
 - The client follows each daemon's `/events` and polls `/sessions` every 3 s only while that stream is down; the store merges by `(device, sessionId)`.
 - Cross-device calls go straight from the browser to each daemon (CORS, §12 S10).
 
@@ -922,10 +955,18 @@ one-off and started by the user; there is no background sync [DECISION].
 - OAuth/subscription login is for ordinary use of Claude Code and Anthropic's apps; developers may not route requests through subscription credentials or collect/intermediate Claude.ai credentials. An end user signing in to the **unmodified Claude Code binary** with their own subscription is fine.
 - Interactive Claude Code uses normal subscription limits; `claude -p` / Agent SDK usage has been billed differently at times in 2026.
 
+### Teams
+Antigravity allows `agy` as a tool or subagent of another harness, given complete tasks; Tofu's teams use it that way. Anthropic's terms
+forbid "automated or non-human means" of access unless allowed: Claude Code as the orchestrator is ordinary use, while a Claude agent
+taking tasks from another agent with no person looking is a gray area, so those handoffs ask the user by default (ADR 0024).
+
 ### Rules for Tofu (MUST)
 1. Run only the official, unmodified `claude` / `agy` binaries, interactively.
 2. Never read, copy, store or proxy agent credentials or tokens.
-3. Never inject system prompts, tool definitions or run an agent loop around an agent. Integration only via hooks (observe-only), statusline, transcripts, MCP.
+3. Never inject system prompts or tool definitions, and never drive an agent by itself: Tofu types into an agent only what a person, or the
+   orchestrator a person set up (§9.7), wrote, through the agent's own interactive input. Handoffs to Claude agents wait for the user's
+   approval unless the team allows otherwise. Never use an agent as a model proxy. Integration only via hooks (observe-only), statusline,
+   transcripts, MCP and `tofu team` (ADR 0024).
 4. One account per agent per person. No rotation, no sharing.
 5. Re-read both policies when upgrading agents or adding integrations.
 
@@ -989,6 +1030,7 @@ enabled = true
 | `tofu statusline <agent> [--chain CMD]` | (called by agents) forward statusline, print line |
 | `tofu new <project> [agent] [--title T]` | new session (+ first agent) |
 | `tofu add <session> <agent> [--task T] [--worktree NAME] [--warn %] [--stop %]` | add an agent to a session |
+| `tofu team [list]` · `ask <role\|agent> <task>` · `wait <id> [--timeout S]` · `stop <agent>` | (inside an agent of a team) the team, hand out a task, wait for its answer, stop an agent (§9.7) |
 | `tofu usage [--json]` | account windows, running and past tasks; inside an agent, its own share and budget (§18) |
 | `tofu ls [-a]` | sessions and their agents (`-a`: include history) |
 | `tofu attach <agent>` | attach in the current terminal (agent id or 6-char aid) |
@@ -1079,6 +1121,12 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 ---
 
 ## 27. Changelog
+
+- **v0.20:** Each agent starts with a model, an effort and, for agy, a permission mode (`--model`, `--effort`, `--mode`; `GET /models/{kind}`),
+  kept on the agent and shown on its tab with what it runs on. Sessions are Solo or an **Orchestra** (§9.7, ADR 0024): an org chart of roles,
+  `tofu team` for the orchestrator to hand out tasks and wait for their answers, handoffs to Claude agents approved by the user unless the
+  team allows otherwise (`POST /sessions/{s}/handoffs/{h}`). §20 rule 3 changes from "never run an agent loop" to "never drive an agent by
+  itself". The context meter shows a label and a percentage, also on a phone.
 
 - **v0.19:** Projects can be archived, Scratch included (`PATCH /projects/{p}`, §10.0, ADR 0022). The sidebar shows what runs by project and
   a paged history; projects and their sessions moved to the Projects view, which opens on a project's Sessions (§13.1). Tofu's own dialogs

@@ -25,6 +25,8 @@ Usage:
   tofu end <session>                       stop all of a session's agents
   tofu usage [--json]                      what agents used of the subscriptions; run by an
                                            agent, also its own task's budget and what's left
+  tofu team [ask|wait|stop] ...            run by an agent of a team: hand tasks to the
+                                           others and get their answers (tofu team --help)
   tofu rm <session>                        delete an ended session from history
 
   tofu project ls
@@ -73,6 +75,8 @@ func main() {
 		err = runNew(args)
 	case "usage":
 		err = runUsage(os.Args[2:])
+	case "team":
+		err = runTeam(os.Args[2:])
 	case "add":
 		err = runAdd(args)
 	case "ls":

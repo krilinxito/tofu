@@ -3,6 +3,7 @@
   import { kindLabel } from '../sessions'
   import type { Agent, Budget, Project } from '../types'
   import { parsePct, validWorktree, worktreeSlug } from '../usage'
+  import AgentSpec from './AgentSpec.svelte'
   import Icon from './Icon.svelte'
 
   // A new agent in a session: what to do, where (its own worktree, so
@@ -18,6 +19,9 @@
   }: { dev: Dev; session: string; project: string; kind: string; onclose: () => void; ondone: (a: Agent) => void } = $props()
 
   let task = $state('')
+  let model = $state('')
+  let effort = $state('')
+  let mode = $state('')
   let ownTree = $state(false)
   let tree = $state('')
   let treeEdited = $state(false)
@@ -56,6 +60,9 @@
       const s = parsePct(stop)!
       const a = await dev.api.addAgent(session, {
         kind,
+        model: model || undefined,
+        effort: effort || undefined,
+        mode: mode || undefined,
         task: task.trim() || undefined,
         worktree: ownTree ? name : undefined,
         // Only what differs from the defaults is the agent's own.
@@ -93,6 +100,8 @@
       bind:value={task}
       autofocus
     ></textarea>
+
+    <AgentSpec {dev} {kind} bind:model bind:effort bind:mode />
 
     <label class="check" class:off={!git} title={git ? '' : 'Only for a project at the top of a git repository'}>
       <input type="checkbox" bind:checked={ownTree} disabled={!git} />

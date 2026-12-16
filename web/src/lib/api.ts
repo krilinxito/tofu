@@ -5,6 +5,7 @@ import type {
   BudgetPatch,
   Card,
   CardChange,
+  CreateSessionOpts,
   DeviceInfo,
   DeviceSettings,
   DirListing,
@@ -14,6 +15,8 @@ import type {
   ExtItem,
   ExtList,
   ExtType,
+  Handoff,
+  Model,
   Peer,
   Project,
   Prompt,
@@ -207,8 +210,16 @@ export class Daemon {
   async revealSecret(project: string, path: string, etag: string, line: number) {
     return (await this.json<{ value: string }>('POST', filePath(project, 'secrets/reveal', path), { line }, undefined, etag)).value
   }
-  createSession(project: string, title: string, agent?: string) {
-    return this.json<{ session: Session }>('POST', '/sessions', { project, title, agent })
+  createSession(o: CreateSessionOpts) {
+    return this.json<{ session: Session }>('POST', '/sessions', o)
+  }
+  /** What an agent kind can start with (agy's list comes from `agy models`). */
+  async models(kind: string) {
+    return (await this.json<{ models: Model[] }>('GET', `/models/${enc(kind)}`)).models
+  }
+  /** Lets a handoff to a Claude agent through (maybe edited), or refuses it. */
+  approveHandoff(session: string, id: string, approve: boolean, text?: string) {
+    return this.json<Handoff>('POST', `/sessions/${enc(session)}/handoffs/${enc(id)}`, { approve, text: text || undefined })
   }
   renameSession(id: string, title: string) {
     return this.json<Session>('PATCH', `/sessions/${enc(id)}`, { title })

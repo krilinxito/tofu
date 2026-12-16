@@ -6,12 +6,14 @@
   import { ROW } from '../keys'
   import { ago, kindLabel, kindShort, sessionTitle, since, stateLabel } from '../sessions'
   import type { Agent } from '../types'
+  import { modelText } from '../usage'
   import { pct } from '../usage'
   import { pick, recall, remember, target } from '../tabs'
   import AddAgent from './AddAgent.svelte'
   import BudgetMeter from './BudgetMeter.svelte'
   import Cat from './Cat.svelte'
   import ContextMeter from './ContextMeter.svelte'
+  import TeamBar from './TeamBar.svelte'
   import Dot from './Dot.svelte'
   import Files from './Files.svelte'
   import Icon from './Icon.svelte'
@@ -61,10 +63,12 @@
   const names = $derived.by(() => {
     const n: Record<string, number> = {}
     const out: Record<string, string> = {}
+    // In an orchestra an agent goes by its role.
+    const key = (a: Agent) => a.role || a.kind
     for (const a of agents) {
-      n[a.kind] = (n[a.kind] ?? 0) + 1
-      const label = kindLabel[a.kind] ?? a.kind
-      out[a.id] = agents.filter((b) => b.kind === a.kind).length > 1 ? `${label} ${n[a.kind]}` : label
+      n[key(a)] = (n[key(a)] ?? 0) + 1
+      const label = a.role ? a.role[0].toUpperCase() + a.role.slice(1) : (kindLabel[a.kind] ?? a.kind)
+      out[a.id] = agents.filter((b) => key(b) === key(a)).length > 1 ? `${label} ${n[key(a)]}` : label
     }
     return out
   })
@@ -234,7 +238,11 @@
         {:else}
           <button class="name title" onclick={startEdit} title="Rename">{sessionTitle(s)}</button>
         {/if}
-        <span class="sub muted">{s.project}{app.devices.length > 1 || app.narrow ? ` · ${dev.name}` : ''}</span>
+        <span class="sub muted"
+          >{s.project}{app.devices.length > 1 || app.narrow ? ` · ${dev.name}` : ''}{app.narrow && current && modelText(current)
+            ? ` · ${modelText(current)}`
+            : ''}</span
+        >
       </div>
       <span class="grow"></span>
       {#if app.narrow && current && !ended}
@@ -282,19 +290,20 @@
             </div>
           </div>
         {:else}
+          {#if s.team}<TeamBar {dev} {s} onselect={(id) => select(id, true)} />{/if}
           <div class="strip">
             <!-- svelte-ignore a11y_interactive_supports_focus -->
             <div class="tabs" role="tablist" aria-label="Agents" tabindex="-1" onkeydown={arrows}>
               {#each agents as a, i (a.id)}
                 {@const on = tab === a.id}
-                <div class="tab" class:active={on} class:needs={a.state === 'needs_input'}>
+                <div class="tab" class:active={on} class:role={!!a.role} class:needs={a.state === 'needs_input'}>
                   <button
                     id={`tab-${a.id}`}
                     role="tab"
                     aria-selected={on}
                     aria-controls={`agent-${a.id}`}
                     tabindex={on ? 0 : -1}
-                    title={`${names[a.id]} · ${stateLabel[a.state]}${a.task ? `\n${a.task}` : ''}${i < 9 && agents.length > 1 ? `\nAlt+${i + 1}` : ''}`}
+                    title={`${names[a.id]} · ${stateLabel[a.state]}${modelText(a) ? ` · ${modelText(a)}` : ''}${a.task ? `\n${a.task}` : ''}${i < 9 && agents.length > 1 ? `\nAlt+${i + 1}` : ''}`}
                     onclick={() => select(a.id, true)}
                   >
                     <Dot state={a.state} attention={a.attention} />
@@ -339,6 +348,7 @@
                   </span>
                 {/if}
                 {#if current.kind !== 'shell'}
+                  {#if modelText(current)}<span class="model small" title="Model and effort">{modelText(current)}</span>{/if}
                   <ContextMeter c={current.context} />
                   <BudgetMeter api={dev.api} session={s.id} agent={current} />
                 {/if}
@@ -451,6 +461,7 @@
     align-items: baseline;
     gap: 10px;
     min-width: 0;
+    overflow: hidden;
   }
   .name,
   .title-input {
@@ -472,6 +483,9 @@
   .sub {
     font-size: 12.5px;
     white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .grow {
     flex: 1;
@@ -551,6 +565,14 @@
   .small-btn {
     width: 24px;
     height: 24px;
+  }
+  .model {
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+    color: var(--fg-soft);
+    font-weight: 650;
+    white-space: nowrap;
   }
   .tree {
     display: inline-flex;
@@ -684,7 +706,9 @@
     flex: none;
   }
   @media (max-width: 760px) {
-    .tab:not(.active) .label {
+    /* A team's agents keep their role; the others show only their kind. */
+    .tab:not(.active):not(.role) .label,
+    .tab.role:not(.active) .kind {
       display: none;
     }
     .close {

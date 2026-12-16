@@ -65,7 +65,7 @@ func TestClaudeDetails(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 	b, _ = Parse("claude", SourceStatusline, sample(t, "claude/statusline.json"))
-	if b.Events[1].Marker != 2249 || b.Window != 1_000_000 {
+	if b.Events[1].Marker != 2249 || b.Window != 1_000_000 || b.Model != "Haiku 5.5" || b.Effort != "medium" {
 		t.Errorf("%+v %d", b.Events, b.Window)
 	}
 	for _, odd := range []string{`{}`, `{"context_window":{"context_window_size":"big"}}`, `{"context_window":{"context_window_size":-5}}`} {
@@ -114,8 +114,8 @@ func TestAgyDetails(t *testing.T) {
 	if s := b.Events[0].Subs; len(s) != 1 || s[0].Type != "research" || s[0].Done || s[0].ID == "" {
 		t.Errorf("%+v", s)
 	}
-	if b.Window != 1_048_576 {
-		t.Errorf("window %d", b.Window)
+	if b.Window != 1_048_576 || b.Model != "Gemini 4 Carbon (Low)" || b.Effort != "low" {
+		t.Errorf("window %d, model %q %q", b.Window, b.Model, b.Effort)
 	}
 	b, _ = Parse("agy", SourceStatusline, []byte(`{"agent_state":"idle","pending_input_count":2}`))
 	if e := b.Events[0]; e.Confirm || e.State != StateIdle {

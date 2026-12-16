@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contextFill, contextLevel, fill, level, parsePct, pct, resetsIn, short, subOver, tokenCount, validWorktree, worktreeSlug } from './usage'
+import { contextFill, contextLevel, fill, level, modelText, parsePct, pct, resetsIn, short, subOver, tokenCount, validWorktree, worktreeSlug } from './usage'
 
 const use = (share_5h: number) => ({ tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 }, share_5h, share_week: 0 })
 const budget = { warn_pct: 15, stop_pct: 30, sub_warn_pct: 5 }
@@ -50,5 +50,15 @@ describe('usage', () => {
     expect(contextLevel({ used: 100_000, size: 200_000 })).toBe('ok')
     expect(contextLevel({ used: 130_000, size: 200_000 })).toBe('warn')
     expect(contextLevel({ used: 180_000, size: 200_000 })).toBe('over')
+  })
+})
+
+describe('modelText', () => {
+  it('prefers what the agent reports over what it was started with', () => {
+    expect(modelText({ kind: 'claude', model: 'opus', effort: 'high' })).toBe('opus · high')
+    expect(modelText({ kind: 'claude', model: 'opus', effort: 'high', running: { model: 'Opus 5.5' } })).toBe('Opus 5.5 · high')
+    expect(modelText({ kind: 'agy', running: { model: 'Gemini 4 Neon (High)', effort: 'high' } })).toBe('Gemini 4 Neon (High) · high')
+    expect(modelText({ kind: 'claude' })).toBe('')
+    expect(modelText({ kind: 'shell', model: 'x' })).toBe('')
   })
 })

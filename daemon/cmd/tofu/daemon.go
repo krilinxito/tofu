@@ -156,6 +156,7 @@ func runDaemon(args []string) error {
 		Origins: api.OriginPolicy{Extra: e.cfg.CORSOrigins},
 		Home:    userHome(),
 		Ext:     extensions(e.dataDir),
+		Models:  (&modelList{}).get,
 		Peers:   tailnet.Peers,
 		Stop:    stop,
 		Device: api.DeviceInfo{

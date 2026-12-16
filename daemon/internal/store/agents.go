@@ -26,6 +26,14 @@ type Agent struct {
 	Task     string `json:"task,omitempty"`
 	Worktree string `json:"worktree,omitempty"`
 	Branch   string `json:"branch,omitempty"`
+	// Model and Effort it was started with ("" = the agent's own default);
+	// Role is its part in the session's team (DESIGN §9.7), "" for none.
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	Role   string `json:"role,omitempty"`
+	// TeamKey is the SHA-256 of the key the agent was started with
+	// (TOFU_TEAM_KEY), which `tofu team` sends back (ADR 0024).
+	TeamKey string `json:"-"`
 	// Budget in percent of the 5-hour window (DESIGN §18); nil = the default.
 	WarnPct    *float64 `json:"-"`
 	StopPct    *float64 `json:"-"`
@@ -44,6 +52,14 @@ type Agent struct {
 	Usage     Use        `json:"usage"`               // its own and its subagents' together
 	Budget    Budget     `json:"budget"`              // with the defaults filled in
 	Context   *Context   `json:"context,omitempty"`   // how full its context window is
+	Running   *Running   `json:"running,omitempty"`   // the model it reports using
+	Approvals int        `json:"approvals,omitempty"` // its handoffs waiting for the user
+}
+
+// Running is the model and effort an agent's statusline last reported.
+type Running struct {
+	Model  string `json:"model,omitempty"`  // display name, e.g. "Opus 5.5"
+	Effort string `json:"effort,omitempty"` // e.g. "high"
 }
 
 // Context is how full a model's context window was at its last call.
@@ -65,24 +81,26 @@ type Budget struct {
 const agentCols = `id, session_id, kind, state, COALESCE(attention,0),
 COALESCE(mux_session,''), COALESCE(mux_window,''), COALESCE(mux_pane,''), COALESCE(cwd,''),
 COALESCE(agent_session_id,''), COALESCE(transcript_path,''), COALESCE(task,''), COALESCE(worktree,''), COALESCE(branch,''),
-warn_pct, stop_pct, sub_warn_pct, stopped, alert, COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0)`
+warn_pct, stop_pct, sub_warn_pct, stopped, alert, COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0),
+model, effort, role, team_key`
 
 func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 	var a Agent
 	err := sc.Scan(&a.ID, &a.SessionID, &a.Kind, &a.State, &a.Attention,
 		&a.MuxSession, &a.MuxWindow, &a.MuxPane, &a.Cwd, &a.Conversation, &a.Transcript,
 		&a.Task, &a.Worktree, &a.Branch, &a.WarnPct, &a.StopPct, &a.SubWarnPct, &a.Stopped, &a.Alert,
-		&a.CreatedAt, &a.UpdatedAt, &a.EndedAt)
+		&a.CreatedAt, &a.UpdatedAt, &a.EndedAt, &a.Model, &a.Effort, &a.Role, &a.TeamKey)
 	return a, err
 }
 
 func (s *Store) InsertAgent(ctx context.Context, a Agent) error {
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO agents (id, session_id, kind, state, attention, mux_session, mux_window, mux_pane, cwd,
-  task, worktree, branch, warn_pct, stop_pct, sub_warn_pct, created_at, updated_at, ended_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, 0))`,
+  task, worktree, branch, warn_pct, stop_pct, sub_warn_pct, created_at, updated_at, ended_at, model, effort, role)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?)`,
 		a.ID, a.SessionID, a.Kind, a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Cwd,
-		a.Task, a.Worktree, a.Branch, a.WarnPct, a.StopPct, a.SubWarnPct, a.CreatedAt, a.UpdatedAt, a.EndedAt)
+		a.Task, a.Worktree, a.Branch, a.WarnPct, a.StopPct, a.SubWarnPct, a.CreatedAt, a.UpdatedAt, a.EndedAt,
+		a.Model, a.Effort, a.Role)
 	return err
 }
 
@@ -91,9 +109,9 @@ func (s *Store) UpdateAgent(ctx context.Context, a Agent) error {
 	res, err := s.db.ExecContext(ctx, `
 UPDATE agents SET state = ?, attention = ?, mux_session = ?, mux_window = ?, mux_pane = ?,
   agent_session_id = ?, transcript_path = ?, task = NULLIF(?, ''), warn_pct = ?, stop_pct = ?, sub_warn_pct = ?,
-  stopped = ?, alert = ?, updated_at = ?, ended_at = NULLIF(?, 0) WHERE id = ?`,
+  stopped = ?, alert = ?, updated_at = ?, ended_at = NULLIF(?, 0), team_key = ? WHERE id = ?`,
 		a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Conversation, a.Transcript,
-		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.ID)
+		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.TeamKey, a.ID)
 	if err != nil {
 		return err
 	}

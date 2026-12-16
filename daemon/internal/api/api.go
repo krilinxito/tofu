@@ -52,6 +52,8 @@ type Server struct {
 	Home string
 	// Ext reads and installs the agents' extensions (ADR 0013); nil = off.
 	Ext *ext.Manager
+	// Models lists the models an agent kind can start with; nil = none known.
+	Models func(ctx context.Context, kind string) ([]Model, error)
 	// Ctx ends PTY bridges when the daemon shuts down.
 	Ctx context.Context
 	// Attach serves a PTY bridge; replaced in tests.
@@ -106,6 +108,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET "+v1+"/projects", s.listProjects)
 	api.HandleFunc("POST "+v1+"/projects", s.addProject)
 	api.HandleFunc("PATCH "+v1+"/projects/{p}", s.patchProject)
+	api.HandleFunc("GET "+v1+"/models/{kind}", s.listModels)
+	api.HandleFunc("POST "+v1+"/sessions/{s}/handoffs/{h}", s.approveHandoff)
 	api.HandleFunc("DELETE "+v1+"/projects/{p}", s.removeProject)
 	api.HandleFunc("GET "+v1+"/projects/{p}/tree", s.tree)
 	api.HandleFunc("GET "+v1+"/projects/{p}/worktrees", s.listWorktrees)
@@ -163,6 +167,10 @@ func (s *Server) Handler() http.Handler {
 	internal.HandleFunc("POST /internal/hook/{kind}", s.report(agent.SourceHook))
 	internal.HandleFunc("POST /internal/statusline/{kind}", s.report(agent.SourceStatusline))
 	internal.HandleFunc("GET /internal/usage", s.agentUsage)
+	internal.HandleFunc("GET /internal/team", s.teamList)
+	internal.HandleFunc("POST /internal/team/ask", s.teamAsk)
+	internal.HandleFunc("GET /internal/team/wait", s.teamWait)
+	internal.HandleFunc("POST /internal/team/stop", s.teamStop)
 
 	root := http.NewServeMux()
 	root.Handle("/internal/", loopbackOnly(internal))

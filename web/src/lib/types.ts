@@ -94,6 +94,9 @@ export interface BudgetPatch {
 
 export interface AddAgentOpts {
   kind: string
+  model?: string
+  effort?: string
+  mode?: string // agy only
   task?: string
   worktree?: string
   warn_pct?: number
@@ -165,6 +168,58 @@ export interface Agent {
   usage: Use
   budget: Budget
   context?: Context
+  model?: string // asked for at start; '' = the agent's default
+  effort?: string
+  role?: string // its part in the session's team
+  running?: { model?: string; effort?: string } // what it reports using
+  approvals?: number // its handoffs waiting for the user
+}
+
+/** A model an agent can start with (GET /models/{kind}). */
+export interface Model {
+  id: string
+  name: string
+}
+
+/** A session in orchestra mode (DESIGN §9.7). */
+export interface Team {
+  members: Member[]
+  claude_auto?: boolean // handoffs reach Claude agents without asking
+}
+
+export interface Member {
+  role: string // 'orchestrator' or the user's own
+  kind: string
+  model?: string
+  effort?: string
+  mode?: string
+  max?: number
+  note?: string
+}
+
+/** A task the orchestrator handed another agent of its team. */
+export interface Handoff {
+  id: string
+  session: string
+  from: string
+  to?: string
+  role: string
+  kind: string
+  text: string
+  state: 'approval' | 'starting' | 'sent' | 'working' | 'done' | 'needs_input' | 'ended' | 'refused' | string
+  at: number
+  done_at?: number
+}
+
+export interface CreateSessionOpts {
+  project: string
+  title?: string
+  agent?: string
+  model?: string
+  effort?: string
+  mode?: string
+  task?: string
+  team?: Team
 }
 
 /** One entry of a conversation (daemon/internal/agent/transcript.go). */
@@ -241,6 +296,8 @@ export interface Session {
   ended_at?: number
   state: SessionState
   agents: Agent[]
+  team?: Team
+  handoffs?: Handoff[]
 }
 
 /** One page of the folder picker (ADR 0006): folder names only. */

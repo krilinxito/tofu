@@ -9,7 +9,10 @@ Tofu is a personal workspace for running coding agents in parallel on Windows an
 1. **Tofu is a window, not a harness** (DESIGN §20). Never write code that:
    - reads, copies, stores or proxies agent credentials/tokens (`~/.claude/.credentials*`, `~/.gemini/**` auth files),
    - calls Anthropic or Google model APIs directly,
-   - injects system prompts or tool definitions into agents, or wraps an agent in an automated loop,
+   - injects system prompts or tool definitions into agents,
+   - drives an agent by itself: Tofu types into an agent only what the user, or a team's orchestrator (`tofu team`, ADR 0024),
+     wrote. Handoffs to Claude agents wait for the user's approval unless the team allows otherwise; Tofu never retries,
+     loops or starts work on its own, and never uses an agent as a model proxy,
    - uses `claude -p`, the Claude Agent SDK, or `agy -p` in core flows.
 2. Agent hooks are **observe-only**. For agy, only `SessionStart` (its output is optional). Never register hooks whose output can change agent decisions.
    For Claude Code that means every hook is registered with `"async": true`, which makes Claude ignore its output; the only exceptions are

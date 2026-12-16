@@ -46,5 +46,6 @@ func agyStatusline(b []byte) (Batch, error) {
 			Done: s.str("status") != "running",
 		})
 	}
-	return Batch{Conversation: conv, Switch: true, Events: []Event{e}, Quota: agyQuota(f), Window: contextWindow(f)}, nil
+	return Batch{Conversation: conv, Switch: true, Events: []Event{e}, Quota: agyQuota(f), Window: contextWindow(f),
+		Model: f.obj("model").str("display_name"), Effort: f.obj("model").str("effort")}, nil
 }

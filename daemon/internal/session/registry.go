@@ -69,6 +69,10 @@ type Registry struct {
 	// windows holds each agent's context window size as its statusline
 	// reported it (agent id → int64); read without mu by fill.
 	windows sync.Map
+	running sync.Map // agent id → store.Running, from the statusline
+	// handoffs are the teams' tasks in flight (team.go); kept in memory.
+	handoffs []*Handoff
+	hmu      sync.Mutex
 	// Goals and steps of the conversations being read.
 	progress transcript.Progress
 
@@ -89,6 +93,8 @@ type View struct {
 	store.Session
 	State  string        `json:"state"`
 	Agents []store.Agent `json:"agents"`
+	// Handoffs between the agents of a team (DESIGN §9.7).
+	Handoffs []Handoff `json:"handoffs,omitempty"`
 }
 
 func New(d Deps) *Registry {
@@ -110,6 +116,13 @@ type CreateOpts struct {
 	Project string `json:"project"`
 	Title   string `json:"title,omitempty"`
 	Agent   string `json:"agent,omitempty"` // optional first agent
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+	Mode    string `json:"mode,omitempty"`
+	Task    string `json:"task,omitempty"` // typed in once the first agent is ready
+	// Team makes it an orchestra (DESIGN §9.7): the first agent is the
+	// orchestrator, started as its member says (Agent, Model… are ignored).
+	Team *store.Team `json:"team,omitempty"`
 }
 
 // Create starts a session, plus its first agent if o.Agent is set. If the
@@ -121,10 +134,23 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 	} else if err != nil {
 		return View{}, err
 	}
-	if o.Agent != "" {
-		if err := r.checkKind(o.Agent); err != nil {
+	first := AddOpts{Kind: o.Agent, Model: o.Model, Effort: o.Effort, Mode: o.Mode, Task: o.Task}
+	if o.Team != nil {
+		if err := r.checkTeam(o.Team); err != nil {
 			return View{}, err
 		}
+		m, _ := o.Team.Member(store.Orchestrator)
+		first = AddOpts{Kind: m.Kind, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Task: o.Task, Role: m.Role}
+	}
+	if first.Kind != "" {
+		if err := r.checkKind(first.Kind); err != nil {
+			return View{}, err
+		}
+		if err := first.check(); err != nil {
+			return View{}, err
+		}
+	} else if o.Task != "" {
+		return View{}, fmt.Errorf("%w: a task needs an agent", errs.BadRequest)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -134,12 +160,12 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 		}
 	}
 	now := r.d.Now()
-	x := store.Session{ID: NewULID(now), ProjectID: proj.ID, Title: o.Title, CreatedAt: now.Unix(), UpdatedAt: now.Unix()}
+	x := store.Session{ID: NewULID(now), ProjectID: proj.ID, Title: o.Title, CreatedAt: now.Unix(), UpdatedAt: now.Unix(), Team: o.Team}
 	if err := r.d.Store.InsertSession(ctx, x); err != nil {
 		return View{}, err
 	}
-	if o.Agent != "" {
-		if _, err := r.addAgentLocked(ctx, x, proj, AddOpts{Kind: o.Agent}); err != nil {
+	if first.Kind != "" {
+		if _, err := r.addAgentLocked(ctx, x, proj, first); err != nil {
 			// Nothing ran in it, so nothing of it is kept.
 			if _, e := r.forgetLocked(ctx, x.ID); e != nil {
 				slog.Warn("forget session", "session", x.ID, "err", e)
@@ -204,7 +230,20 @@ func (r *Registry) viewOf(ctx context.Context, x store.Session) (View, error) {
 			return View{}, err
 		}
 	}
-	return View{Session: x, Agents: agents, State: summaryState(x, agents)}, nil
+	v := View{Session: x, Agents: agents, State: summaryState(x, agents)}
+	if x.Team != nil {
+		v.Handoffs = r.handoffsOf(x.ID)
+		for _, h := range v.Handoffs { // the orchestrator waits for the user
+			if h.State == HandApproval {
+				for i := range v.Agents {
+					if v.Agents[i].ID == h.From {
+						v.Agents[i].Approvals++
+					}
+				}
+			}
+		}
+	}
+	return v, nil
 }
 
 func summaryState(x store.Session, agents []store.Agent) string {
