@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dialog } from '../dialog.svelte'
   import { app } from '../state.svelte'
   import Cat from './Cat.svelte'
 
@@ -28,7 +29,9 @@
     <h2>Couldn't unlock</h2>
     <p class="muted">{l.message || 'Something went wrong.'}</p>
     <button class="btn primary" onclick={() => app.unlock()} disabled={app.unlocking}>Try again</button>
-    <button class="btn" onclick={() => confirm('Forget every paired device on this phone?') && app.startOver()}>Forget devices and pair again</button>
+    <button class="btn" onclick={async () =>
+        (await dialog.confirm({ title: 'Forget every paired device on this phone?', body: 'You pair them again afterwards.', ok: 'Forget', danger: true })) &&
+        app.startOver()}>Forget devices and pair again</button>
   {:else}
     <Cat mood="loaf" size={110} />
     <h2>Tofu is locked</h2>

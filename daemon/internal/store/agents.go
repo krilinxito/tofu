@@ -43,6 +43,15 @@ type Agent struct {
 	Resumable bool       `json:"resumable,omitempty"` // ended, but its conversation can go on
 	Usage     Use        `json:"usage"`               // its own and its subagents' together
 	Budget    Budget     `json:"budget"`              // with the defaults filled in
+	Context   *Context   `json:"context,omitempty"`   // how full its context window is
+}
+
+// Context is how full a model's context window was at its last call.
+type Context struct {
+	Used int64 `json:"used"` // tokens the last call read: input and cache
+	Size int64 `json:"size"` // the window
+	// Guessed: the size wasn't reported, so it is the usual one for the agent.
+	Guessed bool `json:"guessed,omitempty"`
 }
 
 // Budget is an agent's budget as it applies; 0 = none.

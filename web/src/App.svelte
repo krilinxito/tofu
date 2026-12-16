@@ -11,6 +11,7 @@
   import Sidebar from './lib/components/Sidebar.svelte'
   import Resizer from './lib/components/Resizer.svelte'
   import Toast from './lib/components/Toast.svelte'
+  import Dialog from './lib/components/Dialog.svelte'
   import UsageView from './lib/components/UsageView.svelte'
   import { setAttention } from './lib/favicon'
 
@@ -58,7 +59,7 @@
             <SessionView device={app.route.device} id={app.route.id} />
           {/key}
         {:else if app.route.name === 'projects'}
-          <Projects device={app.route.device} project={app.route.project} board={app.route.board} />
+          <Projects device={app.route.device} project={app.route.project} tab={app.route.tab} />
         {:else if app.route.name === 'settings'}
           <Settings />
         {:else if app.route.name === 'usage'}
@@ -77,6 +78,7 @@
   {/if}
 {/if}
 <Toast />
+<Dialog />
 
 <style>
   .app {

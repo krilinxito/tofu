@@ -180,6 +180,33 @@ func TestProjects(t *testing.T) {
 	if c := e.do(t, "DELETE", "/projects/scratch", nil, nil); c != 409 {
 		t.Fatalf("delete builtin %d", c)
 	}
+	// Archiving puts a project away, Scratch too, and keeps it after a restart's bootstrap.
+	if c := e.do(t, "PATCH", "/projects/scratch", map[string]bool{"archived": true}, &p); c != 200 || !p.Archived {
+		t.Fatalf("archive %d %+v", c, p)
+	}
+	if c := e.do(t, "PATCH", "/projects/scratch", map[string]any{}, nil); c != 400 {
+		t.Fatalf("empty patch %d", c)
+	}
+	if c := e.do(t, "PATCH", "/projects/nope", map[string]bool{"archived": true}, nil); c != 404 {
+		t.Fatalf("archive missing %d", c)
+	}
+	e.do(t, "GET", "/projects", nil, &list)
+	for _, x := range list.Projects {
+		if x.Archived != (x.ID == project.ScratchSlug) {
+			t.Fatalf("archived %+v", x)
+		}
+	}
+	// Starting a session there brings it back.
+	if c := e.do(t, "POST", "/sessions", map[string]string{"project": "scratch"}, nil); c != 201 {
+		t.Fatalf("session in archived project %d", c)
+	}
+	list.Projects = nil // archived:false is left out of the JSON
+	e.do(t, "GET", "/projects", nil, &list)
+	for _, x := range list.Projects {
+		if x.Archived {
+			t.Fatalf("not brought back: %+v", x)
+		}
+	}
 	if c := e.do(t, "DELETE", "/projects/my-app", nil, nil); c != 204 {
 		t.Fatalf("delete %d", c)
 	}

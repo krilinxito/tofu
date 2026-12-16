@@ -1,6 +1,8 @@
 // Lucide Line icons (ISC licence), from Streamline. Generated: strokes use
 // currentColor and the stroke width is set by Icon.svelte.
 export const icons = {
+  'archive': '<path d="M3 3h18s1 0 1 1v3s0 1 -1 1H3S2 8 2 7V4s0 -1 1 -1"/> <path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2V8"/> <path d="M10 12h4"/>',
+  'archive-restore': '<path d="M3 3h18s1 0 1 1v3s0 1 -1 1H3S2 8 2 7V4s0 -1 1 -1"/> <path d="M4 8v11a2 2 0 0 0 2 2h2"/> <path d="M20 8v11a2 2 0 0 1 -2 2h-2"/> <path d="m9 15 3 -3 3 3"/> <path d="M12 12v9"/>',
   'arrow-down': '<path d="M12 5v14"/> <path d="m19 12 -7 7 -7 -7"/>',
   'arrow-left': '<path d="m12 19 -7 -7 7 -7"/> <path d="M19 12H5"/>',
   'arrow-up': '<path d="m5 12 7 -7 7 7"/> <path d="M12 19V5"/>',

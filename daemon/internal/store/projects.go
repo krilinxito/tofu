@@ -21,6 +21,9 @@ type Project struct {
 	VCS       string `json:"vcs"`    // "git" | ""
 	Remote    string `json:"remote"` // origin URL without credentials
 	CreatedAt int64  `json:"created_at"`
+	// Archived projects are put away in the clients' lists; nothing else
+	// changes (DESIGN §10.0).
+	Archived bool `json:"archived,omitempty"`
 }
 
 // UpsertProject inserts p or updates everything except created_at.
@@ -33,12 +36,24 @@ ON CONFLICT(id) DO UPDATE SET name = excluded.name, root = excluded.root, source
 	return err
 }
 
-const projectCols = `id, COALESCE(name,''), root, source, vcs, remote, COALESCE(created_at,0)`
+const projectCols = `id, COALESCE(name,''), root, source, vcs, remote, COALESCE(created_at,0), archived`
 
 func scanProject(sc interface{ Scan(...any) error }) (Project, error) {
 	var p Project
-	err := sc.Scan(&p.ID, &p.Name, &p.Root, &p.Source, &p.VCS, &p.Remote, &p.CreatedAt)
+	err := sc.Scan(&p.ID, &p.Name, &p.Root, &p.Source, &p.VCS, &p.Remote, &p.CreatedAt, &p.Archived)
 	return p, err
+}
+
+// SetProjectArchived archives a project or brings it back.
+func (s *Store) SetProjectArchived(ctx context.Context, id string, archived bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE projects SET archived = ? WHERE id = ?`, archived, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) GetProject(ctx context.Context, id string) (Project, error) {

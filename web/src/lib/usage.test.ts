@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fill, level, parsePct, pct, resetsIn, subOver, tokenCount, validWorktree, worktreeSlug } from './usage'
+import { contextFill, contextLevel, fill, level, parsePct, pct, resetsIn, short, subOver, tokenCount, validWorktree, worktreeSlug } from './usage'
 
 const use = (share_5h: number) => ({ tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 }, share_5h, share_week: 0 })
 const budget = { warn_pct: 15, stop_pct: 30, sub_warn_pct: 5 }
@@ -37,5 +37,18 @@ describe('usage', () => {
     const w = { Pool: 'claude', Window: '5h', Used: 1, Resets: 1000 + 5400, at: 0 }
     expect(resetsIn(w, 1000)).toBe('in 1h 30m')
     expect(resetsIn({ ...w, Resets: 0 }, 1000)).toBe('')
+  })
+  it('reads context windows', () => {
+    expect(short(950)).toBe('950')
+    expect(short(42_400)).toBe('42k')
+    expect(short(1_048_576)).toBe('1.0M')
+    expect(short(12_000_000)).toBe('12M')
+    expect(contextFill(undefined)).toBe(0)
+    expect(contextFill({ used: 50_000, size: 200_000 })).toBe(0.25)
+    expect(contextFill({ used: 5, size: 0 })).toBe(0)
+    expect(contextFill({ used: 300_000, size: 200_000 })).toBe(1)
+    expect(contextLevel({ used: 100_000, size: 200_000 })).toBe('ok')
+    expect(contextLevel({ used: 130_000, size: 200_000 })).toBe('warn')
+    expect(contextLevel({ used: 180_000, size: 200_000 })).toBe('over')
   })
 })

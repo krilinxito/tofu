@@ -109,6 +109,8 @@ CREATE TABLE devices (
   created INTEGER NOT NULL, last_used INTEGER NOT NULL DEFAULT 0
 );
 ALTER TABLE phones ADD COLUMN paired_device TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0;
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

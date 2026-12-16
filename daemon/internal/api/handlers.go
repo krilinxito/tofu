@@ -77,6 +77,26 @@ func (s *Server) dirs(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, l)
 }
 
+// patchProject archives a project or brings it back: {archived}.
+func (s *Server) patchProject(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Archived *bool `json:"archived"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.Archived == nil {
+		writeFail(w, fmt.Errorf("%w: nothing to change", errs.BadRequest))
+		return
+	}
+	p, err := s.Projects.Archive(r.Context(), r.PathValue("p"), *body.Archived)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
 func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {
 	if err := s.Projects.Remove(r.Context(), r.PathValue("p")); err != nil {
 		writeFail(w, err)

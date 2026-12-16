@@ -75,6 +75,9 @@ type Batch struct {
 	Switch bool
 	Events []Event
 	Quota  []Quota // the account's subscription windows, if reported
+	// Window is the size of the model's context window in tokens, from the
+	// statusline; 0 when not reported.
+	Window int64
 }
 
 // Parse reads a payload loosely: unknown fields and events are ignored and

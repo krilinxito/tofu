@@ -39,6 +39,7 @@ export interface Project {
   vcs: string
   remote: string
   created_at: number
+  archived?: boolean // put away in the lists (DESIGN §10.0)
 }
 
 /** Runs inside an agent's own process; read-only in Tofu (DESIGN §9.5). */
@@ -50,6 +51,14 @@ export interface Subagent {
   started_at: number
   ended_at?: number
   usage?: Use
+  context?: Context
+}
+
+/** How full a context window was at the last model call (DESIGN §18). */
+export interface Context {
+  used: number
+  size: number
+  guessed?: boolean // the size wasn't reported: the agent's usual one
 }
 
 export interface Tokens {
@@ -155,6 +164,7 @@ export interface Agent {
   alert?: 'warn' | 'sub' | string // a budget warning the user hasn't seen
   usage: Use
   budget: Budget
+  context?: Context
 }
 
 /** One entry of a conversation (daemon/internal/agent/transcript.go). */

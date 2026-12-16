@@ -169,6 +169,9 @@ export class Daemon {
   dirs(path = '') {
     return this.json<DirListing>('GET', `/fs/dirs?${new URLSearchParams({ path })}`)
   }
+  archiveProject(id: string, archived: boolean) {
+    return this.json<Project>('PATCH', `/projects/${enc(id)}`, { archived })
+  }
   removeProject(id: string) {
     return this.json<void>('DELETE', `/projects/${enc(id)}`)
   }

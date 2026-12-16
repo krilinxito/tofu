@@ -119,6 +119,9 @@ func (r *Registry) Observe(ctx context.Context, agentID, kind string, at time.Ti
 	if !r.link(&a, t, b) {
 		return nil
 	}
+	if b.Window > 0 {
+		r.windows.Store(a.ID, b.Window)
+	}
 	if a.Conversation != old.Conversation && old.Conversation != "" {
 		// A new conversation starts clean.
 		*t = track{base: StateIdle, waits: map[wait]bool{}, running: map[string]bool{}, last: t.last}

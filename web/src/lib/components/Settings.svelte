@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dialog } from '../dialog.svelte'
   import { app, type Theme } from '../state.svelte'
   import { pairError, parseLink } from '../pairing'
   import Alerts from './Alerts.svelte'
@@ -59,7 +60,9 @@
           </span>
           <span class="muted small">{d.online === false ? d.error : d.info ? `v${d.info.version} · ${d.info.mux}` : ''}</span>
           {#if !inApp || !app.isLocal(d.url)}
-          <button class="btn icon danger" title="Forget this device" onclick={() => confirm(`Forget ${d.name}?`) && app.unpair(d.url)}>
+          <button class="btn icon danger" title="Forget this device" onclick={async () =>
+            (await dialog.confirm({ title: `Forget ${d.name}?`, body: 'This device stops showing it; pair again to get it back.', ok: 'Forget', danger: true })) &&
+            app.unpair(d.url)}>
             <Icon name="x" size={15} />
           </button>
           {/if}

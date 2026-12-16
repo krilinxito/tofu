@@ -106,9 +106,16 @@ The session opens and the agent starts in its own terminal on that computer.
 
 ### The sidebar
 
-At the top, **Recent**: the last five sessions you touched, running or ended. Below, **Projects**: each project with its sessions, running
-ones first. A project opens by itself while something runs in it; click its name to open or close it, and Tofu remembers your choice.
-**Show more** lists a project's older sessions. The **+** next to a project starts a new session in it.
+On top, what **runs**, grouped by project. The **+** next to a project starts a new session in it; its name opens it in **Projects**.
+Below, **History**: ended sessions, newest first, to pick one up again. **Show more** lists older ones.
+
+### Projects
+
+**Projects** (bottom of the sidebar) lists each computer's projects, with how many sessions run in each. A project opens on its
+**Sessions**: **New session**, what runs, then its history. **Files** and **Board** are next to it.
+
+A project you don't use right now can be **archived** (the box icon on its row; Scratch too). It moves to **Archived** at the bottom of the list,
+leaves New session and the sidebar's history, and nothing is deleted. Bring it back with the same button, or by starting a session in it.
 
 ### The chat view and the terminal
 
@@ -143,6 +150,14 @@ that agent. Each agent can get:
 - its own budget (section 8).
 
 Tofu never makes agents talk to each other: you direct each one.
+
+### Subagents
+
+When an agent starts helpers of its own, a **Subagents** line shows above its chat ("2 running · 1 done"). It opens by itself while one runs.
+Each row is one subagent: its type, its task, how full its **context window** is, and its tokens. Open a row for the details (time, tokens
+in, out and from the cache, its share of the 5-hour window) and **Read its conversation**. Next to each agent's tab, the same bar shows the
+agent's own context: "58k / 1.0M" means its last step read 58 thousand tokens of a window of a million. It turns amber past 60 % and red
+past 85 %. A `~` means Tofu guessed the window's size (subagents can run on another model).
 
 ### End, resume, history
 

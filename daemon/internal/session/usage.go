@@ -368,17 +368,40 @@ func (r *Registry) fill(ctx context.Context, a store.Agent) (store.Agent, error)
 	if err != nil {
 		return a, err
 	}
-	byOwner := map[string]store.Use{}
+	byOwner := map[string]store.Usage{}
 	for _, u := range rows {
 		a.Usage = a.Usage.Add(u.Use)
-		byOwner[u.Owner] = u.Use
+		byOwner[u.Owner] = u
 	}
+	a.Context = r.contextOf(a, byOwner[""], false)
 	for i := range a.Subagents {
 		if u, ok := byOwner[a.Subagents[i].ID]; ok {
-			a.Subagents[i].Usage = &u
+			a.Subagents[i].Usage = &u.Use
+			a.Subagents[i].Context = r.contextOf(a, u, true)
 		}
 	}
 	return a, nil
+}
+
+// Usual context windows, when the agent hasn't reported its own.
+var usualWindow = map[string]int64{"claude": 200_000, "agy": 1_048_576}
+
+// contextOf is how full the context window was at an owner's last call
+// (nil before its first). Subagents may run on another model than their
+// agent, so their window is a guess from the agent's.
+func (r *Registry) contextOf(a store.Agent, u store.Usage, sub bool) *store.Context {
+	used := u.Last.Input + u.Last.CacheRead + u.Last.CacheWrite
+	if used <= 0 {
+		return nil
+	}
+	c := &store.Context{Used: used, Size: usualWindow[a.Kind], Guessed: true}
+	if w, ok := r.windows.Load(a.ID); ok {
+		c.Size, c.Guessed = w.(int64), sub
+	}
+	if c.Size < used { // it held more than the usual window: a long-context model
+		c.Size, c.Guessed = max(1_000_000, used), true
+	}
+	return c
 }
 
 // refused is the error for sending anything to a stopped agent.

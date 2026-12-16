@@ -387,6 +387,8 @@ Project      folder on this host (usually a git/GitHub repo; non-git allowed, sh
 - **Projects** live in SQLite, managed from the UI/CLI (`POST /projects`, `tofu project add`). `config.toml` `[[projects]]`
   are imported at start (source `config`). A built-in **Scratch** project (`<data dir>/scratch`) holds quick chats; every
   session belongs to a project. Removing a project only unregisters it (and its session history); files are never touched.
+  A project can be **archived** (Scratch too, ADR 0022): it moves to a folded "Archived" list in Projects, is left out of New session,
+  and its history leaves the sidebar; nothing is deleted, and starting a session in it brings it back.
 - **Sessions** are live while any agent runs. When the last agent ends, the session ends (history); adding an agent to an
   ended session reopens it. A session in which nothing happened is not kept (ADR 0021): when it ends and none of its agents had
   a conversation (its transcript holds no message, and no tokens were counted), it is deleted instead. A session the user ends
@@ -442,7 +444,8 @@ CREATE TABLE projects (
   source TEXT NOT NULL,               -- builtin | config | api
   vcs TEXT NOT NULL DEFAULT '',       -- git | '' (unversioned)
   remote TEXT NOT NULL DEFAULT '',    -- origin URL, credentials stripped
-  created_at INTEGER
+  created_at INTEGER,
+  archived INTEGER NOT NULL DEFAULT 0 -- put away (ADR 0022)
 );
 CREATE TABLE sessions (
   id TEXT PRIMARY KEY,                -- ULID = TOFU_SESSION_ID
@@ -540,6 +543,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST /pair/redeem` | `{code, name}` → `{token, device, name}`. **No token**: the code is the credential. 403 `bad_code` (wrong, used or expired), 429 `too_many` |
 | `GET /devices` · `PATCH /devices/{id}` `{name}` · `DELETE /devices/{id}` | paired devices `{id, name, created, last_used, current}` (never a token) · rename · revoke. `self` = the asking device |
 | `GET /projects` · `POST /projects` `{root, slug?}` · `DELETE /projects/{p}` | registered projects; delete refuses builtin/config projects and projects with live sessions; never touches files |
+| `PATCH /projects/{p}` `{archived}` | archive or bring back a project (any source, Scratch included) → the project; 400 without `archived` |
 | `POST /projects` `{parent, name, git?}` | new project: creates folder `name` inside `parent` (which must be inside the user's home, ADR 0006), optional `git init`, registers it |
 | `GET /fs/dirs?path=` | folder picker (ADR 0006): sub-folder **names** of `~/path` only, never files; hidden folders and AppData skipped |
 | `GET /sessions?project=&all=1` | sessions with their agents (live only unless `all=1`) |
@@ -686,22 +690,29 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   made wider or narrower by dragging their edge, or with the arrow keys on it; a double-click (or Home) goes back to the
   usual width. Each device remembers its own widths. Narrow screens have no edges to drag.
 - **Devices bar:** all known daemons, online/offline, attention counts.
-- **Projects:** folders on each device; versioned (git remote) or unversioned. **New project** (name + location + optional
-  `git init`) or **existing folder**, both chosen with a folder picker that browses the device's home folder (ADR 0006);
-  any path can also be pasted. Clone comes later.
-- **Sidebar (sessions list):** on top, **Recent**: the last 5 sessions touched (by end or last activity), live or ended. Below, **Projects**:
-  every project of every device, the most recently active first, each with its sessions (live first, then history, 5 before "Show more").
-  A project is open while it has a live session unless the user opened or closed it (remembered per device); its **+** opens New session
-  with that device and project chosen. Per session: title, agent
-  icons with state dots, attention dot; the project name only under Recent.
+- **Projects:** folders on each device; versioned (git remote) or unversioned, with how many sessions run in each. **New project** (name +
+  location + optional `git init`) or **existing folder**, both chosen with a folder picker that browses the device's home folder (ADR 0006);
+  any path can also be pasted. Clone comes later. A project opens on its **Sessions** (New session, what runs, then its history 20 at a
+  time), beside **Files** and **Board** (`#/p/<device>/<project>[/files|/board]`). Archive / bring back on each row; archived projects fold
+  under "Archived · N" at the bottom.
+- **Sidebar (sessions list):** what **runs**, grouped by project (only projects with a running session; the project's name opens it in
+  Projects, its **+** opens New session with that device and project chosen; the device's name when there are several). Below, **History**:
+  ended sessions, newest first, 15 at a time ("Show N more"), each with its project; archived projects' history is left out. Per session:
+  title, agent kinds (blue while working), state and attention dot, age.
+- **Dialogs:** confirmations and short questions (stop an agent, end a session, remove a project or device, rename) are Tofu's own dialog,
+  never the browser's: the cat, a title, a line of detail, Cancel and the action (red when it destroys something); Enter confirms, Esc cancels;
+  a bottom sheet on phones.
 - **Session view (desktop, default = reader):** its agents as **tabs**, like a browser: one tab per agent (kind icon, name, state dot; a tab
   whose agent needs input is tinted amber and says so), only the selected agent shown, **+** (add agent, resume) at the end of the strip, × on a
   tab stops that agent. The selected tab is remembered per session on each device. Alt+1…9 picks a tab (9 = the last) and Ctrl+Tab /
   Ctrl+Shift+Tab step through them (browsers keep Ctrl+Tab; the desktop app gets it), also from inside a terminal; arrow keys, Home and End
-  move along the strip. The strip also holds the shown agent's worktree, budget meter and its chat/terminal switch (kept per agent).
+  move along the strip. The strip also holds the shown agent's worktree, context meter ("58k / 1.0M", amber past 60 %, red past
+  85 %), budget meter and its chat/terminal switch (kept per agent).
   While an agent works its latest calls stay visible, and fold when it goes on. With room for it (≥ 940 px), the goal and steps have a
   column of their own, and a call opens its diff, output or image there instead of below. Esc closes it, or stops the agent;
-  a thin row of subagents (name + status dot; click one to read it) above the agent's chat; side panel: usage, card, files.
+  above the agent's chat, a **Subagents** line ("2 running · 1 done") that opens (by itself while one runs) into one row per subagent: type,
+  task, a context bar and its tokens; a row opens into its task, status and time, context, tokens (in, out, cache read, cache write), its
+  share of the 5-hour window and a button to read its conversation; side panel: usage, card, files.
 - **Goal and steps** are always in sight: the column above, or a line on top of the chat that opens. **Images** show as thumbnails even when the
   calls around them are folded; a tap opens them at full size.
 - An agent that never reports (no `tofu integrate`) gets a hint and a button to its terminal after 20 s.
@@ -837,6 +848,10 @@ The user is on subscriptions, so the unit is the account's own: **the 5-hour win
   transcripts (still restricted to the agents' own transcript folders, S12) so their work takes its share of any rise instead of charging Tofu's
   agents; nothing else about those sessions is stored. The agent's budget popover shows both the task's share and the whole account's 5-hour
   window (with reset time, and a warning at ≥ 90 % that the agent stops on its own at 100 % regardless of its budget).
+- **Context window** (ADR 0023): how full it was at the last call, the tokens that call read (input + cache read + cache write) against the
+  window size the statusline reports (`context_window.context_window_size`, both agents). Shown per agent and per subagent. Before a
+  report, and for subagents (which may run on another model), the size is the agent's usual one (Claude 200k, agy 1M) or the agent's
+  reported one, marked as a guess (`~`); a call larger than that means a long-context model, so the size becomes at least 1M.
 - **Budget per task**, in % of the 5-hour window: `warn_pct` (default 15), `stop_pct` (30), `sub_warn_pct` (5, per subagent). Defaults in Settings
   (`[budget]` in config). Changed live from the agent's meter or with `PATCH …/agents/{a}`; 0 turns one off.
   - **Warn:** `alert` set, notification once, cleared when the user opens the session.
@@ -1064,6 +1079,11 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 ---
 
 ## 27. Changelog
+
+- **v0.19:** Projects can be archived, Scratch included (`PATCH /projects/{p}`, §10.0, ADR 0022). The sidebar shows what runs by project and
+  a paged history; projects and their sessions moved to the Projects view, which opens on a project's Sessions (§13.1). Tofu's own dialogs
+  replace the browser's confirm and prompt. Subagents open into rows with their context window and tokens, and each agent has a context
+  meter (`context` on agents and subagents, §18, ADR 0023).
 
 - **v0.18:** A session's agents are tabs instead of side-by-side splits; the sidebar lists the last 5 sessions, then every project with its
   sessions and a + to start one there (§13.1). Sessions in which nothing happened are not kept when they end (§10.0, ADR 0021); `POST /sessions` whose first agent fails

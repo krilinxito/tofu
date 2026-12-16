@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dialog } from '../dialog.svelte'
   import Resizer from './Resizer.svelte'
   import { widths } from '../widths.svelte'
   import Loading from './Loading.svelte'
@@ -9,11 +10,15 @@
   import Files from './Files.svelte'
   import Icon from './Icon.svelte'
   import ProjectDialog from './ProjectDialog.svelte'
+  import ProjectSessions from './ProjectSessions.svelte'
+  import type { ProjectTab } from '../route'
 
   // Projects are folders on each device, versioned (git remote) or not
-  // (DESIGN §10.0, §13.1). Clone / new repo come later.
+  // (DESIGN §10.0, §13.1), each with its sessions, files and board. Archived
+  // ones are put away at the bottom. Clone / new repo come later.
 
-  let { device, project, board = false }: { device?: string; project?: string; board?: boolean } = $props()
+  let { device, project, tab }: { device?: string; project?: string; tab?: ProjectTab } = $props()
+  const board = $derived(tab === 'board')
 
   const devURL = $derived(device ?? app.devices.find((d) => d.online)?.url ?? app.devices[0]?.url)
   const dev = $derived(app.dev(devURL))
@@ -31,8 +36,24 @@
       .catch((e) => (error = e.message))
   })
 
-  const select = (p?: string, d = devURL, b = false) => (app.route = { name: 'projects', device: d, project: p, board: b || undefined })
+  const select = (p?: string, d = devURL, t?: ProjectTab) => (app.route = { name: 'projects', device: d, project: p, tab: t })
   const proj = $derived(list?.find((p) => p.id === project))
+  const shelf = $derived((list ?? []).filter((p) => !p.archived))
+  const archived = $derived((list ?? []).filter((p) => p.archived))
+  let showArchived = $state(false)
+  const live = (p: Project) => dev?.sessions.filter((s) => s.project === p.id && !s.ended_at).length ?? 0
+
+  async function archive(p: Project, on: boolean) {
+    if (!dev) return
+    error = ''
+    try {
+      await dev.api.archiveProject(p.id, on)
+      list = await app.loadProjects(dev, true)
+      app.notify(on ? `${p.name} archived` : `${p.name} is back`, on ? 'sleepy' : 'happy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
 
   async function added(p: Project) {
     adding = false
@@ -41,7 +62,14 @@
   }
 
   async function remove(p: Project) {
-    if (!dev || !confirm(`Remove ${p.name} from Tofu? The folder itself is not touched.`)) return
+    if (!dev) return
+    const ok = await dialog.confirm({
+      title: `Remove ${p.name} from Tofu?`,
+      body: 'Its session history goes too. The folder itself is not touched.',
+      ok: 'Remove',
+      danger: true,
+    })
+    if (!ok) return
     try {
       await dev.api.removeProject(p.id)
       list = await app.loadProjects(dev, true)
@@ -83,22 +111,19 @@
       {#if !list}
         {#if dev?.online === false}<p class="muted note">{dev.name} is unreachable</p>{:else}<Loading />{/if}
       {:else}
-        {#each list as p (p.id)}
-          <div class="row" class:sel={p.id === project}>
-            <button class="pick" onclick={() => select(p.id)}>
-              <Icon name={p.vcs ? 'git-branch' : 'folder'} size={16} />
-              <span class="main">
-                <span>{p.name}</span>
-                <span class="muted mono small">{p.remote || p.root}</span>
-              </span>
-            </button>
-            {#if p.source === 'api'}
-              <button class="btn icon danger rm" title="Remove from Tofu" onclick={() => remove(p)}>
-                <Icon name="trash-2" size={15} />
-              </button>
-            {/if}
-          </div>
+        {#each shelf as p (p.id)}
+          {@render row(p)}
         {/each}
+        {#if archived.length}
+          <button class="archived label" aria-expanded={showArchived} onclick={() => (showArchived = !showArchived)}>
+            <Icon name={showArchived ? 'chevron-down' : 'chevron-right'} size={12} /> Archived · {archived.length}
+          </button>
+          {#if showArchived}
+            {#each archived as p (p.id)}
+              {@render row(p)}
+            {/each}
+          {/if}
+        {/if}
       {/if}
     </div>
   </div>
@@ -111,27 +136,55 @@
           <button class="btn icon" title="Back to projects" onclick={() => select()}><Icon name="arrow-left" size={17} /></button>
         {/if}
         <span class="name">{proj?.name ?? project}</span>
+        {#if proj?.archived}<span class="tag muted">Archived</span>{/if}
         <div class="tabs">
-          <button class:sel={!board} onclick={() => select(project)}><Icon name="folder" size={15} /> Files</button>
-          <button class:sel={board} onclick={() => select(project, devURL, true)}><Icon name="square-kanban" size={15} /> Board</button>
+          <button class:sel={!tab} onclick={() => select(project)}><Icon name="message-circle" size={15} /> Sessions</button>
+          <button class:sel={tab === 'files'} onclick={() => select(project, devURL, 'files')}><Icon name="folder" size={15} /> Files</button>
+          <button class:sel={board} onclick={() => select(project, devURL, 'board')}><Icon name="square-kanban" size={15} /> Board</button>
         </div>
       </div>
       <div class="view">
         {#if board}
           {#if proj}<Board {dev} project={proj} />{/if}
-        {:else}
+        {:else if tab === 'files'}
           <Files api={dev.api} {project} layout={app.narrow ? 'stack' : 'split'} />
+        {:else if proj}
+          <ProjectSessions {dev} project={proj} />
         {/if}
       </div>
     </div>
   {:else if !app.narrow}
-    <div class="files-col empty muted">Pick a project to browse its files</div>
+    <div class="files-col empty muted">Pick a project</div>
   {/if}
 </div>
 
 {#if adding && dev}
   <ProjectDialog {dev} onclose={() => (adding = false)} ondone={added} />
 {/if}
+
+{#snippet row(p: Project)}
+  {@const n = live(p)}
+  <div class="row" class:sel={p.id === project} class:put-away={p.archived}>
+    <button class="pick" onclick={() => select(p.id)}>
+      <Icon name={p.vcs ? 'git-branch' : 'folder'} size={16} />
+      <span class="main">
+        <span>{p.name}</span>
+        <span class="muted mono small">{p.remote || p.root}</span>
+      </span>
+      {#if n}<span class="count" title="Running sessions">{n}</span>{/if}
+    </button>
+    {#if p.archived}
+      <button class="btn icon act" title="Bring back" onclick={() => archive(p, false)}><Icon name="archive-restore" size={15} /></button>
+    {:else}
+      <button class="btn icon act" title="Archive" onclick={() => archive(p, true)}><Icon name="archive" size={15} /></button>
+    {/if}
+    {#if p.source === 'api'}
+      <button class="btn icon danger act" title="Remove from Tofu" onclick={() => remove(p)}>
+        <Icon name="trash-2" size={15} />
+      </button>
+    {/if}
+  </div>
+{/snippet}
 
 <style>
   .projects {
@@ -225,11 +278,43 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .rm {
+  .act {
     opacity: 0;
   }
-  .row:hover .rm {
+  .row:hover .act,
+  .act:focus-visible {
     opacity: 1;
+  }
+  @media (hover: none) {
+    .act {
+      opacity: 1;
+    }
+  }
+  .put-away .main {
+    color: var(--fg-soft);
+  }
+  .count {
+    margin-left: auto;
+    min-width: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: var(--bg-active);
+    font-size: 11px;
+    text-align: center;
+    color: var(--fg-soft);
+  }
+  .archived {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin: 14px 0 4px;
+    padding: 2px 10px;
+    border: 0;
+    background: none;
+  }
+  .tag {
+    font-size: 12px;
+    font-weight: 700;
   }
   .files-col {
     flex: 1;

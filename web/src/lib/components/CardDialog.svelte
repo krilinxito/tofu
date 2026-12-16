@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dialog } from '../dialog.svelte'
   import { app, type Dev } from '../state.svelte'
   import { columns } from '../board'
   import { kindLabel } from '../sessions'
@@ -83,7 +84,8 @@
 
   const remove = () =>
     run(async () => {
-      if (!card || !confirm(`Delete “${card.title}”? Its file in .tofu/cards goes too.`)) return
+      if (!card || !(await dialog.confirm({ title: `Delete “${card.title}”?`, body: 'Its file in .tofu/cards goes too.', ok: 'Delete', danger: true })))
+        return
       await dev.api.removeCard(project.id, card.id, etag)
       onsaved(null)
     })

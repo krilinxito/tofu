@@ -9,7 +9,8 @@ describe('routes', () => {
       { name: 'projects', device: undefined, project: undefined },
       { name: 'projects', device: 'http://127.0.0.1:47800', project: undefined },
       { name: 'projects', device: 'http://127.0.0.1:47800', project: 'tofu' },
-      { name: 'projects', device: 'http://127.0.0.1:47800', project: 'tofu', board: true },
+      { name: 'projects', device: 'http://127.0.0.1:47800', project: 'tofu', tab: 'files' },
+      { name: 'projects', device: 'http://127.0.0.1:47800', project: 'tofu', tab: 'board' },
       { name: 'settings' },
       { name: 'usage' },
       { name: 'extensions' },
@@ -17,7 +18,7 @@ describe('routes', () => {
     for (const r of rs) expect(fromHash(toHash(r))).toEqual(r)
   })
   it('falls back to home', () => {
-    for (const h of ['', '#', '#/nope', '#/s/only-one', '#/s/%E0%A4%A/x', `#pair=${'a'.repeat(64)}`]) {
+    for (const h of ['', '#', '#/nope', '#/p/d/x/nope', '#/s/only-one', '#/s/%E0%A4%A/x', `#pair=${'a'.repeat(64)}`]) {
       expect(fromHash(h)).toEqual({ name: 'home' })
     }
   })

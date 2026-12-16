@@ -65,8 +65,13 @@ func TestClaudeDetails(t *testing.T) {
 		t.Errorf("%+v", s)
 	}
 	b, _ = Parse("claude", SourceStatusline, sample(t, "claude/statusline.json"))
-	if b.Events[1].Marker != 2249 {
-		t.Errorf("%+v", b.Events)
+	if b.Events[1].Marker != 2249 || b.Window != 1_000_000 {
+		t.Errorf("%+v %d", b.Events, b.Window)
+	}
+	for _, odd := range []string{`{}`, `{"context_window":{"context_window_size":"big"}}`, `{"context_window":{"context_window_size":-5}}`} {
+		if b, _ := Parse("claude", SourceStatusline, []byte(odd)); b.Window != 0 {
+			t.Errorf("%s: %d", odd, b.Window)
+		}
 	}
 	// Built from the docs; not captured from a real run.
 	b, _ = Parse("claude", SourceHook, []byte(`{"hook_event_name":"StopFailure","session_id":"x","error":"rate_limit"}`))
@@ -108,6 +113,9 @@ func TestAgyDetails(t *testing.T) {
 	b, _ = Parse("agy", SourceStatusline, sample(t, "agy/statusline-working-subagent.json"))
 	if s := b.Events[0].Subs; len(s) != 1 || s[0].Type != "research" || s[0].Done || s[0].ID == "" {
 		t.Errorf("%+v", s)
+	}
+	if b.Window != 1_048_576 {
+		t.Errorf("window %d", b.Window)
 	}
 	b, _ = Parse("agy", SourceStatusline, []byte(`{"agent_state":"idle","pending_input_count":2}`))
 	if e := b.Events[0]; e.Confirm || e.State != StateIdle {

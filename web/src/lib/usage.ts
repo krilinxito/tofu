@@ -1,6 +1,6 @@
 // How usage and budgets read (DESIGN §18). Shares are percentage points of
 // a subscription window, estimated by the daemon.
-import type { Agent, Budget, QuotaWindow, Subagent, Tokens } from './types'
+import type { Agent, Budget, Context, QuotaWindow, Subagent, Tokens } from './types'
 
 export function pct(v: number): string {
   if (!v) return '0 %'
@@ -14,6 +14,24 @@ export function tokenCount(t?: Tokens): string {
   if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M`
   if (n >= 1e3) return `${Math.round(n / 1e3)}k`
   return String(n)
+}
+
+/** A number of tokens, short: 950, 42k, 1.2M. */
+export function short(n: number): string {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`
+  if (n >= 1e3) return `${Math.round(n / 1e3)}k`
+  return String(Math.max(0, Math.round(n)))
+}
+
+/** How full a context window is, 0 to 1. */
+export function contextFill(c?: Context): number {
+  return c && c.size > 0 ? Math.min(1, Math.max(0, c.used / c.size)) : 0
+}
+
+/** ok below 60 %, warn below 85 %, over past it: when to think of compacting. */
+export function contextLevel(c?: Context): Level {
+  const f = contextFill(c)
+  return f >= 0.85 ? 'over' : f >= 0.6 ? 'warn' : 'ok'
 }
 
 export const poolName: Record<string, string> = {

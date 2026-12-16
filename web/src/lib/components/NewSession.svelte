@@ -35,8 +35,9 @@
     untrack(() => app.loadProjects(d, true))
       .then((ps) => {
         if (dev !== d) return
-        projects = ps
-        projectID = defaultProject(d, ps)
+        // Archived projects are put away, unless this sheet was opened for one.
+        projects = ps.filter((p) => !p.archived || (preset?.device === d.url && preset.project === p.id))
+        projectID = defaultProject(d, projects)
       })
       .catch((e) => (error = e.message))
   })
@@ -93,7 +94,7 @@
   async function projectMade(p: Project) {
     newProject = false
     if (!dev) return
-    projects = await app.loadProjects(dev, true)
+    projects = (await app.loadProjects(dev, true)).filter((x) => !x.archived || x.id === p.id)
     projectID = p.id
   }
 </script>

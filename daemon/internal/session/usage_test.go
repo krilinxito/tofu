@@ -295,3 +295,37 @@ func TestOutsideWork(t *testing.T) {
 		t.Fatal("followed a transcript outside the agents' folders")
 	}
 }
+
+// How full each context window is: the agent's from its last call and the
+// size its statusline reported; a subagent's against the same size, guessed.
+func TestContext(t *testing.T) {
+	r, _, st, c := setup(t)
+	id, get := newAgent(t, r, "claude")
+	if a := get(); a.Context != nil {
+		t.Fatalf("no call yet: %+v", a.Context)
+	}
+	st.PutUsage(ctx, store.Usage{AgentID: id, Last: agent.Tokens{Input: 10, CacheRead: 40_000, CacheWrite: 1_990, Output: 500}})
+	if x := get().Context; x == nil || x.Used != 42_000 || x.Size != 200_000 || !x.Guessed {
+		t.Fatalf("usual window: %+v", x)
+	}
+	r.Observe(ctx, id, "claude", c.t, agent.Batch{Conversation: "0f9b0a52-31f5-4e0c-9b62-000000000001", Window: 1_000_000,
+		Events: []agent.Event{{Type: agent.Registered}}})
+	if x := get().Context; x.Size != 1_000_000 || x.Guessed {
+		t.Fatalf("reported window: %+v", x)
+	}
+	st.PutSubagent(ctx, store.Subagent{AgentID: id, ID: "s1", Type: "Explore", State: StateWorking, StartedAt: c.t.Unix()})
+	st.PutUsage(ctx, store.Usage{AgentID: id, Owner: "s1", Last: agent.Tokens{Input: 5, CacheRead: 9_995}})
+	a := get()
+	if len(a.Subagents) != 1 || a.Subagents[0].Context == nil {
+		t.Fatalf("%+v", a.Subagents)
+	}
+	if x := a.Subagents[0].Context; x.Used != 10_000 || x.Size != 1_000_000 || !x.Guessed {
+		t.Fatalf("subagent: %+v", x)
+	}
+	// An agy agent that never reported its window, past the usual size.
+	id2, get2 := newAgent(t, r, "agy")
+	st.PutUsage(ctx, store.Usage{AgentID: id2, Last: agent.Tokens{Input: 1_500_000}})
+	if x := get2().Context; x.Size != 1_500_000 || !x.Guessed {
+		t.Fatalf("bigger than usual: %+v", x)
+	}
+}

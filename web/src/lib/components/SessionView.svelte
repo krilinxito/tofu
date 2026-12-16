@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dialog } from '../dialog.svelte'
   import Resizer from './Resizer.svelte'
   import { widths } from '../widths.svelte'
   import { app } from '../state.svelte'
@@ -10,6 +11,7 @@
   import AddAgent from './AddAgent.svelte'
   import BudgetMeter from './BudgetMeter.svelte'
   import Cat from './Cat.svelte'
+  import ContextMeter from './ContextMeter.svelte'
   import Dot from './Dot.svelte'
   import Files from './Files.svelte'
   import Icon from './Icon.svelte'
@@ -144,17 +146,24 @@
       tab = a.id
     })
   }
-  const stopAgent = (a: Agent) => {
-    if (confirm(`Stop ${kindLabel[a.kind] ?? a.kind}? Its process is closed.`)) act(() => dev!.api.killAgent(s!.id, a.id))
+  async function stopAgent(a: Agent) {
+    const ok = await dialog.confirm({
+      title: `Stop ${names[a.id] ?? kindLabel[a.kind] ?? a.kind}?`,
+      body: 'Its process is closed. Its conversation can be resumed later.',
+      ok: 'Stop',
+      danger: true,
+    })
+    if (ok) act(() => dev!.api.killAgent(s!.id, a.id))
   }
-  const endSession = () => {
-    if (confirm('End this session? All its agents are stopped.'))
-      act(async () => {
-        await dev!.api.endSession(s!.id)
-        await app.refreshDev(dev!)
-        // One where nothing happened isn't kept (DESIGN §10.0): the effect below leaves it.
-        if (app.session(device, id)) app.notify('Session ended', 'sleepy')
-      })
+  async function endSession() {
+    const ok = await dialog.confirm({ title: 'End this session?', body: 'All its agents are stopped.', ok: 'End session', danger: true, mood: 'sleepy' })
+    if (!ok) return
+    act(async () => {
+      await dev!.api.endSession(s!.id)
+      await app.refreshDev(dev!)
+      // One where nothing happened isn't kept (DESIGN §10.0): the effect below leaves it.
+      if (app.session(device, id)) app.notify('Session ended', 'sleepy')
+    })
   }
   // The session went away while on screen: deleted, or ended with nothing in it.
   let shown = ''
@@ -229,7 +238,10 @@
       </div>
       <span class="grow"></span>
       {#if app.narrow && current && !ended}
-        {#if current.kind !== 'shell'}<BudgetMeter api={dev.api} session={s.id} agent={current} />{/if}
+        {#if current.kind !== 'shell'}
+          <ContextMeter c={current.context} compact />
+          <BudgetMeter api={dev.api} session={s.id} agent={current} />
+        {/if}
         {@render switcher(current)}
       {/if}
       <button class="btn icon" class:on={showFiles} title="Files" onclick={() => (showFiles = !showFiles)}>
@@ -326,7 +338,10 @@
                     <Icon name="git-branch" size={12} />{current.worktree}
                   </span>
                 {/if}
-                {#if current.kind !== 'shell'}<BudgetMeter api={dev.api} session={s.id} agent={current} />{/if}
+                {#if current.kind !== 'shell'}
+                  <ContextMeter c={current.context} />
+                  <BudgetMeter api={dev.api} session={s.id} agent={current} />
+                {/if}
                 {@render switcher(current, true)}
               </div>
             {/if}

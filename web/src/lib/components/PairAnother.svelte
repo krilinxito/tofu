@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dialog } from '../dialog.svelte'
   // Pairs another device with one of the computers, and lists the devices
   // each computer has paired (ADR 0019). A code works once, for five minutes;
   // the device that uses it gets a token of its own, revocable alone.
@@ -88,7 +89,7 @@
   }
 
   async function rename(x: PairedDevice) {
-    const name = prompt('Name this device', x.name)?.trim()
+    const name = await dialog.text({ title: 'Name this device', input: x.name, ok: 'Rename', mood: 'wink' })
     if (!name || name === x.name) return
     try {
       await pairDev?.api.renameDevice(x.id, name)
@@ -101,8 +102,8 @@
   async function revoke(x: PairedDevice) {
     const d = pairDev
     if (!d) return
-    const what = x.current ? `This device will lose access to ${d.name}. Continue?` : `${x.name} will lose access to ${d.name}. Continue?`
-    if (!confirm(what)) return
+    const who = x.current ? 'This device' : x.name
+    if (!(await dialog.confirm({ title: `Revoke ${who}?`, body: `${who} will lose access to ${d.name}.`, ok: 'Revoke', danger: true }))) return
     try {
       await d.api.revokeDevice(x.id)
       if (x.current) app.unpair(d.url)

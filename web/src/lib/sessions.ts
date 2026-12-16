@@ -16,12 +16,7 @@ export function sortSessions(xs: DeviceSession[]): { live: DeviceSession[]; hist
 /** When a session last changed: its end, or its last activity. */
 export const lastActive = (s: Session) => s.ended_at || s.updated_at || s.created_at
 
-/** The sidebar's top (DESIGN §13.1): the last sessions touched, live or not. */
-export function recentSessions(xs: DeviceSession[], n = 5): DeviceSession[] {
-  return [...xs].sort((a, b) => lastActive(b) - lastActive(a)).slice(0, n)
-}
-
-/** A project of a device with its sessions, for the sidebar. */
+/** A project of a device with its sessions, for the sidebar's running sessions. */
 export interface ProjectGroup {
   key: string // device + project, unique across devices
   device: string

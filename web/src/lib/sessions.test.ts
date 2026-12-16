@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ago, groupByProject, recentSessions, sessionTitle, sortSessions, type DeviceSession, since } from './sessions'
+import { ago, groupByProject, sessionTitle, sortSessions, type DeviceSession, since } from './sessions'
 
 const s = (id: string, updated: number, ended?: number): DeviceSession => ({
   id,
@@ -18,13 +18,6 @@ describe('sessions', () => {
     const { live, history } = sortSessions([s('old', 1), s('gone', 5, 9), s('new', 3), s('gone2', 6, 7)])
     expect(live.map((x) => x.id)).toEqual(['new', 'old'])
     expect(history.map((x) => x.id)).toEqual(['gone', 'gone2'])
-  })
-
-  it('lists the last sessions touched, live or ended', () => {
-    const xs = [s('a', 1), s('b', 2, 9), s('c', 3), s('d', 4), s('e', 5), s('f', 6), s('g', 7)]
-    expect(recentSessions(xs).map((x) => x.id)).toEqual(['b', 'g', 'f', 'e', 'd'])
-    expect(recentSessions(xs, 2).map((x) => x.id)).toEqual(['b', 'g'])
-    expect(recentSessions([])).toEqual([])
   })
 
   it('groups sessions under their projects', () => {

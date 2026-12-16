@@ -203,3 +203,34 @@ func TestRemove(t *testing.T) {
 		t.Fatal("history should go with the project")
 	}
 }
+
+func TestArchive(t *testing.T) {
+	m, _, _ := newManager(t)
+	cfgRoot := mkdir(t, "fromcfg")
+	boot := func() {
+		if err := m.Bootstrap(ctx, []config.Project{{Slug: "cfg", Root: cfgRoot}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	boot()
+	for _, slug := range []string{ScratchSlug, "cfg"} {
+		if p, err := m.Archive(ctx, slug, true); err != nil || !p.Archived {
+			t.Fatalf("%s: %+v %v", slug, p, err)
+		}
+	}
+	boot() // the daemon starting again keeps them archived
+	for _, slug := range []string{ScratchSlug, "cfg"} {
+		if p, _ := m.Get(ctx, slug); !p.Archived {
+			t.Fatalf("%s lost its archive on bootstrap", slug)
+		}
+	}
+	if p, err := m.Archive(ctx, "cfg", false); err != nil || p.Archived {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if _, err := m.Archive(ctx, "nope", true); !errors.Is(err, errs.NotFound) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(cfgRoot); err != nil {
+		t.Fatal("the folder must stay")
+	}
+}

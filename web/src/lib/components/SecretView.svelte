@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { dialog } from '../dialog.svelte'
   import Loading from './Loading.svelte'
   // A secret file: names, with each value shown or changed on its own
   // (DESIGN §12 S6). Values don't stay on screen.
@@ -104,7 +105,9 @@
     value = shown[l.id] ?? ''
   }
   const add = () => change({ key: newKey.trim(), value: newValue }, () => (newKey = newValue = ''))
-  const remove = (l: SecretLine) => confirm(`Remove ${l.key} from ${path}?`) && change({ line: l.id, remove: true })
+  const remove = async (l: SecretLine) =>
+    (await dialog.confirm({ title: `Remove ${l.key}?`, body: `It is taken out of ${path}.`, ok: 'Remove', danger: true })) &&
+    change({ line: l.id, remove: true })
   const focus = (el: HTMLElement) => el.focus()
 </script>
 

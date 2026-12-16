@@ -107,7 +107,18 @@ func claudeStatusline(b []byte) (Batch, error) {
 		Conversation: f.str("session_id"), Transcript: f.str("transcript_path"),
 		Events: []Event{{Type: Registered}, {Type: Activity, Marker: get[float64](f.obj("cost"), "total_api_duration_ms")}},
 		Quota:  claudeQuota(f),
+		Window: contextWindow(f),
 	}, nil
+}
+
+// contextWindow reads context_window.context_window_size, which both
+// agents' statuslines carry (0 if missing or odd).
+func contextWindow(f fields) int64 {
+	n := get[float64](f.obj("context_window"), "context_window_size")
+	if n < 1000 || n > 1e8 {
+		return 0
+	}
+	return int64(n)
 }
 
 var claudeSubID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)

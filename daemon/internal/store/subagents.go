@@ -9,15 +9,16 @@ import (
 // Subagent runs inside an agent's own process (DESIGN §9.5); Tofu only
 // shows it. Its id is the agent's own.
 type Subagent struct {
-	AgentID     string `json:"-"`
-	ID          string `json:"id"`
-	Type        string `json:"type"`
-	Description string `json:"description"`
-	State       string `json:"state"` // working | ended
-	Transcript  string `json:"-"`
-	StartedAt   int64  `json:"started_at"`
-	EndedAt     int64  `json:"ended_at,omitempty"`
-	Usage       *Use   `json:"usage,omitempty"` // filled in by the session registry
+	AgentID     string   `json:"-"`
+	ID          string   `json:"id"`
+	Type        string   `json:"type"`
+	Description string   `json:"description"`
+	State       string   `json:"state"` // working | ended
+	Transcript  string   `json:"-"`
+	StartedAt   int64    `json:"started_at"`
+	EndedAt     int64    `json:"ended_at,omitempty"`
+	Usage       *Use     `json:"usage,omitempty"`   // filled in by the session registry
+	Context     *Context `json:"context,omitempty"` // likewise
 }
 
 const subagentCols = `agent_id, id, COALESCE(type,''), COALESCE(description,''), COALESCE(state,''),

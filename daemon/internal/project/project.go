@@ -106,6 +106,19 @@ func (m *Manager) Add(ctx context.Context, root, slug string) (store.Project, er
 	return m.st.GetProject(ctx, slug)
 }
 
+// Archive puts a project away in the clients' lists, or brings it back.
+// Its sessions, agents and files are left as they are; Scratch and
+// projects from config.toml can be archived too.
+func (m *Manager) Archive(ctx context.Context, slug string, archived bool) (store.Project, error) {
+	if _, err := m.Get(ctx, slug); err != nil {
+		return store.Project{}, err
+	}
+	if err := m.st.SetProjectArchived(ctx, slug, archived); err != nil {
+		return store.Project{}, err
+	}
+	return m.Get(ctx, slug)
+}
+
 // Remove unregisters a project and its session history. Files are never touched.
 func (m *Manager) Remove(ctx context.Context, slug string) error {
 	p, err := m.Get(ctx, slug)

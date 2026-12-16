@@ -105,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 
 	api.HandleFunc("GET "+v1+"/projects", s.listProjects)
 	api.HandleFunc("POST "+v1+"/projects", s.addProject)
+	api.HandleFunc("PATCH "+v1+"/projects/{p}", s.patchProject)
 	api.HandleFunc("DELETE "+v1+"/projects/{p}", s.removeProject)
 	api.HandleFunc("GET "+v1+"/projects/{p}/tree", s.tree)
 	api.HandleFunc("GET "+v1+"/projects/{p}/worktrees", s.listWorktrees)

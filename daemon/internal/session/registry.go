@@ -66,6 +66,9 @@ type Registry struct {
 	ended   map[string]time.Time   // sessions that ended by themselves, to forget if empty (forget.go)
 
 	typing sync.Map // agent id → *sync.Mutex: one message or answer at a time
+	// windows holds each agent's context window size as its statusline
+	// reported it (agent id → int64); read without mu by fill.
+	windows sync.Map
 	// Goals and steps of the conversations being read.
 	progress transcript.Progress
 
@@ -125,6 +128,11 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if proj.Archived { // working in it again brings it back
+		if err := r.d.Store.SetProjectArchived(ctx, proj.ID, false); err != nil {
+			return View{}, err
+		}
+	}
 	now := r.d.Now()
 	x := store.Session{ID: NewULID(now), ProjectID: proj.ID, Title: o.Title, CreatedAt: now.Unix(), UpdatedAt: now.Unix()}
 	if err := r.d.Store.InsertSession(ctx, x); err != nil {
