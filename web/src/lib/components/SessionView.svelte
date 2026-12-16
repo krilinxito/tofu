@@ -4,11 +4,12 @@
   import { widths } from '../widths.svelte'
   import { app } from '../state.svelte'
   import { ROW } from '../keys'
-  import { ago, kindLabel, kindShort, sessionTitle, since, stateLabel } from '../sessions'
+  import { agentStateText, ago, kindLabel, kindShort, sessionTitle, since, waitingText, waitsFor } from '../sessions'
   import type { Agent } from '../types'
   import { modelText } from '../usage'
   import { pct } from '../usage'
   import { pick, recall, remember, target } from '../tabs'
+  import { canClear, clearAsk, clearCommand } from '../clear'
   import AddAgent from './AddAgent.svelte'
   import BudgetMeter from './BudgetMeter.svelte'
   import Cat from './Cat.svelte'
@@ -26,6 +27,31 @@
   const dev = $derived(app.dev(device))
   const s = $derived(app.session(device, id))
   const ended = $derived(!!s?.ended_at)
+  // Its computer doesn't answer: what is shown is the last thing it said.
+  const away = $derived(!ended && dev?.online === false)
+  const willEnd = $derived(!!s && app.willEnd(device, s.id))
+  let retrying = $state(false)
+  async function retry() {
+    retrying = true
+    try {
+      await app.retry(device)
+    } finally {
+      retrying = false
+    }
+  }
+  async function endWhenBack() {
+    const ok = await dialog.confirm({
+      title: `End it when ${dev?.name ?? 'it'} is back?`,
+      body: 'Its agents can’t be stopped while their computer is off or off the network. This app ends the session as soon as it reaches the computer again, if it is open then.',
+      ok: 'End when back',
+      mood: 'sleepy',
+    })
+    if (ok) app.endWhenBack(device, id)
+  }
+  function hideHere() {
+    app.hideHere(device, id)
+    app.route = { name: 'home' }
+  }
   // Live agents; in an ended session, the ones with something to read.
   const agents = $derived((s?.agents ?? []).filter((a) => (ended ? a.kind !== 'shell' : a.state !== 'ended')))
   const resumable = $derived(ended ? [] : (s?.agents ?? []).filter((a) => a.resumable))
@@ -150,6 +176,12 @@
       tab = a.id
     })
   }
+  // Types the agent's own /clear, once the user says so (clear.ts).
+  async function clearContext(a: Agent) {
+    const cmd = clearCommand(a.kind)
+    if (!cmd || !(await dialog.confirm(clearAsk(names[a.id] ?? kindLabel[a.kind] ?? a.kind, a)))) return
+    act(() => dev!.api.send(s!.id, a.id, cmd))
+  }
   async function stopAgent(a: Agent) {
     const ok = await dialog.confirm({
       title: `Stop ${names[a.id] ?? kindLabel[a.kind] ?? a.kind}?`,
@@ -160,6 +192,7 @@
     if (ok) act(() => dev!.api.killAgent(s!.id, a.id))
   }
   async function endSession() {
+    if (away) return endWhenBack()
     const ok = await dialog.confirm({ title: 'End this session?', body: 'All its agents are stopped.', ok: 'End session', danger: true, mood: 'sleepy' })
     if (!ok) return
     act(async () => {
@@ -208,6 +241,7 @@
     {#if dev?.online === false}
       <Cat mood="grumpy" size={120} />
       <p class="muted">Can’t reach {dev.name}</p>
+      <button class="btn" disabled={retrying} onclick={retry}><Icon name="refresh-cw" size={14} />{retrying ? 'Trying…' : 'Try again'}</button>
     {:else}
       <Cat mood="running" size={120} />
       <p class="muted">Loading…</p>
@@ -247,7 +281,7 @@
       <span class="grow"></span>
       {#if app.narrow && current && !ended}
         {#if current.kind !== 'shell'}
-          <ContextMeter c={current.context} compact />
+          <ContextMeter c={current.context} compact onclear={() => clearContext(current)} clearable={canClear(current)} />
           <BudgetMeter api={dev.api} session={s.id} agent={current} />
         {/if}
         {@render switcher(current)}
@@ -263,6 +297,29 @@
         </button>
       {/if}
     </header>
+
+    {#if away}
+      <div class="away" role="status">
+        <Cat mood="grumpy" size={40} />
+        <div class="away-text">
+          <strong>Can’t reach {dev.name}</strong>
+          <span class="muted small">
+            {dev.seenAt ? `Last heard from ${since(Math.floor(dev.seenAt / 1000))}. ` : ''}What you see is the last thing it said. If
+            it is only off the network, its agents keep working; nobody can stop them until it answers.
+            {#if willEnd}This app ends the session once it’s back.{/if}
+          </span>
+        </div>
+        <div class="away-actions">
+          <button class="btn" disabled={retrying} onclick={retry}><Icon name="refresh-cw" size={14} />{retrying ? 'Trying…' : 'Try again'}</button>
+          {#if willEnd}
+            <button class="btn" onclick={() => app.endWhenBack(device, id, false)}>Don’t end it</button>
+          {:else}
+            <button class="btn" onclick={endWhenBack}>End when back</button>
+          {/if}
+          <button class="btn" title="Leave it out of this app’s lists until its computer reports it again" onclick={hideHere}>Hide here</button>
+        </div>
+      </div>
+    {/if}
 
     {#if error}<p class="error">{error}</p>{/if}
 
@@ -290,7 +347,7 @@
             </div>
           </div>
         {:else}
-          {#if s.team}<TeamBar {dev} {s} onselect={(id) => select(id, true)} />{/if}
+          {#if s.team}<TeamBar {dev} {s} onselect={(id) => select(id, true)} onclear={clearContext} />{/if}
           <div class="strip">
             <!-- svelte-ignore a11y_interactive_supports_focus -->
             <div class="tabs" role="tablist" aria-label="Agents" tabindex="-1" onkeydown={arrows}>
@@ -303,10 +360,10 @@
                     aria-selected={on}
                     aria-controls={`agent-${a.id}`}
                     tabindex={on ? 0 : -1}
-                    title={`${names[a.id]} · ${stateLabel[a.state]}${modelText(a) ? ` · ${modelText(a)}` : ''}${a.task ? `\n${a.task}` : ''}${i < 9 && agents.length > 1 ? `\nAlt+${i + 1}` : ''}`}
+                    title={`${names[a.id]} · ${agentStateText(a)}${modelText(a) ? ` · ${modelText(a)}` : ''}${a.task ? `\n${a.task}` : ''}${i < 9 && agents.length > 1 ? `\nAlt+${i + 1}` : ''}`}
                     onclick={() => select(a.id, true)}
                   >
-                    <Dot state={a.state} attention={a.attention} />
+                    <Dot state={a.state} attention={a.attention} waiting={waitsFor(a).length ? waitingText(waitsFor(a)) : ''} {away} />
                     <span class="mono kind">{kindShort[a.kind] ?? a.kind}</span>
                     <span class="label">{names[a.id]}</span>
                     {#if a.state === 'needs_input'}<span class="needs-tag">Needs you</span>{/if}
@@ -349,7 +406,7 @@
                 {/if}
                 {#if current.kind !== 'shell'}
                   {#if modelText(current)}<span class="model small" title="Model and effort">{modelText(current)}</span>{/if}
-                  <ContextMeter c={current.context} />
+                  <ContextMeter c={current.context} onclear={() => clearContext(current)} clearable={canClear(current)} />
                   <BudgetMeter api={dev.api} session={s.id} agent={current} />
                 {/if}
                 {@render switcher(current, true)}
@@ -387,6 +444,7 @@
                     session={s.id}
                     agent={a}
                     visible={visible && !sub}
+                    away={away ? dev.name : ''}
                     onterminal={() => (app.views[a.id] = 'terminal')}
                     onresume={() => resume(a)}
                   />
@@ -755,6 +813,26 @@
     width: auto;
     z-index: 5;
     border: 0;
+  }
+  .away {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 8px 14px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-raise);
+  }
+  .away-text {
+    flex: 1 1 260px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .away-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
   }
   .gone {
     flex: 1;

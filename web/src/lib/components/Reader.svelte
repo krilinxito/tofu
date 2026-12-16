@@ -7,7 +7,7 @@
   import { blocks, shots, stepTitle } from '../conversation'
   import type { Mood } from '../mood'
   import { Conversation, drafts } from '../reader.svelte'
-  import { kindLabel, since } from '../sessions'
+  import { kindLabel, since, waitingText, waitsFor } from '../sessions'
   import { app } from '../state.svelte'
   import type { Agent, Answer, Prompt, Subagent } from '../types'
   import Cat from './Cat.svelte'
@@ -22,13 +22,14 @@
   // An agent's conversation as a chat (DESIGN §9.6). Mount it again for
   // another agent or subagent: these props pick what it follows once.
   let {
-    api, session, agent, sub, visible = true, onterminal, onresume, onclose,
+    api, session, agent, sub, visible = true, away = '', onterminal, onresume, onclose,
   }: {
     api: Daemon
     session: string
     agent: Agent
     sub?: Subagent
     visible?: boolean
+    away?: string // the name of its computer, when that doesn't answer
     onterminal?: () => void
     onresume?: () => void
     onclose?: () => void
@@ -257,6 +258,11 @@
     over_limit: 'Stopped at its budget',
   }
   const line = $derived.by((): { mood: Mood; text: string } | null => {
+    // What it last said it did is old news when its computer is gone.
+    if (away && phase !== 'ended') return { mood: 'grumpy', text: `Can’t reach ${away}` }
+    // In `tofu team wait` it only waits for its team (DESIGN §9.7).
+    const waits = sub ? [] : waitsFor(agent)
+    if (phase === 'working' && waits.length) return { mood: 'loaf', text: `${waitingText(waits)}…` }
     // Between an answer and the agent's next move it's working too.
     if (phase === 'working' || (asking && !prompt && misses <= 3)) return { mood: 'walking', text: 'Working…' }
     if (phase === 'starting') return { mood: 'stretch', text: 'Waking up…' }

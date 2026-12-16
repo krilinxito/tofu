@@ -30,6 +30,16 @@ export function applyEvent(xs: DeviceSession[], e: DaemonEvent, device: string):
 const RETRY_MIN = 1000
 const RETRY_MAX = 30_000
 
+/** A device sends a ping every 25 s (DESIGN §11.2). A stream quiet for longer
+ *  than this lost its computer: off, asleep or off the network, which a
+ *  WebSocket may take minutes to notice by itself. */
+export const SILENT_MS = 65_000
+const CHECK_MS = 5000
+
+/** Whether a stream that is open has gone quiet: only once its device has
+ *  shown that it pings (older daemons don't). */
+export const silent = (lastAt: number, now: number, pings: boolean) => pings && now - lastAt > SILENT_MS
+
 /** Keeps a connection to /events open, reconnecting until stopped. */
 export class EventStream {
   #ws: WebSocket | null = null
@@ -37,24 +47,37 @@ export class EventStream {
   #delay = RETRY_MIN
   #stopped = false
   #watch: Watch | null = null
+  #lastAt = 0 // when the open stream last said something
+  #pings = false
+  #check = 0
 
   constructor(
     private api: Daemon,
     private on: { event: (e: DaemonEvent) => void; down: () => void },
   ) {
     this.#open()
+    this.#check = window.setInterval(() => {
+      if (this.#ws?.readyState === WebSocket.OPEN && silent(this.#lastAt, Date.now(), this.#pings)) this.restart()
+    }, CHECK_MS)
   }
 
   #open() {
     clearTimeout(this.#timer)
     const ws = new WebSocket(this.api.wsURL('/events'), this.api.wsProtocols())
     this.#ws = ws
-    ws.onopen = () => ws === this.#ws && this.#sendWatch()
+    ws.onopen = () => {
+      if (ws !== this.#ws) return
+      this.#lastAt = Date.now()
+      this.#sendWatch()
+    }
     ws.onmessage = (m) => {
       if (ws !== this.#ws) return
+      this.#lastAt = Date.now()
       this.#delay = RETRY_MIN
       try {
-        this.on.event(JSON.parse(m.data))
+        const e = JSON.parse(m.data) as DaemonEvent
+        if (e.type === 'ping') this.#pings = true // changes nothing, but says the device is there
+        this.on.event(e)
       } catch {
         /* not JSON: ignore */
       }
@@ -101,6 +124,7 @@ export class EventStream {
   stop() {
     this.#stopped = true
     clearTimeout(this.#timer)
+    clearInterval(this.#check)
     const old = this.#ws
     this.#ws = null
     old?.close()

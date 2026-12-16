@@ -40,6 +40,7 @@ func (o *AddOpts) check() error {
 	if err := checkSpec(o.Kind, o.Model, o.Effort, o.Mode); err != nil {
 		return err
 	}
+	o.Effort = specEffort(o.Kind, o.Model, o.Effort)
 	for _, v := range []*float64{o.WarnPct, o.StopPct, o.SubWarnPct} {
 		if v != nil && !(*v >= 0 && *v <= 1000) {
 			return fmt.Errorf("%w: a budget is a percentage from 0 to 1000", errs.BadRequest)
@@ -106,7 +107,7 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 	if a.Task != "" {
 		r.tasks[a.ID] = a.Task // typed in once it is ready, see giveTask
 	}
-	return r.startLocked(ctx, a, proj, r.d.Commands[o.Kind]+flags(o.Model, o.Effort, o.Mode))
+	return r.startLocked(ctx, a, proj, r.d.Commands[o.Kind]+flags(o.Kind, o.Model, o.Effort, o.Mode))
 }
 
 // startLocked runs an agent's command in its own multiplexer session.
@@ -192,7 +193,7 @@ func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (sto
 	delete(r.tracks, a.ID)
 	now := r.d.Now().Unix()
 	a.State, a.EndedAt, a.UpdatedAt, a.Attention = StateStarting, 0, now, false
-	a, err = r.startLocked(ctx, a, proj, r.d.Commands[a.Kind]+flags(a.Model, a.Effort, r.modeOf(ctx, a))+" "+resumeFlag[a.Kind]+" "+a.Conversation)
+	a, err = r.startLocked(ctx, a, proj, r.d.Commands[a.Kind]+flags(a.Kind, a.Model, a.Effort, r.modeOf(ctx, a))+" "+resumeFlag[a.Kind]+" "+a.Conversation)
 	if err == nil {
 		err = r.touchSession(ctx, a.SessionID, now)
 	}
@@ -253,6 +254,16 @@ func (r *Registry) Agent(ctx context.Context, sessionRef, agentRef string) (stor
 		}
 	}
 	return store.Agent{}, fmt.Errorf("%w: agent %s in session %s", errs.NotFound, agentRef, sessionRef)
+}
+
+// AgentView is Agent as the API shows it: with its subagents, usage and
+// budget filled in, like in a session's view.
+func (r *Registry) AgentView(ctx context.Context, sessionRef, agentRef string) (store.Agent, error) {
+	a, err := r.Agent(ctx, sessionRef, agentRef)
+	if err != nil {
+		return a, err
+	}
+	return r.fill(ctx, a)
 }
 
 // liveAgent is Agent, but fails with Conflict if the agent has ended.

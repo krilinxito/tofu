@@ -1,11 +1,19 @@
 <script lang="ts">
   import type { Context } from '../types'
   import { contextFill, contextLevel, short } from '../usage'
+  import Icon from './Icon.svelte'
 
   // How full a context window is (DESIGN §13.1): "Context ▬ 29% 58k/200k",
-  // or on a phone just the bar and the percentage.
-  let { c, compact = false }: { c?: Context; compact?: boolean } = $props()
+  // or on a phone just the bar and the percentage. With onclear it opens to
+  // a "Clear context" button (clear.ts); clearable says whether it can now.
+  let {
+    c,
+    compact = false,
+    onclear,
+    clearable = false,
+  }: { c?: Context; compact?: boolean; onclear?: () => void; clearable?: boolean } = $props()
 
+  let open = $state(false)
   const f = $derived(contextFill(c))
   const lvl = $derived(contextLevel(c))
   const title = $derived(
@@ -16,16 +24,89 @@
   )
 </script>
 
-<span class="ctx {lvl}" class:compact {title} aria-label={title}>
+{#snippet meter()}
   {#if !compact}<span class="what">Context</span>{/if}
   <span class="bar"><span class="in" style:width={`${f * 100}%`}></span></span>
   <span class="pct">{c ? `${Math.round(f * 100)}%` : '—'}</span>
   {#if !compact && c}
     <span class="num">{short(c.used)}/{c.guessed ? '~' : ''}{short(c.size)}</span>
   {/if}
-</span>
+{/snippet}
+
+{#if onclear}
+  <span class="wrap">
+    <button class="ctx btn-ctx {lvl}" class:compact {title} aria-label={title} aria-expanded={open} onclick={() => (open = !open)}>
+      {@render meter()}
+    </button>
+    {#if open}
+      <div class="scrim" role="presentation" onclick={() => (open = false)}></div>
+      <div class="pop surface" role="dialog" aria-label="Context">
+        <p>{title}</p>
+        <button
+          class="btn danger-btn"
+          disabled={!clearable}
+          onclick={() => {
+            open = false
+            onclear()
+          }}><Icon name="eraser" size={14} />Clear context</button
+        >
+        <p class="muted small">
+          {clearable ? 'Starts a new, empty conversation.' : 'Only between its turns: wait until it is idle.'}
+          Subagents can’t be cleared one by one: their context lives inside this agent.
+        </p>
+      </div>
+    {/if}
+  </span>
+{:else}
+  <span class="ctx {lvl}" class:compact {title} aria-label={title}>{@render meter()}</span>
+{/if}
 
 <style>
+  .wrap {
+    position: relative;
+    display: inline-flex;
+  }
+  .btn-ctx {
+    border: 0;
+    background: none;
+    padding: 2px 4px;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+  .btn-ctx:hover {
+    background: var(--bg-hover);
+  }
+  .scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+  }
+  .pop {
+    position: absolute;
+    right: 0;
+    top: 28px;
+    z-index: 20;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(290px, calc(100vw - 24px));
+    padding: 12px 14px;
+    border-radius: 16px;
+    font-size: 13px;
+    color: var(--fg);
+    white-space: normal;
+  }
+  .pop p {
+    margin: 0;
+    white-space: pre-line;
+  }
+  .small {
+    font-size: 11.5px;
+  }
+  .danger-btn {
+    align-self: flex-start;
+    color: var(--red);
+  }
   .ctx {
     display: inline-flex;
     align-items: center;

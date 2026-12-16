@@ -93,6 +93,31 @@ func TestEventsStream(t *testing.T) {
 	}
 }
 
+// A quiet stream still says the device is there, so clients can tell a
+// computer that went away from one with nothing to report.
+func TestEventsPing(t *testing.T) {
+	old := eventPing
+	eventPing = 50 * time.Millisecond
+	defer func() { eventPing = old }()
+	e := newEnv(t)
+	conn, _, err := dialEvents(e, e.token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for { // reading also answers the WebSocket pings
+		var ev session.Event
+		if err := wsjson.Read(ctx, conn, &ev); err != nil {
+			t.Fatal(err)
+		}
+		if ev.Type == "ping" {
+			return
+		}
+	}
+}
+
 func TestInternalIsLoopbackOnly(t *testing.T) {
 	e := newEnv(t)
 	const f = "claude/Stop.json"

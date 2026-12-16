@@ -173,12 +173,17 @@ export interface Agent {
   role?: string // its part in the session's team
   running?: { model?: string; effort?: string } // what it reports using
   approvals?: number // its handoffs waiting for the user
+  waiting?: string[] // roles whose answers it waits for in `tofu team wait`
 }
 
 /** A model an agent can start with (GET /models/{kind}). */
 export interface Model {
   id: string
   name: string
+  // One effort of another model: agy lists "Gemini 4 Neon (High)" and its
+  // other efforts as models of their own.
+  base?: string
+  effort?: string
 }
 
 /** A session in orchestra mode (DESIGN §9.7). */

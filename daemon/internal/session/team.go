@@ -276,9 +276,15 @@ func (r *Registry) Approve(ctx context.Context, sessionRef, id string, ok bool, 
 func (r *Registry) Wait(ctx context.Context, agentID, key, id string, timeout time.Duration) (Handoff, string, error) {
 	timeout = min(max(timeout, time.Second), maxWait)
 	deadline := time.Now().Add(timeout)
+	waiting := false
+	defer func() {
+		if waiting {
+			r.stopWaiting(context.WithoutCancel(ctx), agentID, id)
+		}
+	}()
 	for {
 		r.mu.Lock()
-		_, x, err := r.teamCaller(ctx, agentID, key)
+		caller, x, err := r.teamCaller(ctx, agentID, key)
 		var h Handoff
 		found := false
 		if err == nil {
@@ -303,12 +309,57 @@ func (r *Registry) Wait(ctx context.Context, agentID, key, id string, timeout ti
 			}
 			return h, reply, nil
 		}
+		if !waiting {
+			waiting = true
+			r.startWaiting(ctx, caller.ID, x.ID, id)
+		}
 		select {
 		case <-ctx.Done():
 			return h, "", ctx.Err()
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// startWaiting marks agent as blocked in `tofu team wait` for handoff id,
+// so clients show it waiting instead of working. It changes no state.
+func (r *Registry) startWaiting(ctx context.Context, agent, session, id string) {
+	r.hset(func() { r.waits[agent] = append(r.waits[agent], id) })
+	r.publish(ctx, EventUpdated, session)
+}
+
+// stopWaiting undoes one startWaiting.
+func (r *Registry) stopWaiting(ctx context.Context, agent, id string) {
+	r.hset(func() {
+		w := r.waits[agent]
+		if i := slices.Index(w, id); i >= 0 {
+			w = slices.Delete(w, i, i+1)
+		}
+		if len(w) == 0 {
+			delete(r.waits, agent)
+		} else {
+			r.waits[agent] = w
+		}
+	})
+	if a, err := r.d.Store.GetAgent(ctx, agent); err == nil {
+		r.publish(ctx, EventUpdated, a.SessionID)
+	}
+}
+
+// waitingFor lists the roles of the handoffs agent waits for, once each.
+func (r *Registry) waitingFor(agent string, hs []Handoff) []string {
+	r.hmu.Lock()
+	ids := slices.Clone(r.waits[agent])
+	r.hmu.Unlock()
+	var roles []string
+	for _, id := range ids {
+		for _, h := range hs {
+			if h.ID == id && !slices.Contains(roles, h.Role) {
+				roles = append(roles, h.Role)
+			}
+		}
+	}
+	return roles
 }
 
 // Stop ends an agent of the team that the orchestrator no longer needs.

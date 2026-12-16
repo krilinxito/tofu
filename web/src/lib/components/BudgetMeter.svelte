@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Daemon } from '../api'
   import type { Agent, BudgetPatch, QuotaWindow } from '../types'
-  import { fill, level, parsePct, pct, poolName, resetsIn, subOver, tokenCount } from '../usage'
+  import { fill, level, parsePct, pct, poolName, resetsIn, saveBudget, subOver, tokenCount } from '../usage'
   import Icon from './Icon.svelte'
 
   // An agent's share of the 5-hour window against its budget, and the
@@ -35,7 +35,7 @@
   async function save(p: BudgetPatch) {
     error = ''
     try {
-      onchange?.(await api.changeAgent(session, agent.id, p))
+      await saveBudget(api, session, agent.id, p, onchange)
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     }

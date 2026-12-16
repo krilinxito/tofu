@@ -210,7 +210,7 @@ func (s *Server) addAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) getAgent(w http.ResponseWriter, r *http.Request) {
-	a, err := s.Registry.Agent(r.Context(), r.PathValue("s"), r.PathValue("a"))
+	a, err := s.Registry.AgentView(r.Context(), r.PathValue("s"), r.PathValue("a"))
 	if err != nil {
 		writeFail(w, err)
 		return

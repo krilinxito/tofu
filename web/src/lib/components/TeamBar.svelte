@@ -1,15 +1,22 @@
 <script lang="ts">
   import { app, type Dev } from '../state.svelte'
-  import { ago, kindShort } from '../sessions'
+  import { agentStateText, ago, kindShort, waitingText, waitsFor } from '../sessions'
   import { ORCHESTRATOR } from '../team'
-  import type { Handoff, Member, Session } from '../types'
+  import { canClear } from '../clear'
+  import type { Agent, Handoff, Member, Session } from '../types'
+  import ContextMeter from './ContextMeter.svelte'
   import Dot from './Dot.svelte'
   import Icon from './Icon.svelte'
 
   // An orchestra at work (DESIGN §9.7, §13.1): its org chart with each role's
   // agents, the tasks the orchestrator handed out, and the ones for Claude
   // agents that wait for the user.
-  let { dev, s, onselect }: { dev: Dev; s: Session; onselect: (agent: string) => void } = $props()
+  let {
+    dev,
+    s,
+    onselect,
+    onclear,
+  }: { dev: Dev; s: Session; onselect: (agent: string) => void; onclear?: (a: Agent) => void } = $props()
 
   const team = $derived(s.team!)
   const live = $derived(s.agents.filter((a) => a.state !== 'ended' && a.role))
@@ -120,9 +127,14 @@
     {#if mine.length}
       <span class="dots">
         {#each mine as a (a.id)}
-          <button class="dot" title={`Open ${m.role}`} onclick={() => onselect(a.id)}><Dot state={a.state} attention={a.attention} /></button>
+          <button class="dot" title={`Open ${m.role} · ${agentStateText(a)}`} onclick={() => onselect(a.id)}
+            ><Dot state={a.state} attention={a.attention} waiting={waitsFor(a).length ? waitingText(waitsFor(a)) : ''} /></button
+          >
+          {#if onclear}<ContextMeter c={a.context} compact onclear={() => onclear(a)} clearable={canClear(a)} />{/if}
         {/each}
       </span>
+      {@const w = [...new Set(mine.flatMap(waitsFor))]}
+      {#if w.length}<span class="waits small">{waitingText(w)}</span>{/if}
     {/if}
   </div>
 {/snippet}
@@ -196,6 +208,9 @@
   }
   .small {
     font-size: 11px;
+  }
+  .waits {
+    color: var(--blue);
   }
   .dots {
     display: flex;

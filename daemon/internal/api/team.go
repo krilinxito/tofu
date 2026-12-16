@@ -14,6 +14,10 @@ const HeaderKey = "X-Tofu-Key"
 type Model struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// Base and Effort, for a model that is one effort of another: agy lists
+	// "Gemini 4 Neon (High)" and its other efforts as models of their own.
+	Base   string `json:"base,omitempty"`
+	Effort string `json:"effort,omitempty"`
 }
 
 func caller(r *http.Request) (string, string) {

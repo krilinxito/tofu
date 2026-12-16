@@ -103,6 +103,8 @@ Press **New session** (the + at the top):
 3. **How it works:** **Solo** or **Orchestra** (below).
 4. **Solo:** pick Claude, agy or a shell. For each agent, its **Model** and **Effort** ("Default" leaves the agent's own), and for agy its
    **Permissions** (asks first, accepts edits, auto, plans only). Optionally a first message that Tofu types in once the agent is ready, and a title.
+   agy lists each effort of a model as a model of its own (Gemini 4 Neon (High), (XHigh)…): Tofu shows it once, as **Gemini 4 Neon**, and
+   its **Effort** picks the right one. Models without efforts of their own, and Claude's, take the effort as it is.
 
 The session opens and the agent starts in its own terminal on that computer. Its tab shows the model and effort it really runs on, as the
 agent reports them.
@@ -125,6 +127,8 @@ terms limit automated use of a subscription, so that choice is yours and at your
 
 The **Team** panel above the tabs shows the org chart with each role's agents (a dot per agent; click it to open its tab), and the latest
 tasks with their state: starting, sent, working, done, needs you. Each agent's tab carries its role. On the phone the panel starts folded.
+While the orchestrator waits for an answer (`tofu team wait`), it shows **Waiting for Frontend** (or whichever role) with a hollow blue dot
+instead of the working cat: it isn't doing anything itself.
 
 If the daemon restarts, the agents keep running but the list of tasks handed out starts empty again.
 
@@ -184,6 +188,11 @@ agent's own context: "Context 6% 58k/1.0M" means its last step read 58 thousand 
 and the percentage). It turns amber past 60 % and red
 past 85 %. A `~` means Tofu guessed the window's size (subagents can run on another model).
 
+**Clear context:** click an agent's context bar (next to its tab, or next to its dot in the Team panel) and **Clear context**. Tofu types the
+agent's own `/clear` (Claude Code and agy both have it) after you confirm: the agent starts a new, empty conversation and forgets everything so
+far, which can't be undone. Only between its turns. A single subagent can't be cleared: its context lives inside its agent's process, and
+clearing the agent ends its subagents too.
+
 ### End, resume, history
 
 - **End session** stops all its agents. **Stop agent** (the × on its tab) stops one.
@@ -199,6 +208,8 @@ past 85 %. A `~` means Tofu guessed the window's size (subagents can run on anot
 An agent is **working** (blue), **needs you** (waiting for an answer or permission), **idle** (its turn finished), in **error**, needs you to
 **sign in** again, **over its budget**, or **ended**. A dot marks a session that finished something you haven't seen yet. A session shows its
 most urgent agent.
+
+A hollow blue dot is an agent waiting for its team. A dashed grey dot is a session whose computer doesn't answer.
 
 The cat shows the overall mood: walking = agents working, surprised = something needs you, grumpy = an error or an unreachable computer, sleepy
 = nothing running, wink = just paired. The tab title and icon count the agents that need you.
@@ -238,6 +249,13 @@ plain files in the project's `.tofu/` folder, so they travel with git to your ot
 Every paired computer appears in the same lists: sessions from your PC and your laptop side by side, each marked with where it runs. A computer
 that is off or unreachable shows as offline with what was last known; that's normal, not an error.
 
+A session on a computer that stops answering (turned off, asleep, out of the network) says **Can't reach <computer>** within about a minute,
+with when it was last heard from. Its agents can't be stopped from elsewhere while it's gone: if it is only off the network, they keep working.
+- **Try again** asks it right away.
+- **End when back**: this app ends the session as soon as it reaches the computer again (if the app is open then). **Don't end it** takes
+  that back.
+- **Hide here** leaves it out of this app's lists until the computer reports it again.
+
 Each computer keeps its own agents, projects and history. A conversation stays on the computer that ran it.
 
 ### Moving a project to another computer
@@ -257,7 +275,8 @@ On a subscription, what matters is how much of the **5-hour window** and the **w
 - Past tasks of the last 30 days, and the default budget.
 
 Every agent has a **budget meter** in its header, in % of the 5-hour window. By default it warns at 15 % and stops at 30 %; subagents only warn
-(at 5 %). Change it from the meter, or the defaults under Usage → **Default budget**. 0 turns a limit off.
+(at 5 %). Change it from the meter (it is saved when you leave the field, also by closing the meter), or the defaults under Usage →
+**Default budget**. 0 turns a limit off.
 
 - **Warn:** a notification, once.
 - **Stop:** Tofu presses Escape once and refuses new messages until you raise the budget. You can still type in the terminal yourself: it's a

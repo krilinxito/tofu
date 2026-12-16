@@ -13,11 +13,13 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/files"
 )
 
-const (
-	eventWriteTimeout = 10 * time.Second
-	// eventPing finds clients that vanished (a phone out of coverage).
-	eventPing = 25 * time.Second
-)
+const eventWriteTimeout = 10 * time.Second
+
+// eventPing finds clients that vanished (a phone out of coverage), and tells
+// clients this device is still there: a {"type":"ping"} message, which
+// scripts can see (a WebSocket ping they can't), so a client notices a
+// computer that went off the network without closing the stream.
+var eventPing = 25 * time.Second
 
 // events streams a snapshot and then every change (DESIGN §11.2).
 func (s *Server) events(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +71,7 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			pctx, done := context.WithTimeout(ctx, eventWriteTimeout)
 			err := conn.Ping(pctx)
 			done()
-			if err != nil {
+			if err != nil || send(map[string]string{"type": "ping"}) != nil {
 				return
 			}
 		}

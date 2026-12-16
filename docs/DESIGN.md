@@ -303,7 +303,7 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 
 | Item | Spec |
 |---|---|
-| Launch | `agy` (interactive; optionally `--model <id>`, `--effort none\|low\|medium\|high\|xhigh\|max`, `--mode accept-edits\|auto\|plan`; verified on 1.5.31). `agy models` lists the model ids and names, one `id<TAB>name` per line (`docs/samples/agy/models.txt`). Headless `agy -p --output-format stream-json` exists but has a known bug of printing nothing without a TTY; not used in core. |
+| Launch | `agy` (interactive; optionally `--model <id>`, `--effort none\|low\|medium\|high\|xhigh\|max`, `--mode accept-edits\|auto\|plan`; verified on 1.5.31). `agy models` lists the model ids and names, one `id<TAB>name` per line (`docs/samples/agy/models.txt`). Most models are listed once per effort (`gemini-4-neon-high`, "Gemini 4 Neon (High)"): Tofu reads them as a base model with its efforts (an id ending in `-<effort>` and a name ending in `(<Effort>)`; "Orchestrator (Neon)" is no effort), and never sends `--effort` next to an id that fixes one. Headless `agy -p --output-format stream-json` exists but has a known bug of printing nothing without a TTY; not used in core. |
 | Hooks file | Global `~/.gemini/config/hooks.json` (`~/.gemini/antigravity-cli/settings.json` hooks are **not** loaded). Workspace `.agents/hooks.json` MAY be used per project. |
 | Hook format | Top level: hook name → `{ "enabled": true, "<Event>": [ handlers ] }`. Handlers: `{"type":"command","command":"tofu hook agy","timeout":5}`. |
 | Events used | **`SessionStart` only** [DECISION]. Its output is optional, so it can't change agent behavior. `Stop`/`PreToolUse` require a `decision` in the output and are **not** used: a passive observer must not risk altering the loop. |
@@ -317,6 +317,7 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 | Input | The input box drops `“ ” ’ — … • → €` and similar; Tofu replaces them (ADR 0008). |
 | MCP config | `~/.gemini/config/mcp_config.json` (`mcpServers`; an HTTP server's address is `serverUrl`), changed with `agy mcp add\|remove`. User skills: `~/.gemini/config/skills/<name>/SKILL.md` (also `~/.agents/skills`). Verified on 1.5.30 (§19.1). |
 | Interrupt | `Escape` (verified on 1.5.30). |
+| Clear | `/clear`, "Clear conversation and start a new one" (verified on 1.5.31, `docs/samples/agy/screen-clear.txt`); the new conversation id comes with the next statusline. Claude Code's is `/clear` too (`SessionStart` source `clear`). |
 
 ### 9.4 Statusline chaining
 `tofu statusline <agent> --chain "<cmd>"`:
@@ -387,7 +388,8 @@ A session is **Solo** (the user talks to each agent) or an **Orchestra**: an org
   a Claude agent waits in `approval` until the user sends it (maybe edited) or refuses it, unless `claude_auto`.
   States: `approval` → `starting` → `sent` → `working` → `done` | `needs_input` | `ended`; `refused`. `tofu team wait <id>`
   blocks up to 9 minutes and prints the agent's answer (the text after the last user message of its transcript,
-  ≤ 30k characters). `tofu team` lists the team, its agents and tasks; `tofu team stop <agent>` stops one.
+  ≤ 30k characters). While it blocks, the caller's view carries `waiting: [roles]`; clients show it as "Waiting for <role>"
+  instead of working. Its state stays `working` (§10.1): the flag is only for the eye. `tofu team` lists the team, its agents and tasks; `tofu team stop <agent>` stops one.
 - Tofu never writes to an agent by itself: it relays only what the orchestrator asked to hand out, through the agent's
   own input. Handoffs are kept in memory (200 at most) and lost on restart.
 - An orchestrator with handoffs waiting for approval counts as needing the user (notifications, §14).
@@ -572,13 +574,13 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `GET /sessions?project=&all=1` | sessions with their agents (live only unless `all=1`) |
 | `POST /sessions` | `{project, title?, agent?, model?, effort?, mode?, task?, team?}` → session (+ first agent if given, or the team's orchestrator; if it fails to start, the error and no session) |
 | `POST /sessions/{s}/handoffs/{h}` | `{approve, text?}`: send a handoff waiting for approval (maybe edited) or refuse it (§9.7) |
-| `GET /models/{kind}` | `{models: [{id, name}]}`: what an agent kind can start with (Claude's aliases; `agy models`, cached for an hour) |
+| `GET /models/{kind}` | `{models: [{id, name, base?, effort?}]}`: what an agent kind can start with (Claude's aliases; `agy models`, cached for an hour). `base` and `effort` mark a model that is one effort of another (§9.3) |
 | `GET /sessions/{s}` · `PATCH /sessions/{s}` `{title}` | detail · rename |
 | `POST /sessions/{s}/end` | kill all its agents; session becomes history, or is deleted if nothing happened in it (§10.0) |
 | `POST /sessions/{s}/seen` | the user has it on screen: clears `attention` |
 | `DELETE /sessions/{s}` | delete an ended session from history (409 if live) |
 | `POST /sessions/{s}/agents` | `{kind, model?, effort?, mode?, task?, worktree?, warn_pct?, stop_pct?, sub_warn_pct?}` → add an agent (reopens an ended session). `worktree` = a name: the agent starts in `.tofu/worktrees/<name>` on branch `tofu/<name>` |
-| `GET /sessions/{s}/agents/{a}` · `DELETE …/agents/{a}` | detail · kill that agent's multiplexer session |
+| `GET /sessions/{s}/agents/{a}` · `DELETE …/agents/{a}` | detail (with its budget, usage and subagents, like in the session) · kill that agent's multiplexer session |
 | `PATCH /sessions/{s}/agents/{a}` | `{task?, warn_pct?, stop_pct?, sub_warn_pct?, default?}`: its budget, live. Raised past what it used, a stopped agent may go on |
 | `POST …/agents/{a}/input` | `{text, submit: true}` → typed, line breaks included, then Enter. 409 while a dialog is open or the agent reached its budget |
 | `POST …/agents/{a}/keys` | `{keys: ["Escape"]}` (allow-listed key names; only `Escape` and `C-c` once it reached its budget) |
@@ -612,7 +614,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - WebSocket auth: subprotocols `tofu` + `tofu.token.<token>` (server selects `tofu`; same-origin enforced). ADR 0003.
 - `GET /sessions/{s}/agents/{a}/pty?cols=&rows=` → PTY bridge. Server→client: **binary** frames (raw terminal bytes). Client→server: text JSON `{"t":"in","d":"..."}` or `{"t":"resize","cols":120,"rows":40}`. One attach client per WS; closing the WS kills only the attach client, never the agent.
 - `GET /events` → JSON stream. First `snapshot {sessions}`, then `session.created|updated|ended {session}` with the whole session and
-  `session.deleted {id}`; a client that falls behind is disconnected and resyncs by reconnecting. Later phases add `usage.updated`,
+  `session.deleted {id}`; a client that falls behind is disconnected and resyncs by reconnecting. Every 25 s a `{"type":"ping"}`, besides the
+  WebSocket ping, which scripts can't see: a client whose stream stays silent for 65 s takes the device as gone and reconnects (§13.3). Later phases add `usage.updated`,
   `device.updated`, `limit.hit`. Clients ignore types they don't know. Clients send `{"type":"active"}` at most every 20 s while the user is doing
   something (§14), and `{"type":"watch","project","paths"}` with the files and folders on screen: the daemon answers that client with
   `file.changed {project, path}` (§16).
@@ -733,7 +736,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   tab stops that agent. The selected tab is remembered per session on each device. Alt+1…9 picks a tab (9 = the last) and Ctrl+Tab /
   Ctrl+Shift+Tab step through them (browsers keep Ctrl+Tab; the desktop app gets it), also from inside a terminal; arrow keys, Home and End
   move along the strip. The strip also holds the shown agent's worktree, its model and effort (what its statusline reports, else what it
-  was started with), context meter ("Context ▬ 29% 58k/200k", amber past 60 %, red past 85 %; on a phone the bar and the percentage),
+  was started with), context meter ("Context ▬ 29% 58k/200k", amber past 60 %, red past 85 %; on a phone the bar and the percentage; a click opens
+  **Clear context**, which types the agent's own `/clear` after a confirmation, only while it is idle; the Team panel has one per agent too.
+  A subagent can't be cleared by itself: its context lives in its agent's process),
   budget meter and its chat/terminal switch (kept per agent). In an orchestra, tabs are named by role and a **Team** panel above
   the strip shows the org chart with each role's agents, the tasks handed out and their state, and the handoffs waiting for approval
   (Send / Edit / Don't send); on a phone it starts folded and its head says how many wait.
@@ -772,6 +777,10 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   the brief the orchestrator gets. Add agent has the same model and effort pickers. The session runs on the chosen device; any
   client can open it.
 - The client follows each daemon's `/events` and polls `/sessions` every 3 s only while that stream is down; the store merges by `(device, sessionId)`.
+- **A device that doesn't answer** (off, asleep, off the network): its stream goes silent or closes, polling fails within 8 s, and its live
+  sessions say "Can't reach <device>" with when it was last heard from, instead of their last state (grey dashed dots, no working cat). Nothing
+  can stop its agents meanwhile, and the client says so. It offers **Try again**, **End when back** (kept in that client, a week at most: when
+  the device answers again the client ends those sessions still live) and **Hide here** (until the device reports the session again).
 - Cross-device calls go straight from the browser to each daemon (CORS, §12 S10).
 
 ### 13.4 Desktop app (Phase 7, ADR 0011)
@@ -1121,6 +1130,12 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 ---
 
 ## 27. Changelog
+
+- **v0.21:** An orchestrator blocked in `tofu team wait` shows "Waiting for <role>" (`waiting` on the agent, §9.7) instead of working. A
+  budget changed from the meter while the agent ran was never sent (fixed in the client); `GET …/agents/{a}` fills in the budget. `/events`
+  sends a ping clients can see, and a device that stops answering shows "Can't reach" with Try again, End when back and Hide here (§11.2,
+  §13.3). agy models listed once per effort become one model with an effort picker; `--effort` is never sent next to an id that fixes one
+  (§9.3, `GET /models` `base`/`effort`). Clear context types the agent's `/clear` (§9.3, §13.1).
 
 - **v0.20:** Each agent starts with a model, an effort and, for agy, a permission mode (`--model`, `--effort`, `--mode`; `GET /models/{kind}`),
   kept on the agent and shown on its tab with what it runs on. Sessions are Solo or an **Orchestra** (§9.7, ADR 0024): an org chart of roles,

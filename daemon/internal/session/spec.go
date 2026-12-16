@@ -47,9 +47,33 @@ func checkSpec(kind, model, effort, mode string) error {
 	return nil
 }
 
+// FixedEffort is the effort an agy model id fixes by itself: agy lists one
+// model per effort ("gemini-4-neon-high", Gemini 4 Neon (High)), so
+// `--effort` next to it would say something else. "" when the id fixes none.
+func FixedEffort(kind, model string) string {
+	if kind != "agy" {
+		return ""
+	}
+	for _, e := range efforts["agy"] {
+		if strings.HasSuffix(model, "-"+e) && len(model) > len(e)+1 {
+			return e
+		}
+	}
+	return ""
+}
+
+// specEffort is the effort to start with: none when the model fixes it.
+func specEffort(kind, model, effort string) string {
+	if FixedEffort(kind, model) != "" {
+		return ""
+	}
+	return effort
+}
+
 // flags are the command-line flags for a model, effort and mode, quoted
-// for the shell the command runs in.
-func flags(model, effort, mode string) string {
+// for the shell the command runs in. An effort the model fixes isn't sent.
+func flags(kind, model, effort, mode string) string {
+	effort = specEffort(kind, model, effort)
 	var b strings.Builder
 	for _, f := range [][2]string{{"--model", model}, {"--effort", effort}, {"--mode", mode}} {
 		if f[1] != "" {
@@ -88,6 +112,7 @@ func (r *Registry) checkTeam(t *store.Team) error {
 		if err := checkSpec(m.Kind, m.Model, m.Effort, m.Mode); err != nil {
 			return err
 		}
+		m.Effort = specEffort(m.Kind, m.Model, m.Effort)
 		if m.Max < 0 || m.Max > maxPerRole || (m.Role == store.Orchestrator && m.Max > 1) {
 			return fmt.Errorf("%w: up to %d agents per role, one orchestrator", errs.BadRequest, maxPerRole)
 		}

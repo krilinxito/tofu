@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from '../state.svelte'
-  import { ago, kindShort, liveAgents, sessionTitle, type DeviceSession } from '../sessions'
+  import { ago, kindShort, liveAgents, sessionTitle, sessionWaits, waitsFor, type DeviceSession } from '../sessions'
   import Dot from './Dot.svelte'
 
   // One session in a list (sidebar, a project's sessions): title, its agents,
@@ -9,16 +9,17 @@
 
   const active = $derived(app.route.name === 'session' && app.route.device === s.device && app.route.id === s.id)
   const where = $derived([project ? s.project : '', device ? (app.dev(s.device)?.name ?? '') : ''].filter(Boolean).join(' · '))
+  const away = $derived(!s.ended_at && app.dev(s.device)?.online === false)
   const open = () => (app.route = { name: 'session', device: s.device, id: s.id })
 </script>
 
 <button class="row" class:active class:ended={!!s.ended_at} onclick={open}>
-  <Dot state={s.state} attention={s.agents.some((a) => a.attention)} />
+  <Dot state={s.state} attention={s.agents.some((a) => a.attention)} waiting={sessionWaits(s) ? 'Waiting for its team' : ''} {away} />
   <span class="main">
     <span class="name">{sessionTitle(s)}</span>
     <span class="meta">
       {#each s.ended_at ? s.agents.filter((a) => a.kind !== 'shell') : liveAgents(s) as a (a.id)}
-        <span class="kind" class:busy={a.state === 'working'}>{kindShort[a.kind] ?? a.kind}</span>
+        <span class="kind" class:busy={a.state === 'working' && !waitsFor(a).length && !away}>{kindShort[a.kind] ?? a.kind}</span>
       {/each}
       {#if where}<span class="muted">{where}</span>{/if}
     </span>

@@ -2,10 +2,22 @@
   import { stateLabel } from '../sessions'
   import type { SessionState } from '../types'
 
-  let { state, attention = false }: { state: SessionState; attention?: boolean } = $props()
+  // waiting: it works by its state, but only waits for its team (DESIGN §9.7).
+  // away: its computer doesn't answer, so the state is only the last one known.
+  let {
+    state,
+    attention = false,
+    waiting = '',
+    away = false,
+  }: { state: SessionState; attention?: boolean; waiting?: string; away?: boolean } = $props()
 </script>
 
-<span class="dot {state}" class:attention title={stateLabel[state] ?? state}></span>
+<span
+  class="dot {away ? 'away' : state}"
+  class:attention={attention && !away}
+  class:waiting={!!waiting && state === 'working' && !away}
+  title={away ? `Can’t reach its computer · last seen ${stateLabel[state] ?? state}` : waiting || stateLabel[state] || state}
+></span>
 
 <style>
   .dot {
@@ -26,6 +38,11 @@
     opacity: 1;
     animation: pulse 1.6s ease-in-out infinite;
   }
+  .working.waiting {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.75px var(--blue);
+    animation: none;
+  }
   /* Also where agents without `tofu integrate` stay: keep it quiet. */
   .starting {
     background: var(--muted);
@@ -41,6 +58,11 @@
   .over_limit {
     background: var(--red);
     opacity: 1;
+  }
+  .away {
+    background: transparent;
+    border: 1.25px dashed var(--muted);
+    opacity: 0.8;
   }
   .ended,
   .empty {

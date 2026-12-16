@@ -1,4 +1,5 @@
 import { watchActivity } from './alerts'
+import { dueEnds, isPending, loadPending, savePending, type PendingEnd } from './away'
 import { ApiError, Daemon, redeem, type Paired } from './api'
 import { applyEvent, EventStream, type Watch } from './events'
 import { openVault, Relock, RELOCK_MS, type Locked } from './lock'
@@ -22,6 +23,7 @@ export interface Dev {
   sessions: DeviceSession[]
   projects: Project[] | null
   live: boolean // changes arrive over /events, so there's no need to poll
+  seenAt: number // when it last answered, unix ms (0 = never)
 }
 
 export type { Route }
@@ -36,7 +38,7 @@ const UPDATE_MS = 6 * 3600_000 // how often the apps ask for a newer version
 const RELOCK_CHECK_MS = RELOCK_MS + 1000
 
 function makeDev(p: Paired): Dev {
-  return { url: p.url, name: p.name, api: new Daemon(p), online: null, error: '', info: null, sessions: [], projects: null, live: false }
+  return { url: p.url, name: p.name, api: new Daemon(p), online: null, error: '', info: null, sessions: [], projects: null, live: false, seenAt: 0 }
 }
 
 class App {
@@ -330,6 +332,8 @@ class App {
           dev.online = true
           dev.error = ''
           dev.live = true
+          dev.seenAt = Date.now()
+          if (e.type === 'snapshot') this.#endPending(dev)
         },
         down: () => {
           const dev = this.dev(url)
@@ -383,6 +387,8 @@ class App {
       d.sessions = xs.map((s) => ({ ...s, device: d.url }))
       d.online = true
       d.error = ''
+      d.seenAt = Date.now()
+      this.#endPending(d)
     } catch (e) {
       d.online = false
       d.error =
@@ -395,6 +401,51 @@ class App {
     } finally {
       clearTimeout(t)
       this.#busy.delete(d.url)
+    }
+  }
+
+  // --- a computer that doesn't answer (DESIGN §13.3) ---
+
+  /** Sessions to end once their computer answers again, kept on this client. */
+  pendingEnds = $state<PendingEnd[]>(loadPending())
+  #ending = new Set<string>()
+
+  endWhenBack(device: string, id: string, on = true) {
+    const rest = this.pendingEnds.filter((x) => !(x.device === device && x.id === id))
+    this.pendingEnds = on ? [...rest, { device, id, at: Date.now() }] : rest
+    savePending(this.pendingEnds)
+  }
+  willEnd(device: string, id: string) {
+    return isPending(this.pendingEnds, device, id)
+  }
+  /** Leaves this client's lists until the computer reports it again. */
+  hideHere(device: string, id: string) {
+    const d = this.dev(device)
+    if (d) d.sessions = d.sessions.filter((s) => s.id !== id)
+  }
+  /** Tries the computer again now, instead of at the next poll. */
+  async retry(device: string) {
+    const d = this.dev(device)
+    if (!d) return
+    this.#streams.get(d.url)?.restart()
+    await this.refreshDev(d)
+  }
+  async #endPending(d: Dev) {
+    const { end, drop } = dueEnds(this.pendingEnds, d.url, d.sessions)
+    for (const id of drop) this.endWhenBack(d.url, id, false)
+    for (const id of end) {
+      const key = `${d.url} ${id}`
+      if (this.#ending.has(key)) continue
+      this.#ending.add(key)
+      try {
+        await d.api.endSession(id)
+        this.endWhenBack(d.url, id, false)
+        this.notify(`${d.name} is back: ended the session you asked to end`, 'sleepy')
+      } catch {
+        /* it went away again: next time */
+      } finally {
+        this.#ending.delete(key)
+      }
     }
   }
 

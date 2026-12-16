@@ -54,6 +54,9 @@ type Agent struct {
 	Context   *Context   `json:"context,omitempty"`   // how full its context window is
 	Running   *Running   `json:"running,omitempty"`   // the model it reports using
 	Approvals int        `json:"approvals,omitempty"` // its handoffs waiting for the user
+	// Waiting lists the roles whose answers it waits for in `tofu team wait`
+	// (DESIGN §9.7): shown instead of "working", its state stays the same.
+	Waiting []string `json:"waiting,omitempty"`
 }
 
 // Running is the model and effort an agent's statusline last reported.

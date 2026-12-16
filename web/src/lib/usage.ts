@@ -1,6 +1,6 @@
 // How usage and budgets read (DESIGN §18). Shares are percentage points of
 // a subscription window, estimated by the daemon.
-import type { Agent, Budget, Context, QuotaWindow, Subagent, Tokens } from './types'
+import type { Agent, Budget, BudgetPatch, Context, QuotaWindow, Subagent, Tokens } from './types'
 
 export function pct(v: number): string {
   if (!v) return '0 %'
@@ -103,6 +103,21 @@ export function resetsIn(w: QuotaWindow, now = Date.now() / 1000): string {
 }
 
 /** Takes a typed percentage: "20", "20 %", "7,5". */
+/** Sends an agent's new budget, then hands the changed agent to onchange.
+ *  (Written as `onchange?.(await api.changeAgent(…))`, nothing was sent at
+ *  all without an onchange: `?.()` skips its arguments.) */
+export async function saveBudget(
+  api: { changeAgent(session: string, agent: string, p: BudgetPatch): Promise<Agent> },
+  session: string,
+  agent: string,
+  p: BudgetPatch,
+  onchange?: (a: Agent) => void,
+): Promise<Agent> {
+  const a = await api.changeAgent(session, agent, p)
+  onchange?.(a)
+  return a
+}
+
 export function parsePct(s: string): number | null {
   const v = Number(s.replace('%', '').replace(',', '.').trim())
   return s.trim() !== '' && Number.isFinite(v) && v >= 0 && v <= 1000 ? v : null

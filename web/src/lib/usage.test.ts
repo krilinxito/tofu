@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contextFill, contextLevel, fill, level, modelText, parsePct, pct, resetsIn, short, subOver, tokenCount, validWorktree, worktreeSlug } from './usage'
+import { contextFill, contextLevel, fill, level, modelText, parsePct, pct, resetsIn, saveBudget, short, subOver, tokenCount, validWorktree, worktreeSlug } from './usage'
 
 const use = (share_5h: number) => ({ tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 }, share_5h, share_week: 0 })
 const budget = { warn_pct: 15, stop_pct: 30, sub_warn_pct: 5 }
@@ -60,5 +60,19 @@ describe('modelText', () => {
     expect(modelText({ kind: 'agy', running: { model: 'Gemini 4 Neon (High)', effort: 'high' } })).toBe('Gemini 4 Neon (High) · high')
     expect(modelText({ kind: 'claude' })).toBe('')
     expect(modelText({ kind: 'shell', model: 'x' })).toBe('')
+  })
+})
+
+describe('saveBudget', () => {
+  // Regression: the budget meter changed the field but never sent it when
+  // nobody listened for the change (`onchange?.(await …)` skips its argument).
+  it('sends the change even without onchange', async () => {
+    const sent: unknown[] = []
+    const api = { changeAgent: async (s: string, a: string, p: object) => (sent.push([s, a, p]), { id: a } as never) }
+    await saveBudget(api, 's1', 'a1', { stop_pct: 40 })
+    expect(sent).toEqual([['s1', 'a1', { stop_pct: 40 }]])
+    let got = ''
+    await saveBudget(api, 's1', 'a2', { warn_pct: 10 }, (a) => (got = a.id))
+    expect(got).toBe('a2')
   })
 })

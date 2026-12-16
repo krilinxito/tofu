@@ -114,6 +114,13 @@ func TestBudgets(t *testing.T) {
 	if err := r.Input(ctx, b.SessionID, idB, "go on", true); err != nil {
 		t.Fatal(err)
 	}
+	// It stays through the agent's reports and a restart, and the agent's own
+	// view (GET …/agents/{a}) shows it like the session's does.
+	report(idB, "conv-b", pathB, quota(16), agent.Event{Type: agent.Prompted})
+	r = New(r.d)
+	if v, err := r.AgentView(ctx, b.SessionID, idB); err != nil || v.Budget.StopPct != 10 || !v.Budget.Custom {
+		t.Fatalf("budget after reports and a restart: %+v %v", v.Budget, err)
+	}
 	// Back to the defaults: past them again.
 	if b, _ = r.SetBudget(ctx, b.SessionID, idB, BudgetPatch{Default: true}); !b.Stopped || b.Budget.Custom {
 		t.Fatalf("default again: %+v", b)

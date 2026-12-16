@@ -1,4 +1,4 @@
-import { kindLabel } from './sessions'
+import { kindLabel, waitsFor } from './sessions'
 import type { AgentState } from './types'
 
 // The cat's expressions (docs/brand/expressions, the user's artwork) and
@@ -7,7 +7,7 @@ export type Mood = 'happy' | 'sleepy' | 'surprised' | 'grumpy' | 'wink' | 'walki
 
 export interface MoodInput {
   devices: { name: string; online: boolean | null }[]
-  live: { device: string; id: string; agents: { kind: string; state: AgentState; attention: boolean }[] }[]
+  live: { device: string; id: string; agents: { kind: string; state: AgentState; attention: boolean; waiting?: string[] }[] }[]
 }
 
 export interface HomeMood {
@@ -49,7 +49,8 @@ export function homeMood(s: MoodInput): HomeMood {
     return { mood: 'happy', line, open: { device: a.at.device, id: a.at.id } }
   }
 
-  const working = agents.filter((a) => a.state === 'working').length
+  // An orchestrator in `tofu team wait` waits for the others: not counted.
+  const working = agents.filter((a) => a.state === 'working' && !waitsFor(a).length).length
   if (working) return { mood: 'walking', line: working > 1 ? `${working} agents working` : '1 agent working' }
   if (s.live.length) return { mood: 'loaf', line: 'All quiet' }
   return { mood: 'sleepy', line: 'Nothing running' }

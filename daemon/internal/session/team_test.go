@@ -111,9 +111,18 @@ func TestModelAndEffort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The model id fixes the effort: no --effort that says otherwise.
 	p, _ := f.Get(v.Agents[0].MuxSession)
-	if p.Opts.Command != "agy --model 'gemini-4-neon-high' --effort 'low' --mode 'auto'" || p.Opts.Env["TOFU_TEAM_KEY"] != "" {
-		t.Fatalf("%q %v", p.Opts.Command, p.Opts.Env)
+	if p.Opts.Command != "agy --model 'gemini-4-neon-high' --mode 'auto'" || p.Opts.Env["TOFU_TEAM_KEY"] != "" || v.Agents[0].Effort != "" {
+		t.Fatalf("%q %v %q", p.Opts.Command, p.Opts.Env, v.Agents[0].Effort)
+	}
+	// A model that fixes none takes it.
+	v2, err := r.Create(ctx, CreateOpts{Project: "proj", Agent: "agy", Model: "gemini-pro-orchestrator-neon", Effort: "high"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := f.Get(v2.Agents[0].MuxSession); p.Opts.Command != "agy --model 'gemini-pro-orchestrator-neon' --effort 'high'" {
+		t.Fatalf("%q", p.Opts.Command)
 	}
 	for _, o := range []CreateOpts{
 		{Project: "proj", Agent: "claude", Effort: "none"},
@@ -273,4 +282,47 @@ func TestTeamAutoReachesClaude(t *testing.T) {
 func newAgentID(t *testing.T, r *Registry) string {
 	id, _ := newAgent(t, r, "claude")
 	return id
+}
+
+// While the orchestrator blocks in `tofu team wait`, its view says whom it
+// waits for; its state doesn't change, and the flag goes when wait returns.
+func TestTeamWaitShowsWaiting(t *testing.T) {
+	r, f, _, c := setup(t)
+	v, _ := r.Create(ctx, CreateOpts{Project: "proj", Team: team(true)})
+	o := v.Agents[0]
+	key := keyOf(t, f, o)
+	h, err := r.Ask(ctx, o.ID, key, "frontend", "Make the header blue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := agentOf(t, r, v.ID, h.To)
+	observe(t, r, c, w.ID, agent.Registered, agent.Prompted)
+	observe(t, r, c, o.ID, agent.Registered, agent.Prompted)
+
+	done := make(chan Handoff)
+	go func() {
+		got, _, _ := r.Wait(ctx, o.ID, key, h.ID, 30*time.Second)
+		done <- got
+	}()
+	waiting := func() []string { return agentOf(t, r, v.ID, o.ID).Waiting }
+	for i := 0; len(waiting()) == 0; i++ {
+		if i > 200 {
+			t.Fatal("never shown waiting")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := agentOf(t, r, v.ID, o.ID); got.State != StateWorking || strings.Join(got.Waiting, ",") != "frontend" {
+		t.Fatalf("%s %v", got.State, got.Waiting)
+	}
+	if len(agentOf(t, r, v.ID, w.ID).Waiting) != 0 {
+		t.Fatal("the worker waits for nobody")
+	}
+	c.t = c.t.Add(time.Minute)
+	observe(t, r, c, w.ID, agent.TurnDone)
+	if got := <-done; got.State != HandDone {
+		t.Fatalf("%+v", got)
+	}
+	if len(waiting()) != 0 {
+		t.Fatalf("still waiting: %v", waiting())
+	}
 }

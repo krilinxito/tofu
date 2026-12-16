@@ -26,7 +26,9 @@ export function modelsOf(api: Daemon, base: string, kind: string): Model[] {
     asked.add(key)
     api
       .models(kind)
-      .then((ms) => (cache[key] = ms))
+      .then((ms) => {
+        cache[key] = ms
+      })
       .catch(() => asked.delete(key))
   }
   return cache[key] ?? []

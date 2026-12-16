@@ -73,6 +73,9 @@ type Registry struct {
 	// handoffs are the teams' tasks in flight (team.go); kept in memory.
 	handoffs []*Handoff
 	hmu      sync.Mutex
+	// waits are the handoffs each agent waits for in `tofu team wait`
+	// (agent id → handoff ids, one per call); guarded by hmu.
+	waits map[string][]string
 	// Goals and steps of the conversations being read.
 	progress transcript.Progress
 
@@ -101,7 +104,7 @@ func New(d Deps) *Registry {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Registry{d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{}, outside: map[string]*usage.File{}, tasks: map[string]string{}, ended: map[string]time.Time{}}
+	return &Registry{d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{}, outside: map[string]*usage.File{}, tasks: map[string]string{}, ended: map[string]time.Time{}, waits: map[string][]string{}}
 }
 
 // MuxName is the multiplexer session name for an agent (ADR 0002).
@@ -241,6 +244,9 @@ func (r *Registry) viewOf(ctx context.Context, x store.Session) (View, error) {
 					}
 				}
 			}
+		}
+		for i := range v.Agents {
+			v.Agents[i].Waiting = r.waitingFor(v.Agents[i].ID, v.Handoffs)
 		}
 	}
 	return v, nil

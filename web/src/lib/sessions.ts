@@ -68,6 +68,30 @@ export const stateLabel: Record<AgentState | 'empty', string> = {
   empty: 'No agents',
 }
 
+/** The roles an agent of a team waits for while it sits in `tofu team wait`:
+ *  it is working by its state, but only waiting on its team (DESIGN §9.7). */
+export const waitsFor = (a: Pick<Agent, 'state' | 'waiting'>): string[] =>
+  a.state === 'working' && a.waiting?.length ? a.waiting : []
+
+const roleName = (r: string) => r[0].toUpperCase() + r.slice(1)
+
+/** "Waiting for Frontend, Reviewer". */
+export const waitingText = (roles: string[]) => `Waiting for ${roles.map(roleName).join(', ')}`
+
+/** An agent's state in words, waiting on its team included. */
+export function agentStateText(a: Pick<Agent, 'state' | 'waiting'>): string {
+  const w = waitsFor(a)
+  return w.length ? waitingText(w) : (stateLabel[a.state] ?? a.state)
+}
+
+/** A session that only works because its agents wait on each other: every
+ *  working agent waits on its team. (Its workers then work, so this holds
+ *  only between a handoff and its agent's start, or while one is stuck.) */
+export function sessionWaits(s: Session): boolean {
+  const working = liveAgents(s).filter((a) => a.state === 'working')
+  return working.length > 0 && working.every((a) => waitsFor(a).length > 0)
+}
+
 export function sessionTitle(s: Session): string {
   if (s.title) return s.title
   const kinds = [...new Set(s.agents.map((a) => kindShort[a.kind] ?? a.kind))]

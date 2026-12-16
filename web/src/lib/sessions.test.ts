@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ago, groupByProject, sessionTitle, sortSessions, type DeviceSession, since } from './sessions'
+import { agentStateText, ago, groupByProject, sessionTitle, sessionWaits, sortSessions, type DeviceSession, since, waitsFor } from './sessions'
 
 const s = (id: string, updated: number, ended?: number): DeviceSession => ({
   id,
@@ -53,5 +53,22 @@ describe('sessions', () => {
     expect(ago(0, 7300)).toBe('2h')
     expect(ago(0, 200000)).toBe('2d')
     expect([since(0, 5), since(0, 125)]).toEqual(['just now', '2m ago'])
+  })
+})
+
+describe('waiting on a team', () => {
+  const agent = (state: string, waiting?: string[]) => ({ id: state, kind: 'claude', state, waiting }) as unknown as DeviceSession['agents'][0]
+  it('shows a working agent in tofu team wait as waiting', () => {
+    expect(waitsFor(agent('working', ['frontend']))).toEqual(['frontend'])
+    expect(agentStateText(agent('working', ['frontend', 'reviewer']))).toBe('Waiting for Frontend, Reviewer')
+    expect(agentStateText(agent('working'))).toBe('Working')
+    // Only while it works: a stale flag on an idle agent means nothing.
+    expect(waitsFor(agent('idle', ['frontend']))).toEqual([])
+  })
+  it('says a session waits only when every working agent waits', () => {
+    const s = (agents: DeviceSession['agents']) => ({ agents }) as DeviceSession
+    expect(sessionWaits(s([agent('working', ['x']), agent('idle')]))).toBe(true)
+    expect(sessionWaits(s([agent('working', ['x']), agent('working')]))).toBe(false)
+    expect(sessionWaits(s([agent('idle')]))).toBe(false)
   })
 })
