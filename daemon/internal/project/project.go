@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -63,14 +64,42 @@ func (m *Manager) upsert(ctx context.Context, slug, name, root, source string) e
 	})
 }
 
-func (m *Manager) List(ctx context.Context) ([]store.Project, error) { return m.st.ListProjects(ctx) }
+func (m *Manager) List(ctx context.Context) ([]store.Project, error) {
+	ps, err := m.st.ListProjects(ctx)
+	for i := range ps {
+		ps[i] = m.recheck(ctx, ps[i])
+	}
+	return ps, err
+}
 
 func (m *Manager) Get(ctx context.Context, slug string) (store.Project, error) {
 	p, err := m.st.GetProject(ctx, slug)
 	if errors.Is(err, store.ErrNotFound) {
 		return p, fmt.Errorf("%w: unknown project %q", errs.NotFound, slug)
 	}
-	return p, err
+	if err != nil {
+		return p, err
+	}
+	return m.recheck(ctx, p), nil
+}
+
+// recheck notices a project that became a git repository after it was
+// added (git init, a clone into it) or stopped being one: a folder that
+// once had no .git kept saying so, and worktrees stayed off for it.
+func (m *Manager) recheck(ctx context.Context, p store.Project) store.Project {
+	_, err := os.Stat(filepath.Join(p.Root, ".git"))
+	if (err == nil) == (p.VCS == "git") {
+		return p
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return p // unreadable for now: leave it as it was
+	}
+	vcs, remote := DetectVCS(ctx, p.Root)
+	if err := m.st.SetProjectVCS(ctx, p.ID, vcs, remote); err != nil {
+		slog.Warn("project vcs not saved", "project", p.ID, "err", err)
+	}
+	p.VCS, p.Remote = vcs, remote
+	return p
 }
 
 // Add registers an existing folder. Adding the same folder again returns the
@@ -90,7 +119,7 @@ func (m *Manager) Add(ctx context.Context, root, slug string) (store.Project, er
 	taken := map[string]bool{}
 	for _, p := range existing {
 		if samePath(p.Root, root) {
-			return p, nil
+			return m.recheck(ctx, p), nil
 		}
 		taken[p.ID] = true
 	}

@@ -44,6 +44,12 @@ func scanProject(sc interface{ Scan(...any) error }) (Project, error) {
 	return p, err
 }
 
+// SetProjectVCS records what DetectVCS found again.
+func (s *Store) SetProjectVCS(ctx context.Context, id, vcs, remote string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE projects SET vcs = ?, remote = ? WHERE id = ?`, vcs, remote, id)
+	return err
+}
+
 // SetProjectArchived archives a project or brings it back.
 func (s *Store) SetProjectArchived(ctx context.Context, id string, archived bool) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE projects SET archived = ? WHERE id = ?`, archived, id)

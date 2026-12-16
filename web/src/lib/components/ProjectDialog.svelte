@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { startFolder } from '../folders'
+  import { inApp, native } from '../native'
   import { app, type Dev } from '../state.svelte'
   import type { DirListing, Project } from '../types'
   import FolderBrowser from './FolderBrowser.svelte'
@@ -8,7 +9,8 @@
 
   // New project (a fresh folder, optionally a git repo) or an existing folder
   // as a project, on one device. Folders are picked inside that device's
-  // home folder (ADR 0006); any path can still be pasted.
+  // home folder (ADR 0006); any path can still be pasted. In the desktop app,
+  // for this computer, the system's own folder picker works too (ADR 0026).
   let {
     dev,
     mode = $bindable('new'),
@@ -20,6 +22,9 @@
   let name = $state('')
   let git = $state(true)
   let pasted = $state('')
+  // New project: a location chosen with the system's picker, instead of the list.
+  let chosen = $state('')
+  const picker = $derived(inApp && app.isLocal(dev.url))
   let busy = $state(false)
   let error = $state('')
 
@@ -37,7 +42,22 @@
       .catch(() => (startRel = ''))
   })
 
-  const target = $derived(listing && name.trim() ? `${listing.abs}${sep}${name.trim()}` : '')
+  const parent = $derived(chosen || listing?.abs || '')
+  const target = $derived(parent && name.trim() ? `${parent}${sep}${name.trim()}` : '')
+
+  async function choose() {
+    error = ''
+    let p: string | null
+    try {
+      p = await native.pickFolder(chosen || listing?.abs)
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+      return
+    }
+    if (!p) return
+    if (mode === 'existing') run(() => dev.api.addProject(p))
+    else chosen = p
+  }
 
   async function run(f: () => Promise<Project>) {
     busy = true
@@ -52,7 +72,7 @@
       busy = false
     }
   }
-  const create = () => listing && run(() => dev.api.createProject(listing!.abs, name.trim(), git))
+  const create = () => parent && run(() => dev.api.createProject(parent, name.trim(), git))
   const addCurrent = () => listing && run(() => dev.api.addProject(listing!.abs))
   const addPasted = () => run(() => dev.api.addProject(pasted.trim()))
 
@@ -88,7 +108,22 @@
       <span class="label">Folder on {dev.name}</span>
     {/if}
 
-    {#if startRel !== null}
+    {#if picker}
+      <div class="pick">
+        <button class="btn outline" disabled={busy} onclick={choose}>
+          <Icon name="folder-open" size={15} />
+          {mode === 'new' ? 'Choose where…' : 'Choose a folder…'}
+        </button>
+        {#if chosen && mode === 'new'}
+          <span class="mono muted small chosen" title={chosen}>{chosen}</span>
+          <button class="linkish small" onclick={() => (chosen = '')}>Use the list</button>
+        {:else}
+          <span class="muted small">{mode === 'new' ? 'or pick a place below' : 'with the system’s picker, or pick one below'}</span>
+        {/if}
+      </div>
+    {/if}
+
+    {#if startRel !== null && !(chosen && mode === 'new')}
       <FolderBrowser api={dev.api} start={startRel} {known} bind:listing />
     {/if}
 
@@ -111,7 +146,7 @@
 
   <footer>
     {#if mode === 'new'}
-      <button class="btn primary" disabled={busy || !name.trim() || !listing} onclick={create}>
+      <button class="btn primary" disabled={busy || !name.trim() || !parent} onclick={create}>
         {busy ? 'Creating…' : 'Create'}
       </button>
     {:else}
@@ -123,6 +158,34 @@
 </div>
 
 <style>
+  .pick {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    margin-bottom: 4px;
+  }
+  .pick .btn {
+    flex: none;
+    gap: 6px;
+  }
+  .small {
+    font-size: 12px;
+  }
+  .chosen {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .linkish {
+    flex: none;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--fg-soft);
+    text-decoration: underline;
+  }
   .scrim {
     position: fixed;
     inset: 0;

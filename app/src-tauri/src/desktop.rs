@@ -18,6 +18,24 @@ pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartSc
      --disable-background-timer-throttling --disable-backgrounding-occluded-windows \
      --disable-renderer-backgrounding";
 
+/// Opens the system's folder picker, at start if given (ADR 0026). None when
+/// the user cancels. Only the path comes back; the daemon checks it as any
+/// project folder.
+#[tauri::command(async)]
+fn pick_folder(app: AppHandle, start: Option<String>) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    let mut d = app.dialog().file().set_title("Choose a project folder");
+    if let Some(s) = start.filter(|s| !s.is_empty()) {
+        d = d.set_directory(s);
+    }
+    if let Some(w) = app.get_webview_window("main") {
+        d = d.set_parent(&w);
+    }
+    d.blocking_pick_folder()
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.display().to_string())
+}
+
 /// Makes sure this device's daemon runs, and says how to reach it.
 #[tauri::command(async)]
 fn local() -> Result<Value, String> {
@@ -130,8 +148,10 @@ pub fn builder(b: Builder<Wry>) -> Builder<Wry> {
             .build(),
     )
     .plugin(tauri_plugin_updater::Builder::new().build())
+    .plugin(tauri_plugin_dialog::init())
     .invoke_handler(tauri::generate_handler![
         local,
+        pick_folder,
         notify,
         clear_notice,
         set_theme,

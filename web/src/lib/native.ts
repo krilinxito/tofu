@@ -40,6 +40,8 @@ export const native = {
   checkUpdate: () => invoke<Update>('check_update'),
   /** Installs the newest app and opens it again; agents keep running. */
   installUpdate: () => invoke('install_update'),
+  /** The system's folder picker (ADR 0026); null when the user cancels. */
+  pickFolder: (start?: string) => invoke<string | null>('pick_folder', { start: start || null }),
   /** The user clicked a session's notification. */
   onOpen: (open: (session: string) => void) => listen<string>('open-session', (e) => open(e.payload)),
 }

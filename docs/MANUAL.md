@@ -99,7 +99,8 @@ Press **New session** (the + at the top):
 
 1. **Runs on:** which computer. Only online computers can be picked.
 2. **Project:** a folder on that computer. **New project…** creates a folder (optionally with `git init`) or registers one that exists;
-   the folder picker browses your home folder, or paste a full path. The built-in **Scratch** project is for quick chats.
+   the folder picker browses your home folder, or paste a full path. In the desktop app, **Choose a folder…** opens Windows' own folder
+   picker for a project on this computer. The built-in **Scratch** project is for quick chats.
 3. **How it works:** **Solo** or **Orchestra** (below).
 4. **Solo:** pick Claude, agy or a shell. For each agent, its **Model** and **Effort** ("Default" leaves the agent's own), and for agy its
    **Permissions** (asks first, accepts edits, auto, plans only). Optionally a first message that Tofu types in once the agent is ready, and a title.
@@ -196,7 +197,8 @@ that agent. Each agent can get:
 
 - a first message (its task),
 - its own **worktree**: a separate copy of the repository on its own branch `tofu/<name>`, inside `.tofu/worktrees/<name>`, so two agents don't
-  edit the same files,
+  edit the same files. It needs a project whose folder is the top of a git repository; one you ran `git init` in after adding it
+  counts too,
 - its own budget (section 8).
 
 In a Solo session Tofu never makes agents talk to each other: you direct each one. For a team that does, see Orchestra above.

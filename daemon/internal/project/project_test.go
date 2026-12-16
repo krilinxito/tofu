@@ -174,6 +174,41 @@ func TestAddDetectsGitAndScrubsRemote(t *testing.T) {
 	}
 }
 
+// A folder added before `git init` becomes a git project once it is one,
+// and stops being one when its .git goes.
+func TestGitNoticedAfterAdding(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	m, _, _ := newManager(t)
+	root := mkdir(t, "later")
+	p, err := m.Add(ctx, root, "")
+	if err != nil || p.VCS != "" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	if got, err := m.Get(ctx, p.ID); err != nil || got.VCS != "git" {
+		t.Fatalf("get after init: %+v %v", got, err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	list, err := m.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range list {
+		if x.ID == p.ID && x.VCS != "" {
+			t.Fatalf("still git after .git went: %+v", x)
+		}
+	}
+	if again, _ := m.Add(ctx, root, ""); again.VCS != "" {
+		t.Fatalf("add again: %+v", again)
+	}
+}
+
 func TestRemove(t *testing.T) {
 	m, st, _ := newManager(t)
 	p, _ := m.Add(ctx, mkdir(t, "app"), "")

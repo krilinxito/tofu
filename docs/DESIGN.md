@@ -739,7 +739,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - **Devices bar:** all known daemons, online/offline, attention counts.
 - **Projects:** folders on each device; versioned (git remote) or unversioned, with how many sessions run in each. **New project** (name +
   location + optional `git init`) or **existing folder**, both chosen with a folder picker that browses the device's home folder (ADR 0006);
-  any path can also be pasted. Clone comes later. A project opens on its **Sessions** (New session, what runs, then its history 20 at a
+  any path can also be pasted. In the desktop app, for this computer, **Choose a folder…** opens the system's own picker (ADR 0026).
+  Whether a project is a git repository is checked again whenever its `.git` appears or goes (a `git init` after adding it turns
+  worktrees on). Clone comes later. A project opens on its **Sessions** (New session, what runs, then its history 20 at a
   time), beside **Files** and **Board** (`#/p/<device>/<project>[/files|/board]`). Archive / bring back on each row; archived projects fold
   under "Archived · N" at the bottom.
 - **Sidebar (sessions list):** what **runs**, grouped by project (only projects with a running session; the project's name opens it in
@@ -1155,7 +1157,9 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
-- **v0.21:** An orchestrator blocked in `tofu team wait` shows "Waiting for <role>" (`waiting` on the agent, §9.7) instead of working. A
+- **v0.21:** The desktop app opens the system's folder picker to add a project on this computer (ADR 0026, `pick_folder`). A project
+  added before `git init` stayed "not git" for good, so worktrees stayed off; the daemon now checks `.git` again when it lists projects
+  (§13.1). An orchestrator blocked in `tofu team wait` shows "Waiting for <role>" (`waiting` on the agent, §9.7) instead of working. A
   budget changed from the meter while the agent ran was never sent (fixed in the client); `GET …/agents/{a}` fills in the budget. `/events`
   sends a ping clients can see, and a device that stops answering shows "Can't reach" with Try again, End when back and Hide here (§11.2,
   §13.3). agy models listed once per effort become one model with an effort picker; `--effort` is never sent next to an id that fixes one

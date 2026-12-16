@@ -37,7 +37,7 @@
   const name = $derived(treeEdited ? tree : worktreeSlug(task))
 
   $effect(() => {
-    app.loadProjects(dev).catch(() => {})
+    app.loadProjects(dev, true).catch(() => {}) // fresh: a folder may have become a git repo
     dev.api
       .settings()
       .then((s) => {
