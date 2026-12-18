@@ -12,7 +12,7 @@ import (
 // except Interrupt and SessionEnd are registered async, so Claude ignores
 // whatever the hook prints; Interrupt and SessionEnd have no decision output.
 var ClaudeEvents = []string{
-	"SessionStart", "UserPromptSubmit", "PermissionRequest", "PostToolUse", "PostToolUseFailure",
+	"SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "PostToolUseFailure",
 	"Notification", "Stop", "StopFailure", "Interrupt", "SubagentStart", "SubagentStop", "SessionEnd",
 }
 
@@ -35,6 +35,15 @@ func claudeHook(b []byte) (Batch, error) {
 		}
 	case "UserPromptSubmit":
 		add(Event{Type: Prompted})
+	case "PreToolUse":
+		if name := f.str("tool_name"); name == "Bash" || name == "PowerShell" || name == "Monitor" {
+			in := f.obj("tool_input")
+			label := firstLine(either(in.str("description"), in.str("command")))
+			if len(label) > 80 {
+				label = label[:80]
+			}
+			add(Event{Type: ToolStarted, Owner: owner, Key: f.str("tool_use_id"), Detail: label})
+		}
 	case "PermissionRequest":
 		add(Event{Type: Waiting, Owner: owner, Key: f.str("tool_name")})
 	case "PostToolUse", "PostToolUseFailure":

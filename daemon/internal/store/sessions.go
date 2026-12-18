@@ -46,6 +46,9 @@ type Member struct {
 	Mode   string `json:"mode,omitempty"` // agy's --mode: accept-edits | auto | plan; "" asks
 	Max    int    `json:"max,omitempty"`  // agents of this role at once; 0 = 1
 	Note   string `json:"note,omitempty"` // what the role is for, told to its lead
+	// Device is an optional target device name or tag (e.g. "pc", "gpu");
+	// empty means the local daemon.
+	Device string `json:"device,omitempty"`
 	// ReportsTo is the role that hands this one its tasks; "" = the
 	// orchestrator. Never set on the orchestrator.
 	ReportsTo string `json:"reports_to,omitempty"`

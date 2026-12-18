@@ -5,6 +5,7 @@ import type {
   BudgetPatch,
   Card,
   CardChange,
+  ChangesReport,
   CreateSessionOpts,
   DeviceInfo,
   DeviceSettings,
@@ -16,17 +17,26 @@ import type {
   ExtList,
   ExtType,
   Blueprint,
+  Cron,
+  CronRun,
+  DeviceResources,
+  DiffResult,
   Handoff,
+  ImportProjectResult,
+  MergeResult,
   Model,
   Peer,
   Project,
   Prompt,
+  Recipe,
+  RelayUpdate,
   Roadmap,
   SecretChange,
   SecretFile,
   Session,
   SettingsPatch,
   StartCard,
+  Team,
   TranscriptPage,
   UsageReport,
   Worktree,
@@ -184,6 +194,12 @@ export class Daemon {
     if (all) q.set('all', '1')
     return (await this.json<{ entries: Entry[] }>('GET', `/projects/${enc(project)}/tree?${q}`)).entries
   }
+  changes(project: string) {
+    return this.json<ChangesReport>('GET', `/projects/${enc(project)}/changes`)
+  }
+  resetChanges(project: string) {
+    return this.json<ChangesReport>('POST', `/projects/${enc(project)}/changes/reset`)
+  }
   file(project: string, path: string) {
     return this.raw('GET', filePath(project, 'file', path))
   }
@@ -240,6 +256,82 @@ export class Daemon {
   /** Lets a handoff to a Claude agent through (maybe edited), or refuses it. */
   approveHandoff(session: string, id: string, approve: boolean, text?: string) {
     return this.json<Handoff>('POST', `/sessions/${enc(session)}/handoffs/${enc(id)}`, { approve, text: text || undefined })
+  }
+  /** Updates a cross-device remote handoff (ADR 0027). */
+  relayHandoff(session: string, id: string, update: RelayUpdate) {
+    return this.json<Handoff>('POST', `/sessions/${enc(session)}/handoffs/${enc(id)}/relay`, update)
+  }
+  /** Device CPU/RAM/GPU metrics and MAC addresses. */
+  resources(signal?: AbortSignal) {
+    return this.json<DeviceResources>('GET', '/device/resources', undefined, signal)
+  }
+  /** Broadcasts a Wake-on-LAN magic packet on this device's LAN. */
+  sendWOL(mac: string) {
+    return this.json<void>('POST', '/wol', { mac })
+  }
+  /** Crons and Recipes (ADR 0027). */
+  async crons(project = '') {
+    const q = project ? `?${new URLSearchParams({ project })}` : ''
+    return (await this.json<{ crons: Cron[] }>('GET', `/crons${q}`)).crons
+  }
+  async saveCron(c: Omit<Cron, 'id'>, id?: string) {
+    const res = id
+      ? await this.json<{ cron: Cron }>('PUT', `/crons/${enc(id)}`, c)
+      : await this.json<{ cron: Cron }>('POST', '/crons', c)
+    return res.cron
+  }
+  deleteCron(id: string) {
+    return this.json<void>('DELETE', `/crons/${enc(id)}`)
+  }
+  async runCron(id: string) {
+    return (await this.json<{ run: CronRun }>('POST', `/crons/${enc(id)}/run`)).run
+  }
+  async cronRuns(id: string, limit = 20) {
+    return (await this.json<{ runs: CronRun[] }>('GET', `/crons/${enc(id)}/runs?limit=${limit}`)).runs
+  }
+  async recipes() {
+    return (await this.json<{ recipes: Recipe[] }>('GET', '/recipes')).recipes
+  }
+  async saveRecipe(r: Omit<Recipe, 'id'>, id?: string) {
+    const res = id
+      ? await this.json<{ recipe: Recipe }>('PUT', `/recipes/${enc(id)}`, r)
+      : await this.json<{ recipe: Recipe }>('POST', '/recipes', r)
+    return res.recipe
+  }
+  deleteRecipe(id: string) {
+    return this.json<void>('DELETE', `/recipes/${enc(id)}`)
+  }
+  /** Exports a project archive (.tar.gz) excluding secrets. */
+  async exportProjectBundle(project: string) {
+    const res = await this.raw('GET', `/projects/${enc(project)}/bundle`)
+    const blob = await res.blob()
+    return {
+      blob,
+      files: Number(res.headers.get('X-Tofu-Files') ?? 0),
+      skippedSecrets: Number(res.headers.get('X-Tofu-Skipped-Secrets') ?? 0),
+      hasGitBundle: res.headers.get('X-Tofu-Has-Git-Bundle') === 'true',
+    }
+  }
+  /** Imports a project archive into `folder` inside this device's home. */
+  importProjectBundle(folder: string, name: string, blob: Blob) {
+    const q = new URLSearchParams({ folder, name })
+    return this.json<ImportProjectResult>('POST', `/projects/import?${q}`, blob)
+  }
+  /** Unified git diff for a project or a specific worktree. */
+  projectDiff(project: string, worktree = '', path = '') {
+    const q = new URLSearchParams()
+    if (worktree) q.set('worktree', worktree)
+    if (path) q.set('path', path)
+    const qs = q.toString()
+    return this.json<DiffResult>('GET', `/projects/${enc(project)}/diff${qs ? `?${qs}` : ''}`)
+  }
+  /** Merges a tofu/<name> worktree into the main branch. */
+  mergeWorktree(project: string, name: string, remove = false) {
+    return this.json<MergeResult>('POST', `/projects/${enc(project)}/worktrees/${enc(name)}/merge`, { remove })
+  }
+  /** Updates a running orchestra session's org chart. */
+  updateTeam(session: string, team: Team, renames?: Record<string, string>) {
+    return this.json<Session>('PATCH', `/sessions/${enc(session)}/team`, { team, renames })
   }
   renameSession(id: string, title: string) {
     return this.json<Session>('PATCH', `/sessions/${enc(id)}`, { title })
@@ -327,6 +419,10 @@ export class Daemon {
   /** Types a message into the agent and presses Enter. */
   send(session: string, agent: string, text: string) {
     return this.json<void>('POST', agentPath(session, agent) + '/input', { text, submit: true })
+  }
+  /** Saves a pasted or attached image into the agent's project (.tofu/attachments/). */
+  uploadImage(session: string, agent: string, file: Blob) {
+    return this.json<{ path: string; mention: string }>('POST', agentPath(session, agent) + '/images', file)
   }
   keys(session: string, agent: string, ...keys: string[]) {
     return this.json<void>('POST', agentPath(session, agent) + '/keys', { keys })

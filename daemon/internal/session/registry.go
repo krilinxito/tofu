@@ -41,6 +41,7 @@ type Deps struct {
 	Store  *store.Store
 	Mux    mux.Backend
 	Device string
+	Tags   []string // this daemon's device tags from config, matched against Member.Device
 	APIURL string
 	// Commands maps an enabled agent kind to its launch command
 	// ("" = the pane's default shell).
@@ -68,8 +69,10 @@ type Registry struct {
 	typing sync.Map // agent id → *sync.Mutex: one message or answer at a time
 	// windows holds each agent's context window size as its statusline
 	// reported it (agent id → int64); read without mu by fill.
-	windows sync.Map
-	running sync.Map // agent id → store.Running, from the statusline
+	windows    sync.Map
+	running    sync.Map // agent id → store.Running, from the statusline
+	waitingCmd sync.Map // agent id → string, running command label when not spending tokens
+	turnBase   sync.Map // agent id → agent.Tokens, usage at the start of the current turn
 	// handoffs are the teams' tasks in flight (team.go); kept in memory.
 	handoffs []*Handoff
 	hmu      sync.Mutex

@@ -32,7 +32,9 @@ func agyStatusline(b []byte) (Batch, error) {
 	switch f.str("agent_state") {
 	case "idle":
 		e.State = StateIdle
-	case "working", "tool_use", "reviewing":
+	case "tool_use":
+		e.State, e.ToolUse = StateWorking, true
+	case "working", "reviewing":
 		e.State = StateWorking
 	case "authenticating":
 		e.State = StateAuth

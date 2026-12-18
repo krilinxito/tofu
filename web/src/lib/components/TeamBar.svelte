@@ -1,12 +1,14 @@
 <script lang="ts">
   import { app, type Dev } from '../state.svelte'
-  import { agentStateText, ago, kindShort, waitingText, waitsFor } from '../sessions'
-  import { ORCHESTRATOR, inOrder, placed, tidy } from '../team'
+  import { completeRemoteHandoff, dispatchRemoteHandoff, findTargetDevice, isActionableRemote } from '../relay'
+  import { agentStateText, ago, kindShort, waitingLabel, waitingText, waitsFor } from '../sessions'
+  import { ORCHESTRATOR, inOrder, placed, teamProblem, tidy, withBriefs } from '../team'
   import { canClear } from '../clear'
   import type { Agent, Handoff, Member, Session } from '../types'
   import ContextMeter from './ContextMeter.svelte'
   import Dot from './Dot.svelte'
   import Icon from './Icon.svelte'
+  import TeamEditor from './TeamEditor.svelte'
   import TeamGraph from './TeamGraph.svelte'
 
   // An orchestra at work (DESIGN §9.7, §13.1, ADR 0025): its org chart as a
@@ -25,7 +27,13 @@
   const live = $derived(s.agents.filter((a) => a.state !== 'ended' && a.role))
   const handoffs = $derived(s.handoffs ?? [])
   const waiting = $derived(handoffs.filter((h) => h.state === 'approval'))
-  const recent = $derived(handoffs.filter((h) => h.state !== 'approval').slice(-6).reverse())
+  const remoteOpen = $derived(handoffs.filter(isActionableRemote))
+  const recent = $derived(
+    handoffs
+      .filter((h) => h.state !== 'approval' && !isActionableRemote(h))
+      .slice(-6)
+      .reverse(),
+  )
   const chart = $derived(placed(team.members) ? team.members : tidy(team.members))
   // Subagents at work inside the team's agents (DESIGN §9.5).
   const subs = $derived(live.flatMap((a) => (a.subagents ?? []).filter((x) => x.state !== 'ended').map((x) => ({ a, x }))))
@@ -40,6 +48,64 @@
     const a = mine.find((x) => x.state === 'needs_input') ?? mine[0]
     if (a) onselect(a.id)
   }
+  // Live animated edges showing which leads currently have active handoffs.
+  const activeEdges = $derived.by(() => {
+    const map: Record<string, 'working' | 'approval'> = {}
+    for (const h of handoffs) {
+      const from = h.by || ORCHESTRATOR
+      const key = `${from}>${h.role}`
+      if (h.state === 'approval' || h.state === 'remote') map[key] = 'approval'
+      else if ((h.state === 'working' || h.state === 'sent' || h.state === 'starting') && map[key] !== 'approval') {
+        map[key] = 'working'
+      }
+    }
+    return map
+  })
+
+  // Live team editing modal state.
+  let editOpen = $state(false)
+  let draftMembers = $state<Member[]>([])
+  let draftClaudeAuto = $state(false)
+  let draftRenames = $state<Record<string, string>>({})
+  let savingTeam = $state(false)
+  let teamErr = $state('')
+  const draftProblem = $derived(editOpen ? teamProblem(draftMembers) : '')
+
+  function openEditTeam() {
+    draftMembers = (placed(team.members) ? team.members : tidy(team.members)).map((m) => ({ ...m }))
+    draftClaudeAuto = !!team.claude_auto
+    draftRenames = {}
+    teamErr = ''
+    editOpen = true
+  }
+
+  async function saveLiveTeam() {
+    if (savingTeam || draftProblem) return
+    savingTeam = true
+    teamErr = ''
+    try {
+      const next = withBriefs({
+        members: draftMembers,
+        claude_auto: draftClaudeAuto || undefined,
+        plan_first: team.plan_first || undefined,
+        blueprint: team.blueprint || undefined,
+      })
+      await dev.api.updateTeam(s.id, next, Object.keys(draftRenames).length ? draftRenames : undefined)
+      await app.refreshDev(dev)
+      editOpen = false
+      app.notify(
+        s.ended_at
+          ? 'Team architecture saved. It will apply when you resume this session.'
+          : 'Team updated. Tell the orchestrator to run `tofu team` if you added roles.',
+        'happy',
+      )
+    } catch (e) {
+      teamErr = e instanceof Error ? e.message : String(e)
+    } finally {
+      savingTeam = false
+    }
+  }
+
   // On a phone it starts folded; its head still says what waits for you.
   let open = $state(!app.narrow)
   let editing = $state<Record<string, string>>({})
@@ -47,6 +113,7 @@
   let error = $state('')
 
   const stateText: Record<string, string> = {
+    remote: 'remote',
     starting: 'starting',
     sent: 'sent',
     working: 'working',
@@ -69,19 +136,54 @@
       busy = ''
     }
   }
+
+  async function dispatchRemote(h: Handoff, target: Dev) {
+    busy = h.id
+    error = ''
+    try {
+      await dispatchRemoteHandoff(dev, s, h, target)
+      await Promise.all([app.refreshDev(dev), app.refreshDev(target)])
+      app.notify(`Dispatched ${roleName(h.role)} to ${target.name}`, 'happy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      busy = ''
+    }
+  }
+
+  async function syncRemote(h: Handoff, target: Dev) {
+    busy = h.id
+    error = ''
+    try {
+      const done = await completeRemoteHandoff(dev, s, h, target)
+      await app.refreshDev(dev)
+      if (done) app.notify(`Synced reply from ${target.name}`, 'happy')
+      else app.notify(`${roleName(h.role)} on ${target.name} is still working`, 'loaf')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      busy = ''
+    }
+  }
 </script>
 
 <div class="team" class:open>
-  <button class="head" aria-expanded={open} onclick={() => (open = !open)}>
-    <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
-    <Icon name="network" size={14} />
-    <span>Team</span>
-    <span class="muted">
-      {live.length} running{handoffs.length ? ` · ${handoffs.filter((h) => h.state === 'done').length}/${handoffs.length} tasks done` : ''}
-    </span>
-    {#if live.some((a) => a.state === 'needs_input')}<span class="ask">asks you</span>{/if}
-    {#if waiting.length}<span class="ask" class:next={live.some((a) => a.state === 'needs_input')}>{waiting.length} to approve</span>{/if}
-  </button>
+  <div class="head-row">
+    <button class="head" aria-expanded={open} onclick={() => (open = !open)}>
+      <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
+      <Icon name="network" size={14} />
+      <span>Team</span>
+      <span class="muted">
+        {live.length} running{handoffs.length ? ` · ${handoffs.filter((h) => h.state === 'done').length}/${handoffs.length} tasks done` : ''}
+      </span>
+      {#if live.some((a) => a.state === 'needs_input')}<span class="ask">asks you</span>{/if}
+      {#if waiting.length}<span class="ask" class:next={live.some((a) => a.state === 'needs_input')}>{waiting.length} to approve</span>{/if}
+      {#if remoteOpen.length}<span class="ask remote-pill" class:next={live.some((a) => a.state === 'needs_input') || waiting.length > 0}>{remoteOpen.length} remote</span>{/if}
+    </button>
+    <button class="edit-btn" title="Edit team roles and org chart" disabled={dev.online === false} onclick={openEditTeam}>
+      <Icon name="pencil" size={12} /> Edit team
+    </button>
+  </div>
 
   {#if open}
     {#if app.narrow}
@@ -96,7 +198,7 @@
       </ul>
     {:else}
       <div class="graph">
-        <TeamGraph members={chart} height={78} label="Team chart: open a role's agent" onselect={openRole}>
+        <TeamGraph members={chart} height={78} minHeight={200} {activeEdges} label="Team chart: open a role's agent" onselect={openRole}>
           {#snippet node(m)}{@render nodeBody(m)}{/snippet}
         </TeamGraph>
       </div>
@@ -144,6 +246,38 @@
         </div>
       </div>
     {/each}
+    {#each remoteOpen as h (h.id)}
+      {@const target = h.device ? findTargetDevice(app.devices, h.device) : undefined}
+      {@const dispatched = !!h.remote_session && h.state !== 'remote'}
+      <div class="remote-card">
+        <div class="ahead">
+          <Icon name="laptop" size={14} />
+          <span><b>{roleName(h.by || ORCHESTRATOR)}</b> → <b>{roleName(h.role)}</b></span>
+          <span class="rroute" class:offline={!target}>{dev.name} → {target ? target.name : h.device || 'remote'}</span>
+          <span class="muted small">{ago(h.at)}</span>
+        </div>
+        {#if !target}
+          <p class="rwarn"><Icon name="triangle-alert" size={13} /> Target “{h.device || 'unknown'}” is offline or not paired.</p>
+        {/if}
+        <p class="text">{h.text}</p>
+        <div class="actions">
+          {#if !dispatched}
+            <button class="btn primary" disabled={!target || busy === h.id} onclick={() => target && dispatchRemote(h, target)}>
+              Dispatch to {target ? target.name : h.device || 'target'}
+            </button>
+          {:else}
+            <button class="btn primary" disabled={!target || busy === h.id} onclick={() => target && syncRemote(h, target)}>
+              Sync reply
+            </button>
+            {#if target && h.remote_session}
+              <button class="btn" onclick={() => (app.route = { name: 'session', device: target.url, id: h.remote_session! })}>
+                Open remote session
+              </button>
+            {/if}
+          {/if}
+        </div>
+      </div>
+    {/each}
     {#if error}<p class="error">{error}</p>{/if}
 
     {#if recent.length}
@@ -163,6 +297,27 @@
   {/if}
 </div>
 
+{#if editOpen}
+  <div class="edit-scrim" role="presentation" onclick={() => (editOpen = false)}></div>
+  <div class="edit-sheet surface" role="dialog" aria-label="Edit team">
+    <div class="edit-head">
+      <h3 class="title">Edit team</h3>
+      <button class="btn icon" title="Close" onclick={() => (editOpen = false)}><Icon name="x" /></button>
+    </div>
+    <div class="edit-body scroll">
+      <TeamEditor {dev} project={s.project} live bind:members={draftMembers} bind:claudeAuto={draftClaudeAuto} bind:renames={draftRenames} />
+      {#if teamErr}<p class="error">{teamErr}</p>{/if}
+    </div>
+    <div class="edit-foot">
+      {#if draftProblem}<span class="muted small why">{draftProblem}</span>{/if}
+      <button class="btn" onclick={() => (editOpen = false)}>Cancel</button>
+      <button class="btn primary" disabled={savingTeam || !!draftProblem} onclick={saveLiveTeam}>
+        {savingTeam ? 'Saving…' : 'Save team'}
+      </button>
+    </div>
+  </div>
+{/if}
+
 {#snippet nodeBody(m: Member)}
   {@const top = m.role === ORCHESTRATOR}
   {@const mine = live.filter((a) => a.role === m.role)}
@@ -172,6 +327,7 @@
   <span class="nname">
     <span class="mono kind">{kindShort[m.kind] ?? m.kind}</span>
     <span class="rname">{top ? 'Orchestrator' : roleName(m.role)}</span>
+    {#if m.device}<span class="dev-pill" title="Runs on {m.device}"><Icon name="laptop" size={10} /> {m.device}</span>{/if}
     {#if asks}<span class="flag ask-flag" title="An agent of this role asks you something: tap to answer">asks you</span>
     {:else if approve}<span class="flag" title="Tasks for it wait for your approval">{approve} to approve</span>{/if}
   </span>
@@ -182,7 +338,7 @@
     <span class="dots">
       {#each mine as a (a.id)}
         <button class="dot" data-nodrag title={`Open ${m.role} · ${agentStateText(a)}`} onclick={() => onselect(a.id)}
-          ><Dot state={a.state} attention={a.attention} waiting={waitsFor(a).length ? waitingText(waitsFor(a)) : ''} /></button
+          ><Dot state={a.state} attention={a.attention} waiting={waitingLabel(a)} /></button
         >
         {#if onclear}<span data-nodrag><ContextMeter c={a.context} compact onclear={() => onclear(a)} clearable={canClear(a)} /></span>{/if}
       {/each}
@@ -202,17 +358,106 @@
     font-size: 12.5px;
     color: var(--fg-soft);
   }
+  .head-row {
+    display: flex;
+    align-items: center;
+    padding-right: 10px;
+  }
   .head {
+    flex: 1;
+    min-width: 0;
     display: flex;
     align-items: center;
     gap: 7px;
-    width: 100%;
     padding: 6px 12px;
     border: 0;
     background: none;
     color: inherit;
     font-weight: 700;
     text-align: left;
+  }
+  .edit-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg-raise);
+    color: var(--fg-soft);
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .edit-btn:hover {
+    border-color: var(--ink);
+    color: var(--fg);
+  }
+  .edit-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    background: #2623222e;
+    backdrop-filter: blur(1.5px);
+  }
+  .edit-sheet {
+    position: fixed;
+    z-index: 31;
+    top: 4vh;
+    left: 50%;
+    transform: translateX(-50%);
+    width: min(1040px, calc(100vw - 28px));
+    max-height: 92vh;
+    display: flex;
+    flex-direction: column;
+  }
+  .edit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 12px 4px 20px;
+  }
+  .edit-head h3 {
+    margin: 0;
+    font-size: 19px;
+  }
+  .edit-body {
+    flex: 1;
+    min-height: 0;
+    padding: 8px 20px 12px;
+  }
+  .edit-foot {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 10px 20px 14px;
+    border-top: 1px solid var(--line);
+  }
+  .edit-foot .why {
+    margin-right: auto;
+  }
+  @media (max-width: 760px) {
+    .edit-sheet {
+      top: auto;
+      bottom: 0;
+      width: 100vw;
+      max-height: 94dvh;
+      border-radius: var(--r-lg) var(--r-lg) 0 0;
+      border-bottom: 0;
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    .edit-head {
+      padding: 12px 10px 4px 14px;
+    }
+    .edit-body {
+      padding: 8px 14px 12px;
+    }
+    .edit-foot {
+      padding: 10px 14px 14px;
+      flex-wrap: wrap;
+    }
   }
   .ask {
     margin-left: auto;
@@ -224,6 +469,26 @@
   }
   .ask.next {
     margin-left: 4px;
+  }
+  .ask.remote-pill {
+    background: var(--blue);
+  }
+  .dev-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex: none;
+    max-width: 68px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 0 5px;
+    border: 1px solid color-mix(in srgb, var(--blue) 40%, var(--line));
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--blue) 10%, transparent);
+    color: var(--blue);
+    font-size: 10px;
+    font-weight: 700;
   }
   .graph {
     padding: 2px 12px 8px;
@@ -339,6 +604,35 @@
     border-radius: 14px;
     background: var(--bg-raise);
   }
+  .remote-card {
+    margin: 0 12px 8px;
+    padding: 10px 12px;
+    border: var(--stroke) solid var(--blue);
+    border-radius: 14px;
+    background: var(--bg-raise);
+  }
+  .rroute {
+    padding: 1px 7px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg);
+    color: var(--fg-soft);
+    font-size: 11px;
+    font-weight: 650;
+  }
+  .rroute.offline {
+    border-color: color-mix(in srgb, var(--red) 50%, var(--line));
+    color: var(--red);
+  }
+  .rwarn {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin: 6px 0 0;
+    color: var(--red);
+    font-size: 11.5px;
+    font-weight: 650;
+  }
   .ahead {
     display: flex;
     align-items: center;
@@ -363,6 +657,7 @@
   }
   .actions {
     display: flex;
+    flex-wrap: wrap;
     gap: 6px;
   }
   .actions .btn {

@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { app } from './lib/state.svelte'
+  import Automation from './lib/components/Automation.svelte'
   import Extensions from './lib/components/Extensions.svelte'
   import Home from './lib/components/Home.svelte'
+  import Inbox from './lib/components/Inbox.svelte'
   import Lock from './lib/components/Lock.svelte'
   import NewSession from './lib/components/NewSession.svelte'
   import Projects from './lib/components/Projects.svelte'
@@ -60,6 +62,10 @@
           {/key}
         {:else if app.route.name === 'projects'}
           <Projects device={app.route.device} project={app.route.project} tab={app.route.tab} />
+        {:else if app.route.name === 'inbox'}
+          <Inbox />
+        {:else if app.route.name === 'automation'}
+          <Automation />
         {:else if app.route.name === 'settings'}
           <Settings />
         {:else if app.route.name === 'usage'}

@@ -14,6 +14,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
 	"github.com/krilinxito/tofu/daemon/internal/config"
+	"github.com/krilinxito/tofu/daemon/internal/cron"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/notify"
 	"github.com/krilinxito/tofu/daemon/internal/paired"
@@ -107,6 +108,7 @@ func newEnv(t *testing.T) *env {
 		Projects: pm, Auth: as, OwnerLogin: "me@example.com",
 		Device: DeviceInfo{Name: "pc", Mux: "fake"},
 		Home:   filepath.Join(dir, "home"),
+		Cron:   cron.New(st, e.reg, nil),
 		Attach: func(ctx context.Context, c *websocket.Conn, argv []string, cols, rows int) error {
 			e.attached <- argv
 			c.Write(ctx, websocket.MessageBinary, []byte("hello from pty"))

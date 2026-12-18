@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contextFill, contextLevel, fill, level, modelText, parsePct, pct, resetsIn, saveBudget, short, subOver, tokenCount, validWorktree, worktreeSlug } from './usage'
+import { contextFill, contextLevel, fill, level, modelText, parsePct, pct, resetsIn, saveBudget, short, subOver, tokenCount, turnTokensText, validWorktree, worktreeSlug } from './usage'
 
 const use = (share_5h: number) => ({ tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 }, share_5h, share_week: 0 })
 const budget = { warn_pct: 15, stop_pct: 30, sub_warn_pct: 5 }
@@ -74,5 +74,14 @@ describe('saveBudget', () => {
     let got = ''
     await saveBudget(api, 's1', 'a2', { warn_pct: 10 }, (a) => (got = a.id))
     expect(got).toBe('a2')
+  })
+})
+
+describe('turnTokensText', () => {
+  it('formats live turn input (including cache) and output tokens', () => {
+    expect(turnTokensText(undefined)).toBeNull()
+    expect(turnTokensText({ input: 0, output: 0, cache_read: 0, cache_write: 0 })).toBeNull()
+    expect(turnTokensText({ input: 100, output: 1400, cache_read: 10_000, cache_write: 1900 })?.label).toBe('↑ 12k · ↓ 1k')
+    expect(turnTokensText({ input: 0, output: 250, cache_read: 0, cache_write: 0 })?.label).toBe('↓ 250')
   })
 })

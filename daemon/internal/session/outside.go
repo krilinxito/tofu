@@ -32,10 +32,16 @@ func (r *Registry) ObserveOutside(ctx context.Context, kind string, b agent.Batc
 		return err
 	}
 	now := r.d.Now()
+	if err := r.expireWindows(ctx, now); err != nil {
+		return err
+	}
 	r.outsideWork(kind, b.Transcript, now)
 	rise := false
 	for _, q := range b.Quota {
-		rise = rise || r.usage.Changed(q)
+		if q.Resets > 0 && q.Resets < now.Unix()-600 {
+			continue
+		}
+		rise = rise || r.usage.Changed(q, now)
 	}
 	if !rise {
 		return nil

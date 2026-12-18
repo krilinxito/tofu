@@ -187,11 +187,65 @@ func TestInstallMCP(t *testing.T) {
 		"option as command": {Transport: "stdio", Command: "--evil"},
 		"file url":          {Transport: "http", URL: "file:///etc/passwd"},
 		"sse on agy":        {Transport: "sse", URL: "https://x"},
+		"ws on agy":         {Transport: "ws", URL: "wss://x"},
+		"oauth on agy":      {Transport: "http", URL: "https://x", OAuth: true},
+		"sdk server":        {Transport: "sdk"},
 		"bad env name":      {Transport: "stdio", Command: "x", Env: []string{"A=B"}},
 	} {
 		if _, err := m.Put(ctx, Agy, MCP, "x", Install{Export: Export{Type: MCP, Server: &s}, Values: map[string]string{"A=B": ""}}); !errors.Is(err, errs.BadRequest) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+
+	// agy replace removes the existing server first.
+	write(t, filepath.Join(m.Home, ".gemini", "config", "mcp_config.json"), string(sample(t, "agy/mcp_config.json")))
+	f.calls = nil
+	m.Put(ctx, Agy, MCP, "web", Install{Export: Export{Type: MCP, Server: web}, Values: map[string]string{"Authorization": "x"}, Replace: true})
+	if len(f.calls) < 2 || f.calls[0] != "agy mcp remove web" {
+		t.Fatalf("agy replace: %q", f.calls)
+	}
+}
+
+func TestMCPCompatibilityMetadata(t *testing.T) {
+	m, _ := newManager(t)
+	write(t, filepath.Join(m.Home, ".claude.json"), `{
+		"mcpServers": {
+			"stream": {"type": "sse", "url": "https://example.com/sse"},
+			"socket": {"type": "ws", "url": "wss://example.com/ws"},
+			"oauth-api": {"type": "http", "url": "https://example.com/mcp", "oauth": {"clientId": "abc", "clientSecret": "SUPER_SECRET"}},
+			"builtin": {"type": "sdk"}
+		}
+	}`)
+	items, err := m.List(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]Item{}
+	for _, it := range items {
+		if it.Type == MCP {
+			byName[it.Name] = it
+		}
+	}
+	if got := byName["stream"]; got.Transport != "sse" || got.Incompatible[Agy] == "" || got.Incompatible[Claude] != "" {
+		t.Fatalf("sse item: %+v", got)
+	}
+	if got := byName["socket"]; got.Transport != "ws" || got.Incompatible[Agy] == "" || got.Incompatible[Claude] != "" {
+		t.Fatalf("ws item: %+v", got)
+	}
+	if got := byName["oauth-api"]; got.Transport != "http" || got.Incompatible[Agy] == "" || got.Incompatible[Claude] == "" {
+		t.Fatalf("oauth item: %+v", got)
+	}
+	if got := byName["builtin"]; got.Transport != "sdk" || got.Incompatible[Agy] == "" || got.Incompatible[Claude] == "" {
+		t.Fatalf("sdk item: %+v", got)
+	}
+	// Ensure oauth secret values never leave via Get.
+	ex, err := m.Get(ctx, Claude, MCP, "oauth-api", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(ex)
+	if strings.Contains(string(b), "SUPER_SECRET") || !ex.Server.OAuth {
+		t.Fatalf("oauth export leaked or missed flag: %s", b)
 	}
 }
 

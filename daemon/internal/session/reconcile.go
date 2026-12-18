@@ -64,6 +64,9 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 	if err := r.settleLocked(ctx, alive); err != nil {
 		return err
 	}
+	if err := r.expireWindows(ctx, r.d.Now()); err != nil {
+		slog.Warn("expire usage windows", "err", err)
+	}
 
 	var untracked []Untracked
 	for _, p := range panes {

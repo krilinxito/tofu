@@ -15,9 +15,10 @@ import (
 // become the agents' own flags (--model, --effort, --mode), so they are
 // checked strictly before reaching a command line.
 var (
-	modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,79}$`)
-	roleName  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,23}$`)
-	efforts   = map[string][]string{
+	modelName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,79}$`)
+	roleName   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,23}$`)
+	deviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
+	efforts    = map[string][]string{
 		"claude": {"low", "medium", "high", "xhigh", "max"},
 		"agy":    {"none", "low", "medium", "high", "xhigh", "max"},
 	}
@@ -25,23 +26,38 @@ var (
 )
 
 const (
-	maxMembers = 8
-	maxPerRole = 4
+	maxMembers = 16
+	maxPerRole = 6
 	maxNote    = 400
 	maxContext = 6000  // a role's instructions
 	maxBrief   = 10000 // what a new agent of a role is told first
 	maxDepth   = 4     // levels of leads under the orchestrator
 )
 
+// isCodingAgent reports whether kind is a supported coding agent CLI.
+func isCodingAgent(kind string) bool {
+	switch kind {
+	case "claude", "agy", "opencode", "codex":
+		return true
+	}
+	return false
+}
+
 // checkSpec refuses a model, effort or mode the agent doesn't take.
 func checkSpec(kind, model, effort, mode string) error {
 	if kind == "shell" && model+effort+mode != "" {
 		return fmt.Errorf("%w: a shell has no model", errs.BadRequest)
 	}
+	if kind == "opencode" && model+effort+mode != "" {
+		return fmt.Errorf("%w: opencode selects its model inside the session", errs.BadRequest)
+	}
 	if model != "" && !modelName.MatchString(model) {
 		return fmt.Errorf("%w: %q is not a model name", errs.BadRequest, model)
 	}
 	if effort != "" && !slices.Contains(efforts[kind], effort) {
+		if len(efforts[kind]) == 0 {
+			return fmt.Errorf("%w: %s does not take --effort", errs.BadRequest, kind)
+		}
 		return fmt.Errorf("%w: %s takes effort %s", errs.BadRequest, kind, strings.Join(efforts[kind], ", "))
 	}
 	if mode != "" && (kind != "agy" || !slices.Contains(modes, mode)) {
@@ -86,8 +102,27 @@ func flags(kind, model, effort, mode string) string {
 	return b.String()
 }
 
+// isLocalDevice reports whether target refers to this daemon: empty, this
+// daemon's configured Device name, or one of its configured Tags
+// (case-insensitive).
+func (r *Registry) isLocalDevice(target string) bool {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return true
+	}
+	if r.d.Device != "" && strings.EqualFold(target, r.d.Device) {
+		return true
+	}
+	for _, tag := range r.d.Tags {
+		if t := strings.TrimSpace(tag); t != "" && strings.EqualFold(target, t) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkTeam refuses an org chart Tofu can't run: CheckTeam's shape, with
-// agents this device can start.
+// agents this device can start for roles that run locally.
 func (r *Registry) checkTeam(t *store.Team) error {
 	if t == nil {
 		return nil
@@ -96,6 +131,9 @@ func (r *Registry) checkTeam(t *store.Team) error {
 		return err
 	}
 	for _, m := range t.Members {
+		if !r.isLocalDevice(m.Device) {
+			continue
+		}
 		if err := r.checkKind(m.Kind); err != nil {
 			return err
 		}
@@ -116,10 +154,14 @@ func CheckTeam(t *store.Team) error {
 	for i := range t.Members {
 		m := &t.Members[i]
 		m.Role, m.Note = strings.ToLower(strings.TrimSpace(m.Role)), strings.TrimSpace(m.Note)
+		m.Device = strings.ToLower(strings.TrimSpace(m.Device))
 		m.ReportsTo = strings.ToLower(strings.TrimSpace(m.ReportsTo))
 		m.Context, m.Brief = strings.TrimSpace(m.Context), strings.TrimSpace(m.Brief)
 		if !roleName.MatchString(m.Role) {
 			return fmt.Errorf("%w: a role is a short name of letters, digits and - (%q)", errs.BadRequest, m.Role)
+		}
+		if m.Device != "" && !deviceName.MatchString(m.Device) {
+			return fmt.Errorf("%w: device %q must be 1 to 40 letters, digits, ., _ or -", errs.BadRequest, m.Device)
 		}
 		if seen[m.Role] {
 			return fmt.Errorf("%w: the role %q is there twice", errs.BadRequest, m.Role)
@@ -128,7 +170,7 @@ func CheckTeam(t *store.Team) error {
 		if m.Kind == "shell" {
 			return fmt.Errorf("%w: a shell can't be in a team", errs.BadRequest)
 		}
-		if m.Kind != "claude" && m.Kind != "agy" {
+		if !isCodingAgent(m.Kind) {
 			return fmt.Errorf("%w: unknown agent %q", errs.BadRequest, m.Kind)
 		}
 		if err := checkSpec(m.Kind, m.Model, m.Effort, m.Mode); err != nil {

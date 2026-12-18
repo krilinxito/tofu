@@ -87,7 +87,9 @@
                     <span class="muted small">{label}</span>
                     <div class="bar"><span style:width="{Math.min(100, w.Used)}%" class:hot={w.Used >= 80}></span></div>
                     <span class="num">{Math.round(w.Used)} %</span>
-                    <span class="muted small reset">{resetsIn(w) ? `resets ${resetsIn(w)}` : ''}</span>
+                    <span class="muted small reset">
+                      {[resetsIn(w) ? `resets ${resetsIn(w)}` : '', w.at ? `reported ${ago(w.at)}` : ''].filter(Boolean).join(' · ')}
+                    </span>
                   </div>
                 {/if}
               {/each}

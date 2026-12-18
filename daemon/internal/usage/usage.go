@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/agent"
@@ -87,15 +88,20 @@ type Tracker struct {
 }
 
 type window struct {
-	used    float64
-	resets  int64
-	since   time.Time
-	pending map[Key]float64
+	used       float64
+	resets     int64
+	prevResets int64 // reset time of the previous window, so late repeats stay stale
+	since      time.Time
+	pending    map[Key]float64
 }
 
 // newWindow is how far a reset time may move before it is a new window:
 // agy's moves by seconds between reports.
 const newWindow = 10 * 60
+
+// resetSkew allows small clock differences when a fresh 0% reading arrives
+// without a reset time right as the old window expires.
+const resetSkew = 60
 
 func NewTracker() *Tracker { return &Tracker{windows: map[string]*window{}} }
 
@@ -114,43 +120,89 @@ func (t *Tracker) Work(pool string, k Key, weight float64, at time.Time) {
 	}
 }
 
-// Changed reports whether a reading tells something new: not what is
-// known, and not stale.
-func (t *Tracker) Changed(q agent.Quota) bool {
-	w := t.windows[q.Pool+"/"+q.Window]
-	return w == nil || !w.stale(q) && (w.used != q.Used || w.resets != q.Resets)
+// Expire resets any window whose reset time has passed by `now`, returning
+// the zeroed readings to record.
+func (t *Tracker) Expire(now time.Time) []agent.Quota {
+	var out []agent.Quota
+	for key, w := range t.windows {
+		if w.resets == 0 || now.Unix() < w.resets {
+			continue
+		}
+		pool, win, ok := strings.Cut(key, "/")
+		if !ok {
+			continue
+		}
+		w.prevResets = w.resets
+		w.resets = 0
+		w.used = 0
+		w.since = now
+		w.pending = map[Key]float64{}
+		out = append(out, agent.Quota{Pool: pool, Window: win, Used: 0, Resets: 0})
+	}
+	return out
 }
 
-// stale reports a reading below the known one in the same window: use never
-// goes down within a window, so it is an old one, e.g. an idle session
-// repeating the last numbers it heard. Taken as the base, it would make the
-// next real reading look like a big rise.
-func (w *window) stale(q agent.Quota) bool {
-	return q.Used < w.used && !(w.resets != 0 && q.Resets > w.resets+newWindow)
+// Changed reports whether a reading tells something new: not what is
+// known, and not stale.
+func (t *Tracker) Changed(q agent.Quota, at time.Time) bool {
+	w := t.windows[q.Pool+"/"+q.Window]
+	return w == nil || !w.stale(q, at) && (w.used != q.Used || w.resets != q.Resets)
+}
+
+func (w *window) isReset(q agent.Quota, at time.Time) bool {
+	if w.resets == 0 {
+		return false
+	}
+	if q.Resets > w.resets+newWindow {
+		return true
+	}
+	// A fresh 0% window (like agy's remaining_fraction=1) omits reset_time once
+	// the old window has expired.
+	return q.Resets == 0 && q.Used == 0 && at.Unix() >= w.resets-resetSkew
+}
+
+// stale reports a reading from an older window or below the known one in the
+// same window: use never goes down within a window, so it is an old one, e.g.
+// an idle session repeating the last numbers it heard. Taken as the base, it
+// would make the next real reading look like a big rise.
+func (w *window) stale(q agent.Quota, at time.Time) bool {
+	if w.isReset(q, at) {
+		return false
+	}
+	if w.prevResets != 0 && q.Resets != 0 && q.Resets <= w.prevResets+newWindow {
+		return true
+	}
+	return q.Used < w.used
 }
 
 // Read applies a reading. It returns the percentage points of the window
-// each worker used since the last rise; nothing if the window didn't rise
-// or nobody in Tofu was working.
-func (t *Tracker) Read(q agent.Quota, at time.Time) map[Key]float64 {
+// each worker used since the last rise (nothing if the window didn't rise
+// or nobody in Tofu was working) and whether a new window started.
+func (t *Tracker) Read(q agent.Quota, at time.Time) (map[Key]float64, bool) {
 	w := t.windows[q.Pool+"/"+q.Window]
 	if w == nil {
 		t.Know(q, at)
-		return nil
+		return nil, false
 	}
-	if w.stale(q) {
-		return nil
+	if w.stale(q, at) {
+		return nil, false
 	}
+	reset := w.isReset(q, at)
 	rise := q.Used - w.used
-	if w.resets != 0 && q.Resets > w.resets+newWindow {
+	if reset {
+		w.prevResets = w.resets
+		w.resets = q.Resets
 		rise = q.Used // a new window started from nothing
-	}
-	if q.Resets != 0 {
+		if rise <= 0 {
+			w.used, w.since, w.pending = q.Used, at, map[Key]float64{}
+			return nil, true
+		}
+	} else if q.Resets != 0 {
 		w.resets = q.Resets
 	}
 	if rise <= 0 {
-		w.used = q.Used // a new window that started lower: nothing to split
-		return nil
+		w.used = q.Used
+		return nil, false
 	}
 	var total float64
 	for _, v := range w.pending {
@@ -164,5 +216,5 @@ func (t *Tracker) Read(q agent.Quota, at time.Time) map[Key]float64 {
 		}
 	}
 	w.used, w.since, w.pending = q.Used, at, map[Key]float64{}
-	return out
+	return out, reset
 }

@@ -4,7 +4,7 @@
   import { widths } from '../widths.svelte'
   import { app } from '../state.svelte'
   import { ROW } from '../keys'
-  import { agentStateText, ago, kindLabel, kindShort, sessionTitle, since, waitingText, waitsFor } from '../sessions'
+  import { agentStateText, ago, hasReader, kindLabel, kindShort, sessionTitle, since, waitingLabel } from '../sessions'
   import type { Agent } from '../types'
   import { modelText } from '../usage'
   import { pct } from '../usage'
@@ -280,7 +280,7 @@
       </div>
       <span class="grow"></span>
       {#if app.narrow && current && !ended}
-        {#if current.kind !== 'shell'}
+        {#if hasReader(current.kind)}
           <ContextMeter c={current.context} compact onclear={() => clearContext(current)} clearable={canClear(current)} />
           <BudgetMeter api={dev.api} session={s.id} agent={current} />
         {/if}
@@ -371,7 +371,7 @@
                     title={`${names[a.id]} · ${agentStateText(a)}${modelText(a) ? ` · ${modelText(a)}` : ''}${a.task ? `\n${a.task}` : ''}${i < 9 && agents.length > 1 ? `\nAlt+${i + 1}` : ''}`}
                     onclick={() => select(a.id, true)}
                   >
-                    <Dot state={a.state} attention={a.attention} waiting={waitsFor(a).length ? waitingText(waitsFor(a)) : ''} {away} />
+                    <Dot state={a.state} attention={a.attention} waiting={waitingLabel(a)} {away} />
                     <span class="mono kind">{kindShort[a.kind] ?? a.kind}</span>
                     <span class="label">{names[a.id]}</span>
                     {#if a.state === 'needs_input'}<span class="needs-tag">Needs you</span>{/if}
@@ -414,8 +414,10 @@
                 {/if}
                 {#if current.kind !== 'shell'}
                   {#if modelText(current)}<span class="model small" title="Model and effort">{modelText(current)}</span>{/if}
-                  <ContextMeter c={current.context} onclear={() => clearContext(current)} clearable={canClear(current)} />
-                  <BudgetMeter api={dev.api} session={s.id} agent={current} />
+                  {#if hasReader(current.kind)}
+                    <ContextMeter c={current.context} onclear={() => clearContext(current)} clearable={canClear(current)} />
+                    <BudgetMeter api={dev.api} session={s.id} agent={current} />
+                  {/if}
                 {/if}
                 {@render switcher(current, true)}
               </div>
@@ -463,6 +465,7 @@
                     api={dev.api}
                     session={s.id}
                     agent={a.id}
+                    kind={a.kind}
                     visible={visible && !sub}
                   />
                 {/if}
@@ -498,7 +501,7 @@
 {/if}
 
 {#snippet switcher(a: Agent, small = false)}
-  {#if a.kind !== 'shell'}
+  {#if hasReader(a.kind)}
     {@const other = view(a) === 'reader' ? 'terminal' : 'reader'}
     <button class="btn icon" class:small-btn={small} title={other === 'terminal' ? 'Show terminal' : 'Show as chat'} onclick={() => toggle(a)}>
       <Icon name={other === 'terminal' ? 'terminal' : 'message-circle'} size={small ? 14 : 16} />

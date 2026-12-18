@@ -64,9 +64,15 @@ func (r *Registry) measure(ctx context.Context, a store.Agent, quota []agent.Quo
 		return err
 	}
 	now := r.d.Now()
+	if err := r.expireWindows(ctx, now); err != nil {
+		return err
+	}
 	rise := false
 	for _, q := range quota {
-		rise = rise || r.usage.Changed(q)
+		if q.Resets > 0 && q.Resets < now.Unix()-600 {
+			continue
+		}
+		rise = rise || r.usage.Changed(q, now)
 	}
 	agents := []store.Agent{a}
 	if rise {
@@ -92,12 +98,20 @@ func (r *Registry) measure(ctx context.Context, a store.Agent, quota []agent.Quo
 // work done since the last one. Work outside Tofu keeps its part.
 func (r *Registry) split(ctx context.Context, l *ledger, quota []agent.Quota, now time.Time) error {
 	for _, q := range quota {
-		if !r.usage.Changed(q) {
+		if q.Resets > 0 && q.Resets < now.Unix()-600 {
 			continue
 		}
-		shares := r.usage.Read(q, now)
+		if !r.usage.Changed(q, now) {
+			continue
+		}
+		shares, reset := r.usage.Read(q, now)
 		if err := r.d.Store.AddQuota(ctx, q, now.Unix()); err != nil {
 			return err
+		}
+		if reset {
+			if err := r.resetWindow(ctx, l, q.Pool, q.Window); err != nil {
+				return err
+			}
 		}
 		for k, v := range shares {
 			if k.Agent == outsideAgent {
@@ -114,6 +128,106 @@ func (r *Registry) split(ctx context.Context, l *ledger, quota []agent.Quota, no
 			}
 			l.dirty[k] = true
 		}
+	}
+	return r.settle(ctx, l)
+}
+
+// expireWindows resets any subscription window whose reset time has already
+// passed, so stopped agents unlock even before their next statusline report.
+func (r *Registry) expireWindows(ctx context.Context, now time.Time) error {
+	if err := r.loadQuota(ctx); err != nil {
+		return err
+	}
+	expired := r.usage.Expire(now)
+	if len(expired) == 0 {
+		return nil
+	}
+	l := &ledger{rows: map[usage.Key]*store.Usage{}, dirty: map[usage.Key]bool{}}
+	for _, q := range expired {
+		if err := r.d.Store.AddQuota(ctx, q, now.Unix()); err != nil {
+			return err
+		}
+		if err := r.resetWindow(ctx, l, q.Pool, q.Window); err != nil {
+			return err
+		}
+	}
+	return r.settle(ctx, l)
+}
+
+func (r *Registry) agentMatchesPool(a store.Agent, pool string) bool {
+	if pool == "claude" {
+		return a.Kind == "claude"
+	}
+	if a.Kind != "agy" {
+		return false
+	}
+	model := a.Model
+	if x, ok := r.running.Load(a.ID); ok {
+		if m := x.(store.Running).Model; m != "" {
+			model = m
+		}
+	}
+	return model == "" || agent.AgyPool(model) == pool
+}
+
+// resetWindow clears the window share (and 5h budget stop/warn state) of live
+// agents in pool when a new subscription window begins.
+func (r *Registry) resetWindow(ctx context.Context, l *ledger, pool, window string) error {
+	live, err := r.d.Store.ListLiveAgents(ctx)
+	if err != nil {
+		return err
+	}
+	for _, a := range live {
+		if !r.agentMatchesPool(a, pool) {
+			continue
+		}
+		rows, err := r.d.Store.AgentUsage(ctx, a.ID)
+		if err != nil {
+			return err
+		}
+		for i := range rows {
+			k := usage.Key{Agent: rows[i].AgentID, Owner: rows[i].Owner}
+			u, err := r.row(ctx, l, k)
+			if err != nil {
+				return err
+			}
+			if window == agent.Window5h {
+				if u.Share5h != 0 || u.Warned {
+					u.Share5h, u.Warned = 0, false
+					l.dirty[k] = true
+				}
+			} else if u.ShareWeek != 0 {
+				u.ShareWeek = 0
+				l.dirty[k] = true
+			}
+		}
+		if window == agent.Window5h && (a.Stopped || a.Alert != "") {
+			old := a
+			a.Stopped, a.Alert = false, ""
+			t, err := r.trackOf(ctx, a)
+			if err != nil {
+				return err
+			}
+			if err := r.saveObserved(ctx, old, a, t, false, true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// scanAgent reads one live agent's transcripts without a quota reading, so
+// live turn tokens stay fresh while it works. Called with mu held.
+func (r *Registry) scanAgent(ctx context.Context, a store.Agent, now time.Time) error {
+	if err := r.loadQuota(ctx); err != nil {
+		return err
+	}
+	l := &ledger{rows: map[usage.Key]*store.Usage{}, dirty: map[usage.Key]bool{}}
+	if err := r.scan(ctx, l, a, now); err != nil {
+		return err
+	}
+	if len(l.dirty) == 0 {
+		return nil
 	}
 	return r.settle(ctx, l)
 }
@@ -378,6 +492,23 @@ func (r *Registry) fill(ctx context.Context, a store.Agent) (store.Agent, error)
 		run := x.(store.Running)
 		a.Running = &run
 	}
+	if a.EndedAt == 0 && a.State == StateWorking {
+		if x, ok := r.waitingCmd.Load(a.ID); ok {
+			a.WaitingCmd = x.(string)
+		}
+	}
+	if a.EndedAt == 0 && (a.State == StateWorking || a.State == StateNeedsInput) {
+		if x, ok := r.turnBase.Load(a.ID); ok {
+			d := a.Usage.Tokens.Sub(x.(agent.Tokens))
+			d.Input = max(0, d.Input)
+			d.Output = max(0, d.Output)
+			d.CacheRead = max(0, d.CacheRead)
+			d.CacheWrite = max(0, d.CacheWrite)
+			if d.Total() > 0 {
+				a.TurnTokens = &d
+			}
+		}
+	}
 	for i := range a.Subagents {
 		if u, ok := byOwner[a.Subagents[i].ID]; ok {
 			a.Subagents[i].Usage = &u.Use
@@ -442,6 +573,9 @@ const pastDays = 30
 func (r *Registry) Usage(ctx context.Context, project, agentID string) (Report, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.expireWindows(ctx, r.d.Now()); err != nil {
+		return Report{}, err
+	}
 	out := Report{Running: []RunningTask{}, Windows: []store.QuotaReading{}}
 	if r.d.Budget != nil {
 		out.Budget = r.d.Budget()

@@ -26,6 +26,7 @@ import (
 // Handoff states.
 const (
 	HandApproval = "approval"    // waits for the user
+	HandRemote   = "remote"      // ready for the user's client to relay to another device
 	HandStarting = "starting"    // its agent is starting; the task goes in once ready
 	HandSent     = "sent"        // typed in, not started yet
 	HandWorking  = "working"     // the agent is at it
@@ -37,22 +38,35 @@ const (
 
 // Handoff is one task the orchestrator gave another agent of its team.
 type Handoff struct {
-	ID      string `json:"id"`
-	Session string `json:"session"`
-	From    string `json:"from"`
-	By      string `json:"by"`           // the role of From
-	To      string `json:"to,omitempty"` // agent id, once there is one
-	Role    string `json:"role"`
-	Kind    string `json:"kind"`
-	Text    string `json:"text"`
-	State   string `json:"state"`
-	At      int64  `json:"at"`
-	DoneAt  int64  `json:"done_at,omitempty"`
+	ID            string `json:"id"`
+	Session       string `json:"session"`
+	From          string `json:"from"`
+	By            string `json:"by"`           // the role of From
+	To            string `json:"to,omitempty"` // agent id, once there is one
+	Role          string `json:"role"`
+	Kind          string `json:"kind"`
+	Device        string `json:"device,omitempty"`
+	RemoteSession string `json:"remote_session,omitempty"`
+	RemoteAgent   string `json:"remote_agent,omitempty"`
+	RemoteReply   string `json:"remote_reply,omitempty"`
+	Text          string `json:"text"`
+	State         string `json:"state"`
+	At            int64  `json:"at"`
+	DoneAt        int64  `json:"done_at,omitempty"`
+}
+
+// RelayUpdate reports state and reply updates for a remote handoff relayed by
+// the user's client over Tailscale (ADR 0027).
+type RelayUpdate struct {
+	State         string `json:"state"`
+	RemoteSession string `json:"remote_session,omitempty"`
+	RemoteAgent   string `json:"remote_agent,omitempty"`
+	Reply         string `json:"reply,omitempty"`
 }
 
 // open reports whether the handoff still holds its agent.
 func (h *Handoff) open() bool {
-	return h.State == HandApproval || h.State == HandStarting || h.State == HandSent || h.State == HandWorking || h.State == HandNeeds
+	return h.State == HandApproval || h.State == HandRemote || h.State == HandStarting || h.State == HandSent || h.State == HandWorking || h.State == HandNeeds
 }
 
 const (
@@ -136,9 +150,13 @@ func (r *Registry) Ask(ctx context.Context, agentID, key, to, text string) (Hand
 		return Handoff{}, err
 	}
 	now := r.d.Now()
+	device := ""
+	if !r.isLocalDevice(m.Device) {
+		device = m.Device
+	}
 	h := &Handoff{
 		ID: "h-" + strings.ToLower(NewULID(now)[16:]), Session: x.ID, From: from.ID, By: from.Role, To: target.ID,
-		Role: m.Role, Kind: m.Kind, Text: text, At: now.Unix(),
+		Role: m.Role, Kind: m.Kind, Device: device, Text: text, At: now.Unix(),
 	}
 	if h.Kind == "claude" && !x.Team.ClaudeAuto {
 		h.State = HandApproval
@@ -187,6 +205,18 @@ func (r *Registry) pickTarget(ctx context.Context, x store.Session, from store.A
 	if m.Lead() != from.Role {
 		return store.Agent{}, m, fmt.Errorf("%w: %s reports to %s, not to you (yours: %s)", errs.Forbidden, m.Role, m.Lead(), reportNames(x.Team, from.Role))
 	}
+	if !r.isLocalDevice(m.Device) {
+		n := 0
+		for _, h := range r.handoffs {
+			if h.Session == x.ID && h.Role == m.Role && h.open() {
+				n++
+			}
+		}
+		if n >= max(m.Max, 1) {
+			return store.Agent{}, m, fmt.Errorf("%w: every %s is busy (%d at most); wait for one", errs.Conflict, m.Role, max(m.Max, 1))
+		}
+		return store.Agent{}, m, nil
+	}
 	n := 0
 	for _, a := range agents {
 		if a.Role != m.Role || a.EndedAt != 0 {
@@ -211,6 +241,13 @@ func (r *Registry) pickTarget(ctx context.Context, x store.Session, from store.A
 // with it as its task, after the role's brief: the user's words for that
 // role, built and shown by the client (ADR 0025).
 func (r *Registry) deliverLocked(ctx context.Context, x store.Session, h *Handoff, m store.Member) error {
+	if !r.isLocalDevice(m.Device) {
+		r.hset(func() {
+			h.Device = m.Device
+			h.State = HandRemote
+		})
+		return nil
+	}
 	if h.To == "" {
 		proj, err := r.d.Store.GetProject(ctx, x.ProjectID)
 		if err != nil {
@@ -281,6 +318,53 @@ func (r *Registry) Approve(ctx context.Context, sessionRef, id string, ok bool, 
 	if err := r.deliverLocked(ctx, x, h, m); err != nil {
 		return *h, err
 	}
+	return *h, nil
+}
+
+// RelayHandoff updates a remote handoff's state, remote ids, and final reply
+// as the user's client relays it to and from the target device (ADR 0027).
+func (r *Registry) RelayHandoff(ctx context.Context, sessionRef, id string, u RelayUpdate) (Handoff, error) {
+	switch u.State {
+	case HandStarting, HandSent, HandWorking, HandNeeds, HandDone, HandEnded, HandRefused:
+	default:
+		return Handoff{}, fmt.Errorf("%w: invalid relay state %q", errs.BadRequest, u.State)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, err := r.resolveSession(ctx, sessionRef)
+	if err != nil {
+		return Handoff{}, err
+	}
+	i := slices.IndexFunc(r.handoffs, func(h *Handoff) bool { return h.ID == id && h.Session == x.ID })
+	if i < 0 {
+		return Handoff{}, fmt.Errorf("%w: no such handoff", errs.NotFound)
+	}
+	h := r.handoffs[i]
+	if h.Device == "" {
+		return *h, fmt.Errorf("%w: handoff %s is not a remote handoff", errs.Conflict, id)
+	}
+	if h.State == HandApproval {
+		return *h, fmt.Errorf("%w: handoff %s is still waiting for approval", errs.Conflict, id)
+	}
+	if !h.open() {
+		return *h, fmt.Errorf("%w: handoff %s is already closed", errs.Conflict, id)
+	}
+	r.hset(func() {
+		if u.RemoteSession != "" {
+			h.RemoteSession = u.RemoteSession
+		}
+		if u.RemoteAgent != "" {
+			h.RemoteAgent = u.RemoteAgent
+		}
+		h.State = u.State
+		if u.Reply != "" {
+			h.RemoteReply = clip(u.Reply, maxReply)
+		}
+		if u.State == HandDone || u.State == HandEnded || u.State == HandRefused {
+			h.DoneAt = r.d.Now().Unix()
+		}
+	})
+	r.publish(ctx, EventUpdated, x.ID)
 	return *h, nil
 }
 
@@ -376,6 +460,65 @@ func (r *Registry) waitingFor(agent string, hs []Handoff) []string {
 	return roles
 }
 
+// UpdateTeam updates a running orchestra session's org chart (roles, leads,
+// models, instructions, policy). Optional renames maps old role names to new
+// UpdateTeam replaces the org chart of an orchestra session (live or ended,
+// e.g. before resuming it). `renames` maps old role names to new ones so
+// agents and handoffs follow a renamed role.
+func (r *Registry) UpdateTeam(ctx context.Context, sessionRef string, team store.Team, renames map[string]string) (View, error) {
+	if err := r.checkTeam(&team); err != nil {
+		return View{}, err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, err := r.resolveSession(ctx, sessionRef)
+	if err != nil {
+		return View{}, err
+	}
+	if x.Team == nil {
+		return View{}, fmt.Errorf("%w: this session has no team", errs.Conflict)
+	}
+	if len(renames) > 0 {
+		agents, err := r.d.Store.ListAgents(ctx, x.ID)
+		if err != nil {
+			return View{}, err
+		}
+		for _, a := range agents {
+			if a.Role == "" || a.Role == store.Orchestrator {
+				continue
+			}
+			if next, ok := renames[a.Role]; ok && next != "" && next != a.Role {
+				if _, exists := team.Member(next); exists {
+					a.Role = next
+					if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
+						return View{}, err
+					}
+				}
+			}
+		}
+		r.hset(func() {
+			for _, h := range r.handoffs {
+				if h.Session != x.ID {
+					continue
+				}
+				if next, ok := renames[h.Role]; ok && next != "" {
+					h.Role = next
+				}
+				if next, ok := renames[h.By]; ok && next != "" {
+					h.By = next
+				}
+			}
+		})
+	}
+	x.Team = &team
+	x.UpdatedAt = r.d.Now().Unix()
+	if err := r.d.Store.UpdateSession(ctx, x); err != nil {
+		return View{}, err
+	}
+	r.publish(ctx, EventUpdated, x.ID)
+	return r.viewOf(ctx, x)
+}
+
 // StopMember ends an agent of the team that its lead (or the orchestrator)
 // no longer needs.
 func (r *Registry) StopMember(ctx context.Context, agentID, key, target string) error {
@@ -422,7 +565,7 @@ func reportNames(t *store.Team, role string) string {
 
 // settleHandoff moves a handoff along with its agent's state.
 func (r *Registry) settleHandoff(ctx context.Context, h *Handoff) {
-	if !h.open() || h.State == HandApproval || h.To == "" {
+	if !h.open() || h.State == HandApproval || h.Device != "" || h.To == "" {
 		return
 	}
 	a, err := r.d.Store.GetAgent(ctx, h.To)
@@ -459,6 +602,9 @@ func (r *Registry) teamMoved(ctx context.Context, a store.Agent) {
 // reply is what the agent said in its last turn: its messages after the
 // last thing it was told.
 func (r *Registry) reply(ctx context.Context, h Handoff) string {
+	if h.RemoteReply != "" {
+		return h.RemoteReply
+	}
 	a, err := r.d.Store.GetAgent(ctx, h.To)
 	if err != nil {
 		return ""

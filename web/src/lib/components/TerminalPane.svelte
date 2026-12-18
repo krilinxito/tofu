@@ -4,17 +4,25 @@
   import '@xterm/xterm/css/xterm.css'
   import { onDestroy, onMount } from 'svelte'
   import type { Daemon } from '../api'
+  import { commandsFor, GROUP_LABELS, type AgentCommand } from '../commands'
+  import { dialog } from '../dialog.svelte'
+  import { extractImages, MAX_IMAGE_BYTES, shouldInterceptPaste } from '../images'
   import { ctrlChar } from '../keys'
   import { app } from '../state.svelte'
+  import Icon from './Icon.svelte'
 
   let {
     api,
     session,
     agent,
+    kind = 'shell',
     visible = true,
     ended = false,
     ctrl = $bindable(false),
-  }: { api: Daemon; session: string; agent: string; visible?: boolean; ended?: boolean; ctrl?: boolean } = $props()
+  }: { api: Daemon; session: string; agent: string; kind?: string; visible?: boolean; ended?: boolean; ctrl?: boolean } = $props()
+
+  let menuOpen = $state(false)
+  const commands = $derived(commandsFor(kind, 'terminal'))
 
   let host: HTMLDivElement
   let term: Terminal
@@ -31,6 +39,43 @@
   }
   export function focus() {
     term?.focus()
+  }
+
+  async function runTermCmd(c: AgentCommand) {
+    menuOpen = false
+    if (c.confirm) {
+      const ok = await dialog.confirm({
+        title: `Run ${c.label}?`,
+        body: c.description,
+        ok: `Run ${c.label}`,
+        danger: true,
+      })
+      if (!ok) return
+    }
+    if (c.terminalSeq) {
+      send(c.terminalSeq)
+      focus()
+      return
+    }
+    if (c.send) {
+      send(c.fill ? `${c.send} ` : `${c.send}\r`)
+      focus()
+    }
+  }
+
+  async function pasteImages(files: File[]) {
+    for (const file of files) {
+      if (file.size > MAX_IMAGE_BYTES) {
+        app.notify('Image is too large (15 MB max)', 'surprised')
+        continue
+      }
+      try {
+        const res = await api.uploadImage(session, agent, file)
+        send(`${res.mention} `)
+      } catch (e) {
+        app.notify(e instanceof Error ? e.message : String(e), 'surprised')
+      }
+    }
   }
 
   function css(name: string) {
@@ -132,6 +177,27 @@
       send(d)
     })
     term.onBinary((d) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: 'in', d })))
+    const onpaste = (e: ClipboardEvent) => {
+      if (!shouldInterceptPaste(e.clipboardData)) return
+      const imgs = extractImages(e.clipboardData)
+      if (!imgs.length) return
+      e.preventDefault()
+      e.stopPropagation()
+      pasteImages(imgs)
+    }
+    const ondragover = (e: DragEvent) => {
+      if (e.dataTransfer?.types?.includes('Files')) e.preventDefault()
+    }
+    const ondrop = (e: DragEvent) => {
+      const imgs = extractImages(e.dataTransfer)
+      if (!imgs.length) return
+      e.preventDefault()
+      e.stopPropagation()
+      pasteImages(imgs)
+    }
+    host.addEventListener('paste', onpaste, true)
+    host.addEventListener('dragover', ondragover)
+    host.addEventListener('drop', ondrop)
     const ro = new ResizeObserver(() => requestAnimationFrame(resize))
     ro.observe(host)
     const mq = matchMedia('(prefers-color-scheme: dark)')
@@ -139,6 +205,9 @@
     mq.addEventListener('change', retheme)
     connect()
     return () => {
+      host.removeEventListener('paste', onpaste, true)
+      host.removeEventListener('dragover', ondragover)
+      host.removeEventListener('drop', ondrop)
       ro.disconnect()
       mq.removeEventListener('change', retheme)
     }
@@ -180,6 +249,33 @@
 
 <div class="pane" class:hidden={!visible}>
   <div class="term" bind:this={host}></div>
+  {#if status === 'live' && !ended}
+    <div class="term-tools">
+      {#if kind !== 'shell'}
+        <button class="pill" title="Cycle permission mode (Shift+Tab)" onclick={() => (send('\x1b[Z'), focus())}>Mode</button>
+      {/if}
+      <button class="pill mono" class:on={menuOpen} title="CLI commands" aria-expanded={menuOpen} onclick={() => (menuOpen = !menuOpen)}>
+        <Icon name="terminal" size={12} /> /
+      </button>
+    </div>
+    {#if menuOpen}
+      <div class="t-scrim" role="presentation" onclick={() => (menuOpen = false)}></div>
+      <div class="t-menu surface scroll" role="menu" aria-label="Terminal commands">
+        {#each ['context', 'mode', 'workflow', 'tools', 'keys'] as const as g (g)}
+          {@const groupCmds = commands.filter((c) => c.group === g)}
+          {#if groupCmds.length}
+            <div class="t-group label">{GROUP_LABELS[g]}</div>
+            {#each groupCmds as c (c.id)}
+              <button class="t-item" onclick={() => runTermCmd(c)}>
+                <span class="mono t-name">{c.label}</span>
+                <span class="muted t-desc">{c.description}</span>
+              </button>
+            {/each}
+          {/if}
+        {/each}
+      </div>
+    {/if}
+  {/if}
   {#if status === 'reconnecting' || status === 'connecting'}
     <span class="status">{status === 'connecting' ? 'Connecting…' : 'Reconnecting…'}</span>
   {:else if status === 'closed'}
@@ -216,5 +312,90 @@
     padding: 2px 8px;
     border-radius: 999px;
     box-shadow: 0 0 0 1px var(--line);
+  }
+  .term-tools {
+    position: absolute;
+    top: 8px;
+    right: 12px;
+    z-index: 6;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    opacity: 0.72;
+    transition: opacity 0.15s;
+  }
+  .term-tools:hover,
+  .term-tools:focus-within {
+    opacity: 1;
+  }
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--term-bg);
+    color: var(--fg-soft);
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .pill:hover,
+  .pill.on {
+    border-color: var(--ink);
+    color: var(--fg);
+  }
+  .t-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 19;
+  }
+  .t-menu {
+    position: absolute;
+    top: 36px;
+    right: 12px;
+    z-index: 20;
+    width: min(320px, calc(100vw - 24px));
+    max-height: min(65vh, 380px);
+    padding: 6px;
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .t-group {
+    padding: 6px 8px 2px;
+    font-size: 10.5px;
+  }
+  .t-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--fg);
+    font-size: 12.5px;
+    text-align: left;
+  }
+  .t-item:hover {
+    background: var(--bg-hover);
+  }
+  .t-name {
+    flex: none;
+    min-width: 86px;
+    font-size: 11.5px;
+    font-weight: 750;
+  }
+  .t-desc {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11.5px;
   }
 </style>

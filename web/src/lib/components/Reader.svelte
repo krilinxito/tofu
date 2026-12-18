@@ -4,12 +4,17 @@
   import Loading from './Loading.svelte'
   import { onDestroy, tick, untrack } from 'svelte'
   import { ApiError, type Daemon } from '../api'
+  import { clearAsk } from '../clear'
+  import { commandsFor, copyToClipboard, GROUP_LABELS, matchSlashCommands, type AgentCommand } from '../commands'
   import { blocks, shots, stepTitle } from '../conversation'
+  import { dialog } from '../dialog.svelte'
+  import { composeWithImages, extractImages, isSupportedImage, MAX_IMAGE_BYTES, shouldInterceptPaste } from '../images'
   import type { Mood } from '../mood'
   import { Conversation, drafts } from '../reader.svelte'
-  import { kindLabel, since, waitingText, waitsFor } from '../sessions'
+  import { kindLabel, since, waitingCommand, waitingText, waitsFor } from '../sessions'
   import { app } from '../state.svelte'
   import type { Agent, Answer, Prompt, Subagent } from '../types'
+  import { turnTokensText } from '../usage'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
   import Markdown from './Markdown.svelte'
@@ -178,9 +183,169 @@
   // svelte-ignore state_referenced_locally
   let text = $state(drafts.get(agent.id) ?? '')
   let box: HTMLTextAreaElement | undefined = $state()
+  let fileInput: HTMLInputElement | undefined = $state()
   let error = $state('')
   let stopping = $state(false)
+  let uploading = $state(false)
+  let dragging = $state(false)
+  let dragDepth = 0
+  let attached = $state<{ id: number; file: File; url: string; name: string }[]>([])
+  let nextAtt = 0
+  let copiedKey = $state('')
+  let copyTimer = 0
+  let cmdOpen = $state(false)
+  let slashIndex = $state(0)
   const touch = matchMedia('(pointer: coarse)').matches
+
+  const allCommands = $derived(commandsFor(agent.kind, 'chat'))
+  const slashMatches = $derived(talks && !agent.stopped ? matchSlashCommands(agent.kind, text) : [])
+  const lastUserKey = $derived.by(() => {
+    for (let i = list.length - 1; i >= 0; i--) {
+      if (list[i].type === 'user' && (list[i] as { item: { text?: string } }).item.text?.trim()) return list[i].key
+    }
+    return ''
+  })
+  const lastUserText = $derived.by(() => {
+    for (let i = conv.pending.length - 1; i >= 0; i--) {
+      if (conv.pending[i].text.trim()) return conv.pending[i].text.trim()
+    }
+    for (let i = list.length - 1; i >= 0; i--) {
+      const b = list[i]
+      if (b.type === 'user' && b.item.text?.trim()) return b.item.text.trim()
+    }
+    return ''
+  })
+
+  $effect(() => {
+    void slashMatches.length
+    slashIndex = 0
+  })
+
+  async function copyMsg(key: string, value: string) {
+    if (!(await copyToClipboard(value))) return
+    copiedKey = key
+    clearTimeout(copyTimer)
+    copyTimer = window.setTimeout(() => (copiedKey = ''), 1500)
+  }
+
+  async function editMessage(value: string, stopFirst = false) {
+    if (!talks || agent.stopped) return
+    if (stopFirst && agent.state === 'working' && !stopping) {
+      await stop()
+    }
+    text = value
+    cmdOpen = false
+    await tick()
+    if (box) {
+      box.focus()
+      box.selectionStart = box.selectionEnd = box.value.length
+    }
+  }
+
+  async function runCommand(cmd: AgentCommand) {
+    cmdOpen = false
+    if (!talks || agent.stopped) return
+    if (cmd.idleOnly && agent.state !== 'idle') {
+      error = `${cmd.label} only runs while ${name} is idle`
+      return
+    }
+    if (cmd.confirm) {
+      const ok = await dialog.confirm(
+        cmd.id === 'clear'
+          ? clearAsk(name, agent)
+          : { title: `Run ${cmd.label}?`, body: cmd.description, ok: `Run ${cmd.label}`, danger: true },
+      )
+      if (!ok) return
+    }
+    if (cmd.keys?.length) {
+      error = ''
+      await api.keys(session, agent.id, ...cmd.keys).catch((e) => (error = message(e)))
+      return
+    }
+    if (!cmd.send) return
+    if (cmd.fill) {
+      text = `${cmd.send} `
+      await tick()
+      if (box) {
+        box.focus()
+        box.selectionStart = box.selectionEnd = box.value.length
+      }
+      return
+    }
+    text = ''
+    error = ''
+    toEnd()
+    try {
+      const id = await conv.send(cmd.send, started)
+      if (cmd.menu || cmd.send.startsWith('/')) look++
+      forget(id)
+    } catch (e) {
+      error = message(e)
+      if (e instanceof ApiError && e.status === 409) look++
+    }
+  }
+
+  function addImages(files: File[]) {
+    if (!talks || agent.stopped) return
+    error = ''
+    for (const file of files) {
+      if (!isSupportedImage(file)) {
+        error = 'Only PNG, JPEG, GIF and WebP images are supported'
+        continue
+      }
+      if (file.size > MAX_IMAGE_BYTES) {
+        error = 'Image is too large (15 MB max)'
+        continue
+      }
+      attached = [...attached, { id: ++nextAtt, file, url: URL.createObjectURL(file), name: file.name || 'image.png' }]
+    }
+  }
+  function removeImage(id: number) {
+    const item = attached.find((x) => x.id === id)
+    if (item) URL.revokeObjectURL(item.url)
+    attached = attached.filter((x) => x.id !== id)
+  }
+  function clearImages() {
+    for (const x of attached) URL.revokeObjectURL(x.url)
+    attached = []
+  }
+  function onpaste(e: ClipboardEvent) {
+    if (!visible || !talks || agent.stopped) return
+    const target = e.target as HTMLElement | null
+    if (target && target !== box && target.matches('input, textarea')) return
+    const imgs = extractImages(e.clipboardData)
+    if (!imgs.length) return
+    if (shouldInterceptPaste(e.clipboardData)) e.preventDefault()
+    addImages(imgs)
+  }
+  function onpickfiles(e: Event) {
+    const input = e.currentTarget as HTMLInputElement
+    if (input.files?.length) addImages(Array.from(input.files))
+    input.value = ''
+  }
+  function ondragenter(e: DragEvent) {
+    if (!talks || agent.stopped || !e.dataTransfer?.types?.includes('Files')) return
+    e.preventDefault()
+    dragDepth++
+    dragging = true
+  }
+  function ondragover(e: DragEvent) {
+    if (!talks || agent.stopped || !e.dataTransfer?.types?.includes('Files')) return
+    e.preventDefault()
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+  }
+  function ondragleave() {
+    if (dragDepth > 0 && --dragDepth === 0) dragging = false
+  }
+  function ondrop(e: DragEvent) {
+    dragDepth = 0
+    dragging = false
+    if (!talks || agent.stopped) return
+    const imgs = extractImages(e.dataTransfer)
+    if (!imgs.length) return
+    e.preventDefault()
+    addImages(imgs)
+  }
 
   $effect(() => {
     if (text) drafts.set(agent.id, text)
@@ -204,17 +369,32 @@
 
   async function send() {
     const t = text.trim()
-    if (!t || !talks) return
-    text = ''
+    const imgs = [...attached]
+    if ((!t && !imgs.length) || !talks || uploading) return
     error = ''
+    let mentions: string[] = []
+    if (imgs.length) {
+      uploading = true
+      try {
+        mentions = await Promise.all(imgs.map((x) => api.uploadImage(session, agent.id, x.file).then((r) => r.mention)))
+      } catch (e) {
+        error = message(e)
+        uploading = false
+        return
+      }
+      uploading = false
+    }
+    const body = composeWithImages(t, mentions)
+    text = ''
+    clearImages()
     toEnd()
     try {
-      const id = await conv.send(t, started)
+      const id = await conv.send(body, started)
       if (t.startsWith('/')) look++ // it may open a menu
       forget(id)
     } catch (e) {
       error = message(e)
-      text = text ? `${t}\n${text}` : t
+      text = text ? `${body}\n${text}` : body
       if (e instanceof ApiError && e.status === 409) look++
     }
   }
@@ -230,6 +410,8 @@
   }
   onDestroy(() => {
     timers.forEach(clearTimeout)
+    clearTimeout(copyTimer)
+    clearImages()
     conv.dispose()
   })
 
@@ -239,6 +421,33 @@
     await api.keys(session, agent.id, 'Escape').catch((e) => (error = message(e)))
   }
   function onkeydown(e: KeyboardEvent) {
+    if (slashMatches.length) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        slashIndex = (slashIndex + 1) % slashMatches.length
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        slashIndex = (slashIndex - 1 + slashMatches.length) % slashMatches.length
+        return
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch)) {
+        e.preventDefault()
+        runCommand(slashMatches[slashIndex] ?? slashMatches[0])
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        text = ''
+        return
+      }
+    }
+    if (e.key === 'Escape' && cmdOpen) {
+      e.preventDefault()
+      cmdOpen = false
+      return
+    }
     if (e.key === 'Escape' && !step && agent.state === 'working' && !stopping) stop()
     // On a phone, Enter starts a new line: there's a button to send.
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) {
@@ -257,12 +466,29 @@
     auth_required: 'Sign in from the terminal',
     over_limit: 'Stopped at its budget',
   }
+  // Detect an open shell command in the live transcript too, so waiting works
+  // immediately even if PreToolUse wasn't integrated yet.
+  const openRun = $derived.by(() => {
+    if (phase !== 'working' || sub) return ''
+    if ((agent.subagents ?? []).some((s) => !s.ended_at)) return ''
+    const last = list[list.length - 1]
+    if (!last || last.type !== 'work') return ''
+    const s = last.steps[last.steps.length - 1]
+    if (!s || s.result || s.item.tool?.kind !== 'run') return ''
+    return stepTitle(s) || 'command'
+  })
+  const turnTok = $derived(sub ? null : turnTokensText(agent.turn_tokens))
   const line = $derived.by((): { mood: Mood; text: string } | null => {
     // What it last said it did is old news when its computer is gone.
     if (away && phase !== 'ended') return { mood: 'grumpy', text: `Can’t reach ${away}` }
     // In `tofu team wait` it only waits for its team (DESIGN §9.7).
     const waits = sub ? [] : waitsFor(agent)
     if (phase === 'working' && waits.length) return { mood: 'loaf', text: `${waitingText(waits)}…` }
+    // Running a shell command without generating tokens: wait like in orchestra mode.
+    const waitCmd = sub ? '' : waitingCommand(agent) || openRun
+    if (phase === 'working' && waitCmd) {
+      return { mood: 'loaf', text: waitCmd === 'command' ? 'Waiting for command…' : `Waiting: ${waitCmd}…` }
+    }
     // Between an answer and the agent's next move it's working too.
     if (phase === 'working' || (asking && !prompt && misses <= 3)) return { mood: 'walking', text: 'Working…' }
     if (phase === 'starting') return { mood: 'stretch', text: 'Waking up…' }
@@ -283,9 +509,10 @@
   const empty = $derived(conv.status !== 'loading' && !list.length && !conv.pending.length)
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && visible && (picked = '')} />
+<svelte:window onkeydown={(e) => e.key === 'Escape' && visible && (picked = '')} {onpaste} />
 
-<div class="reader" class:hidden={!visible} bind:clientWidth={width}>
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="reader" class:hidden={!visible} class:dragging bind:clientWidth={width} {ondragenter} {ondragover} {ondragleave} {ondrop}>
   <div class="main">
     {#if sub}
       <div class="subhead">
@@ -319,12 +546,33 @@
               onpick={wide ? (id) => (picked = picked === id ? '' : id) : undefined}
             />
           {:else if b.type === 'user'}
+            {@const msgText = (b.item.text ?? '').trim()}
+            {@const isLastUser = b.key === lastUserKey}
             {#if b.item.images}<div class="sent"><Shots {conv} shots={shots(b.item)} /></div>{/if}
-            {#if b.item.text || b.item.files}
-              <div class="user" title={b.item.at ? new Date(b.item.at).toLocaleString() : undefined}>
-                <span>{(b.item.text ?? '').trim()}</span>
-                {#if b.item.files}<span class="attached"><Icon name="file" size={13} />{b.item.files > 1 ? `${b.item.files} files` : 'File'}</span>{/if}
-                {#if b.item.cut}<span class="attached">Shortened</span>{/if}
+            {#if msgText || b.item.files}
+              <div class="user-wrap">
+                <div class="user" title={b.item.at ? new Date(b.item.at).toLocaleString() : undefined}>
+                  <span>{msgText}</span>
+                  {#if b.item.files}<span class="attached"><Icon name="file" size={13} />{b.item.files > 1 ? `${b.item.files} files` : 'File'}</span>{/if}
+                  {#if b.item.cut}<span class="attached">Shortened</span>{/if}
+                </div>
+                {#if msgText}
+                  <div class="msg-acts right">
+                    <button class="act" title="Copy message" onclick={() => copyMsg(b.key, msgText)}>
+                      <Icon name={copiedKey === b.key ? 'check' : 'copy'} size={13} />
+                    </button>
+                    {#if talks && !agent.stopped}
+                      <button
+                        class="act"
+                        title={isLastUser && agent.state === 'working' ? 'Stop and edit message' : 'Edit and resend'}
+                        onclick={() => editMessage(msgText, isLastUser && agent.state === 'working')}
+                      >
+                        <Icon name="pencil" size={13} />
+                        {#if isLastUser && agent.state === 'working'}<span>Stop &amp; edit</span>{/if}
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
               </div>
             {/if}
           {:else if b.type === 'note'}
@@ -332,14 +580,43 @@
           {:else if b.type === 'plan'}
             <div class="plan"><Markdown text={b.item.tool?.detail ?? ''} /></div>
           {:else}
-            <Markdown text={b.item.text ?? ''} />
+            {@const ansText = b.item.text ?? ''}
+            <div class="assistant-wrap">
+              <Markdown text={ansText} />
+              {#if ansText.trim()}
+                <div class="msg-acts">
+                  <button class="act" title="Copy response" onclick={() => copyMsg(b.key, ansText)}>
+                    <Icon name={copiedKey === b.key ? 'check' : 'copy'} size={13} />
+                    {#if copiedKey === b.key}<span>Copied</span>{/if}
+                  </button>
+                </div>
+              {/if}
+            </div>
           {/if}
         {/each}
         {#each conv.pending as p (p.id)}
-          <div class="user pending"><span>{p.text}</span></div>
+          <div class="user-wrap">
+            <div class="user pending"><span>{p.text}</span></div>
+            <div class="msg-acts right">
+              <button class="act" title="Copy message" onclick={() => copyMsg(`p:${p.id}`, p.text)}>
+                <Icon name={copiedKey === `p:${p.id}` ? 'check' : 'copy'} size={13} />
+              </button>
+              {#if talks && !agent.stopped}
+                <button class="act" title="Stop and edit message" onclick={() => editMessage(p.text, agent.state === 'working')}>
+                  <Icon name="pencil" size={13} /><span>Stop &amp; edit</span>
+                </button>
+              {/if}
+            </div>
+          </div>
         {/each}
         {#if line}
-          <div class="status"><Cat mood={line.mood} size={40} /><span>{line.text}</span></div>
+          <div class="status">
+            <Cat mood={line.mood} size={40} />
+            <span class="st-text">{line.text}</span>
+            {#if line.mood === 'walking' && turnTok}
+              <span class="tok mono" title={turnTok.title}>{turnTok.label}</span>
+            {/if}
+          </div>
         {/if}
         {#if silent}
           <div class="silent">
@@ -364,22 +641,115 @@
           {#if onterminal}<button class="btn outline" onclick={onterminal}><Icon name="terminal" size={14} />Open terminal</button>{/if}
         </div>
       {:else if talks}
-        <form class="composer" onsubmit={(e) => (e.preventDefault(), send())}>
-          <textarea
-            bind:this={box}
-            bind:value={text}
-            rows="1"
-            placeholder={agent.stopped ? 'Raise its budget to send it more' : `Message ${name}`}
-            disabled={agent.stopped}
-            {onkeydown}
-            maxlength="20000"
-          ></textarea>
-          {#if agent.state === 'working' && !text.trim()}
-            <button type="button" class="round" title="Stop" disabled={stopping} onclick={stop}><Icon name="square" size={13} stroke={2.4} /></button>
-          {:else}
-            <!-- Keeps the keyboard open on a phone. -->
-            <button class="round" title="Send" disabled={!text.trim()} onpointerdown={(e) => e.preventDefault()}><Icon name="arrow-up" size={17} stroke={2.2} /></button>
+        {#if slashMatches.length}
+          <div class="palette surface scroll" role="listbox" aria-label="Slash commands">
+            {#each slashMatches as c, i (c.id)}
+              <button
+                type="button"
+                class="cmd-row"
+                class:sel={i === slashIndex}
+                class:dim={c.idleOnly && agent.state !== 'idle'}
+                onpointerdown={(e) => e.preventDefault()}
+                onclick={() => runCommand(c)}
+              >
+                <span class="mono cmd-name">{c.label}</span>
+                <span class="cmd-desc muted">{c.description}</span>
+              </button>
+            {/each}
+          </div>
+        {:else if cmdOpen}
+          <div class="cmd-scrim" role="presentation" onclick={() => (cmdOpen = false)}></div>
+          <div class="palette surface scroll" role="menu" aria-label="CLI commands">
+            <div class="pal-head">
+              <strong>{name} commands</strong>
+              <span class="muted small">Typed into the agent CLI</span>
+            </div>
+            {#each ['context', 'mode', 'workflow', 'tools', 'keys'] as const as g (g)}
+              {@const groupCmds = allCommands.filter((c) => c.group === g)}
+              {#if groupCmds.length}
+                <div class="pal-group label">{GROUP_LABELS[g]}</div>
+                {#each groupCmds as c (c.id)}
+                  <button
+                    type="button"
+                    class="cmd-row"
+                    class:dim={c.idleOnly && agent.state !== 'idle'}
+                    onclick={() => runCommand(c)}
+                  >
+                    <span class="mono cmd-name">{c.label}</span>
+                    <span class="cmd-desc muted">{c.description}</span>
+                  </button>
+                {/each}
+              {/if}
+            {/each}
+          </div>
+        {/if}
+        <form class="composer" class:has-imgs={attached.length > 0} onsubmit={(e) => (e.preventDefault(), send())}>
+          {#if attached.length}
+            <div class="thumbs">
+              {#each attached as img (img.id)}
+                <div class="thumb">
+                  <img src={img.url} alt={img.name} />
+                  <button type="button" class="rm" title="Remove image" onclick={() => removeImage(img.id)}>
+                    <Icon name="x" size={11} stroke={2.4} />
+                  </button>
+                </div>
+              {/each}
+            </div>
           {/if}
+          <div class="row-in">
+            <input
+              bind:this={fileInput}
+              type="file"
+              accept="image/png,image/jpeg,image/gif,image/webp"
+              multiple
+              hidden
+              onchange={onpickfiles}
+            />
+            <button
+              type="button"
+              class="attach"
+              title="Attach image (or paste / drop)"
+              disabled={agent.stopped || uploading}
+              onclick={() => fileInput?.click()}
+            >
+              <Icon name="image" size={17} />
+            </button>
+            <button
+              type="button"
+              class="attach slash-btn mono"
+              class:on={cmdOpen}
+              title="CLI commands (/compact, /model, /plan, Shift+Tab…)"
+              disabled={agent.stopped || uploading}
+              aria-expanded={cmdOpen}
+              onclick={() => (cmdOpen = !cmdOpen)}
+            >/</button>
+            <textarea
+              bind:this={box}
+              bind:value={text}
+              rows="1"
+              placeholder={agent.stopped ? 'Raise its budget to send it more' : `Message ${name} (or / for commands)`}
+              disabled={agent.stopped || uploading}
+              {onkeydown}
+              maxlength="20000"
+            ></textarea>
+            {#if agent.state === 'working' && !text.trim() && !attached.length}
+              {#if lastUserText}
+                <button
+                  type="button"
+                  class="attach"
+                  title="Stop and edit last message"
+                  disabled={stopping}
+                  onclick={() => editMessage(lastUserText, true)}
+                >
+                  <Icon name="pencil" size={15} />
+                </button>
+              {/if}
+              <button type="button" class="round" title="Stop" disabled={stopping} onclick={stop}><Icon name="square" size={13} stroke={2.4} /></button>
+            {:else}
+              <!-- Keeps the keyboard open on a phone. -->
+              <button class="round" title="Send" disabled={(!text.trim() && !attached.length) || uploading} onpointerdown={(e) => e.preventDefault()}><Icon name="arrow-up" size={17} stroke={2.2} /></button>
+            {/if}
+          </div>
         </form>
       {:else if ended && !sub}
         <div class="bar">
@@ -507,13 +877,135 @@
     font-size: 12px;
     color: var(--muted);
   }
-  .user {
+  .user-wrap {
     align-self: flex-end;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
     max-width: 85%;
+    gap: 3px;
+  }
+  .user {
+    max-width: 100%;
     padding: 9px 15px;
     border-radius: 18px 18px 5px 18px;
     background: var(--bg-active);
     overflow-wrap: anywhere;
+  }
+  .assistant-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .msg-acts {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .msg-acts.right {
+    justify-content: flex-end;
+  }
+  .user-wrap:hover .msg-acts,
+  .user-wrap:focus-within .msg-acts,
+  .assistant-wrap:hover .msg-acts,
+  .assistant-wrap:focus-within .msg-acts {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .msg-acts {
+      opacity: 0.75;
+    }
+  }
+  .act {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 24px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 650;
+  }
+  .act:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .cmd-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 14;
+  }
+  .palette {
+    position: relative;
+    z-index: 15;
+    max-height: 290px;
+    padding: 6px;
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+  .pal-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 10px 6px;
+    font-size: 12.5px;
+  }
+  .pal-head .small {
+    font-size: 11px;
+  }
+  .pal-group {
+    padding: 6px 10px 2px;
+    font-size: 10.5px;
+  }
+  .cmd-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    color: var(--fg);
+    font-size: 13px;
+    text-align: left;
+  }
+  .cmd-row:hover,
+  .cmd-row.sel {
+    background: var(--bg-hover);
+  }
+  .cmd-row.dim {
+    opacity: 0.45;
+  }
+  .cmd-name {
+    flex: none;
+    min-width: 96px;
+    font-size: 12px;
+    font-weight: 750;
+  }
+  .cmd-desc {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  .slash-btn {
+    font-size: 15px;
+    font-weight: 800;
+  }
+  .slash-btn.on {
+    background: var(--bg-active);
+    color: var(--fg);
   }
   .user > span:first-child {
     white-space: pre-wrap;
@@ -554,6 +1046,22 @@
     font-size: 13.5px;
     font-weight: 650;
     color: var(--muted);
+    min-width: 0;
+  }
+  .st-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .tok {
+    flex: none;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+    color: var(--fg-soft);
+    font-size: 11.5px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
   }
   .silent {
     display: flex;
@@ -598,13 +1106,81 @@
   }
   .composer {
     display: flex;
-    align-items: flex-end;
+    flex-direction: column;
     gap: 6px;
     padding: 5px;
     border: var(--stroke) solid var(--line);
     border-radius: 23px;
     background: var(--bg-raise);
     transition: border-color 0.12s;
+  }
+  .composer.has-imgs {
+    border-radius: 18px;
+  }
+  .reader.dragging .composer {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 22%, transparent);
+  }
+  .thumbs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 4px 6px 0;
+  }
+  .thumb {
+    position: relative;
+    width: 56px;
+    height: 56px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    overflow: hidden;
+    background: var(--bg-side);
+  }
+  .thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .thumb .rm {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--ink) 80%, transparent);
+    color: var(--bg);
+    cursor: pointer;
+  }
+  .row-in {
+    display: flex;
+    align-items: flex-end;
+    gap: 4px;
+  }
+  .attach {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 33px;
+    height: 33px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--muted);
+  }
+  .attach:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .attach:disabled {
+    opacity: 0.3;
+    cursor: default;
   }
   .composer:focus-within {
     border-color: var(--ink);
@@ -613,7 +1189,7 @@
     flex: 1;
     min-width: 0;
     max-height: 34vh;
-    padding: 5px 4px 5px 12px;
+    padding: 5px 4px;
     border: 0;
     background: none;
     outline: none;

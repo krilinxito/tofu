@@ -53,8 +53,23 @@ export function groupByProject(xs: DeviceSession[], projects: { device: string; 
 
 export const liveAgents = (s: Session): Agent[] => s.agents.filter((a) => a.state !== 'ended')
 
-export const kindLabel: Record<string, string> = { claude: 'Claude Code', agy: 'Antigravity', shell: 'Shell' }
-export const kindShort: Record<string, string> = { claude: 'cc', agy: 'agy', shell: 'sh' }
+export const kindLabel: Record<string, string> = {
+  claude: 'Claude Code',
+  agy: 'Antigravity',
+  opencode: 'OpenCode',
+  codex: 'Codex',
+  shell: 'Shell',
+}
+export const kindShort: Record<string, string> = {
+  claude: 'cc',
+  agy: 'agy',
+  opencode: 'oc',
+  codex: 'cx',
+  shell: 'sh',
+}
+
+/** Agents with a structured transcript reader (others run directly in terminal view). */
+export const hasReader = (kind: string): boolean => kind === 'claude' || kind === 'agy'
 
 export const stateLabel: Record<AgentState | 'empty', string> = {
   starting: 'Starting',
@@ -73,23 +88,45 @@ export const stateLabel: Record<AgentState | 'empty', string> = {
 export const waitsFor = (a: Pick<Agent, 'state' | 'waiting'>): string[] =>
   a.state === 'working' && a.waiting?.length ? a.waiting : []
 
+/** A command/tool the agent is waiting on without spending model tokens. */
+export const waitingCommand = (a: Pick<Agent, 'state' | 'waiting_cmd'>): string =>
+  a.state === 'working' && a.waiting_cmd ? a.waiting_cmd : ''
+
 const roleName = (r: string) => r[0].toUpperCase() + r.slice(1)
 
 /** "Waiting for Frontend, Reviewer". */
 export const waitingText = (roles: string[]) => `Waiting for ${roles.map(roleName).join(', ')}`
 
-/** An agent's state in words, waiting on its team included. */
-export function agentStateText(a: Pick<Agent, 'state' | 'waiting'>): string {
-  const w = waitsFor(a)
-  return w.length ? waitingText(w) : (stateLabel[a.state] ?? a.state)
+/** Human text for whatever an agent is waiting on (team or running command), '' if not waiting. */
+export function waitingLabel(a: Pick<Agent, 'state' | 'waiting' | 'waiting_cmd'>): string {
+  const roles = waitsFor(a)
+  if (roles.length) return waitingText(roles)
+  const cmd = waitingCommand(a)
+  if (!cmd) return ''
+  return cmd === 'command' ? 'Waiting for command' : `Waiting: ${cmd}`
 }
 
-/** A session that only works because its agents wait on each other: every
- *  working agent waits on its team. (Its workers then work, so this holds
- *  only between a handoff and its agent's start, or while one is stuck.) */
+/** True when a working agent is waiting (on its team or a running command) rather than generating tokens. */
+export const isWaiting = (a: Pick<Agent, 'state' | 'waiting' | 'waiting_cmd'>): boolean =>
+  waitsFor(a).length > 0 || !!waitingCommand(a)
+
+/** An agent's state in words, waiting on its team or command included. */
+export function agentStateText(a: Pick<Agent, 'state' | 'waiting' | 'waiting_cmd'>): string {
+  return waitingLabel(a) || stateLabel[a.state] || a.state
+}
+
+/** A session that only works because its agents wait (on their team or a command). */
 export function sessionWaits(s: Session): boolean {
   const working = liveAgents(s).filter((a) => a.state === 'working')
-  return working.length > 0 && working.every((a) => waitsFor(a).length > 0)
+  return working.length > 0 && working.every(isWaiting)
+}
+
+/** Tooltip label when a session is only waiting. */
+export function sessionWaitingLabel(s: Session): string {
+  if (!sessionWaits(s)) return ''
+  const working = liveAgents(s).filter((a) => a.state === 'working')
+  if (working.some((a) => waitsFor(a).length > 0)) return 'Waiting for its team'
+  return 'Waiting for command'
 }
 
 export function sessionTitle(s: Session): string {

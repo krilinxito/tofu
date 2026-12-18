@@ -32,6 +32,7 @@ const (
 	SubStopped                  // Sub stopped
 	Snapshot                    // full picture: State, Confirm and Subs (agy)
 	Closed                      // the conversation ended
+	ToolStarted                 // a command tool started (Owner, Key=tool_use_id, Detail=label)
 )
 
 // Event is one thing that happened. Which fields are set depends on Type.
@@ -39,9 +40,11 @@ type Event struct {
 	Type    Type
 	Owner   string // subagent id, "" = the agent itself
 	Key     string // what is being waited for, e.g. a tool name
+	Detail  string // optional short label (e.g. command description)
 	Marker  float64
 	State   State
 	Confirm bool
+	ToolUse bool // agy: currently running a tool (not generating tokens)
 	Sub     Subagent
 	Subs    []Subagent
 }

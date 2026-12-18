@@ -61,7 +61,34 @@ export function roleSlug(s: string): string {
 }
 
 export const MAX_DEPTH = 4 // levels of leads under the orchestrator
+export const MAX_MEMBERS = 16
+export const MAX_PER_ROLE = 6
 export const MAX_CONTEXT = 6000
+
+/** Picks a unique slug like "role-2" or "worker-2". */
+export function nextRoleName(members: Member[], base = 'role'): string {
+  const clean = roleSlug(base) || 'role'
+  const used = new Set(members.map((m) => m.role))
+  if (!used.has(clean) && clean !== ORCHESTRATOR) return clean
+  let n = 2
+  while (used.has(`${clean}-${n}`)) n++
+  return `${clean}-${n}`.slice(0, 24)
+}
+
+/** Clones a role with its model, instructions and lead, placed beside it. */
+export function duplicateRole(members: Member[], role: string): { members: Member[]; created: string } | null {
+  if (members.length >= MAX_MEMBERS) return null
+  const src = members.find((m) => m.role === role)
+  if (!src || src.role === ORCHESTRATOR) return null
+  const created = nextRoleName(members, src.role.replace(/-\d+$/, ''))
+  const copy: Member = {
+    ...src,
+    role: created,
+    x: (src.x ?? 12) + NODE_W + 20,
+    y: src.y ?? 116,
+  }
+  return { members: [...members, copy], created }
+}
 
 /** The role that hands this one its tasks ('' for the orchestrator). */
 export const leadOf = (m: Member) => (m.role === ORCHESTRATOR ? '' : m.reports_to || ORCHESTRATOR)
@@ -134,7 +161,7 @@ export function teamProblem(members: Member[]): string {
   const roles = members.map((m) => m.role)
   if (roles.filter((r) => r === ORCHESTRATOR).length !== 1) return 'A team needs one orchestrator.'
   if (members.length < 2) return 'Add at least one role under the orchestrator.'
-  if (members.length > 8) return 'Up to 7 roles under the orchestrator.'
+  if (members.length > MAX_MEMBERS) return `Up to ${MAX_MEMBERS - 1} roles under the orchestrator.`
   for (const r of roles) {
     if (!/^[a-z0-9][a-z0-9-]{0,23}$/.test(r)) return `“${r || '(empty)'}” is not a role name: letters, digits and -.`
     if (roles.indexOf(r) !== roles.lastIndexOf(r)) return `The role “${r}” is there twice.`

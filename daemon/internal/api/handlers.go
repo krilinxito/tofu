@@ -136,6 +136,9 @@ func (s *Server) createSession(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &o) {
 		return
 	}
+	if p, err := s.Projects.Get(r.Context(), o.Project); err == nil {
+		s.changes.EnsureBaseline(p.ID, p.Root)
+	}
 	v, err := s.Registry.Create(r.Context(), o)
 	if err != nil {
 		// Also when its first agent failed: the session isn't kept then.

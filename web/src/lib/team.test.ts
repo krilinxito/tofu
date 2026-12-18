@@ -4,8 +4,10 @@ import {
   architecture,
   brief,
   canReport,
+  duplicateRole,
   fromTemplate,
   inOrder,
+  nextRoleName,
   NODE_W,
   renamed,
   roleBrief,
@@ -125,5 +127,15 @@ describe('team', () => {
     expect(at('backend').x).toBe(at('db').x) // over its only report
     expect(at('frontend').x).toBeGreaterThanOrEqual(at('db').x! + NODE_W)
     expect(at('orchestrator').x).toBe((at('backend').x! + at('frontend').x!) / 2)
+  })
+
+  it('duplicates roles with unique names and preserves lead and instructions', () => {
+    const res = duplicateRole(chart(), 'db')
+    expect(res?.created).toBe('db-2')
+    const dup = res?.members.find((m) => m.role === 'db-2')
+    expect(dup?.reports_to).toBe('backend')
+    expect(dup?.context).toBe('Postgres only.')
+    expect(duplicateRole(chart(), 'orchestrator')).toBeNull()
+    expect(nextRoleName(chart(), 'backend')).toBe('backend-2')
   })
 })

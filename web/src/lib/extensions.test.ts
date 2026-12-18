@@ -46,4 +46,18 @@ describe('extensions matrix', () => {
     expect(commandOf('agy', 'mcp', 'db', ex)).toEqual(['agy mcp add --env API_KEY=… db -- npx -y pkg'])
     expect(commandOf('claude', 'mcp', 'db', ex)[0]).toContain('add-json --scope user db')
   })
+
+  it('marks incompatible MCP servers as n/a with reasons', () => {
+    const sse = item('claude', 'mcp', 'stream', 's1', {
+      transport: 'sse',
+      incompatible: { agy: 'agy does not support SSE MCP servers (only stdio and http)' },
+    })
+    const rs2 = rows([pc('claude'), pc('agy'), lap('claude')], new Map([['pc claude', [sse]]]))
+    expect(rs2[0].transport).toBe('sse')
+    expect(rs2[0].cells.map((c) => c.state)).toEqual(['same', 'n/a', 'missing'])
+    expect(rs2[0].cells[1].reason).toContain('SSE')
+    expect(canReceive(rs2[0], rs2[0].cells[1])).toBe(false)
+    expect(canReceive(rs2[0], rs2[0].cells[2])).toBe(true)
+    expect(commandOf('agy', 'mcp', 'stream', { type: 'mcp', server: { transport: 'sse', url: 'https://x/sse' } })).toEqual([])
+  })
 })

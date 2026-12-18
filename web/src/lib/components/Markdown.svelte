@@ -1,12 +1,39 @@
 <script lang="ts">
+  import { copyToClipboard } from '../commands'
   import { markdown } from '../markdown'
 
   let { text }: { text: string } = $props()
   const html = $derived(markdown(text))
+  let box: HTMLDivElement | undefined = $state()
+
+  $effect(() => {
+    void html
+    if (!box) return
+    for (const pre of box.querySelectorAll('pre')) {
+      if (pre.querySelector(':scope > .cp')) continue
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.className = 'cp'
+      btn.textContent = 'Copy'
+      btn.title = 'Copy code'
+      btn.addEventListener('click', async () => {
+        const code = pre.querySelector('code')?.textContent ?? pre.textContent ?? ''
+        if (await copyToClipboard(code)) {
+          btn.textContent = 'Copied'
+          btn.classList.add('ok')
+          setTimeout(() => {
+            btn.textContent = 'Copy'
+            btn.classList.remove('ok')
+          }, 1500)
+        }
+      })
+      pre.appendChild(btn)
+    }
+  })
 </script>
 
 <!-- markdown() escapes HTML and only links to web addresses. -->
-<div class="md">{@html html}</div>
+<div class="md" bind:this={box}>{@html html}</div>
 
 <style>
   .md {
@@ -51,12 +78,46 @@
     background: var(--bg-hover);
   }
   :global(.md pre) {
+    position: relative;
     padding: 10px 12px;
     border-radius: var(--r);
     background: var(--bg-side);
     overflow-x: auto;
     scrollbar-width: thin;
     scrollbar-color: var(--line) transparent;
+  }
+  :global(.md pre .cp) {
+    position: sticky;
+    float: right;
+    top: 4px;
+    right: 4px;
+    margin: -4px -4px 4px 8px;
+    padding: 2px 8px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--bg-raise);
+    color: var(--fg-soft);
+    font: 650 11px/1.4 var(--font-ui);
+    opacity: 0;
+    transition: opacity 0.12s;
+    cursor: pointer;
+  }
+  :global(.md pre:hover .cp),
+  :global(.md pre .cp:focus-visible),
+  :global(.md pre .cp.ok) {
+    opacity: 1;
+  }
+  :global(.md pre .cp:hover) {
+    color: var(--fg);
+    border-color: var(--ink);
+  }
+  :global(.md pre .cp.ok) {
+    color: var(--green);
+  }
+  @media (hover: none) {
+    :global(.md pre .cp) {
+      opacity: 0.85;
+    }
   }
   :global(.md pre code) {
     padding: 0;

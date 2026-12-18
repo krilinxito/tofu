@@ -36,12 +36,27 @@
   // Effort the agent doesn't take is dropped when the kind changes, and so
   // is one next to a model that fixes its own.
   $effect(() => {
+    if (model && kind === 'opencode') model = undefined
     if (effort && (at.fixed || !(efforts[kind] ?? []).includes(effort))) effort = undefined
     if (mode && kind !== 'agy') mode = undefined
   })
 </script>
 
-{#if kind !== 'shell'}
+{#if kind === 'opencode'}
+  <p class="muted hint">OpenCode runs in terminal view. Switch models inside it with <span class="mono">/models</span>.</p>
+{:else if kind === 'codex'}
+  <div class="spec">
+    <label>
+      <span class="label">Model (optional)</span>
+      <input
+        class="field"
+        placeholder="Default (or e.g. gpt-5-codex, o4-mini)"
+        value={model ?? ''}
+        oninput={(e) => (model = e.currentTarget.value.trim() || undefined)}
+      />
+    </label>
+  </div>
+{:else if kind !== 'shell'}
   <div class="spec">
     <label>
       <span class="label">Model</span>
@@ -51,13 +66,15 @@
         {#each choices as c (c.key)}<option value={c.key}>{c.name}</option>{/each}
       </select>
     </label>
-    <label>
-      <span class="label">Effort</span>
-      <select class="field" value={at.fixed ?? effort ?? ''} onchange={pickEffort}>
-        {#if !at.fixed}<option value="">Default</option>{/if}
-        {#each levels as e (e)}<option value={e}>{e}</option>{/each}
-      </select>
-    </label>
+    {#if levels.length}
+      <label>
+        <span class="label">Effort</span>
+        <select class="field" value={at.fixed ?? effort ?? ''} onchange={pickEffort}>
+          {#if !at.fixed}<option value="">Default</option>{/if}
+          {#each levels as e (e)}<option value={e}>{e}</option>{/each}
+        </select>
+      </label>
+    {/if}
     {#if kind === 'agy'}
       <label>
         <span class="label">Permissions</span>
@@ -84,9 +101,15 @@
   .label {
     font-size: 11px;
   }
-  select {
+  select,
+  input {
     height: 34px;
     padding: 0 8px;
     min-width: 0;
+  }
+  .hint {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.4;
   }
 </style>

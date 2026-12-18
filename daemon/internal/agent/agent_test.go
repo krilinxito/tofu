@@ -33,7 +33,7 @@ func TestFixtures(t *testing.T) {
 		{"claude/UserPromptSubmit.json", "claude", SourceHook, []Type{Prompted}},
 		{"claude/PermissionRequest.json", "claude", SourceHook, []Type{Waiting}},
 		{"claude/PostToolUse.json", "claude", SourceHook, []Type{Resolved}},
-		{"claude/PreToolUse.json", "claude", SourceHook, nil}, // not registered
+		{"claude/PreToolUse.json", "claude", SourceHook, []Type{ToolStarted}},
 		{"claude/Notification.json", "claude", SourceHook, []Type{Waiting}},
 		{"claude/Stop.json", "claude", SourceHook, []Type{TurnDone}},
 		{"claude/Interrupt.json", "claude", SourceHook, []Type{Interrupted}},
@@ -107,7 +107,7 @@ func TestClaudeSubDescription(t *testing.T) {
 
 func TestAgyDetails(t *testing.T) {
 	b, _ := Parse("agy", SourceStatusline, sample(t, "agy/statusline-tool_use-confirm.json"))
-	if e := b.Events[0]; !e.Confirm || e.State != StateWorking {
+	if e := b.Events[0]; !e.Confirm || e.State != StateWorking || !e.ToolUse {
 		t.Errorf("%+v", e)
 	}
 	b, _ = Parse("agy", SourceStatusline, sample(t, "agy/statusline-working-subagent.json"))

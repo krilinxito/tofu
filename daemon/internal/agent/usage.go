@@ -90,16 +90,16 @@ func UsageOf(kind string, line []byte) (Call, bool) {
 			CacheRead: get[int64](f, "cache_read_tokens"),
 		}
 		return Call{
-			ID: strconv.FormatInt(get[int64](f, "step_index"), 10), Pool: agyPool(f.str("model")),
+			ID: strconv.FormatInt(get[int64](f, "step_index"), 10), Pool: AgyPool(f.str("model")),
 			At: when(f.str("created_at")), Tokens: t,
 		}, t.Total() > 0
 	}
 	return Call{}, false
 }
 
-// agyPool is the quota a model of agy counts against: Gemini models have
+// AgyPool is the quota a model of agy counts against: Gemini models have
 // their own, everything else ("Claude and GPT models") shares the other.
-func agyPool(model string) string {
+func AgyPool(model string) string {
 	if strings.Contains(strings.ToLower(model), "gemini") {
 		return "agy-gemini"
 	}

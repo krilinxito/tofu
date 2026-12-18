@@ -30,6 +30,7 @@ type track struct {
 	base    string          // state without open waits and running subagents
 	waits   map[wait]bool   // what the agent is blocked on
 	running map[string]bool // subagents that haven't stopped
+	cmd     string          // running command/tool label while not spending tokens
 	marker  float64         // last progress marker
 	last    time.Time       // newest turn change applied
 	authAt  time.Time       // when agy started signing in, if it hasn't finished
@@ -136,6 +137,7 @@ func (r *Registry) Observe(ctx context.Context, agentID, kind string, at time.Ti
 		t.closed = false
 	}
 	subsChanged := false
+	prevCmd := t.cmd
 	for _, e := range b.Events {
 		// Hooks run in parallel, so a report can arrive after a newer one.
 		// Subagents are tracked regardless; states only move forward.
@@ -152,7 +154,18 @@ func (r *Registry) Observe(ctx context.Context, agentID, kind string, at time.Ti
 			r.applyState(&a, t, e, old.State)
 		}
 	}
-	if err := r.saveObserved(ctx, old, a, t, subsChanged, false); err != nil {
+	cmdNow := ""
+	if t.state() == StateWorking && len(t.running) == 0 {
+		cmdNow = t.cmd
+	}
+	cmdChanged := cmdNow != prevCmd
+	if cmdNow != "" {
+		r.waitingCmd.Store(a.ID, cmdNow)
+	} else {
+		r.waitingCmd.Delete(a.ID)
+	}
+	r.syncTurnBase(ctx, a.ID, old.State, t.state())
+	if err := r.saveObserved(ctx, old, a, t, subsChanged || cmdChanged, false); err != nil {
 		return err
 	}
 	if err := r.measure(ctx, a, b.Quota); err != nil {
@@ -189,30 +202,41 @@ func (r *Registry) applyState(a *store.Agent, t *track, e agent.Event, prev stri
 			t.base = StateIdle
 		}
 	case agent.Prompted:
-		t.base, a.Attention = StateWorking, false
+		t.base, a.Attention, t.cmd = StateWorking, false, ""
 		t.resolveOwner("")
+	case agent.ToolStarted:
+		if e.Owner == "" {
+			if e.Detail != "" {
+				t.cmd = e.Detail
+			} else {
+				t.cmd = "command"
+			}
+		}
 	case agent.Waiting:
 		if e.Key != "" || len(t.waits) == 0 {
 			t.waits[wait{e.Owner, e.Key}] = true
 		}
 	case agent.Resolved:
 		t.resolve(e.Owner, e.Key)
+		if e.Owner == "" {
+			t.cmd = ""
+		}
 	case agent.TurnDone:
-		t.base = StateIdle
+		t.base, t.cmd = StateIdle, ""
 		t.resolveOwner("")
 		if t.state() == StateIdle && prev != StateIdle {
 			a.Attention = true
 		}
 	case agent.Interrupted:
-		t.base = StateIdle
+		t.base, t.cmd = StateIdle, ""
 		t.resolveOwner("")
 	case agent.IdleNotice:
 		if t.base == StateWorking {
-			t.base = StateIdle
+			t.base, t.cmd = StateIdle, ""
 			t.resolveOwner("")
 		}
 	case agent.Failed:
-		t.base = StateError
+		t.base, t.cmd = StateError, ""
 		t.resolveOwner("")
 	case agent.AuthNeeded:
 		t.base = StateAuthRequired
@@ -242,12 +266,20 @@ func (r *Registry) applySnapshot(a *store.Agent, t *track, e agent.Event, prev s
 	}
 	switch e.State {
 	case agent.StateIdle:
-		t.base = StateIdle
+		t.base, t.cmd = StateIdle, ""
 	case agent.StateWorking:
 		t.base, a.Attention = StateWorking, false
+		if e.ToolUse {
+			if t.cmd == "" {
+				t.cmd = "command"
+			}
+		} else {
+			t.cmd = ""
+		}
 	case agent.StateError:
-		t.base = StateError
+		t.base, t.cmd = StateError, ""
 	case agent.StateAuth:
+		t.cmd = ""
 		if t.base != StateStarting {
 			t.base = StateAuthRequired
 		} else if t.authAt.IsZero() {
@@ -432,6 +464,11 @@ func (r *Registry) settleLocked(ctx context.Context, live []store.Agent) error {
 			return err
 		}
 		old := a
+		// Agents without observe-only hooks (opencode, codex) move from
+		// starting to idle shortly after launch so queued tasks are delivered.
+		if (a.Kind == "opencode" || a.Kind == "codex") && t.base == StateStarting && r.d.Now().Unix()-a.UpdatedAt >= 2 {
+			t.base = StateIdle
+		}
 		r.watchScreen(ctx, a, t)
 		if !t.authAt.IsZero() && r.d.Now().Sub(t.authAt) > authGrace {
 			t.base, t.authAt = StateAuthRequired, time.Time{}
@@ -457,8 +494,31 @@ func (r *Registry) settleLocked(ctx context.Context, live []store.Agent) error {
 		if err := r.saveObserved(ctx, old, a, t, named, false); err != nil {
 			return err
 		}
+		if a.State == StateWorking && r.d.Now().Sub(r.scanned[a.ID]) >= scanEvery {
+			if err := r.scanAgent(ctx, a, r.d.Now()); err != nil {
+				slog.Debug("usage", "agent", a.ID, "err", err)
+			}
+		}
 	}
 	return nil
+}
+
+// syncTurnBase remembers the agent's cumulative tokens when a new turn starts,
+// so fill() can report the tokens spent in the current turn.
+func (r *Registry) syncTurnBase(ctx context.Context, agentID, prev, next string) {
+	active := func(s string) bool { return s == StateWorking || s == StateNeedsInput }
+	switch {
+	case !active(prev) && active(next):
+		var sum agent.Tokens
+		if rows, err := r.d.Store.AgentUsage(ctx, agentID); err == nil {
+			for _, u := range rows {
+				sum = sum.Add(u.Tokens)
+			}
+		}
+		r.turnBase.Store(agentID, sum)
+	case !active(next):
+		r.turnBase.Delete(agentID)
+	}
 }
 
 // Seen clears the attention flag of a session's agents: the user has it open.

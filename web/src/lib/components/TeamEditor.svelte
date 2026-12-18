@@ -5,12 +5,16 @@
   import { kindLabel, kindShort } from '../sessions'
   import {
     MAX_CONTEXT,
+    MAX_MEMBERS,
+    MAX_PER_ROLE,
     ORCHESTRATOR,
     architecture,
     canReport,
+    duplicateRole,
     fromTemplate,
     inOrder,
     leadOf,
+    nextRoleName,
     placed,
     renamed,
     reportsOf,
@@ -26,24 +30,26 @@
   import TeamGraph from './TeamGraph.svelte'
 
   // The org chart of an orchestra (DESIGN §9.7, §13.1, ADR 0025): a graph of
-  // roles, each under the lead that hands it tasks. Roles under the same
-  // lead work side by side. It starts from a template or a saved blueprint
-  // (this device's or the project's), and can be saved as one: the
-  // architecture only, no goal.
+  // roles, each under the lead that hands it tasks. Used both in NewSession
+  // and (with live=true) to edit a running team.
   let {
     dev,
     project = '',
+    live = false,
     members = $bindable(),
     claudeAuto = $bindable(false),
     planFirst = $bindable(false),
     blueprint = $bindable(''),
+    renames = $bindable<Record<string, string>>({}),
   }: {
     dev: Dev
     project?: string
+    live?: boolean
     members: Member[]
     claudeAuto: boolean
-    planFirst: boolean
-    blueprint?: string // the name of the blueprint it came from
+    planFirst?: boolean
+    blueprint?: string
+    renames?: Record<string, string>
   } = $props()
 
   const kinds = $derived((dev.info?.agents ?? []).filter((k) => k !== 'shell'))
@@ -55,16 +61,73 @@
   let busy = $state(false)
   let error = $state('')
   let showBrief = $state(false)
+  let graph = $state<TeamGraph>()
+
+  // Undo / redo history for structural edits.
+  const MAX_HIST = 30
+  let past = $state.raw<Member[][]>([])
+  let future = $state.raw<Member[][]>([])
+  const clone = (ms: Member[]) => ms.map((m) => ({ ...m }))
+
+  function commit(next: Member[]) {
+    past = [...past.slice(-(MAX_HIST - 1)), clone(members)]
+    future = []
+    members = next
+  }
+  function undo() {
+    if (!past.length) return
+    future = [...future, clone(members)]
+    members = past[past.length - 1]
+    past = past.slice(0, -1)
+    if (!members.some((m) => m.role === selected)) selected = ORCHESTRATOR
+  }
+  function redo() {
+    if (!future.length) return
+    past = [...past, clone(members)]
+    members = future[future.length - 1]
+    future = future.slice(0, -1)
+    if (!members.some((m) => m.role === selected)) selected = ORCHESTRATOR
+  }
 
   const sel = $derived(members.find((m) => m.role === selected))
   const current = $derived(saved.find((b) => `d:${b.id}` === picked))
   const leads = $derived(sel ? members.filter((m) => m.role === leadOf(sel) || canReport(members, m.role, sel.role)) : [])
+  const otherDevices = $derived(
+    app.devices
+      .filter((d) => d.url !== dev.url)
+      .map((d) => {
+        const name = d.info?.name || d.name
+        const tags = (d.info?.tags ?? []).filter(Boolean)
+        return {
+          url: d.url,
+          value: name,
+          label: tags.length ? `${name} (${tags.join(', ')})` : name,
+        }
+      }),
+  )
+  const deviceTags = $derived.by(() => {
+    const seen = new Set(otherDevices.map((d) => d.value.toLowerCase()))
+    const tags: string[] = []
+    for (const d of app.devices) {
+      for (const raw of d.info?.tags ?? []) {
+        const t = raw.trim()
+        if (!t) continue
+        const low = t.toLowerCase()
+        if (seen.has(low)) continue
+        seen.add(low)
+        tags.push(t)
+      }
+    }
+    return tags
+  })
+  const knownDeviceValues = $derived(new Set([...otherDevices.map((d) => d.value), ...deviceTags]))
 
   if (!placed(untrack(() => members))) members = tidy(untrack(() => members))
 
   $effect(() => {
     const d = dev
     const p = project
+    if (live) return
     untrack(() => load(d, p))
   })
 
@@ -72,7 +135,7 @@
     error = ''
     try {
       saved = await d.api.blueprints()
-    } catch (e) {
+    } catch {
       saved = [] // an older daemon has none
     }
     try {
@@ -84,10 +147,11 @@
 
   function useTeam(id: string, ms: Member[], plan = false, name = '') {
     picked = id
-    members = placed(ms) ? ms.map((m) => ({ ...m })) : tidy(ms)
+    commit(placed(ms) ? ms.map((m) => ({ ...m })) : tidy(ms))
     planFirst = plan
     blueprint = name
     selected = ORCHESTRATOR
+    requestAnimationFrame(() => graph?.fit())
   }
   const useBlueprint = (prefix: string, b: Blueprint) => useTeam(`${prefix}:${b.id}`, b.team.members, !!b.team.plan_first, b.name)
 
@@ -95,35 +159,82 @@
     members = members.map((m) => (m.role === role ? { ...m, ...change } : m))
   }
 
-  function addRole() {
-    let n = members.length
-    while (members.some((m) => m.role === `role-${n}`)) n++
-    const role = `role-${n}`
-    const lead = sel && canReport([...members, { role, kind: 'agy' }], sel.role, role) ? sel.role : ORCHESTRATOR
+  function addRole(targetLead?: string, at?: { x: number; y: number }) {
+    if (members.length >= MAX_MEMBERS) return
+    const role = nextRoleName(members, 'role')
+    const wanted = targetLead ?? sel?.role ?? ORCHESTRATOR
+    const lead = canReport([...members, { role, kind: 'agy' }], wanted, role) ? wanted : ORCHESTRATOR
     const l = members.find((m) => m.role === lead)
     const below = reportsOf(members, lead)
-    const x = below.length ? Math.max(...below.map((m) => m.x ?? 0)) + 196 : (l?.x ?? 12)
-    members = [
+    const x = at ? at.x : below.length ? Math.max(...below.map((m) => m.x ?? 0)) + 196 : (l?.x ?? 12)
+    const y = at ? at.y : (l?.y ?? 12) + 104
+    commit([
       ...members,
-      { role, kind: kinds.includes('agy') ? 'agy' : kinds[0], max: 1, reports_to: lead === ORCHESTRATOR ? '' : lead, x, y: (l?.y ?? 12) + 104 },
-    ]
+      { role, kind: kinds.includes('agy') ? 'agy' : kinds[0] ?? 'claude', max: 1, reports_to: lead === ORCHESTRATOR ? '' : lead, x, y },
+    ])
     selected = role
   }
 
-  function remove(role: string) {
-    members = withoutRole(members, role)
-    selected = ORCHESTRATOR
+  function duplicate(role: string) {
+    const res = duplicateRole(members, role)
+    if (!res) return
+    commit(res.members)
+    selected = res.created
   }
 
-  function rename(from: string, value: string) {
-    const to = roleSlug(value)
-    if (!to || to === from || to === ORCHESTRATOR || members.some((m) => m.role === to)) return
-    members = renamed(members, from, to)
+  function remove(role: string) {
+    if (role === ORCHESTRATOR) return
+    commit(withoutRole(members, role))
+    if (selected === role) selected = ORCHESTRATOR
+  }
+
+  function rename(from: string, el: HTMLInputElement) {
+    const to = roleSlug(el.value)
+    if (!to || to === ORCHESTRATOR || (to !== from && members.some((m) => m.role === to))) {
+      error = to === ORCHESTRATOR ? '“orchestrator” is reserved.' : !to ? 'Use letters, digits or -.' : `“${to}” already exists.`
+      el.value = from
+      return
+    }
+    error = ''
+    if (to === from) {
+      el.value = from
+      return
+    }
+    // Track transitive renames for live teams: if A -> B -> C, map A -> C.
+    const nextRenames = { ...renames }
+    let orig = from
+    for (const [k, v] of Object.entries(nextRenames)) {
+      if (v === from) {
+        orig = k
+        break
+      }
+    }
+    if (orig === to) delete nextRenames[orig]
+    else nextRenames[orig] = to
+    renames = nextRenames
+
+    commit(renamed(members, from, to))
     selected = to
   }
 
   function connect(lead: string, report: string) {
-    update(report, { reports_to: lead === ORCHESTRATOR ? '' : lead })
+    if (!canReport(members, lead, report)) return
+    commit(members.map((m) => (m.role === report ? { ...m, reports_to: lead === ORCHESTRATOR ? '' : lead } : m)))
+  }
+
+  function tidyChart() {
+    commit(tidy(members))
+    requestAnimationFrame(() => graph?.fit())
+  }
+
+  function onkey(e: KeyboardEvent) {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+    if ((e.target as HTMLElement)?.matches('input, textarea, select')) return
+    if (e.key.toLowerCase() === 'z') {
+      e.preventDefault()
+      if (e.shiftKey) redo()
+      else undo()
+    }
   }
 
   async function act(f: () => Promise<void>) {
@@ -198,142 +309,206 @@
     })
 </script>
 
+<svelte:window onkeydown={onkey} />
+
 <div class="team">
-  <div class="from">
-    <span class="label">Start from</span>
-    <div class="templates" role="radiogroup" aria-label="Start from">
-      {#each templates as t (t.id)}
-        <button class="tpl" class:sel={picked === `t:${t.id}`} role="radio" aria-checked={picked === `t:${t.id}`} onclick={() => useTeam(`t:${t.id}`, fromTemplate(t))}>
-          <span class="tname">{t.name}</span>
-          <span class="muted small">{t.hint}</span>
-        </button>
-      {/each}
-      {#each saved as b (b.id)}
-        <button class="tpl" class:sel={picked === `d:${b.id}`} role="radio" aria-checked={picked === `d:${b.id}`} onclick={() => useBlueprint('d', b)}>
-          <span class="tname"><Icon name="workflow" size={12} /> {b.name}</span>
-          <span class="muted small">Saved · {b.team.members.length - 1} roles{b.team.plan_first ? ' · plans first' : ''}</span>
-        </button>
-      {/each}
-      {#each shared as b (b.id)}
-        <button class="tpl" class:sel={picked === `p:${b.id}`} role="radio" aria-checked={picked === `p:${b.id}`} onclick={() => useBlueprint('p', b)}>
-          <span class="tname"><Icon name="folder" size={12} /> {b.name}</span>
-          <span class="muted small">In this project · {b.team.members.length - 1} roles</span>
-        </button>
-      {/each}
+  {#if !live}
+    <div class="from">
+      <span class="label">Start from</span>
+      <div class="templates" role="radiogroup" aria-label="Start from">
+        {#each templates as t (t.id)}
+          <button class="tpl" class:sel={picked === `t:${t.id}`} role="radio" aria-checked={picked === `t:${t.id}`} onclick={() => useTeam(`t:${t.id}`, fromTemplate(t))}>
+            <span class="tname">{t.name}</span>
+            <span class="muted small">{t.hint}</span>
+          </button>
+        {/each}
+        {#each saved as b (b.id)}
+          <button class="tpl" class:sel={picked === `d:${b.id}`} role="radio" aria-checked={picked === `d:${b.id}`} onclick={() => useBlueprint('d', b)}>
+            <span class="tname"><Icon name="workflow" size={12} /> {b.name}</span>
+            <span class="muted small">Saved · {b.team.members.length - 1} roles{b.team.plan_first ? ' · plans first' : ''}</span>
+          </button>
+        {/each}
+        {#each shared as b (b.id)}
+          <button class="tpl" class:sel={picked === `p:${b.id}`} role="radio" aria-checked={picked === `p:${b.id}`} onclick={() => useBlueprint('p', b)}>
+            <span class="tname"><Icon name="folder" size={12} /> {b.name}</span>
+            <span class="muted small">In this project · {b.team.members.length - 1} roles</span>
+          </button>
+        {/each}
+      </div>
     </div>
-  </div>
+  {/if}
 
   <div class="bar">
-    <button class="btn small" onclick={addRole} disabled={members.length >= 8}><Icon name="plus" size={13} /> Add role</button>
-    <button class="btn small" onclick={() => (members = tidy(members))} title="Line the chart up as a tree"><Icon name="workflow" size={13} /> Tidy</button>
+    <button class="btn small" onclick={() => addRole()} disabled={members.length >= MAX_MEMBERS}><Icon name="plus" size={13} /> Add role</button>
+    <button class="btn small" onclick={tidyChart} title="Line the chart up as a tree"><Icon name="workflow" size={13} /> Tidy</button>
+    <button class="btn small" onclick={undo} disabled={!past.length} title="Undo (Ctrl+Z)">Undo</button>
+    <button class="btn small" onclick={redo} disabled={!future.length} title="Redo (Ctrl+Shift+Z)">Redo</button>
+    <span class="muted small count">{members.length - 1}/{MAX_MEMBERS - 1} roles</span>
     <span class="grow"></span>
-    {#if current}
-      <button class="btn small" disabled={busy} onclick={saveChanges} title="Save the chart into “{current.name}”">Save changes</button>
-      <button class="btn icon small" disabled={busy} onclick={renameBlueprint} title="Rename the blueprint" aria-label="Rename the blueprint"><Icon name="pencil" size={13} /></button>
-      <button class="btn icon small" disabled={busy} onclick={deleteBlueprint} title="Delete the blueprint" aria-label="Delete the blueprint"><Icon name="trash-2" size={13} /></button>
-    {/if}
-    <button class="btn small" disabled={busy} onclick={saveAs}>Save as blueprint</button>
-    {#if project}
-      <button class="btn icon small" disabled={busy} onclick={exportBlueprint} title="Put this blueprint in the project (.tofu/blueprints)" aria-label="Put this blueprint in the project"><Icon name="folder" size={13} /></button>
+    {#if !live}
+      {#if current}
+        <button class="btn small" disabled={busy} onclick={saveChanges} title="Save the chart into “{current.name}”">Save changes</button>
+        <button class="btn icon small" disabled={busy} onclick={renameBlueprint} title="Rename the blueprint" aria-label="Rename the blueprint"><Icon name="pencil" size={13} /></button>
+        <button class="btn icon small" disabled={busy} onclick={deleteBlueprint} title="Delete the blueprint" aria-label="Delete the blueprint"><Icon name="trash-2" size={13} /></button>
+      {/if}
+      <button class="btn small" disabled={busy} onclick={saveAs}>Save as blueprint</button>
+      {#if project}
+        <button class="btn icon small" disabled={busy} onclick={exportBlueprint} title="Put this blueprint in the project (.tofu/blueprints)" aria-label="Put this blueprint in the project"><Icon name="folder" size={13} /></button>
+      {/if}
     {/if}
   </div>
   {#if error}<p class="error small">{error}</p>{/if}
 
-  {#if app.narrow}
-    <ul class="list" aria-label="Team chart">
-      {#each inOrder(members) as { m, depth } (m.role)}
-        <li style:padding-left="{depth * 16}px">
-          <button class="row" class:sel={selected === m.role} onclick={() => (selected = m.role)}>{@render card(m)}</button>
-        </li>
-      {/each}
-    </ul>
-  {:else}
-    <TeamGraph
-      {members}
-      {selected}
-      editable
-      label="Team chart: drag a card to move it, drag its dot onto another card to make that one report to it"
-      onselect={(r) => (selected = r)}
-      onmove={(r, x, y) => update(r, { x, y })}
-      onconnect={connect}
-    >
-      {#snippet node(m)}{@render card(m)}{/snippet}
-    </TeamGraph>
-    <p class="muted small hint">Drag a card to move it. Drag the dot under a card onto another to make that one report to it. Roles under the same lead work side by side.</p>
-  {/if}
-
-  {#if sel}
-    {@const top = sel.role === ORCHESTRATOR}
-    {@const i = members.indexOf(sel)}
-    <div class="detail">
-      <div class="dhead">
-        <span class="kind mono">{kindShort[sel.kind] ?? sel.kind}</span>
-        {#if top}
-          <span class="role">Orchestrator</span>
-        {:else}
-          {#key sel.role}
-            <input class="role field" aria-label="Role" value={sel.role} onchange={(e) => rename(sel.role, e.currentTarget.value)} />
-          {/key}
-          <button class="btn icon" title="Remove this role" aria-label="Remove this role" onclick={() => remove(sel.role)}><Icon name="x" size={14} /></button>
-        {/if}
-      </div>
-      <div class="kinds">
-        {#each kinds as k (k)}
-          <button class:sel={sel.kind === k} onclick={() => update(sel.role, { kind: k, model: undefined, effort: undefined, mode: undefined })}>{kindLabel[k] ?? k}</button>
-        {/each}
-      </div>
-      <AgentSpec {dev} kind={sel.kind} bind:model={members[i].model} bind:effort={members[i].effort} bind:mode={members[i].mode} />
-      {#if !top}
-        <div class="more">
-          <label>
-            <span class="label">Reports to</span>
-            <select class="field" value={leadOf(sel)} onchange={(e) => connect(e.currentTarget.value, sel.role)}>
-              {#each leads as l (l.role)}<option value={l.role}>{l.role === ORCHESTRATOR ? 'Orchestrator' : l.role}</option>{/each}
-            </select>
-          </label>
-          <label>
-            <span class="label">At once</span>
-            <select class="field" value={sel.max ?? 1} onchange={(e) => update(sel.role, { max: Number(e.currentTarget.value) })}>
-              {#each [1, 2, 3, 4] as n (n)}<option value={n}>{n}</option>{/each}
-            </select>
-          </label>
-          <label class="wide">
-            <span class="label">What it does</span>
-            <input class="field" maxlength="400" placeholder="e.g. Writes the UI" value={sel.note ?? ''} oninput={(e) => update(sel.role, { note: e.currentTarget.value })} />
-          </label>
-        </div>
-      {/if}
-      <label class="ctx">
-        <span class="label">Instructions <span class="muted small">(optional: how it should work, what it must know)</span></span>
-        <textarea
-          class="field"
-          rows="3"
-          maxlength={MAX_CONTEXT}
-          placeholder={top ? 'e.g. Keep the public API small. Ask me before adding a dependency.' : 'e.g. Use the existing components in src/lib/ui. Run pnpm test before you answer.'}
-          value={sel.context ?? ''}
-          oninput={(e) => update(sel.role, { context: e.currentTarget.value })}
-        ></textarea>
-      </label>
-      <label class="check">
-        <input type="checkbox" checked={!!sel.subagents} onchange={(e) => update(sel.role, { subagents: e.currentTarget.checked })} />
-        May use subagents of its own
-      </label>
-      {#if !top}
-        <button class="linkish" aria-expanded={showBrief} onclick={() => (showBrief = !showBrief)}>
-          <Icon name={showBrief ? 'chevron-down' : 'chevron-right'} size={12} /> What a new {sel.role} gets before its first task
-        </button>
-        {#if showBrief}<pre class="brief">{roleBrief({ members, claude_auto: claudeAuto, plan_first: planFirst }, sel)}</pre>{/if}
+  <div class="workspace" class:split={!app.narrow}>
+    <div class="chart-col">
+      {#if app.narrow}
+        <ul class="list" aria-label="Team chart">
+          {#each inOrder(members) as { m, depth } (m.role)}
+            <li style:padding-left="{depth * 16}px">
+              <button class="row" class:sel={selected === m.role} onclick={() => (selected = m.role)}>{@render card(m)}</button>
+            </li>
+          {/each}
+        </ul>
+      {:else}
+        <TeamGraph
+          bind:this={graph}
+          {members}
+          {selected}
+          editable
+          minHeight={320}
+          label="Team chart: drag cards to move, drag top or bottom ports to connect, double-click empty canvas to add a role"
+          onselect={(r) => (selected = r)}
+          onmove={(r, x, y) => update(r, { x, y })}
+          onconnect={connect}
+          onaddchild={(lead) => addRole(lead)}
+          onaddat={(x, y) => addRole(undefined, { x, y })}
+          onduplicate={duplicate}
+          onremove={remove}
+        >
+          {#snippet node(m)}{@render card(m)}{/snippet}
+        </TeamGraph>
+        <p class="muted small hint">
+          Drag cards to move · Drag top/bottom dots to link · Double-click canvas to add · Ctrl+wheel to zoom · Drag background to pan.
+        </p>
       {/if}
     </div>
-  {/if}
 
-  <label class="check plan">
-    <input type="checkbox" bind:checked={planFirst} />
-    <span>
-      <b>Plan first.</b>
-      <span class="muted">The orchestrator asks you questions until the architecture is settled, writes the plan down and waits for your OK before it hands out work.</span>
-    </span>
-  </label>
+    {#if sel}
+      {@const top = sel.role === ORCHESTRATOR}
+      {@const i = members.indexOf(sel)}
+      <div class="detail">
+        <div class="dhead">
+          <span class="kind mono">{kindShort[sel.kind] ?? sel.kind}</span>
+          {#if top}
+            <span class="role">Orchestrator</span>
+          {:else}
+            {#key sel.role}
+              <input class="role field" aria-label="Role" value={sel.role} onchange={(e) => rename(sel.role, e.currentTarget)} />
+            {/key}
+            {#if members.length < MAX_MEMBERS}
+              <button class="btn icon" title="Duplicate this role" aria-label="Duplicate this role" onclick={() => duplicate(sel.role)}><Icon name="copy" size={14} /></button>
+            {/if}
+            <button class="btn icon" title="Remove this role" aria-label="Remove this role" onclick={() => remove(sel.role)}><Icon name="x" size={14} /></button>
+          {/if}
+        </div>
+        <div class="kinds">
+          {#each kinds as k (k)}
+            <button class:sel={sel.kind === k} onclick={() => update(sel.role, { kind: k, model: undefined, effort: undefined, mode: undefined })}>{kindLabel[k] ?? k}</button>
+          {/each}
+        </div>
+        <AgentSpec {dev} kind={sel.kind} bind:model={members[i].model} bind:effort={members[i].effort} bind:mode={members[i].mode} />
+        {#if !top}
+          <div class="more">
+            <label>
+              <span class="label">Reports to</span>
+              <select class="field" value={leadOf(sel)} onchange={(e) => connect(e.currentTarget.value, sel.role)}>
+                {#each leads as l (l.role)}<option value={l.role}>{l.role === ORCHESTRATOR ? 'Orchestrator' : l.role}</option>{/each}
+              </select>
+            </label>
+            <label>
+              <span class="label">At once</span>
+              <select class="field" value={sel.max ?? 1} onchange={(e) => update(sel.role, { max: Number(e.currentTarget.value) })}>
+                {#each Array.from({ length: MAX_PER_ROLE }, (_, k) => k + 1) as n (n)}<option value={n}>{n}</option>{/each}
+              </select>
+            </label>
+            <label class="wide">
+              <span class="label">Runs on device / tag</span>
+              <div class="dev-pick">
+                <select
+                  class="field"
+                  aria-label="Runs on device or tag"
+                  value={sel.device ?? ''}
+                  onchange={(e) => update(sel.role, { device: e.currentTarget.value || undefined })}
+                >
+                  <option value="">This device (local)</option>
+                  {#if otherDevices.length}
+                    <optgroup label="Paired devices">
+                      {#each otherDevices as d (d.url)}
+                        <option value={d.value}>{d.label}</option>
+                      {/each}
+                    </optgroup>
+                  {/if}
+                  {#if deviceTags.length}
+                    <optgroup label="Device tags">
+                      {#each deviceTags as tag (tag)}
+                        <option value={tag}>#{tag}</option>
+                      {/each}
+                    </optgroup>
+                  {/if}
+                  {#if sel.device && !knownDeviceValues.has(sel.device)}
+                    <option value={sel.device}>Custom: {sel.device}</option>
+                  {/if}
+                </select>
+                <input
+                  class="field"
+                  maxlength="64"
+                  aria-label="Custom device or tag"
+                  placeholder="Custom tag…"
+                  value={sel.device ?? ''}
+                  oninput={(e) => update(sel.role, { device: e.currentTarget.value.trim() || undefined })}
+                />
+              </div>
+            </label>
+            <label class="wide">
+              <span class="label">What it does</span>
+              <input class="field" maxlength="400" placeholder="e.g. Writes the UI" value={sel.note ?? ''} oninput={(e) => update(sel.role, { note: e.currentTarget.value })} />
+            </label>
+          </div>
+        {/if}
+        <label class="ctx">
+          <span class="label">Instructions <span class="muted small">(optional)</span></span>
+          <textarea
+            class="field"
+            rows="3"
+            maxlength={MAX_CONTEXT}
+            placeholder={top ? 'e.g. Keep the public API small. Ask me before adding a dependency.' : 'e.g. Use the existing components in src/lib/ui. Run pnpm test before you answer.'}
+            value={sel.context ?? ''}
+            oninput={(e) => update(sel.role, { context: e.currentTarget.value })}
+          ></textarea>
+        </label>
+        <label class="check">
+          <input type="checkbox" checked={!!sel.subagents} onchange={(e) => update(sel.role, { subagents: e.currentTarget.checked })} />
+          May use subagents of its own
+        </label>
+        {#if !top}
+          <button class="linkish" aria-expanded={showBrief} onclick={() => (showBrief = !showBrief)}>
+            <Icon name={showBrief ? 'chevron-down' : 'chevron-right'} size={12} /> What a new {sel.role} gets before its first task
+          </button>
+          {#if showBrief}<pre class="brief">{roleBrief({ members, claude_auto: claudeAuto, plan_first: planFirst }, sel)}</pre>{/if}
+        {/if}
+      </div>
+    {/if}
+  </div>
+
+  {#if !live}
+    <label class="check plan">
+      <input type="checkbox" bind:checked={planFirst} />
+      <span>
+        <b>Plan first.</b>
+        <span class="muted">The orchestrator asks you questions until the architecture is settled, writes the plan down and waits for your OK before it hands out work.</span>
+      </span>
+    </label>
+  {/if}
 
   {#if claudeBelow}
     <div class="auto">
@@ -357,6 +532,7 @@
   <span class="nname">
     <span class="mono kind">{kindShort[m.kind] ?? m.kind}</span>
     <span class="rname">{m.role === ORCHESTRATOR ? 'Orchestrator' : m.role}</span>
+    {#if m.device}<span class="dev-badge" title="Runs on {m.device}"><Icon name="laptop" size={10} /> {m.device}</span>{/if}
     {#if m.subagents}<span class="flag" title="May use subagents">+sub</span>{/if}
   </span>
   <span class="muted small sub">
@@ -377,7 +553,7 @@
   }
   .templates {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
     gap: 6px;
   }
   .tpl {
@@ -409,6 +585,9 @@
     align-items: center;
     gap: 6px;
   }
+  .count {
+    font-variant-numeric: tabular-nums;
+  }
   .grow {
     flex: 1;
   }
@@ -422,8 +601,30 @@
     width: 28px;
     padding: 0;
   }
+  .workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .workspace.split {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.95fr);
+    align-items: start;
+    gap: 12px;
+  }
+  @media (max-width: 820px) {
+    .workspace.split {
+      grid-template-columns: 1fr;
+    }
+  }
+  .chart-col {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
   .hint {
-    margin: -4px 0 0;
+    margin: 0;
   }
   .nname {
     display: flex;
@@ -447,6 +648,33 @@
     border: 1px solid var(--line);
     border-radius: 6px;
     padding: 0 4px;
+  }
+  .dev-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    flex: none;
+    max-width: 72px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 10px;
+    font-weight: 700;
+    color: var(--blue);
+    border: 1px solid color-mix(in srgb, var(--blue) 40%, var(--line));
+    background: color-mix(in srgb, var(--blue) 10%, transparent);
+    border-radius: 6px;
+    padding: 0 4px;
+  }
+  .dev-pick {
+    display: grid;
+    grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.75fr);
+    gap: 6px;
+  }
+  @media (max-width: 520px) {
+    .dev-pick {
+      grid-template-columns: 1fr;
+    }
   }
   .sub {
     overflow: hidden;
@@ -484,11 +712,12 @@
     border: var(--stroke) solid var(--ink);
     border-radius: 14px;
     background: var(--bg-raise);
+    min-width: 0;
   }
   .dhead {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 6px;
   }
   .role {
     flex: 1;
@@ -501,9 +730,11 @@
   }
   .kinds {
     display: inline-flex;
+    flex-wrap: wrap;
+    max-width: 100%;
     gap: 2px;
     padding: 3px;
-    border-radius: 999px;
+    border-radius: 16px;
     background: var(--bg-hover);
     align-self: flex-start;
   }
@@ -525,8 +756,11 @@
   }
   .more {
     display: grid;
-    grid-template-columns: minmax(110px, 1fr) 70px 2fr;
+    grid-template-columns: minmax(100px, 1fr) 64px;
     gap: 8px;
+  }
+  .more .wide {
+    grid-column: 1 / -1;
   }
   .more label,
   .ctx {
@@ -599,14 +833,6 @@
   }
   .error {
     margin: 0;
-    color: var(--danger, #c33);
-  }
-  @media (max-width: 560px) {
-    .more {
-      grid-template-columns: 1fr 70px;
-    }
-    .more .wide {
-      grid-column: 1 / -1;
-    }
+    color: var(--red, #c33);
   }
 </style>

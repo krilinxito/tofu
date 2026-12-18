@@ -14,6 +14,68 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/files"
 )
 
+func (s *Server) projectChanges(w http.ResponseWriter, r *http.Request) {
+	p, err := s.Projects.Get(r.Context(), r.PathValue("p"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	rep, err := s.changes.Changes(r.Context(), p.ID, p.Root)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
+}
+
+func (s *Server) resetProjectChanges(w http.ResponseWriter, r *http.Request) {
+	p, err := s.Projects.Get(r.Context(), r.PathValue("p"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	rep, err := s.changes.Reset(r.Context(), p.ID, p.Root)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
+}
+
+func (s *Server) uploadImage(w http.ResponseWriter, r *http.Request) {
+	a, err := s.Registry.Agent(r.Context(), r.PathValue("s"), r.PathValue("a"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	sess, err := s.Registry.Get(r.Context(), a.SessionID)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	p, err := s.Projects.Get(r.Context(), sess.ProjectID)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, files.MaxImage))
+	if err != nil {
+		var big *http.MaxBytesError
+		if errors.As(err, &big) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "too_large", "image is too large (15 MB max)")
+		} else {
+			writeErr(w, http.StatusBadRequest, "bad_request", "the image didn't arrive whole")
+		}
+		return
+	}
+	rel, err := files.SaveImage(p.Root, a.Cwd, body)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"path": rel, "mention": "@" + rel})
+}
+
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	p, err := s.Projects.Get(r.Context(), r.PathValue("p"))
 	if err == nil {

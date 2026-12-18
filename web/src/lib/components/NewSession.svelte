@@ -6,6 +6,7 @@
   import type { Member, Project } from '../types'
   import { brief, fromTemplate, teamProblem, templates, withBriefs } from '../team'
   import AgentSpec from './AgentSpec.svelte'
+  import DeviceResources from './DeviceResources.svelte'
   import Icon from './Icon.svelte'
   import ProjectDialog from './ProjectDialog.svelte'
   import TeamEditor from './TeamEditor.svelte'
@@ -43,8 +44,14 @@
   $effect(() => {
     for (const k of kinds) if (!untrack(() => specs[k])) specs[k] = { model: '', effort: '', mode: '' }
   })
-  // A team can use only the agents this device has.
-  const missing = $derived(mode === 'orchestra' ? members.filter((m) => !available.includes(m.kind)).map((m) => m.kind) : [])
+  // Local team roles must use an agent this device has; remote roles run on their target device.
+  const isLocalRole = (m: Member) => {
+    if (!m.device || !dev) return true
+    const t = m.device.toLowerCase()
+    if (dev.name?.toLowerCase() === t || dev.info?.name?.toLowerCase() === t) return true
+    return (dev.info?.tags ?? []).some((tag) => tag.toLowerCase() === t)
+  }
+  const missing = $derived(mode === 'orchestra' ? members.filter((m) => isLocalRole(m) && !available.includes(m.kind)).map((m) => m.kind) : [])
   const problem = $derived(
     mode === 'solo'
       ? kinds.length
@@ -141,7 +148,7 @@
 <svelte:window onkeydown={onkey} />
 
 <div class="scrim" role="presentation" onclick={() => (app.sheet = null)}></div>
-<div class="sheet surface" role="dialog" aria-label="New session">
+<div class="sheet surface" class:wide={mode === 'orchestra'} role="dialog" aria-label="New session">
   <header>
     <h2 class="title">New session</h2>
     <button class="btn icon" title="Close" onclick={() => (app.sheet = null)}><Icon name="x" /></button>
@@ -164,6 +171,9 @@
               <span class="muted small">
                 {d.online === false ? d.error : [app.isLocal(d.url) ? 'this device' : '', ...(d.info?.tags ?? [])].filter(Boolean).join(' · ') || d.info?.os || ''}
               </span>
+              {#if d.online !== false}
+                <DeviceResources dev={d} compact />
+              {/if}
             </span>
             {#if d.url === deviceURL}<Icon name="check" size={16} />{/if}
           </button>
@@ -292,6 +302,12 @@
     max-height: 84vh;
     display: flex;
     flex-direction: column;
+    transition: width 0.16s ease;
+  }
+  .sheet.wide {
+    top: 4vh;
+    width: min(1040px, calc(100vw - 28px));
+    max-height: 92vh;
   }
   @media (max-width: 760px) {
     .sheet {

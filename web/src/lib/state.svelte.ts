@@ -10,7 +10,7 @@ import { Push } from './push.svelte'
 import { Notices } from './notices'
 import { pickUpdate } from './update'
 import { fromHash, toHash, type Route } from './route'
-import { sortSessions, type DeviceSession } from './sessions'
+import { hasReader, sortSessions, type DeviceSession } from './sessions'
 import type { DeviceInfo, Project } from './types'
 
 export interface Dev {
@@ -71,7 +71,7 @@ class App {
   /** What the user chose per agent; the chat unless they ask for the terminal. */
   views = $state<Record<string, View>>({})
   view(a: { id: string; kind: string }): View {
-    if (a.kind === 'shell') return 'terminal' // it has no conversation
+    if (!hasReader(a.kind)) return 'terminal' // shell, opencode, codex run directly in terminal
     return this.views[a.id] ?? 'reader'
   }
 

@@ -23,6 +23,23 @@ export function short(n: number): string {
   return String(Math.max(0, Math.round(n)))
 }
 
+/** Current turn tokens shown next to the walking cat: "↑ 12k · ↓ 1.4k". */
+export function turnTokensText(t?: Tokens): { label: string; title: string } | null {
+  if (!t) return null
+  const inp = t.input + t.cache_read + t.cache_write
+  const out = t.output
+  if (inp + out <= 0) return null
+  const parts: string[] = []
+  if (inp > 0) parts.push(`↑ ${short(inp)}`)
+  if (out > 0) parts.push(`↓ ${short(out)}`)
+  const cached = t.cache_read + t.cache_write
+  const title =
+    `Turn tokens: ${short(inp)} in` +
+    (cached > 0 ? ` (${short(t.cache_read)} cache read, ${short(t.cache_write)} cache write)` : '') +
+    ` · ${short(out)} out`
+  return { label: parts.join(' · '), title }
+}
+
 /** What an agent runs on, for a chip: "Opus 5.5 · high"; '' if unknown. */
 export function modelText(a: Pick<Agent, 'model' | 'effort' | 'running' | 'kind'>): string {
   if (a.kind === 'shell') return ''

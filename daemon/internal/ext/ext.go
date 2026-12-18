@@ -47,6 +47,11 @@ type Item struct {
 	Type        string `json:"type"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
+	// Transport is the MCP transport ("stdio", "http", "sse", "ws", "sdk").
+	Transport string `json:"transport,omitempty"`
+	// Incompatible maps target agent names to the reason this item cannot
+	// be copied to them (e.g. SSE or OAuth MCP servers on agy).
+	Incompatible map[string]string `json:"incompatible,omitempty"`
 	// Managed is "synced" when the agent syncs it itself: it is shown,
 	// never offered or changed.
 	Managed string `json:"managed,omitempty"`
@@ -117,8 +122,17 @@ func Find(agent string) (string, error) {
 	}
 	home, _ := os.UserHomeDir()
 	dirs := []string{filepath.Join(home, ".local", "bin")}
+	if agent == "opencode" {
+		dirs = append(dirs, filepath.Join(home, ".opencode", "bin"))
+	}
 	if d := os.Getenv("LOCALAPPDATA"); d != "" {
 		dirs = append(dirs, filepath.Join(d, agent, "bin"))
+		if agent == "opencode" {
+			p := filepath.Join(d, "Programs", "ai.opencode.desktop", "resources", "opencode-cli.exe")
+			if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
+				return p, nil
+			}
+		}
 	}
 	if d := os.Getenv("APPDATA"); d != "" {
 		dirs = append(dirs, filepath.Join(d, "npm"))
@@ -158,7 +172,10 @@ func (m *Manager) List(ctx context.Context, local map[string]bool) ([]Item, erro
 		}
 		out = append(out, skills...)
 		for name, s := range servers {
-			out = append(out, Item{Agent: a, Type: MCP, Name: name, Description: s.summary(), Hash: s.hash()})
+			out = append(out, Item{
+				Agent: a, Type: MCP, Name: name, Description: s.summary(),
+				Transport: s.Transport, Incompatible: s.incompatibleMap(), Hash: s.hash(),
+			})
 		}
 		if a == Claude {
 			out = append(out, m.claudePlugins(ctx)...)

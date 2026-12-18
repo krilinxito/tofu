@@ -8,14 +8,16 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"sort"
+	"strings"
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/api"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
 	"github.com/krilinxito/tofu/daemon/internal/config"
+	"github.com/krilinxito/tofu/daemon/internal/cron"
 	"github.com/krilinxito/tofu/daemon/internal/ext"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/notify"
@@ -25,12 +27,45 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
+	"github.com/krilinxito/tofu/daemon/internal/sysinfo"
 	"github.com/krilinxito/tofu/daemon/internal/tailnet"
 	"github.com/krilinxito/tofu/daemon/internal/transcript"
 )
 
 // defaultCommands are the launch commands per agent ("" = pane shell).
-var defaultCommands = map[string]string{"claude": "claude", "agy": "agy", "shell": ""}
+var (
+	agentOrder      = []string{"claude", "agy", "opencode", "codex", "shell"}
+	defaultCommands = map[string]string{
+		"claude":   "claude",
+		"agy":      "agy",
+		"opencode": "opencode",
+		"codex":    "codex",
+		"shell":    "",
+	}
+)
+
+// resolveAgentCommand returns the command to launch an agent in its pane.
+// If not overridden in config.toml and not on PATH, it falls back to known
+// installer paths (e.g. OpenCode Desktop's bundled opencode-cli.exe).
+func resolveAgentCommand(cfg *config.Config, name, def string) string {
+	if a, ok := cfg.Agents[name]; ok && a.Command != "" {
+		return a.Command
+	}
+	if def == "" {
+		return ""
+	}
+	if _, err := exec.LookPath(def); err == nil {
+		return def
+	}
+	if p, err := ext.Find(name); err == nil {
+		slash := filepath.ToSlash(p)
+		if strings.ContainsAny(slash, " \t'\"") {
+			return "'" + strings.ReplaceAll(slash, "'", `'\''`) + "'"
+		}
+		return slash
+	}
+	return def
+}
 
 type env struct {
 	cfg     *config.Config
@@ -95,19 +130,18 @@ func runDaemon(args []string) error {
 
 	cmds := map[string]string{}
 	var agents []string
-	for name, def := range defaultCommands {
+	for _, name := range agentOrder {
 		if e.cfg.AgentEnabled(name) {
-			cmds[name] = e.cfg.AgentCommand(name, def)
+			cmds[name] = resolveAgentCommand(e.cfg, name, defaultCommands[name])
 			agents = append(agents, name)
 		}
 	}
-	sort.Strings(agents)
 	set, err := settings.New(ctx, st, e.cfg)
 	if err != nil {
 		return err
 	}
 	reg := session.New(session.Deps{
-		Store: st, Mux: mx, Device: e.cfg.Device.Name, APIURL: e.cfg.APIURL(), Commands: cmds,
+		Store: st, Mux: mx, Device: e.cfg.Device.Name, Tags: e.cfg.Device.Tags, APIURL: e.cfg.APIURL(), Commands: cmds,
 		Transcripts: transcript.DefaultDirs(userHome(), os.Getenv("CLAUDE_CONFIG_DIR")),
 		Budget: func() store.Budget {
 			b := set.Get().Budget
@@ -118,6 +152,8 @@ func runDaemon(args []string) error {
 		slog.Warn("initial reconcile", "err", err)
 	}
 	go reg.Watch(ctx, 2*time.Second, e.cfg.Retention())
+	sched := cron.New(st, reg, nil)
+	go sched.Watch(ctx)
 
 	// Remote access (§12 S3) is limited to owner_login; by default that's the
 	// Tailscale login this device is signed in with.
@@ -154,9 +190,11 @@ func runDaemon(args []string) error {
 		Settings: set, Notifier: notifier, Phones: phones, Power: keeper,
 		Registry: reg, Projects: projects, Auth: e.auth, Paired: devices, OwnerLogin: owner, Ctx: ctx,
 		Origins: api.OriginPolicy{Extra: e.cfg.CORSOrigins},
-		Home:    userHome(),
-		Ext:     extensions(e.dataDir),
-		Models:  (&modelList{}).get,
+		Home:      userHome(),
+		Ext:       extensions(e.dataDir),
+		Cron:      sched,
+		Resources: sysinfo.NewSampler(),
+		Models:    (&modelList{}).get,
 		Peers:   tailnet.Peers,
 		Stop:    stop,
 		Device: api.DeviceInfo{

@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+
+	"github.com/krilinxito/tofu/daemon/internal/agent"
 )
 
 // Agent is one agent process (claude | agy | shell) inside a session.
@@ -57,6 +59,11 @@ type Agent struct {
 	// Waiting lists the roles whose answers it waits for in `tofu team wait`
 	// (DESIGN §9.7): shown instead of "working", its state stays the same.
 	Waiting []string `json:"waiting,omitempty"`
+	// WaitingCmd is set while the agent is waiting for a shell command or tool
+	// to finish (not spending model tokens): shown as waiting, like teams.
+	WaitingCmd string `json:"waiting_cmd,omitempty"`
+	// TurnTokens is the tokens spent in the current turn while working.
+	TurnTokens *agent.Tokens `json:"turn_tokens,omitempty"`
 }
 
 // Running is the model and effort an agent's statusline last reported.
@@ -112,9 +119,9 @@ func (s *Store) UpdateAgent(ctx context.Context, a Agent) error {
 	res, err := s.db.ExecContext(ctx, `
 UPDATE agents SET state = ?, attention = ?, mux_session = ?, mux_window = ?, mux_pane = ?,
   agent_session_id = ?, transcript_path = ?, task = NULLIF(?, ''), warn_pct = ?, stop_pct = ?, sub_warn_pct = ?,
-  stopped = ?, alert = ?, updated_at = ?, ended_at = NULLIF(?, 0), team_key = ? WHERE id = ?`,
+  stopped = ?, alert = ?, updated_at = ?, ended_at = NULLIF(?, 0), role = ?, team_key = ? WHERE id = ?`,
 		a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Conversation, a.Transcript,
-		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.TeamKey, a.ID)
+		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.Role, a.TeamKey, a.ID)
 	if err != nil {
 		return err
 	}

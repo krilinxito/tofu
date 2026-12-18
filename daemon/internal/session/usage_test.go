@@ -336,3 +336,98 @@ func TestContext(t *testing.T) {
 		t.Fatalf("bigger than usual: %+v", x)
 	}
 }
+
+func TestFiveHourResetUnlocksStoppedAgent(t *testing.T) {
+	r, _, _, c := setup(t)
+	dir := t.TempDir()
+	r.d.Transcripts = transcript.Dirs{dir}
+	r.d.Budget = func() store.Budget { return store.Budget{WarnPct: 20, StopPct: 30} }
+	id, get := newAgent(t, r, "claude")
+	path := filepath.Join(dir, "a.jsonl")
+	reset1 := c.t.Add(2 * time.Hour).Unix()
+	report := func(used float64, resets int64, es ...agent.Event) {
+		t.Helper()
+		c.t = c.t.Add(3 * time.Second)
+		q := []agent.Quota{{Pool: "claude", Window: agent.Window5h, Used: used, Resets: resets}}
+		b := agent.Batch{Conversation: "conv-a", Transcript: path, Switch: true, Events: append([]agent.Event{{Type: agent.Registered}}, es...), Quota: q}
+		if err := r.Observe(ctx, id, "claude", c.t, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report(0, reset1, agent.Event{Type: agent.Prompted})
+	said(t, path, "m1", 500, c.t)
+	report(97, reset1)
+	a := get()
+	if !a.Stopped || a.State != StateOverLimit || !near(a.Usage.Share5h, 97) {
+		t.Fatalf("before reset: state=%s stopped=%v share=%v", a.State, a.Stopped, a.Usage.Share5h)
+	}
+	// Turn ends while stopped.
+	report(97, reset1, agent.Event{Type: agent.TurnDone})
+
+	// 5-hour window expires: Reconcile (or Usage) resets share_5h and unlocks the agent
+	// even before the agent emits another statusline report.
+	c.t = time.Unix(reset1, 0).Add(time.Minute)
+	if err := r.Reconcile(ctx); err != nil {
+		t.Fatal(err)
+	}
+	a = get()
+	if a.Stopped || a.State != StateIdle || !near(a.Usage.Share5h, 0) {
+		t.Fatalf("after 5h expiry: state=%s stopped=%v share=%v", a.State, a.Stopped, a.Usage.Share5h)
+	}
+	// Late repeat of the old window's 97% must be ignored.
+	report(97, reset1)
+	if a = get(); a.Stopped || !near(a.Usage.Share5h, 0) {
+		t.Fatalf("after stale repeat: stopped=%v share=%v", a.Stopped, a.Usage.Share5h)
+	}
+	// Input works again without raising the budget.
+	if err := r.Input(ctx, a.SessionID, id, "continue", true); err != nil {
+		t.Fatalf("input after reset: %v", err)
+	}
+	// New work in the new 5h window counts from 0%.
+	reset2 := c.t.Add(5 * time.Hour).Unix()
+	said(t, path, "m2", 100, c.t)
+	report(4, reset2, agent.Event{Type: agent.Prompted})
+	if a = get(); a.Stopped || !near(a.Usage.Share5h, 4) {
+		t.Fatalf("new window work: stopped=%v share=%v", a.Stopped, a.Usage.Share5h)
+	}
+}
+
+func TestWaitingCmdAndTurnTokens(t *testing.T) {
+	r, _, _, c := setup(t)
+	dir := t.TempDir()
+	r.d.Transcripts = transcript.Dirs{dir}
+	id, get := newAgent(t, r, "claude")
+	path := filepath.Join(dir, "a.jsonl")
+
+	obs := func(es ...agent.Event) {
+		t.Helper()
+		c.t = c.t.Add(3 * time.Second)
+		if err := r.Observe(ctx, id, "claude", c.t, agent.Batch{Conversation: "c1", Transcript: path, Switch: true, Events: es}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Turn 1: spend 100 tokens, then finish.
+	obs(agent.Event{Type: agent.Registered}, agent.Event{Type: agent.Prompted})
+	said(t, path, "m1", 100, c.t)
+	obs(agent.Event{Type: agent.Activity, Marker: 1})
+	if a := get(); a.TurnTokens == nil || a.TurnTokens.Output != 100 || a.WaitingCmd != "" {
+		t.Fatalf("turn 1: turn=%+v cmd=%q", a.TurnTokens, a.WaitingCmd)
+	}
+	obs(agent.Event{Type: agent.TurnDone})
+	if a := get(); a.TurnTokens != nil || a.WaitingCmd != "" {
+		t.Fatalf("idle: turn=%+v cmd=%q", a.TurnTokens, a.WaitingCmd)
+	}
+
+	// Turn 2: turn tokens start from 0 (delta), and running a command sets WaitingCmd.
+	obs(agent.Event{Type: agent.Prompted})
+	said(t, path, "m2", 40, c.t)
+	obs(agent.Event{Type: agent.ToolStarted, Key: "t1", Detail: "go test ./..."})
+	if a := get(); a.State != StateWorking || a.WaitingCmd != "go test ./..." || a.TurnTokens == nil || a.TurnTokens.Output != 40 {
+		t.Fatalf("running cmd: state=%s cmd=%q turn=%+v", a.State, a.WaitingCmd, a.TurnTokens)
+	}
+	// Once the tool finishes, WaitingCmd clears.
+	obs(agent.Event{Type: agent.Resolved, Key: "t1"})
+	if a := get(); a.WaitingCmd != "" {
+		t.Fatalf("after tool: cmd=%q", a.WaitingCmd)
+	}
+}

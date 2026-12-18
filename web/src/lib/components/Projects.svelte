@@ -7,10 +7,12 @@
   import { app } from '../state.svelte'
   import type { Project } from '../types'
   import Board from './Board.svelte'
+  import DiffViewer from './DiffViewer.svelte'
   import Files from './Files.svelte'
   import Icon from './Icon.svelte'
   import ProjectDialog from './ProjectDialog.svelte'
   import ProjectSessions from './ProjectSessions.svelte'
+  import TransferDialog from './TransferDialog.svelte'
   import type { ProjectTab } from '../route'
 
   // Projects are folders on each device, versioned (git remote) or not
@@ -25,6 +27,7 @@
   let list = $state<Project[] | null>(null)
   let error = $state('')
   let adding = $state(false)
+  let transferring = $state<Project | null>(null)
 
   $effect(() => {
     const d = dev
@@ -140,14 +143,24 @@
         <div class="tabs">
           <button class:sel={!tab} onclick={() => select(project)}><Icon name="message-circle" size={15} /> Sessions</button>
           <button class:sel={tab === 'files'} onclick={() => select(project, devURL, 'files')}><Icon name="folder" size={15} /> Files</button>
+          {#if proj?.vcs === 'git'}
+            <button class:sel={tab === 'diff'} onclick={() => select(project, devURL, 'diff')}><Icon name="git-merge" size={15} /> Diff</button>
+          {/if}
           <button class:sel={board} onclick={() => select(project, devURL, 'board')}><Icon name="square-kanban" size={15} /> Board</button>
         </div>
+        {#if proj}
+          <button class="btn icon" title="Send project to another device or export archive" onclick={() => (transferring = proj)}>
+            <Icon name="share-2" size={15} />
+          </button>
+        {/if}
       </div>
       <div class="view">
         {#if board}
           {#if proj}<Board {dev} project={proj} />{/if}
         {:else if tab === 'files'}
           <Files api={dev.api} {project} layout={app.narrow ? 'stack' : 'split'} />
+        {:else if tab === 'diff'}
+          <DiffViewer api={dev.api} {project} />
         {:else if proj}
           <ProjectSessions {dev} project={proj} />
         {/if}
@@ -160,6 +173,17 @@
 
 {#if adding && dev}
   <ProjectDialog {dev} onclose={() => (adding = false)} ondone={added} />
+{/if}
+{#if transferring && dev}
+  <TransferDialog
+    sourceDev={dev}
+    project={transferring}
+    onclose={() => (transferring = null)}
+    ontransferred={(targetDev, newProj) => {
+      transferring = null
+      select(newProj.id, targetDev.url)
+    }}
+  />
 {/if}
 
 {#snippet row(p: Project)}
@@ -332,7 +356,28 @@
     flex: none;
   }
   .narrow .views {
-    padding-left: 6px;
+    height: auto;
+    min-height: 52px;
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .narrow .views .name {
+    flex: 1;
+  }
+  .narrow .views .tabs {
+    order: 3;
+    width: 100%;
+    margin-left: 0;
+    overflow-x: auto;
+    justify-content: space-between;
+  }
+  .narrow .views .tabs button {
+    flex: 1;
+    justify-content: center;
+    padding: 5px 8px;
+    font-size: 13px;
+    white-space: nowrap;
   }
   .name {
     font-weight: 750;

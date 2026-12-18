@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app, type Dev } from '../state.svelte'
-  import { kindLabel } from '../sessions'
+  import { hasReader, kindLabel } from '../sessions'
   import type { Agent, Budget, Project } from '../types'
   import { parsePct, validWorktree, worktreeSlug } from '../usage'
   import AgentSpec from './AgentSpec.svelte'
@@ -48,16 +48,17 @@
       .catch(() => {})
   })
 
+  const hasBudget = $derived(hasReader(kind))
   const bad = $derived(
-    (ownTree && !validWorktree(name)) || parsePct(warn) === null || parsePct(stop) === null,
+    (ownTree && !validWorktree(name)) || (hasBudget && (parsePct(warn) === null || parsePct(stop) === null)),
   )
 
   async function add() {
     busy = true
     error = ''
     try {
-      const w = parsePct(warn)!
-      const s = parsePct(stop)!
+      const w = hasBudget ? parsePct(warn)! : undefined
+      const s = hasBudget ? parsePct(stop)! : undefined
       const a = await dev.api.addAgent(session, {
         kind,
         model: model || undefined,
@@ -66,8 +67,8 @@
         task: task.trim() || undefined,
         worktree: ownTree ? name : undefined,
         // Only what differs from the defaults is the agent's own.
-        warn_pct: w !== defaults?.warn_pct ? w : undefined,
-        stop_pct: s !== defaults?.stop_pct ? s : undefined,
+        warn_pct: hasBudget && w !== defaults?.warn_pct ? w : undefined,
+        stop_pct: hasBudget && s !== defaults?.stop_pct ? s : undefined,
       })
       ondone(a)
     } catch (e) {
@@ -127,18 +128,20 @@
       </p>
     {/if}
 
-    <div class="budget">
-      <Icon name="gauge" size={15} />
-      <span>Budget, in % of your 5-hour window</span>
-    </div>
-    <div class="nums">
-      <label>Warn me at <input class="field" inputmode="decimal" bind:value={warn} /> %</label>
-      <label>Stop it at <input class="field" inputmode="decimal" bind:value={stop} /> %</label>
-    </div>
-    <p class="muted small">
-      Split the window between the agents you run at once, so none of them uses it all and leaves the others half done.
-      0 turns one off.
-    </p>
+    {#if hasBudget}
+      <div class="budget">
+        <Icon name="gauge" size={15} />
+        <span>Budget, in % of your 5-hour window</span>
+      </div>
+      <div class="nums">
+        <label>Warn me at <input class="field" inputmode="decimal" bind:value={warn} /> %</label>
+        <label>Stop it at <input class="field" inputmode="decimal" bind:value={stop} /> %</label>
+      </div>
+      <p class="muted small">
+        Split the window between the agents you run at once, so none of them uses it all and leaves the others half done.
+        0 turns one off.
+      </p>
+    {/if}
 
     {#if error}<p class="error">{error}</p>{/if}
   </div>
@@ -192,14 +195,17 @@
     padding: 3px;
     border-radius: 999px;
     background: var(--bg-hover);
+    max-width: calc(100% - 40px);
+    overflow-x: auto;
   }
   .tabs button {
-    padding: 6px 14px;
+    padding: 6px 12px;
     border: 0;
     border-radius: 999px;
     background: none;
     color: var(--fg-soft);
     font-weight: 700;
+    white-space: nowrap;
   }
   .tabs button.sel {
     background: var(--bg-raise);

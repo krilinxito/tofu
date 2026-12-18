@@ -1,9 +1,12 @@
 <script lang="ts">
   import { widths } from '../widths.svelte'
   import { app } from '../state.svelte'
+  import { inApp } from '../native'
+  import { collectInbox } from '../relay'
   import { groupByProject } from '../sessions'
   import { homeMood } from '../mood'
   import Cat from './Cat.svelte'
+  import DeviceResources from './DeviceResources.svelte'
   import Icon from './Icon.svelte'
   import Logo from './Logo.svelte'
   import SessionRow from './SessionRow.svelte'
@@ -23,27 +26,52 @@
     for (const d of app.devices) if (d.online && !d.projects) app.loadProjects(d).catch(() => {})
   })
   const m = $derived(homeMood({ devices: app.devices, live: app.sessions.live }))
+  const inboxCount = $derived(collectInbox(app.devices).length)
   const deviceName = (url: string) => app.dev(url)?.name ?? ''
 </script>
 
 <nav class="side" style:width={widths.css('side')}>
-  <header>
-    <button class="brand" onclick={() => (app.route = { name: 'home' })} title="Tofu">
-      <Logo size={34} />
-      <span class="wordmark">tofu</span>
-    </button>
+  <header class:compact={inApp && !app.narrow}>
+    {#if inApp && !app.narrow}
+      <button class="brand compact" onclick={() => (app.route = { name: 'home' })} title="Home">
+        <span class="heading">Sessions</span>
+      </button>
+    {:else}
+      <button class="brand" onclick={() => (app.route = { name: 'home' })} title="Tofu">
+        <Logo size={34} />
+        <span class="wordmark">tofu</span>
+      </button>
+    {/if}
     <button class="btn icon" title="New session" onclick={() => app.newSession()}>
       <Icon name="plus" size={18} />
     </button>
   </header>
 
+  {#if !app.narrow}
+    <button
+      class="mascot"
+      onclick={() => (app.route = m.open ? { name: 'session', ...m.open } : { name: 'home' })}
+      title={m.line || 'Home'}
+    >
+      <Cat mood={m.mood} size={72} />
+      {#if m.line}<span class="muted small">{m.line}</span>{/if}
+    </button>
+  {/if}
+
   {#if multi}
     <div class="devices">
       {#each app.devices as d (d.url)}
-        <span class="device" class:off={d.online === false} title={d.online === false ? d.error : d.url}>
-          <span class="led"></span>{d.name || 'device'}
-        </span>
+        <div class="dev-item">
+          <span class="device" class:off={d.online === false} title={d.online === false ? d.error : d.url}>
+            <span class="led"></span>{d.name || 'device'}
+          </span>
+          <DeviceResources dev={d} compact showWol />
+        </div>
       {/each}
+    </div>
+  {:else if app.devices[0]?.online !== false && app.devices[0]}
+    <div class="single-res">
+      <DeviceResources dev={app.devices[0]} compact />
     </div>
   {/if}
 
@@ -97,6 +125,23 @@
     </button>
     <span class="grow"></span>
     <button
+      class="btn icon inbox-btn"
+      title={inboxCount ? `Inbox (${inboxCount} waiting)` : 'Inbox'}
+      class:on={app.route.name === 'inbox'}
+      onclick={() => (app.route = { name: 'inbox' })}
+    >
+      <Icon name="inbox" />
+      {#if inboxCount > 0}<span class="inbox-badge">{inboxCount > 9 ? '9+' : inboxCount}</span>{/if}
+    </button>
+    <button
+      class="btn icon"
+      title="Automation (Crons & Recipes)"
+      class:on={app.route.name === 'automation'}
+      onclick={() => (app.route = { name: 'automation' })}
+    >
+      <Icon name="clock" />
+    </button>
+    <button
       class="btn icon"
       title="Usage"
       class:on={app.route.name === 'usage'}
@@ -139,6 +184,9 @@
     justify-content: space-between;
     padding: 12px 10px 8px 12px;
   }
+  header.compact {
+    padding: 8px 10px 4px 14px;
+  }
   .brand {
     display: flex;
     align-items: center;
@@ -146,6 +194,32 @@
     border: 0;
     background: none;
     padding: 2px;
+  }
+  .heading {
+    font-size: 13px;
+    font-weight: 800;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+    color: var(--fg-soft);
+  }
+  .brand.compact:hover .heading {
+    color: var(--fg);
+  }
+  .mascot {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    margin: 0 10px 6px;
+    padding: 4px 8px 8px;
+    border: 0;
+    border-radius: 14px;
+    background: none;
+    text-align: center;
+  }
+  .mascot:hover {
+    background: var(--bg-hover);
   }
   .wordmark {
     font-size: 22px;
@@ -279,8 +353,25 @@
   footer {
     display: flex;
     align-items: center;
+    gap: 2px;
     padding: 8px;
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
     border-top: 1px solid var(--line);
+    min-width: 0;
+  }
+  @media (max-width: 420px) {
+    footer {
+      padding: 6px;
+      padding-bottom: max(6px, env(safe-area-inset-bottom));
+    }
+    footer > .btn:not(.icon) {
+      padding: 0 10px;
+      font-size: 13px;
+    }
+    footer > .btn.icon {
+      width: 32px;
+      height: 32px;
+    }
   }
   .grow {
     flex: 1;
@@ -288,5 +379,33 @@
   .on {
     color: var(--fg);
     background: var(--bg-hover);
+  }
+  .dev-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .single-res {
+    display: flex;
+    justify-content: center;
+    padding: 0 10px 6px;
+  }
+  .inbox-btn {
+    position: relative;
+  }
+  .inbox-badge {
+    position: absolute;
+    top: 2px;
+    right: 2px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--ink);
+    color: var(--bg);
+    font-size: 9.5px;
+    font-weight: 800;
+    line-height: 15px;
+    text-align: center;
   }
 </style>

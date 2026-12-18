@@ -174,3 +174,76 @@ func TestWatchFiles(t *testing.T) {
 		t.Fatalf("%s %v", b, err)
 	}
 }
+
+func TestProjectChangesAndImageUpload(t *testing.T) {
+	e := newEnv(t)
+	root, at := e.project(t)
+	projID := strings.TrimPrefix(at, "/projects/")
+
+	// Starting a session captures the initial non-git baseline.
+	var created struct {
+		Session struct {
+			ID     string `json:"id"`
+			Agents []struct {
+				ID string `json:"id"`
+			} `json:"agents"`
+		} `json:"session"`
+	}
+	if c := e.do(t, "POST", "/sessions", map[string]string{"project": projID, "agent": "claude"}, &created); c != 201 {
+		t.Fatalf("create session: %d", c)
+	}
+
+	// Upload a tiny PNG image to the agent.
+	tinyPNG := []byte{
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+		0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+		0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+		0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+		0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
+		0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
+		0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
+		0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
+		0x42, 0x60, 0x82,
+	}
+	agentID := created.Session.Agents[0].ID
+	imgURL := "/api/v1/sessions/" + created.Session.ID + "/agents/" + agentID + "/images"
+	req, _ := http.NewRequest("POST", e.srv.URL+imgURL, bytes.NewReader(tinyPNG))
+	req.Header.Set("Authorization", "Bearer "+e.token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var up struct {
+		Path    string `json:"path"`
+		Mention string `json:"mention"`
+	}
+	json.NewDecoder(res.Body).Decode(&up)
+	res.Body.Close()
+	if res.StatusCode != 201 || !strings.HasPrefix(up.Path, ".tofu/attachments/img-") || up.Mention != "@"+up.Path {
+		t.Fatalf("upload: %d %+v", res.StatusCode, up)
+	}
+
+	// Add a real project file and check /changes (attachments stay ignored).
+	os.WriteFile(filepath.Join(root, "src", "new.txt"), []byte("hi"), 0o644)
+	var rep files.ChangesReport
+	if c := e.do(t, "GET", at+"/changes", nil, &rep); c != 200 || rep.Source != "snapshot" {
+		t.Fatalf("changes: %d %+v", c, rep)
+	}
+	foundNew, foundAtt := false, false
+	for _, ch := range rep.Changes {
+		if ch.Path == "src/new.txt" && ch.Status == "added" {
+			foundNew = true
+		}
+		if strings.HasPrefix(ch.Path, ".tofu/attachments") {
+			foundAtt = true
+		}
+	}
+	if !foundNew || foundAtt {
+		t.Fatalf("unexpected changes: %+v", rep.Changes)
+	}
+
+	// Resetting the baseline clears tracked snapshot changes.
+	if c := e.do(t, "POST", at+"/changes/reset", nil, &rep); c != 200 || len(rep.Changes) != 0 {
+		t.Fatalf("reset changes: %d %+v", c, rep)
+	}
+}

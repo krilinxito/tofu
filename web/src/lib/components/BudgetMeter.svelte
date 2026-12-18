@@ -23,9 +23,10 @@
   // The account's own 5-hour windows, for this agent's kind: what all its
   // sessions used, in Tofu or not.
   let account = $state<QuotaWindow[]>([])
+  const agentKind = $derived(agent.kind)
   $effect(() => {
     if (!open) return
-    const kind = agent.kind
+    const kind = agentKind
     api
       .usage()
       .then((r) => (account = r.windows.filter((w) => w.Window === '5h' && (kind === 'claude' ? w.Pool === 'claude' : w.Pool.startsWith('agy')))))

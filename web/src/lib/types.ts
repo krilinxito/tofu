@@ -174,6 +174,8 @@ export interface Agent {
   running?: { model?: string; effort?: string } // what it reports using
   approvals?: number // its handoffs waiting for the user
   waiting?: string[] // roles whose answers it waits for in `tofu team wait`
+  waiting_cmd?: string // command/tool running while not spending model tokens
+  turn_tokens?: Tokens // tokens spent in the current turn while working
 }
 
 /** A model an agent can start with (GET /models/{kind}). */
@@ -206,6 +208,7 @@ export interface Member {
   context?: string // the user's instructions for this role
   subagents?: boolean // it may start subagents of its own
   brief?: string // what a new agent of the role is told before its first task
+  device?: string // target device name or tag (ADR 0027); '' = local
   x?: number // where it sits in the graph
   y?: number
 }
@@ -231,9 +234,112 @@ export interface Handoff {
   role: string
   kind: string
   text: string
-  state: 'approval' | 'starting' | 'sent' | 'working' | 'done' | 'needs_input' | 'ended' | 'refused' | string
+  state: 'approval' | 'remote' | 'starting' | 'sent' | 'working' | 'done' | 'needs_input' | 'ended' | 'refused' | string
   at: number
   done_at?: number
+  device?: string // remote target device name/tag (ADR 0027)
+  remote_session?: string
+  remote_agent?: string
+  remote_reply?: string
+}
+
+export interface RelayUpdate {
+  state: string
+  remote_session?: string
+  remote_agent?: string
+  reply?: string
+}
+
+/** User-scheduled cron job (ADR 0027). */
+export interface Cron {
+  id: string
+  name: string
+  project: string
+  schedule: string
+  enabled: boolean
+  kind?: string
+  model?: string
+  effort?: string
+  mode?: string
+  team?: Team
+  prompt?: string
+  worktree?: boolean
+  stop_pct?: number
+  last_run_at?: number
+  last_session_id?: string
+  last_status?: string
+  last_error?: string
+  created_at?: number
+  updated_at?: number
+}
+
+export interface CronRun {
+  id: string
+  cron_id: string
+  session_id?: string
+  status: 'started' | 'error' | string
+  error?: string
+  started_at: number
+}
+
+/** Reusable flow template (ADR 0027). */
+export interface Recipe {
+  id: string
+  name: string
+  description?: string
+  kind?: string
+  model?: string
+  effort?: string
+  mode?: string
+  team?: Team
+  prompt?: string
+  worktree?: boolean
+  stop_pct?: number
+  created_at?: number
+  updated_at?: number
+}
+
+export interface GPUInfo {
+  name: string
+  util_pct: number
+  mem_used_mb: number
+  mem_total_mb: number
+}
+
+export interface DeviceResources {
+  cpu_pct: number
+  ram_used_mb: number
+  ram_total_mb: number
+  gpus?: GPUInfo[]
+  macs?: string[]
+  updated_at: number
+}
+
+export interface DiffFile {
+  path: string
+  status: string
+  added: number
+  deleted: number
+}
+
+export interface DiffResult {
+  branch: string
+  base: string
+  diff: string
+  truncated?: boolean
+  files: DiffFile[]
+}
+
+export interface MergeResult {
+  branch: string
+  into: string
+  summary: string
+}
+
+export interface ImportProjectResult {
+  project: Project
+  files: number
+  restored_git: boolean
 }
 
 export interface CreateSessionOpts {
@@ -344,6 +450,24 @@ export interface Entry {
   secret?: boolean
 }
 
+export type FileChangeStatus = 'added' | 'modified' | 'deleted' | 'renamed'
+
+export interface FileChange {
+  path: string
+  status: FileChangeStatus
+  kind?: 'file' | 'dir'
+  size?: number
+  mtime?: number
+  from?: string
+}
+
+export interface ChangesReport {
+  source: 'git' | 'snapshot'
+  since?: number
+  changes: FileChange[]
+  capped?: boolean
+}
+
 export interface NotifySettings {
   on: boolean
   url: string // the ntfy server
@@ -430,6 +554,8 @@ export interface ExtItem {
   type: ExtType
   name: string
   description?: string
+  transport?: 'stdio' | 'http' | 'sse' | 'ws' | 'sdk' | string
+  incompatible?: Record<string, string>
   managed?: string // "synced": the agent syncs it itself
   local: boolean // kept on its device only
   hash: string
@@ -441,12 +567,13 @@ export interface ExtList {
 }
 
 export interface ExtServer {
-  transport: 'stdio' | 'http' | 'sse'
+  transport: 'stdio' | 'http' | 'sse' | 'ws' | 'sdk'
   command?: string
   args?: string[]
   url?: string
   env?: string[] // names only: values never leave a device
   headers?: string[]
+  oauth?: boolean
 }
 
 export interface ExtExport {

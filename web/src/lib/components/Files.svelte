@@ -3,9 +3,10 @@
   import { widths } from '../widths.svelte'
   import Loading from './Loading.svelte'
   import type { Daemon } from '../api'
+  import { baseOf, indexChanges, parentOf, statusLabel, statusLetter } from '../files'
   import { humanSize } from '../preview'
   import { app } from '../state.svelte'
-  import type { Entry } from '../types'
+  import type { ChangesReport, Entry, FileChange } from '../types'
   import FilePreview from './FilePreview.svelte'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
@@ -28,8 +29,20 @@
   let rev = $state(0)
   let all = $state(false)
   let downloading = $state(false)
+  let mode = $state<'tree' | 'changes'>('tree')
+  let report = $state.raw<ChangesReport | null>(null)
+  let resetting = $state(false)
 
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+  const changeIdx = $derived(indexChanges(report?.changes ?? []))
+  const changeCount = $derived(report?.changes.length ?? 0)
+  const rootDeleted = $derived.by(() => {
+    const xs = changeIdx.deletedByDir.get('')
+    if (!xs?.length) return []
+    const present = new Set((dirs[''] ?? []).map((x) => x.path))
+    return xs.filter((x) => !present.has(x.path))
+  })
+  const filePath = $derived(file?.path ?? '')
 
   async function load(path: string) {
     const [p, a] = [project, all]
@@ -42,6 +55,30 @@
       if (now) file = now // its size and date
     } catch (e) {
       if (p === project && a === all) errors[path] = message(e)
+    }
+  }
+
+  async function loadChanges() {
+    const p = project
+    try {
+      const r = await api.changes(p)
+      if (p === project) report = r
+    } catch {
+      /* keep last known changes if the device hiccups */
+    }
+  }
+
+  async function resetBaseline() {
+    if (resetting) return
+    resetting = true
+    const p = project
+    try {
+      const r = await api.resetChanges(p)
+      if (p === project) report = r
+    } catch (e) {
+      app.notify(message(e), 'surprised')
+    } finally {
+      resetting = false
     }
   }
 
@@ -67,7 +104,15 @@
     const e = dirs[dir]?.find((x) => x.path === path)
     if (!e) app.notify(`${path} isn’t in this project`, 'surprised')
     else if (e.type === 'file') pick(e)
-    else if (!open[path]) toggle(e)
+    else {
+      mode = 'tree'
+      if (!open[path]) toggle(e)
+    }
+  }
+
+  function openChange(c: FileChange) {
+    if (c.status === 'deleted') return
+    openPath(c.path)
   }
 
   /** Open folders whose parents are open too. */
@@ -77,31 +122,54 @@
       return steps.every((_, i) => open[steps.slice(0, i + 1).join('/')])
     }),
   )
-  const reload = () => ['', ...shown].forEach(load)
+  const reload = () => {
+    ;['', ...shown].forEach(load)
+    loadChanges()
+  }
+
+  // Only reset tree state when the project string itself actually changes;
+  // parent re-renders (e.g. session.updated) must not collapse open folders.
+  let lastProject = ''
+  let lastAll: boolean | null = null
+  $effect(() => {
+    const p = project
+    const a = all
+    if (p !== lastProject) {
+      lastProject = p
+      lastAll = a
+      file = null
+      open = {}
+      dirs = {}
+      errors = {}
+      report = null
+      queueMicrotask(reload)
+    } else if (a !== lastAll) {
+      lastAll = a
+      queueMicrotask(reload)
+    }
+  })
 
   $effect(() => {
-    project
-    file = null
-    open = {}
-  })
-  $effect(() => {
-    project
-    all
-    dirs = {}
-    errors = {}
-    queueMicrotask(reload) // later, so that opening a folder doesn't run this
-  })
-
-  $effect(() => {
-    const paths = ['', ...shown, ...(file ? [file.path] : [])]
-    app.watchFiles(api.dev.url, { project, paths }, (path) => {
-      if (path === file?.path) rev++
+    const p = project
+    const paths = ['', ...shown, ...(filePath ? [filePath] : [])]
+    app.watchFiles(api.dev.url, { project: p, paths }, (path) => {
+      if (path === filePath) rev++
       if (path === '' || open[path]) load(path)
+      loadChanges()
     })
   })
   $effect(() => {
     const url = api.dev.url
     return () => app.watchFiles(url, null)
+  })
+  // Refresh project-wide changes (including inside closed folders) lightly.
+  $effect(() => {
+    const p = project
+    if (app.hidden) return
+    const t = window.setInterval(() => {
+      if (p === project && !app.hidden) loadChanges()
+    }, 3000)
+    return () => clearInterval(t)
   })
   // Nobody was watching while the phone slept.
   let woke = app.wake
@@ -128,34 +196,104 @@
       downloading = false
     }
   }
+
+  function clock(unix?: number) {
+    if (!unix) return ''
+    return new Date(unix * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  }
 </script>
 
 <div class="files {layout}" class:viewing={!!file}>
   <div class="tree-col" style:width={layout === 'split' && !app.narrow ? widths.css('tree') : undefined}>
     <div class="bar">
-      <span class="label">{project}</span>
+      <div class="tabs" role="tablist" aria-label="Files view">
+        <button role="tab" aria-selected={mode === 'tree'} class:sel={mode === 'tree'} onclick={() => (mode = 'tree')}>Files</button>
+        <button role="tab" aria-selected={mode === 'changes'} class:sel={mode === 'changes'} onclick={() => (mode = 'changes')}>
+          Changes{#if changeCount}<span class="cnt">{changeCount}</span>{/if}
+        </button>
+      </div>
       <span class="grow"></span>
-      <button class="btn icon sm" class:on={all} title={all ? 'Hide ignored folders' : 'Show ignored folders'} onclick={() => (all = !all)}>
-        <Icon name="ellipsis" size={15} />
-      </button>
+      {#if mode === 'tree'}
+        <button class="btn icon sm" class:on={all} title={all ? 'Hide ignored folders' : 'Show ignored folders'} onclick={() => (all = !all)}>
+          <Icon name="ellipsis" size={15} />
+        </button>
+      {/if}
       <button class="btn icon sm" title="Reload" onclick={reload}><Icon name="refresh-cw" size={14} /></button>
       {#if onclose}
         <button class="btn icon sm" title="Close" onclick={onclose}><Icon name="x" size={15} /></button>
       {/if}
     </div>
-    <div class="tree scroll">
-      {#if errors['']}
-        <p class="note err">{errors['']}</p>
-      {:else if !dirs['']}
-        <Loading />
-      {:else}
-        {#each dirs[''] as e (e.path)}
-          <TreeNode entry={e} depth={0} {dirs} {errors} {open} selected={file?.path ?? ''} ontoggle={toggle} />
+
+    {#if mode === 'tree'}
+      <div class="tree scroll">
+        {#if errors['']}
+          <p class="note err">{errors['']}</p>
+        {:else if !dirs['']}
+          <Loading />
         {:else}
-          <p class="note muted">Empty folder</p>
-        {/each}
-      {/if}
-    </div>
+          {#each dirs[''] as e (e.path)}
+            <TreeNode entry={e} depth={0} {dirs} {errors} {open} selected={filePath} changes={changeIdx} ontoggle={toggle} />
+          {/each}
+          {#each rootDeleted as d (d.path)}
+            <div class="deleted-root" title="{d.path} · Deleted">
+              <span class="chev"></span>
+              <Icon name={d.kind === 'dir' ? 'folder' : 'file'} size={15} />
+              <span class="nm">{baseOf(d.path)}</span>
+              <span class="badge mono st-deleted">D</span>
+            </div>
+          {/each}
+          {#if dirs[''].length === 0 && rootDeleted.length === 0}
+            <p class="note muted">Empty folder</p>
+          {/if}
+        {/if}
+      </div>
+    {:else}
+      <div class="subbar">
+        <span class="muted small">
+          {#if report?.source === 'git'}
+            Git changes
+          {:else if report?.since}
+            Since {clock(report.since)} (no git)
+          {:else}
+            Tracking changes
+          {/if}
+        </span>
+        {#if report?.source === 'snapshot'}
+          <button class="link small" disabled={resetting} onclick={resetBaseline} title="Mark current files as the new baseline">
+            Reset base
+          </button>
+        {/if}
+      </div>
+      <div class="tree scroll">
+        {#if !report}
+          <Loading />
+        {:else if report.changes.length === 0}
+          <p class="note muted">No changes yet</p>
+        {:else}
+          {#each report.changes as c (c.path + ':' + c.status)}
+            {@const dir = parentOf(c.path)}
+            <button
+              class="ch-row"
+              class:sel={filePath === c.path}
+              class:deleted={c.status === 'deleted'}
+              disabled={c.status === 'deleted'}
+              onclick={() => openChange(c)}
+              title={c.from ? `${c.from} → ${c.path}` : `${c.path} · ${statusLabel[c.status]}`}
+            >
+              <Icon name={c.kind === 'dir' ? 'folder' : 'file'} size={14} />
+              <span class="ch-main">
+                <span class="ch-name">{baseOf(c.path)}</span>
+                {#if dir}<span class="ch-dir muted mono">{dir}</span>{/if}
+              </span>
+              <span class="badge mono st-{c.status}">{statusLetter[c.status]}</span>
+            </button>
+          {/each}
+          {#if report.capped}
+            <p class="note muted small">Large folder: showing changes within the first 20,000 entries.</p>
+          {/if}
+        {/if}
+      </div>
+    {/if}
   </div>
 
   {#if layout === 'split' && !app.narrow}<Resizer name="tree" panel="before" min={200} max={600} />{/if}
@@ -221,9 +359,68 @@
     align-items: center;
     gap: 4px;
     height: 40px;
-    padding: 0 6px 0 12px;
+    padding: 0 6px 0 8px;
     border-bottom: 1px solid var(--line);
     flex: none;
+  }
+  .tabs {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+  }
+  .tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 999px;
+    background: none;
+    color: var(--fg-soft);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .tabs button.sel {
+    background: var(--bg-raise);
+    color: var(--fg);
+    box-shadow: 0 0 0 1px var(--line);
+  }
+  .cnt {
+    min-width: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--bg-active);
+    color: var(--fg);
+    font-size: 10.5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .subbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border-bottom: 1px solid var(--line);
+    flex: none;
+  }
+  .small {
+    font-size: 11.5px;
+  }
+  .link {
+    border: 0;
+    padding: 0;
+    background: none;
+    color: var(--fg);
+    font-weight: 700;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+  .link:disabled {
+    opacity: 0.4;
+    cursor: default;
   }
   .grow {
     flex: 1;
@@ -246,6 +443,91 @@
   .tree {
     flex: 1;
     padding: 6px;
+  }
+  .deleted-root {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 27px;
+    padding: 0 8px;
+    color: var(--muted);
+    font-size: 13px;
+    opacity: 0.72;
+  }
+  .deleted-root .chev {
+    width: 13px;
+    flex: none;
+  }
+  .deleted-root .nm {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    text-decoration: line-through;
+  }
+  .ch-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--fg-soft);
+    font-size: 13px;
+    text-align: left;
+  }
+  .ch-row:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .ch-row.sel {
+    background: var(--bg-active);
+    color: var(--fg);
+  }
+  .ch-row.deleted {
+    opacity: 0.7;
+    cursor: default;
+  }
+  .ch-row.deleted .ch-name {
+    text-decoration: line-through;
+  }
+  .ch-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    line-height: 1.25;
+  }
+  .ch-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ch-dir {
+    font-size: 11px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .badge {
+    flex: none;
+    font-size: 10.5px;
+    font-weight: 800;
+  }
+  .st-added {
+    color: var(--green);
+  }
+  .st-modified {
+    color: var(--amber);
+  }
+  .st-deleted {
+    color: var(--red);
+  }
+  .st-renamed {
+    color: var(--blue);
   }
   .viewer {
     flex: 1;

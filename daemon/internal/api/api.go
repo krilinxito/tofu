@@ -17,8 +17,10 @@ import (
 	"github.com/coder/websocket"
 	"github.com/krilinxito/tofu/daemon/internal/agent"
 	"github.com/krilinxito/tofu/daemon/internal/auth"
+	"github.com/krilinxito/tofu/daemon/internal/cron"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/ext"
+	"github.com/krilinxito/tofu/daemon/internal/files"
 	"github.com/krilinxito/tofu/daemon/internal/notify"
 	"github.com/krilinxito/tofu/daemon/internal/paired"
 	"github.com/krilinxito/tofu/daemon/internal/power"
@@ -26,6 +28,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/ptybridge"
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/settings"
+	"github.com/krilinxito/tofu/daemon/internal/sysinfo"
 	"github.com/krilinxito/tofu/daemon/internal/tailnet"
 )
 
@@ -52,6 +55,10 @@ type Server struct {
 	Home string
 	// Ext reads and installs the agents' extensions (ADR 0013); nil = off.
 	Ext *ext.Manager
+	// Cron manages user-scheduled crons and recipes (ADR 0027); nil = off.
+	Cron *cron.Scheduler
+	// Resources reports cached CPU/RAM/GPU metrics; created on demand if nil.
+	Resources *sysinfo.Sampler
 	// Models lists the models an agent kind can start with; nil = none known.
 	Models func(ctx context.Context, kind string) ([]Model, error)
 	// Ctx ends PTY bridges when the daemon shuts down.
@@ -61,7 +68,8 @@ type Server struct {
 	// TokenRecheck is how often open WebSockets check their token; 0 = 2 s.
 	TokenRecheck time.Duration
 
-	links links
+	links   links
+	changes files.ChangeTracker
 }
 
 type DeviceInfo struct {
@@ -91,6 +99,8 @@ func (s *Server) Handler() http.Handler {
 	const agentPath = v1 + "/sessions/{s}/agents/{a}"
 	api := http.NewServeMux()
 	api.HandleFunc("GET "+v1+"/device", s.device)
+	api.HandleFunc("GET "+v1+"/device/resources", s.deviceResources)
+	api.HandleFunc("POST "+v1+"/wol", s.sendWOL)
 	api.HandleFunc("GET "+v1+"/peers", s.peers)
 	api.HandleFunc("GET "+v1+"/usage", s.usage)
 	api.Handle("POST "+v1+"/stop", loopbackOnly(http.HandlerFunc(s.stop)))
@@ -115,11 +125,29 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE "+v1+"/blueprints/{id}", s.deleteBlueprint)
 	api.HandleFunc("GET "+v1+"/projects/{p}/blueprints", s.projectBlueprints)
 	api.HandleFunc("POST "+v1+"/projects/{p}/blueprints", s.exportBlueprint)
+	api.HandleFunc("GET "+v1+"/crons", s.listCrons)
+	api.HandleFunc("POST "+v1+"/crons", s.saveCron)
+	api.HandleFunc("PUT "+v1+"/crons/{id}", s.saveCron)
+	api.HandleFunc("DELETE "+v1+"/crons/{id}", s.deleteCron)
+	api.HandleFunc("POST "+v1+"/crons/{id}/run", s.runCron)
+	api.HandleFunc("GET "+v1+"/crons/{id}/runs", s.listCronRuns)
+	api.HandleFunc("GET "+v1+"/recipes", s.listRecipes)
+	api.HandleFunc("POST "+v1+"/recipes", s.saveRecipe)
+	api.HandleFunc("PUT "+v1+"/recipes/{id}", s.saveRecipe)
+	api.HandleFunc("DELETE "+v1+"/recipes/{id}", s.deleteRecipe)
 	api.HandleFunc("POST "+v1+"/sessions/{s}/handoffs/{h}", s.approveHandoff)
+	api.HandleFunc("POST "+v1+"/sessions/{s}/handoffs/{h}/relay", s.relayHandoff)
+	api.HandleFunc("PATCH "+v1+"/sessions/{s}/team", s.updateTeam)
 	api.HandleFunc("DELETE "+v1+"/projects/{p}", s.removeProject)
+	api.HandleFunc("GET "+v1+"/projects/{p}/bundle", s.exportProjectBundle)
+	api.HandleFunc("POST "+v1+"/projects/import", s.importProjectBundle)
+	api.HandleFunc("GET "+v1+"/projects/{p}/diff", s.projectDiff)
 	api.HandleFunc("GET "+v1+"/projects/{p}/tree", s.tree)
+	api.HandleFunc("GET "+v1+"/projects/{p}/changes", s.projectChanges)
+	api.HandleFunc("POST "+v1+"/projects/{p}/changes/reset", s.resetProjectChanges)
 	api.HandleFunc("GET "+v1+"/projects/{p}/worktrees", s.listWorktrees)
 	api.HandleFunc("POST "+v1+"/projects/{p}/worktrees", s.addWorktree)
+	api.HandleFunc("POST "+v1+"/projects/{p}/worktrees/{name}/merge", s.mergeWorktree)
 	api.HandleFunc("DELETE "+v1+"/projects/{p}/worktrees/{name}", s.removeWorktree)
 	api.HandleFunc("GET "+v1+"/projects/{p}/cards", s.listCards)
 	api.HandleFunc("POST "+v1+"/projects/{p}/cards", s.addCard)
@@ -155,6 +183,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE "+agentPath, s.killAgent)
 	api.HandleFunc("PATCH "+agentPath, s.patchAgent)
 	api.HandleFunc("POST "+agentPath+"/input", s.input)
+	api.HandleFunc("POST "+agentPath+"/images", s.uploadImage)
 	api.HandleFunc("POST "+agentPath+"/keys", s.keys)
 	api.HandleFunc("GET "+agentPath+"/screen", s.screen)
 	api.HandleFunc("GET "+agentPath+"/transcript", s.transcript)

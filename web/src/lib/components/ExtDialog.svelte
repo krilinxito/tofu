@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app, type Dev } from '../state.svelte'
-  import { agentLabel, commandOf, placeKey, sources, type Cell, type Row } from '../extensions'
+  import { agentLabel, commandOf, placeKey, serverIncompatible, sources, type Cell, type Row } from '../extensions'
   import type { ExtExport } from '../types'
   import Icon from './Icon.svelte'
   import Switch from './Switch.svelte'
@@ -19,7 +19,7 @@
   const many = $derived(app.devices.length > 1)
   const where = (c: Cell) => `${agentLabel[c.place.agent] ?? c.place.agent}${many ? ` on ${c.place.devName}` : ''}`
   const item = $derived(cell.item)
-  const srcs = $derived(sources(row).filter((c) => placeKey(c.place) !== placeKey(cell.place)))
+  const srcs = $derived(sources(row, cell.place.agent).filter((c) => placeKey(c.place) !== placeKey(cell.place)))
   const receiving = $derived(!row.managed && (cell.state === 'missing' || cell.state === 'differs') && srcs.length > 0)
 
   let pick = $state(0)
@@ -42,7 +42,8 @@
   })
 
   const needs = $derived(ex?.server ? [...(ex.server.env ?? []), ...(ex.server.headers ?? [])] : [])
-  const ready = $derived(!!ex && needs.every((k) => (values[k] ?? '') !== ''))
+  const incompat = $derived(ex?.server ? serverIncompatible(ex.server, cell.place.agent) : '')
+  const ready = $derived(!!ex && !incompat && needs.every((k) => (values[k] ?? '') !== ''))
   const folder = $derived(
     cell.place.agent === 'claude' ? `~/.claude/skills/${row.name}/` : `~/.gemini/config/skills/${row.name}/`,
   )
@@ -99,7 +100,12 @@
   <div class="body">
     {#if row.description}<p class="desc">{row.description}</p>{/if}
 
-    {#if item?.managed}
+    {#if cell.state === 'n/a'}
+      <div class="incompat-box">
+        <strong>Incompatible with {where(cell)}</strong>
+        <p class="small">{cell.reason ?? 'This extension is not supported by this agent.'}</p>
+      </div>
+    {:else if item?.managed}
       <p class="muted">Claude syncs this one itself, from your account. Tofu leaves it alone.</p>
     {:else if item && !receiving}
       <p class="muted">{where(cell)} has it.</p>
@@ -141,6 +147,11 @@
             {#if ex.files.length > 8}<li class="muted">and {ex.files.length - 8} more</li>{/if}
           </ul>
           {#if item}<p class="muted small">The folder there now is moved to Tofu's backups first.</p>{/if}
+        {:else if ex && incompat}
+          <div class="incompat-box">
+            <strong>Incompatible with {where(cell)}</strong>
+            <p class="small">{incompat}</p>
+          </div>
         {:else if ex}
           <p class="small">Runs on {dev.name}:</p>
           <pre class="cmd">{commandOf(cell.place.agent, row.type, row.name, ex).join('\n')}</pre>
@@ -308,6 +319,20 @@
   }
   .error {
     color: var(--red);
+    font-size: 13px;
+  }
+  .incompat-box {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--bg-hover);
+    color: var(--fg-soft);
+  }
+  .incompat-box strong {
+    color: var(--fg);
     font-size: 13px;
   }
   footer {

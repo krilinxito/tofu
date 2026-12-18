@@ -122,6 +122,53 @@ CREATE TABLE blueprints (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, team TEXT NOT NULL,
   created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
 );
+`, `
+CREATE TABLE crons (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  schedule TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  kind TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  effort TEXT NOT NULL DEFAULT '',
+  mode TEXT NOT NULL DEFAULT '',
+  team TEXT NOT NULL DEFAULT '',
+  prompt TEXT NOT NULL DEFAULT '',
+  worktree INTEGER NOT NULL DEFAULT 0,
+  stop_pct REAL,
+  last_run_at INTEGER NOT NULL DEFAULT 0,
+  last_session_id TEXT NOT NULL DEFAULT '',
+  last_status TEXT NOT NULL DEFAULT '',
+  last_error TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX crons_project ON crons(project_id);
+CREATE TABLE cron_runs (
+  id TEXT PRIMARY KEY,
+  cron_id TEXT NOT NULL REFERENCES crons(id) ON DELETE CASCADE,
+  session_id TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  error TEXT NOT NULL DEFAULT '',
+  started_at INTEGER NOT NULL
+);
+CREATE INDEX cron_runs_cron ON cron_runs(cron_id, started_at DESC);
+CREATE TABLE recipes (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  effort TEXT NOT NULL DEFAULT '',
+  mode TEXT NOT NULL DEFAULT '',
+  team TEXT NOT NULL DEFAULT '',
+  prompt TEXT NOT NULL DEFAULT '',
+  worktree INTEGER NOT NULL DEFAULT 0,
+  stop_pct REAL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

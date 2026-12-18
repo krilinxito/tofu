@@ -63,49 +63,49 @@ func TestSplit(t *testing.T) {
 	q := agent.Quota{Pool: "claude", Window: agent.Window5h, Used: 10, Resets: 5000}
 	a, b, c := Key{"A", ""}, Key{"B", ""}, Key{"A", "sub1"}
 	tr.Work("claude", a, 100, t0) // before anything is known: not counted
-	if got := tr.Read(q, t0); got != nil {
+	if got, _ := tr.Read(q, t0); got != nil {
 		t.Fatalf("first reading split %v", got)
 	}
 	tr.Work("claude", a, 300, t0.Add(time.Second))
 	tr.Work("claude", b, 100, t0.Add(2*time.Second))
 	tr.Work("claude", c, 100, t0.Add(2*time.Second))
 	tr.Work("agy-gemini", b, 1000, t0.Add(2*time.Second)) // another pool
-	if tr.Read(q, t0.Add(3*time.Second)) != nil {
+	if got, _ := tr.Read(q, t0.Add(3*time.Second)); got != nil {
 		t.Fatal("no rise, but split")
 	}
 	q.Used = 15
-	got := tr.Read(q, t0.Add(4*time.Second))
-	if !near(got[a], 3) || !near(got[b], 1) || !near(got[c], 1) || len(got) != 3 {
-		t.Fatalf("split = %v", got)
+	got, reset := tr.Read(q, t0.Add(4*time.Second))
+	if reset || !near(got[a], 3) || !near(got[b], 1) || !near(got[c], 1) || len(got) != 3 {
+		t.Fatalf("split = %v reset=%v", got, reset)
 	}
 	// Work only counts once.
 	q.Used = 16
-	if got := tr.Read(q, t0.Add(5*time.Second)); got != nil {
+	if got, _ := tr.Read(q, t0.Add(5*time.Second)); got != nil {
 		t.Fatalf("nobody worked, split %v", got)
 	}
 	// A new window starts from zero; reset times move a little between reports.
 	tr.Work("claude", b, 1, t0.Add(6*time.Second))
 	q.Used, q.Resets = 2, 5000+5*3600
-	if got := tr.Read(q, t0.Add(7*time.Second)); !near(got[b], 2) {
-		t.Fatalf("new window split %v", got)
+	if got, reset := tr.Read(q, t0.Add(7*time.Second)); !reset || !near(got[b], 2) {
+		t.Fatalf("new window split %v reset=%v", got, reset)
 	}
 	tr.Work("claude", b, 1, t0.Add(8*time.Second))
 	q.Used, q.Resets = 3, 5000+5*3600+12
-	if got := tr.Read(q, t0.Add(9*time.Second)); !near(got[b], 1) {
-		t.Fatalf("moved reset split %v", got)
+	if got, reset := tr.Read(q, t0.Add(9*time.Second)); reset || !near(got[b], 1) {
+		t.Fatalf("moved reset split %v reset=%v", got, reset)
 	}
 	// A lower reading in the same window is stale (an idle session repeating
 	// old numbers): ignored, so the next real one isn't taken for a big rise.
 	tr.Work("claude", a, 1, t0.Add(10*time.Second))
 	q.Used = 2
-	if tr.Changed(q) {
+	if tr.Changed(q, t0.Add(11*time.Second)) {
 		t.Fatal("a stale reading counts as new")
 	}
-	if got := tr.Read(q, t0.Add(11*time.Second)); got != nil {
+	if got, _ := tr.Read(q, t0.Add(11*time.Second)); got != nil {
 		t.Fatalf("went down: %v", got)
 	}
 	q.Used = 4
-	if got := tr.Read(q, t0.Add(12*time.Second)); !near(got[a], 1) {
+	if got, _ := tr.Read(q, t0.Add(12*time.Second)); !near(got[a], 1) {
 		t.Fatalf("after a stale reading: %v", got)
 	}
 	// Seen on the PC: the week read 33, 14 (an idle session), 35.
@@ -115,7 +115,56 @@ func TestSplit(t *testing.T) {
 	w.Used = 14
 	tr.Read(w, t0.Add(15*time.Second))
 	w.Used = 35
-	if got := tr.Read(w, t0.Add(16*time.Second)); !near(got[b], 2) {
+	if got, _ := tr.Read(w, t0.Add(16*time.Second)); !near(got[b], 2) {
 		t.Fatalf("week after a stale reading: %v", got)
+	}
+}
+
+func TestWindowResetWithoutResetTimeAndExpire(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0)
+	resetAt := t0.Add(5 * time.Hour)
+	tr := NewTracker()
+	a := Key{"A", ""}
+
+	// Window reaches 97% before reset.
+	q := agent.Quota{Pool: "agy-gemini", Window: agent.Window5h, Used: 97, Resets: resetAt.Unix()}
+	tr.Read(q, t0)
+	tr.Work("agy-gemini", a, 100, t0.Add(time.Minute))
+
+	// Before reset time, a 0% reading with no reset_time is still stale.
+	fresh := agent.Quota{Pool: "agy-gemini", Window: agent.Window5h, Used: 0, Resets: 0}
+	if tr.Changed(fresh, t0.Add(2*time.Hour)) {
+		t.Fatal("0% before reset time should be stale")
+	}
+
+	// After reset time, a 0% reading with no reset_time (like agy's remaining_fraction=1)
+	// resets the window and clears old pending work.
+	after := resetAt.Add(time.Minute)
+	if !tr.Changed(fresh, after) {
+		t.Fatal("0% after reset time should trigger reset")
+	}
+	if got, reset := tr.Read(fresh, after); !reset || got != nil {
+		t.Fatalf("reset to 0: got=%v reset=%v", got, reset)
+	}
+
+	// Late repeat from an idle session still carrying the old reset time is ignored.
+	if tr.Changed(q, after.Add(time.Second)) {
+		t.Fatal("old window reading after reset should be stale")
+	}
+
+	// New work in the new window counts from 0%.
+	tr.Work("agy-gemini", a, 50, after.Add(2*time.Second))
+	next := agent.Quota{Pool: "agy-gemini", Window: agent.Window5h, Used: 4, Resets: resetAt.Add(5 * time.Hour).Unix()}
+	if got, reset := tr.Read(next, after.Add(3*time.Second)); reset || !near(got[a], 4) {
+		t.Fatalf("new window first rise: got=%v reset=%v", got, reset)
+	}
+
+	// Expire resets a window whose reset time has passed.
+	exp := tr.Expire(resetAt.Add(5*time.Hour + time.Second))
+	if len(exp) != 1 || exp[0].Pool != "agy-gemini" || exp[0].Used != 0 || exp[0].Resets != 0 {
+		t.Fatalf("expire = %+v", exp)
+	}
+	if exp2 := tr.Expire(resetAt.Add(5*time.Hour + 2*time.Second)); len(exp2) != 0 {
+		t.Fatalf("second expire = %+v", exp2)
 	}
 }

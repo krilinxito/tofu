@@ -46,7 +46,7 @@
 
   function title(c: Cell, r: Row): string {
     const where = `${agentLabel[c.place.agent] ?? c.place.agent}${many ? ` on ${c.place.devName}` : ''}`
-    if (c.state === 'n/a') return `${where}: no plugins yet`
+    if (c.state === 'n/a') return `${where}: ${c.reason ?? 'not supported'}`
     if (c.item?.managed === 'synced') return `${where}: synced by Claude itself`
     if (c.state === 'missing') return canReceive(r, c) ? `Copy to ${where}` : `Not on ${where}`
     if (c.state === 'differs') return `${where} has another version`
@@ -102,12 +102,26 @@
                   {#each rs as r (r.type + r.name)}
                     <tr>
                       <td class="name">
-                        <span class="mono">{r.name}</span>
+                        <span class="name-line">
+                          <span class="mono">{r.name}</span>
+                          {#if r.type === 'mcp' && r.transport}
+                            <span class="badge mono">{r.transport}</span>
+                          {/if}
+                        </span>
                         {#if r.description}<span class="desc muted">{r.description}</span>{/if}
                       </td>
                       {#each r.cells as c (placeKey(c.place))}
                         <td class="cell">
-                          {#if c.state === 'n/a'}
+                          {#if c.state === 'n/a' && r.type === 'mcp'}
+                            <button
+                              class="spot incompat"
+                              title={title(c, r)}
+                              aria-label={title(c, r)}
+                              onclick={() => (open = { row: r, cell: c })}
+                            >
+                              <span class="tag">n/a</span>
+                            </button>
+                          {:else if c.state === 'n/a'}
                             <span class="na" title={title(c, r)}></span>
                           {:else if c.state === 'missing' && !canReceive(r, c)}
                             <span class="dash muted" title={title(c, r)}>–</span>
@@ -147,6 +161,7 @@
         <span><Icon name="refresh-cw" size={12} /> another version</span>
         <span><Icon name="lock" size={12} /> kept on its device</span>
         <span><Icon name="plus" size={13} /> copy here</span>
+        <span><span class="tag">n/a</span> incompatible</span>
       </p>
     {/if}
   </div>
@@ -237,9 +252,25 @@
     z-index: 1;
     background: var(--bg);
   }
+  .name-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
   .name .mono {
     font-weight: 650;
     word-break: break-all;
+  }
+  .badge {
+    font-size: 10.5px;
+    font-weight: 650;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    color: var(--fg-soft);
+    background: var(--bg-hover);
+    text-transform: uppercase;
   }
   .desc {
     display: block;
@@ -277,6 +308,11 @@
   }
   .spot.managed {
     color: var(--fg-soft);
+  }
+  .spot.incompat {
+    color: var(--muted);
+    border: 1px dashed var(--line);
+    opacity: 0.85;
   }
   .tag {
     font-size: 11px;

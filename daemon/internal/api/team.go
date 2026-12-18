@@ -4,6 +4,9 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"github.com/krilinxito/tofu/daemon/internal/session"
+	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
 // HeaderKey carries TOFU_TEAM_KEY, which `tofu team` sends with its agent id
@@ -99,6 +102,43 @@ func (s *Server) approveHandoff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, h)
+}
+
+// relayHandoff updates a cross-device remote handoff from the user's client
+// (ADR 0027): links the remote session/agent, updates status and delivers the
+// remote reply back to `tofu team wait`.
+func (s *Server) relayHandoff(w http.ResponseWriter, r *http.Request) {
+	var body session.RelayUpdate
+	if !readJSON(w, r, &body) {
+		return
+	}
+	h, err := s.Registry.RelayHandoff(r.Context(), r.PathValue("s"), r.PathValue("h"), body)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h)
+}
+
+// updateTeam edits a running orchestra session's org chart.
+func (s *Server) updateTeam(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Team    *store.Team       `json:"team"`
+		Renames map[string]string `json:"renames"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.Team == nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "team is required")
+		return
+	}
+	v, err := s.Registry.UpdateTeam(r.Context(), r.PathValue("s"), *body.Team, body.Renames)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
 }
 
 // listModels lists what an agent kind can be started with.
