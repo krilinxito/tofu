@@ -547,6 +547,20 @@
   .pill.sel .stat.del {
     color: #ffb8b0;
   }
+  @media (prefers-color-scheme: dark) {
+    :global(:root:not([data-theme='light'])) .pill.sel .stat.add {
+      color: #15803d;
+    }
+    :global(:root:not([data-theme='light'])) .pill.sel .stat.del {
+      color: #b91c1c;
+    }
+  }
+  :global(:root[data-theme='dark']) .pill.sel .stat.add {
+    color: #15803d;
+  }
+  :global(:root[data-theme='dark']) .pill.sel .stat.del {
+    color: #b91c1c;
+  }
   .pill.sel .badge {
     background: color-mix(in srgb, var(--bg) 20%, transparent);
     color: var(--bg);

@@ -360,21 +360,27 @@
   }
   .head-row {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    padding-right: 10px;
+    gap: 4px 6px;
+    padding: 2px 10px 2px 0;
   }
   .head {
     flex: 1;
-    min-width: 0;
+    min-width: 180px;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 7px;
-    padding: 6px 12px;
+    gap: 5px 7px;
+    padding: 5px 12px;
     border: 0;
     background: none;
     color: inherit;
     font-weight: 700;
     text-align: left;
+  }
+  .head .muted {
+    white-space: nowrap;
   }
   .edit-btn {
     flex: none;
@@ -466,6 +472,7 @@
     background: var(--amber);
     color: #fff;
     font-size: 11.5px;
+    white-space: nowrap;
   }
   .ask.next {
     margin-left: 4px;
