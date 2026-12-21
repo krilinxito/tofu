@@ -8,7 +8,17 @@
   import { commandsFor, copyToClipboard, GROUP_LABELS, matchSlashCommands, skillCommands, type AgentCommand } from '../commands'
   import { blocks, shots, stepTitle } from '../conversation'
   import { dialog } from '../dialog.svelte'
-  import { composeWithImages, extractImages, isSupportedImage, MAX_IMAGE_BYTES, shouldInterceptPaste } from '../images'
+  import {
+    ACCEPT_ATTACHMENTS,
+    composeWithImages,
+    extractAttachments,
+    formatFileSize,
+    isSupportedAttachment,
+    isSupportedImage,
+    MAX_ATTACHMENT_BYTES,
+    shouldInterceptAttachmentPaste,
+  } from '../images'
+  import { activeMention, insertMention } from '../mentions'
   import type { Mood } from '../mood'
   import { Conversation, drafts } from '../reader.svelte'
   import { kindLabel, since, waitingCommand, waitingText, waitsFor } from '../sessions'
@@ -27,10 +37,11 @@
   // An agent's conversation as a chat (DESIGN §9.6). Mount it again for
   // another agent or subagent: these props pick what it follows once.
   let {
-    api, session, agent, sub, visible = true, away = '', onterminal, onresume, onclose,
+    api, session, project = '', agent, sub, visible = true, away = '', onterminal, onresume, onclose,
   }: {
     api: Daemon
     session: string
+    project?: string
     agent: Agent
     sub?: Subagent
     visible?: boolean
@@ -189,13 +200,17 @@
   let uploading = $state(false)
   let dragging = $state(false)
   let dragDepth = 0
-  let attached = $state<{ id: number; file: File; url: string; name: string }[]>([])
+  let attached = $state<{ id: number; file: File; url?: string; name: string; isImage: boolean; size: number }[]>([])
   let nextAtt = 0
   let copiedKey = $state('')
   let copyTimer = 0
   let cmdOpen = $state(false)
   let slashIndex = $state(0)
   let extItems = $state<ExtItem[]>([])
+  let cursor = $state(0)
+  let mentionFiles = $state<string[]>([])
+  let mentionIndex = $state(0)
+  let mentionDismissed = $state(false)
   const touch = matchMedia('(pointer: coarse)').matches
 
   $effect(() => {
@@ -219,6 +234,53 @@
   const skillCmds = $derived(skillCommands(extItems, agent.kind))
   const allCommands = $derived(commandsFor(agent.kind, 'chat', skillCmds))
   const slashMatches = $derived(talks && !agent.stopped ? matchSlashCommands(agent.kind, text, skillCmds) : [])
+  const mentionSpan = $derived(
+    talks && !agent.stopped && project && !slashMatches.length && !mentionDismissed ? activeMention(text, cursor) : null,
+  )
+
+  $effect(() => {
+    const span = mentionSpan
+    const p = project
+    const a = api
+    if (!span || !p) {
+      mentionFiles = []
+      return
+    }
+    const ctl = new AbortController()
+    const timer = window.setTimeout(() => {
+      a.searchFiles(p, span.query, ctl.signal)
+        .then((paths) => {
+          if (!ctl.signal.aborted) {
+            mentionFiles = paths.slice(0, 12)
+            mentionIndex = 0
+          }
+        })
+        .catch(() => {})
+    }, 60)
+    return () => {
+      clearTimeout(timer)
+      ctl.abort()
+    }
+  })
+
+  async function pickMention(path: string) {
+    if (!mentionSpan) return
+    const res = insertMention(text, mentionSpan, path)
+    text = res.text
+    cursor = res.cursor
+    mentionFiles = []
+    await tick()
+    if (box) {
+      box.focus()
+      box.selectionStart = box.selectionEnd = res.cursor
+    }
+  }
+
+  function syncCursor() {
+    if (!box) return
+    mentionDismissed = false
+    cursor = box.selectionStart ?? text.length
+  }
   const lastUserKey = $derived.by(() => {
     for (let i = list.length - 1; i >= 0; i--) {
       if (list[i].type === 'user' && (list[i] as { item: { text?: string } }).item.text?.trim()) return list[i].key
@@ -305,42 +367,53 @@
     }
   }
 
-  function addImages(files: File[]) {
+  function addAttachments(files: File[]) {
     if (!talks || agent.stopped) return
     error = ''
     for (const file of files) {
-      if (!isSupportedImage(file)) {
-        error = 'Only PNG, JPEG, GIF and WebP images are supported'
+      if (!isSupportedAttachment(file)) {
+        error = 'Unsupported file type (use PDF, Office docs, text, CSV, JSON, code or images)'
         continue
       }
-      if (file.size > MAX_IMAGE_BYTES) {
-        error = 'Image is too large (15 MB max)'
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        error = 'File is too large (25 MB max)'
         continue
       }
-      attached = [...attached, { id: ++nextAtt, file, url: URL.createObjectURL(file), name: file.name || 'image.png' }]
+      const isImage = isSupportedImage(file)
+      attached = [
+        ...attached,
+        {
+          id: ++nextAtt,
+          file,
+          url: isImage ? URL.createObjectURL(file) : undefined,
+          name: file.name || (isImage ? 'image.png' : 'document.txt'),
+          isImage,
+          size: file.size,
+        },
+      ]
     }
   }
-  function removeImage(id: number) {
+  function removeAttachment(id: number) {
     const item = attached.find((x) => x.id === id)
-    if (item) URL.revokeObjectURL(item.url)
+    if (item?.url) URL.revokeObjectURL(item.url)
     attached = attached.filter((x) => x.id !== id)
   }
-  function clearImages() {
-    for (const x of attached) URL.revokeObjectURL(x.url)
+  function clearAttachments() {
+    for (const x of attached) if (x.url) URL.revokeObjectURL(x.url)
     attached = []
   }
   function onpaste(e: ClipboardEvent) {
     if (!visible || !talks || agent.stopped) return
     const target = e.target as HTMLElement | null
     if (target && target !== box && target.matches('input, textarea')) return
-    const imgs = extractImages(e.clipboardData)
-    if (!imgs.length) return
-    if (shouldInterceptPaste(e.clipboardData)) e.preventDefault()
-    addImages(imgs)
+    const files = extractAttachments(e.clipboardData)
+    if (!files.length) return
+    if (shouldInterceptAttachmentPaste(e.clipboardData)) e.preventDefault()
+    addAttachments(files)
   }
   function onpickfiles(e: Event) {
     const input = e.currentTarget as HTMLInputElement
-    if (input.files?.length) addImages(Array.from(input.files))
+    if (input.files?.length) addAttachments(Array.from(input.files))
     input.value = ''
   }
   function ondragenter(e: DragEvent) {
@@ -361,10 +434,10 @@
     dragDepth = 0
     dragging = false
     if (!talks || agent.stopped) return
-    const imgs = extractImages(e.dataTransfer)
-    if (!imgs.length) return
+    const files = extractAttachments(e.dataTransfer)
+    if (!files.length) return
     e.preventDefault()
-    addImages(imgs)
+    addAttachments(files)
   }
 
   $effect(() => {
@@ -389,14 +462,14 @@
 
   async function send() {
     const t = text.trim()
-    const imgs = [...attached]
-    if ((!t && !imgs.length) || !talks || uploading) return
+    const items = [...attached]
+    if ((!t && !items.length) || !talks || uploading) return
     error = ''
     let mentions: string[] = []
-    if (imgs.length) {
+    if (items.length) {
       uploading = true
       try {
-        mentions = await Promise.all(imgs.map((x) => api.uploadImage(session, agent.id, x.file).then((r) => r.mention)))
+        mentions = await Promise.all(items.map((x) => api.uploadAttachment(session, agent.id, x.file).then((r) => r.mention)))
       } catch (e) {
         error = message(e)
         uploading = false
@@ -406,7 +479,7 @@
     }
     const body = composeWithImages(t, mentions)
     text = ''
-    clearImages()
+    clearAttachments()
     toEnd()
     try {
       const id = await conv.send(body, started)
@@ -431,7 +504,7 @@
   onDestroy(() => {
     timers.forEach(clearTimeout)
     clearTimeout(copyTimer)
-    clearImages()
+    clearAttachments()
     conv.dispose()
   })
 
@@ -460,6 +533,29 @@
       if (e.key === 'Escape') {
         e.preventDefault()
         text = ''
+        return
+      }
+    }
+    if (mentionSpan && mentionFiles.length) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        mentionIndex = (mentionIndex + 1) % mentionFiles.length
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        mentionIndex = (mentionIndex - 1 + mentionFiles.length) % mentionFiles.length
+        return
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch)) {
+        e.preventDefault()
+        pickMention(mentionFiles[mentionIndex] ?? mentionFiles[0])
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        mentionDismissed = true
+        mentionFiles = []
         return
       }
     }
@@ -677,6 +773,25 @@
               </button>
             {/each}
           </div>
+        {:else if mentionSpan && mentionFiles.length}
+          <div class="palette surface scroll" role="listbox" aria-label="Project files">
+            <div class="pal-head">
+              <strong>Project files</strong>
+              <span class="muted small">@mention</span>
+            </div>
+            {#each mentionFiles as fp, i (fp)}
+              <button
+                type="button"
+                class="cmd-row"
+                class:sel={i === mentionIndex}
+                onpointerdown={(e) => e.preventDefault()}
+                onclick={() => pickMention(fp)}
+              >
+                <Icon name="file" size={13} />
+                <span class="mono cmd-name">{fp}</span>
+              </button>
+            {/each}
+          </div>
         {:else if cmdOpen}
           <div class="cmd-scrim" role="presentation" onclick={() => (cmdOpen = false)}></div>
           <div class="palette surface scroll" role="menu" aria-label="CLI commands">
@@ -706,13 +821,24 @@
         <form class="composer" class:has-imgs={attached.length > 0} onsubmit={(e) => (e.preventDefault(), send())}>
           {#if attached.length}
             <div class="thumbs">
-              {#each attached as img (img.id)}
-                <div class="thumb">
-                  <img src={img.url} alt={img.name} />
-                  <button type="button" class="rm" title="Remove image" onclick={() => removeImage(img.id)}>
-                    <Icon name="x" size={11} stroke={2.4} />
-                  </button>
-                </div>
+              {#each attached as att (att.id)}
+                {#if att.isImage && att.url}
+                  <div class="thumb">
+                    <img src={att.url} alt={att.name} />
+                    <button type="button" class="rm" title="Remove attachment" onclick={() => removeAttachment(att.id)}>
+                      <Icon name="x" size={11} stroke={2.4} />
+                    </button>
+                  </div>
+                {:else}
+                  <div class="doc-chip" title={att.name}>
+                    <Icon name="file-text" size={14} />
+                    <span class="doc-name">{att.name}</span>
+                    <span class="muted doc-size">{formatFileSize(att.size)}</span>
+                    <button type="button" class="doc-rm" title="Remove attachment" onclick={() => removeAttachment(att.id)}>
+                      <Icon name="x" size={11} stroke={2.4} />
+                    </button>
+                  </div>
+                {/if}
               {/each}
             </div>
           {/if}
@@ -720,7 +846,7 @@
             <input
               bind:this={fileInput}
               type="file"
-              accept="image/png,image/jpeg,image/gif,image/webp"
+              accept={ACCEPT_ATTACHMENTS}
               multiple
               hidden
               onchange={onpickfiles}
@@ -728,11 +854,11 @@
             <button
               type="button"
               class="attach"
-              title="Attach image (or paste / drop)"
+              title="Attach document or image (or paste / drop)"
               disabled={agent.stopped || uploading}
               onclick={() => fileInput?.click()}
             >
-              <Icon name="image" size={17} />
+              <Icon name="paperclip" size={17} />
             </button>
             <button
               type="button"
@@ -747,8 +873,11 @@
               bind:this={box}
               bind:value={text}
               rows="1"
-              placeholder={agent.stopped ? 'Raise its budget to send it more' : `Message ${name} (or / for commands)`}
+              placeholder={agent.stopped ? 'Raise its budget to send it more' : `Message ${name} (/ commands, @ files)`}
               disabled={agent.stopped || uploading}
+              oninput={syncCursor}
+              onclick={syncCursor}
+              onkeyup={syncCursor}
               {onkeydown}
               maxlength="20000"
             ></textarea>
@@ -1176,6 +1305,46 @@
     background: color-mix(in srgb, var(--ink) 80%, transparent);
     color: var(--bg);
     cursor: pointer;
+  }
+  .doc-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 240px;
+    height: 34px;
+    padding: 0 6px 0 10px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
+    background: var(--bg-side);
+    color: var(--fg);
+    font-size: 12px;
+  }
+  .doc-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 600;
+  }
+  .doc-size {
+    flex: none;
+    font-size: 11px;
+  }
+  .doc-rm {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .doc-rm:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
   }
   .row-in {
     display: flex;

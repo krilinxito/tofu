@@ -10,6 +10,7 @@
   import { pct } from '../usage'
   import { pick, recall, remember, target } from '../tabs'
   import { canClear, clearAsk, clearCommand } from '../clear'
+  import { downloadMarkdown, exportFilename, transcriptToMarkdown } from '../exportChat'
   import AddAgent from './AddAgent.svelte'
   import BudgetMeter from './BudgetMeter.svelte'
   import Cat from './Cat.svelte'
@@ -66,6 +67,7 @@
   let ctrl = $state(false)
   let error = $state('')
   let approvingTeam = $state(false)
+  let exporting = $state(false)
   let panes: Record<string, TerminalPane> = $state({})
 
   // The subagent being read, per agent.
@@ -250,6 +252,40 @@
     }
   }
 
+  async function exportChat() {
+    if (!dev || !s || !current || !hasReader(current.kind) || exporting) return
+    exporting = true
+    error = ''
+    try {
+      // Page backwards to capture the full transcript (up to 10 pages / ~2000 items).
+      let page = await dev.api.transcript(s.id, current.id, { limit: 200 })
+      let all = [...page.items]
+      for (let guard = 0; guard < 10 && page.start > 0; guard++) {
+        const older = await dev.api.transcript(s.id, current.id, { before: page.start, limit: 200 })
+        if (!older.items.length) break
+        all = [...older.items, ...all]
+        page = older
+      }
+      if (!all.length) {
+        app.notify('Nothing to export yet', 'loaf')
+        return
+      }
+      const title = sessionTitle(s)
+      const md = transcriptToMarkdown(all, {
+        title,
+        project: s.project,
+        agentName: names[current.id] ?? kindLabel[current.kind] ?? current.kind,
+        model: modelText(current) || undefined,
+      })
+      downloadMarkdown(exportFilename(title, s.project), md)
+      app.notify('Exported chat to Markdown', 'happy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      exporting = false
+    }
+  }
+
   function press(seq: string | undefined) {
     if (seq === undefined) {
       ctrl = !ctrl
@@ -310,6 +346,14 @@
         {/if}
         {@render switcher(current)}
       {/if}
+      {#if current && hasReader(current.kind)}
+        <button class="btn icon" title="Export chat to Markdown" disabled={exporting || dev.online === false} onclick={exportChat}>
+          <Icon name="download" size={16} />
+        </button>
+      {/if}
+      <button class="btn icon" title="Start fresh session with same setup" disabled={dev.online === false} onclick={() => app.cloneSession(device, s)}>
+        <Icon name="refresh-cw" size={15} />
+      </button>
       <button class="btn icon" class:on={showFiles} title="Files" onclick={() => (showFiles = !showFiles)}>
         <Icon name="folder" />
       </button>
@@ -502,6 +546,7 @@
                   <Reader
                     api={dev.api}
                     session={s.id}
+                    project={s.project}
                     agent={a}
                     visible={visible && !sub}
                     away={away ? dev.name : ''}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -161,4 +162,95 @@ func urlEscape(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// SearchPaths walks a project folder and returns up to limit '/'-separated
+// relative file paths matching query (case-insensitive substring), skipping
+// ignored build/VCS folders, hidden dot-directories, secrets, and symlinks
+// leaving the project root (AGENTS.md rule 5).
+func SearchPaths(root, query string, limit int) ([]string, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	dir, err := Resolve(root, "")
+	if err != nil {
+		return nil, err
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	const maxWalk = 8000
+	walked := 0
+	type hit struct {
+		path  string
+		score int // lower is better: 0 = base prefix, 1 = base contains, 2 = path contains
+	}
+	var hits []hit
+	err = filepath.WalkDir(dir, func(p string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			if d != nil && d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if p == dir {
+			return nil
+		}
+		name := d.Name()
+		if d.IsDir() {
+			if DefaultIgnore[name] || name == ".tofu" || strings.HasPrefix(name, ".") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		walked++
+		if walked > maxWalk {
+			return fs.SkipAll
+		}
+		// Never follow symlinks outside the project root; skip hidden and secret files.
+		if d.Type()&fs.ModeSymlink != 0 || strings.HasPrefix(name, ".") {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, p)
+		if err != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+		if IsSecret(p) {
+			return nil
+		}
+		lowPath := strings.ToLower(relSlash)
+		lowBase := strings.ToLower(name)
+		if q != "" && !strings.Contains(lowPath, q) {
+			return nil
+		}
+		score := 2
+		if q == "" {
+			score = 0
+		} else if strings.HasPrefix(lowBase, q) {
+			score = 0
+		} else if strings.Contains(lowBase, q) {
+			score = 1
+		}
+		hits = append(hits, hit{path: relSlash, score: score})
+		return nil
+	})
+	if err != nil && err != fs.SkipAll {
+		return nil, err
+	}
+	sort.Slice(hits, func(i, j int) bool {
+		if hits[i].score != hits[j].score {
+			return hits[i].score < hits[j].score
+		}
+		if len(hits[i].path) != len(hits[j].path) {
+			return len(hits[i].path) < len(hits[j].path)
+		}
+		return hits[i].path < hits[j].path
+	})
+	if len(hits) > limit {
+		hits = hits[:limit]
+	}
+	out := make([]string, len(hits))
+	for i, h := range hits {
+		out[i] = h.path
+	}
+	return out, nil
 }

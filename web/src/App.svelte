@@ -7,6 +7,7 @@
   import Inbox from './lib/components/Inbox.svelte'
   import Lock from './lib/components/Lock.svelte'
   import NewSession from './lib/components/NewSession.svelte'
+  import QuickSwitcher from './lib/components/QuickSwitcher.svelte'
   import Projects from './lib/components/Projects.svelte'
   import SessionView from './lib/components/SessionView.svelte'
   import Settings from './lib/components/Settings.svelte'
@@ -43,7 +44,17 @@
   // On a phone the list is its own screen; elsewhere it's a sidebar.
   const showSide = $derived(!app.narrow || app.route.name === 'home')
   const showMain = $derived(!app.narrow || app.route.name !== 'home' || app.devices.length === 0)
+
+  function onGlobalKey(e: KeyboardEvent) {
+    if (app.locked) return
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault()
+      app.switcher = !app.switcher
+    }
+  }
 </script>
+
+<svelte:window onkeydown={onGlobalKey} />
 
 {#if app.locked}
   <!-- Nothing else is mounted, so every terminal's socket closes too. -->
@@ -81,6 +92,9 @@
 
   {#if app.sheet === 'new'}
     <NewSession />
+  {/if}
+  {#if app.switcher}
+    <QuickSwitcher onclose={() => (app.switcher = false)} />
   {/if}
 {/if}
 <Toast />

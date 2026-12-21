@@ -200,6 +200,11 @@ export class Daemon {
     if (all) q.set('all', '1')
     return (await this.json<{ entries: Entry[] }>('GET', `/projects/${enc(project)}/tree?${q}`)).entries
   }
+  /** Searches project file paths (non-ignored, non-secret) for @mention autocomplete. */
+  async searchFiles(project: string, query = '', signal?: AbortSignal) {
+    const q = query ? `?${new URLSearchParams({ q: query })}` : ''
+    return (await this.json<{ paths: string[] }>('GET', `/projects/${enc(project)}/files${q}`, undefined, signal)).paths
+  }
   changes(project: string) {
     return this.json<ChangesReport>('GET', `/projects/${enc(project)}/changes`)
   }
@@ -445,6 +450,11 @@ export class Daemon {
   /** Saves a pasted or attached image into the agent's project (.tofu/attachments/). */
   uploadImage(session: string, agent: string, file: Blob) {
     return this.json<{ path: string; mention: string }>('POST', agentPath(session, agent) + '/images', file)
+  }
+  /** Saves a pasted or attached document or image into the agent's project (.tofu/attachments/). */
+  uploadAttachment(session: string, agent: string, file: File) {
+    const q = file.name ? `?name=${enc(file.name)}` : ''
+    return this.json<{ path: string; mention: string }>('POST', `${agentPath(session, agent)}/attachments${q}`, file)
   }
   keys(session: string, agent: string, ...keys: string[]) {
     return this.json<void>('POST', agentPath(session, agent) + '/keys', { keys })

@@ -16,21 +16,23 @@
   // effort) or orchestra (an org chart) → title (DESIGN §13.1). The session
   // runs on the chosen device; any paired client can open it.
 
-  // Opened from a project's + in the sidebar: that device and project.
+  // Opened from a project's + in the sidebar, or cloned from an existing session.
   const preset = untrack(() => app.newIn)
   let deviceURL = $state(
     (preset && app.dev(preset.device)?.url) || (app.devices.find((d) => d.online)?.url ?? app.devices[0]?.url ?? ''),
   )
   let projectID = $state('')
-  let kinds = $state<string[]>([])
+  let kinds = $state<string[]>(preset?.agents?.map((a) => a.kind) ?? [])
   type Spec = { model: string; effort: string; mode: string }
-  let specs = $state<Record<string, Spec>>({})
-  let mode = $state<'solo' | 'orchestra'>('solo')
+  let specs = $state<Record<string, Spec>>(
+    Object.fromEntries((preset?.agents ?? []).map((a) => [a.kind, { model: a.model ?? '', effort: a.effort ?? '', mode: '' }])),
+  )
+  let mode = $state<'solo' | 'orchestra'>(preset?.mode ?? 'solo')
   let task = $state('')
-  let members = $state<Member[]>(fromTemplate(templates[0]))
-  let claudeAuto = $state(false)
-  let planFirst = $state(false)
-  let blueprint = $state('')
+  let members = $state<Member[]>(preset?.team ? preset.team.members.map((m) => ({ ...m })) : fromTemplate(templates[0]))
+  let claudeAuto = $state(!!preset?.team?.claude_auto)
+  let planFirst = $state(!!preset?.team?.plan_first)
+  let blueprint = $state(preset?.team?.blueprint ?? '')
   let showBrief = $state(false)
   let title = $state('')
   let projects = $state<Project[] | null>(null)

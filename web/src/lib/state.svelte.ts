@@ -11,7 +11,7 @@ import { Notices } from './notices'
 import { pickUpdate } from './update'
 import { fromHash, toHash, type Route } from './route'
 import { hasReader, sortSessions, type DeviceSession } from './sessions'
-import type { DeviceInfo, Project } from './types'
+import type { DeviceInfo, Member, Project, Session } from './types'
 
 export interface Dev {
   url: string
@@ -54,10 +54,44 @@ class App {
     if (h !== location.hash) history.pushState(null, '', h || location.pathname + location.search)
   }
   sheet = $state<null | 'new'>(null)
-  /** Where the New session sheet starts: a device and project, or the usual choice. */
-  newIn = $state<{ device: string; project: string } | null>(null)
+  /** Global Quick Switcher modal (Ctrl+K). */
+  switcher = $state(false)
+  /** Where the New session sheet starts: a device and project, or a cloned session config. */
+  newIn = $state<{
+    device: string
+    project: string
+    mode?: 'solo' | 'orchestra'
+    agents?: { kind: string; model?: string; effort?: string }[]
+    team?: { members: Member[]; claude_auto?: boolean; plan_first?: boolean; blueprint?: string }
+  } | null>(null)
   newSession(at: { device: string; project: string } | null = null) {
     this.newIn = at
+    this.sheet = 'new'
+  }
+  /** Opens New session pre-filled with a session's project and agent/team setup. */
+  cloneSession(device: string, s: Session) {
+    if (s.team) {
+      this.newIn = {
+        device,
+        project: s.project,
+        mode: 'orchestra',
+        team: {
+          members: s.team.members.map(({ brief: _b, ...m }) => ({ ...m })),
+          claude_auto: !!s.team.claude_auto,
+          plan_first: !!s.team.plan_first,
+          blueprint: s.team.blueprint ?? '',
+        },
+      }
+    } else {
+      const seen = new Set<string>()
+      const agents: { kind: string; model?: string; effort?: string }[] = []
+      for (const a of s.agents) {
+        if (seen.has(a.kind)) continue
+        seen.add(a.kind)
+        agents.push({ kind: a.kind, model: a.model, effort: a.effort })
+      }
+      this.newIn = { device, project: s.project, mode: 'solo', agents }
+    }
     this.sheet = 'new'
   }
   theme = $state<Theme>((localStorage.getItem('tofu.theme') as Theme) || 'system')

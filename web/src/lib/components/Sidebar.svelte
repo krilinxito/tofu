@@ -43,9 +43,14 @@
         <span class="wordmark">tofu</span>
       </button>
     {/if}
-    <button class="btn icon" title="New session" onclick={() => app.newSession()}>
-      <Icon name="plus" size={18} />
-    </button>
+    <div class="head-acts">
+      <button class="btn icon" title="Quick switcher (Ctrl+K)" onclick={() => (app.switcher = true)}>
+        <Icon name="search" size={16} />
+      </button>
+      <button class="btn icon" title="New session" onclick={() => app.newSession()}>
+        <Icon name="plus" size={18} />
+      </button>
+    </div>
   </header>
 
   {#if !app.narrow}
@@ -187,6 +192,11 @@
   }
   header.compact {
     padding: 8px 10px 4px 14px;
+  }
+  .head-acts {
+    display: flex;
+    align-items: center;
+    gap: 2px;
   }
   .brand {
     display: flex;

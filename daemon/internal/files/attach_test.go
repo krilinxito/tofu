@@ -69,11 +69,107 @@ func TestSaveImage(t *testing.T) {
 		t.Fatalf("outside workdir: %v", err)
 	}
 
-	// Non-image content (HTML/SVG/text) must be refused.
+	// Non-image content (HTML/SVG/text) must be refused by SaveImage.
 	if _, err := SaveImage(root, root, []byte("<svg><script>alert(1)</script></svg>")); !errors.Is(err, errs.BadRequest) {
 		t.Fatalf("svg accepted: %v", err)
 	}
 	if _, err := SaveImage(root, root, nil); !errors.Is(err, errs.BadRequest) {
 		t.Fatalf("empty accepted: %v", err)
+	}
+}
+
+func TestSaveAttachment(t *testing.T) {
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, ".git", "info"), 0o755)
+
+	pdf := []byte("%PDF-1.4\n%test\n")
+	rel, err := SaveAttachment(root, root, "Quarterly Report (Q4).pdf", pdf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(rel, AttachDir+"/quarterly-report-q4-") || !strings.HasSuffix(rel, ".pdf") {
+		t.Fatalf("unexpected pdf rel: %q", rel)
+	}
+	got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	if err != nil || !bytes.Equal(got, pdf) {
+		t.Fatalf("saved pdf mismatch: %v", err)
+	}
+
+	// Path traversal in filename is flattened inside .tofu/attachments/ (AGENTS.md rule 5).
+	relTrav, err := SaveAttachment(root, root, `..\..\Windows\notes.md`, []byte("# hi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(relTrav, AttachDir+"/notes-") || !strings.HasSuffix(relTrav, ".md") {
+		t.Fatalf("traversal filename not sanitized: %q", relTrav)
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(relTrav))); err != nil {
+		t.Fatalf("sanitized file missing: %v", err)
+	}
+
+	// Images also work via SaveAttachment.
+	relImg, err := SaveAttachment(root, root, "mockup.png", tinyPNG)
+	if err != nil || !strings.HasPrefix(relImg, AttachDir+"/mockup-") || !strings.HasSuffix(relImg, ".png") {
+		t.Fatalf("image via SaveAttachment: rel=%q err=%v", relImg, err)
+	}
+
+	// Workdir outside project root is refused.
+	outside := t.TempDir()
+	if _, err := SaveAttachment(root, outside, "spec.pdf", pdf); !errors.Is(err, errs.Forbidden) {
+		t.Fatalf("outside workdir: %v", err)
+	}
+
+	// Disallowed extensions (executables, HTML, SVG) and spoofed images are refused.
+	for _, bad := range []struct {
+		name string
+		data []byte
+	}{
+		{"evil.exe", []byte("MZ")},
+		{"run.bat", []byte("echo hi")},
+		{"xss.svg", []byte("<svg></svg>")},
+		{"page.html", []byte("<html></html>")},
+		{"fake.png", []byte("not a png")},
+		{"noext", []byte("hello")},
+		{"empty.pdf", nil},
+	} {
+		if _, err := SaveAttachment(root, root, bad.name, bad.data); !errors.Is(err, errs.BadRequest) {
+			t.Fatalf("%s should be refused, got %v", bad.name, err)
+		}
+	}
+}
+
+func TestSearchPaths(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{
+		"README.md",
+		"src/api.ts",
+		"src/lib/apiClient.ts",
+		"node_modules/pkg/index.js",
+		".git/config",
+		".tofu/attachments/secret.pdf",
+		".env",
+		"keys/server.pem",
+	} {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(full), 0o755)
+		os.WriteFile(full, []byte("x"), 0o644)
+	}
+
+	got, err := SearchPaths(root, "api", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != "src/api.ts" || got[1] != "src/lib/apiClient.ts" {
+		t.Fatalf("unexpected search results: %v", got)
+	}
+
+	all, err := SearchPaths(root, "", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range all {
+		if strings.Contains(p, "node_modules") || strings.Contains(p, ".git") || strings.Contains(p, ".tofu") || strings.HasSuffix(p, ".env") || strings.HasSuffix(p, ".pem") {
+			t.Fatalf("ignored or secret path leaked: %q", p)
+		}
 	}
 }

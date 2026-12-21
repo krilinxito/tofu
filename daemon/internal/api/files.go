@@ -76,6 +76,40 @@ func (s *Server) uploadImage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"path": rel, "mention": "@" + rel})
 }
 
+func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
+	a, err := s.Registry.Agent(r.Context(), r.PathValue("s"), r.PathValue("a"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	sess, err := s.Registry.Get(r.Context(), a.SessionID)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	p, err := s.Projects.Get(r.Context(), sess.ProjectID)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, files.MaxAttachment))
+	if err != nil {
+		var big *http.MaxBytesError
+		if errors.As(err, &big) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "too_large", "file is too large (25 MB max)")
+		} else {
+			writeErr(w, http.StatusBadRequest, "bad_request", "the file didn't arrive whole")
+		}
+		return
+	}
+	rel, err := files.SaveAttachment(p.Root, a.Cwd, r.URL.Query().Get("name"), body)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"path": rel, "mention": "@" + rel})
+}
+
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	p, err := s.Projects.Get(r.Context(), r.PathValue("p"))
 	if err == nil {
@@ -84,6 +118,20 @@ func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeFail(w, err)
 	}
+}
+
+func (s *Server) searchFiles(w http.ResponseWriter, r *http.Request) {
+	p, err := s.Projects.Get(r.Context(), r.PathValue("p"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	paths, err := files.SearchPaths(p.Root, r.URL.Query().Get("q"), 50)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"paths": nonNil(paths)})
 }
 
 func (s *Server) writeFile(w http.ResponseWriter, r *http.Request) {

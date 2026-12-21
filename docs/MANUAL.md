@@ -91,10 +91,18 @@ Press **New session** (`+` in the sidebar, or `+` next to any project):
 - **Claude Code** and **Antigravity (`agy`)** open in the structured **Chat reader** by default, built directly from their conversation logs:
   - Tool calls (reads, edits, shell commands) fold cleanly into expandable rows with syntax-highlighted diffs and outputs.
   - **Goal & Steps** stay pinned in a dedicated side panel when the agent maintains a plan.
-  - **Images:** paste from clipboard (`Ctrl+V`), drag-and-drop, or click the image button to attach PNG/JPEG/GIF/WebP files (saved under
-    `.tofu/attachments/` and automatically excluded from git).
+  - **Documents & Images:** paste (`Ctrl+V`), drag-and-drop, or click the paperclip button to attach PDFs, Office docs (`.docx`, `.xlsx`,
+    `.pptx`), Markdown, text, CSV, JSON, code files, or PNG/JPEG/GIF/WebP images up to 25 MB (saved under `.tofu/attachments/` and
+    automatically excluded from git).
+  - **`@` project file autocomplete:** type `@` in the chat composer to search and insert relative paths to files in the current project
+    (respecting ignore rules and hiding secret files).
   - **Copy, Edit & Stop+Edit:** copy any message or code block in one click; while an agent is working, click the pencil button to **stop and
     edit** your last message cleanly.
+  - **Export chat & Fresh session:** click the download icon in the session header to export the full conversation to clean Markdown (`.md`),
+    or click the refresh icon (**Start fresh session with same setup**) to open **New session** pre-filled with the same project and agent or
+    Orchestra team.
+  - **Quick Switcher (`Ctrl+K`):** press `Ctrl+K` (or click the search icon in the sidebar) to jump immediately to any live or history session,
+    project, view, or action across all paired devices.
   - **`/` Command palette & installed Skills:** type `/` or click the `/` button next to the message box to see every CLI command for that agent
     (`/compact`, `/model`, `/plan`, `/clear`, `Shift+Tab`, etc.) **plus all installed Skills** for that agent. Picking a skill fills `/<name> `
     into the composer so you can add context and send it manually.

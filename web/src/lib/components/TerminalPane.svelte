@@ -6,7 +6,7 @@
   import type { Daemon } from '../api'
   import { commandsFor, GROUP_LABELS, type AgentCommand } from '../commands'
   import { dialog } from '../dialog.svelte'
-  import { extractImages, MAX_IMAGE_BYTES, shouldInterceptPaste } from '../images'
+  import { extractAttachments, MAX_ATTACHMENT_BYTES, shouldInterceptAttachmentPaste } from '../images'
   import { ctrlChar } from '../keys'
   import { app } from '../state.svelte'
   import Icon from './Icon.svelte'
@@ -63,14 +63,14 @@
     }
   }
 
-  async function pasteImages(files: File[]) {
+  async function pasteAttachments(files: File[]) {
     for (const file of files) {
-      if (file.size > MAX_IMAGE_BYTES) {
-        app.notify('Image is too large (15 MB max)', 'surprised')
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        app.notify('File is too large (25 MB max)', 'surprised')
         continue
       }
       try {
-        const res = await api.uploadImage(session, agent, file)
+        const res = await api.uploadAttachment(session, agent, file)
         send(`${res.mention} `)
       } catch (e) {
         app.notify(e instanceof Error ? e.message : String(e), 'surprised')
@@ -178,22 +178,22 @@
     })
     term.onBinary((d) => ws?.readyState === WebSocket.OPEN && ws.send(JSON.stringify({ t: 'in', d })))
     const onpaste = (e: ClipboardEvent) => {
-      if (!shouldInterceptPaste(e.clipboardData)) return
-      const imgs = extractImages(e.clipboardData)
-      if (!imgs.length) return
+      if (!shouldInterceptAttachmentPaste(e.clipboardData)) return
+      const files = extractAttachments(e.clipboardData)
+      if (!files.length) return
       e.preventDefault()
       e.stopPropagation()
-      pasteImages(imgs)
+      pasteAttachments(files)
     }
     const ondragover = (e: DragEvent) => {
       if (e.dataTransfer?.types?.includes('Files')) e.preventDefault()
     }
     const ondrop = (e: DragEvent) => {
-      const imgs = extractImages(e.dataTransfer)
-      if (!imgs.length) return
+      const files = extractAttachments(e.dataTransfer)
+      if (!files.length) return
       e.preventDefault()
       e.stopPropagation()
-      pasteImages(imgs)
+      pasteAttachments(files)
     }
     host.addEventListener('paste', onpaste, true)
     host.addEventListener('dragover', ondragover)
