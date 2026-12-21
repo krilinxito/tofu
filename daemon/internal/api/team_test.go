@@ -73,4 +73,75 @@ func TestTeamRoutes(t *testing.T) {
 	if res, _ := http.Post(e.srv.URL+"/api/v1/sessions/"+created.Session.ID+"/handoffs/"+h.ID, "application/json", nil); res.StatusCode != 401 {
 		t.Fatalf("approve without token: %d", res.StatusCode)
 	}
+
+	// Multi-id wait endpoint returns results array.
+	res, err = internal("GET", "/internal/team/wait?ids="+h.ID+"&any=1&timeout=1", nil, key)
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("wait many: %v %d", err, res.StatusCode)
+	}
+	var wm struct {
+		Results []session.WaitResult `json:"results"`
+	}
+	json.NewDecoder(res.Body).Decode(&wm)
+	res.Body.Close()
+	if len(wm.Results) != 1 || wm.Results[0].Handoff.ID != h.ID {
+		t.Fatalf("wait many body: %+v", wm)
+	}
+
+	// Clear endpoint rejects busy agent with 409.
+	res, err = internal("POST", "/internal/team/clear", map[string]string{"agent": ok.To}, key)
+	if err != nil || res.StatusCode != 409 {
+		t.Fatalf("clear busy: %v %d", err, res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Cancel endpoint cancels an open handoff and returns 200 with canceled state.
+	res, err = internal("POST", "/internal/team/cancel", map[string]string{"id": h.ID}, key)
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("cancel: %v %d", err, res.StatusCode)
+	}
+	var canceled session.Handoff
+	json.NewDecoder(res.Body).Decode(&canceled)
+	res.Body.Close()
+	if canceled.State != session.HandCanceled {
+		t.Fatalf("cancel state: %+v", canceled)
+	}
+
+	// Diff on a non-git project falls back to snapshot summary (200 OK).
+	res, err = internal("GET", "/internal/team/diff?target="+h.ID, nil, key)
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("diff non-git snapshot: %v %d", err, res.StatusCode)
+	}
+	var snapDiff struct {
+		Base string `json:"base"`
+	}
+	json.NewDecoder(res.Body).Decode(&snapDiff)
+	res.Body.Close()
+	if snapDiff.Base != "snapshot" {
+		t.Fatalf("expected snapshot diff fallback, got %+v", snapDiff)
+	}
+
+	// Shared board notes: agent pins via /internal/team/note, user pins & deletes via /api/v1.
+	res, err = internal("POST", "/internal/team/note", map[string]string{"text": "EquipSword(slot: number)"}, key)
+	if err != nil || res.StatusCode != 201 {
+		t.Fatalf("team note add: %v %d", err, res.StatusCode)
+	}
+	var note store.TeamNote
+	json.NewDecoder(res.Body).Decode(&note)
+	res.Body.Close()
+	if note.By != "orchestrator" || note.ID == "" {
+		t.Fatalf("team note: %+v", note)
+	}
+	var userNote store.TeamNote
+	if code := e.do(t, "POST", "/sessions/"+created.Session.ID+"/notes", map[string]string{"text": "Low poly style"}, &userNote); code != 201 || userNote.By != "user" {
+		t.Fatalf("user note: %d %+v", code, userNote)
+	}
+	if code := e.do(t, "DELETE", "/sessions/"+created.Session.ID+"/notes/"+userNote.ID, nil, nil); code != 204 {
+		t.Fatalf("user note delete: %d", code)
+	}
+	res, err = internal("DELETE", "/internal/team/note/"+note.ID, nil, key)
+	if err != nil || res.StatusCode != 204 {
+		t.Fatalf("team note delete: %v %d", err, res.StatusCode)
+	}
+	res.Body.Close()
 }

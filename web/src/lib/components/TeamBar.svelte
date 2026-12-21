@@ -4,28 +4,34 @@
   import { agentStateText, ago, kindShort, waitingLabel, waitingText, waitsFor } from '../sessions'
   import { ORCHESTRATOR, inOrder, placed, teamProblem, tidy, withBriefs } from '../team'
   import { canClear } from '../clear'
-  import type { Agent, Handoff, Member, Session } from '../types'
+  import type { Agent, Handoff, Member, Session, Tokens } from '../types'
   import ContextMeter from './ContextMeter.svelte'
   import Dot from './Dot.svelte'
   import Icon from './Icon.svelte'
   import TeamEditor from './TeamEditor.svelte'
-  import TeamGraph from './TeamGraph.svelte'
+  import TeamGraph, { type EdgeActivity, type NodeLiveState } from './TeamGraph.svelte'
 
-  // An orchestra at work (DESIGN §9.7, §13.1, ADR 0025): its org chart as a
-  // graph with each role's agents, flagged when one asks the user something
-  // (a tap opens its tab, where the question is answered), the subagents at
-  // work, the tasks handed out, and the ones for Claude agents that wait for
-  // the user.
+  // An orchestra at work (DESIGN §9.7, §13.1, ADR 0025, ADR 0028): live
+  // animated task-flow graph, X-ray team spend meter, shared session board
+  // (notes), approval/remote cards, and clickable file chips per handoff.
   let {
     dev,
     s,
     onselect,
     onclear,
-  }: { dev: Dev; s: Session; onselect: (agent: string, sub?: string) => void; onclear?: (a: Agent) => void } = $props()
+    onopenfile,
+  }: {
+    dev: Dev
+    s: Session
+    onselect: (agent: string, sub?: string) => void
+    onclear?: (a: Agent) => void
+    onopenfile?: (path: string) => void
+  } = $props()
 
   const team = $derived(s.team!)
   const live = $derived(s.agents.filter((a) => a.state !== 'ended' && a.role))
   const handoffs = $derived(s.handoffs ?? [])
+  const notes = $derived(s.notes ?? [])
   const waiting = $derived(handoffs.filter((h) => h.state === 'approval'))
   const remoteOpen = $derived(handoffs.filter(isActionableRemote))
   const recent = $derived(
@@ -41,6 +47,42 @@
   const approving = (role: string) => waiting.filter((h) => h.role === role).length
   const memberOf = (role: string) => team.members.find((m) => m.role === role)
   let showBrief = $state<Record<string, boolean>>({})
+  let boardOpen = $state(false)
+  let noteDraft = $state('')
+  let noteBusy = $state(false)
+
+  // Tick every 3s so recently completed "returning" edge animations settle smoothly.
+  let nowSec = $state(Math.floor(Date.now() / 1000))
+  $effect(() => {
+    const t = window.setInterval(() => {
+      nowSec = Math.floor(Date.now() / 1000)
+    }, 3000)
+    return () => clearInterval(t)
+  })
+
+  const sumTok = (t?: Tokens) => (t ? t.input + t.output + t.cache_read + t.cache_write : 0)
+  const shortTok = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}k` : `${n}`)
+  const clipText = (t: string, max = 22) => {
+    const clean = t.replace(/\s+/g, ' ').trim()
+    return clean.length <= max ? clean : clean.slice(0, max - 1) + '…'
+  }
+
+  // Team-wide spend X-ray across all agents of this session.
+  const teamSpend = $derived.by(() => {
+    let claudePct = 0
+    let agyPct = 0
+    let tokens = 0
+    for (const a of s.agents) {
+      if (a.kind === 'claude') claudePct += a.usage?.share_5h ?? 0
+      else if (a.kind === 'agy') agyPct += a.usage?.share_5h ?? 0
+      tokens += sumTok(a.usage?.tokens)
+    }
+    const parts: string[] = []
+    if (claudePct >= 0.5) parts.push(`Claude ${Math.round(claudePct)}%`)
+    if (agyPct >= 0.5) parts.push(`Gemini ${Math.round(agyPct)}%`)
+    if (tokens > 0) parts.push(`${shortTok(tokens)} tok`)
+    return parts.join(' · ')
+  })
 
   /** A tap on a role opens the agent that needs the user, else its first. */
   function openRole(role: string) {
@@ -48,15 +90,60 @@
     const a = mine.find((x) => x.state === 'needs_input') ?? mine[0]
     if (a) onselect(a.id)
   }
-  // Live animated edges showing which leads currently have active handoffs.
+
+  // Live animated edges showing tasks flowing down (working), answers flowing
+  // back up (returning), and blocked/approval states with midpoint task pills.
   const activeEdges = $derived.by(() => {
-    const map: Record<string, 'working' | 'approval'> = {}
+    const map: Record<string, EdgeActivity> = {}
+    const counts: Record<string, number> = {}
     for (const h of handoffs) {
       const from = h.by || ORCHESTRATOR
       const key = `${from}>${h.role}`
-      if (h.state === 'approval' || h.state === 'remote') map[key] = 'approval'
-      else if ((h.state === 'working' || h.state === 'sent' || h.state === 'starting') && map[key] !== 'approval') {
-        map[key] = 'working'
+      if (h.state === 'approval' || h.state === 'remote') {
+        map[key] = {
+          state: 'approval',
+          label: h.state === 'remote' ? 'Remote' : 'Approve?',
+          title: h.text,
+          count: (counts[key] = (counts[key] ?? 0) + 1),
+        }
+      } else if (h.state === 'needs_input') {
+        const why = h.reason === 'budget' ? 'Budget cap' : h.reason === 'auth' ? 'Sign in' : 'Needs you'
+        if (map[key]?.state !== 'approval') {
+          map[key] = { state: 'needs_input', label: why, title: h.text, count: (counts[key] = (counts[key] ?? 0) + 1) }
+        }
+      } else if (h.state === 'working' || h.state === 'sent' || h.state === 'starting') {
+        counts[key] = (counts[key] ?? 0) + 1
+        if (map[key]?.state !== 'approval' && map[key]?.state !== 'needs_input') {
+          map[key] = {
+            state: 'working',
+            label: `→ ${clipText(h.text, 20)}`,
+            title: h.text,
+            count: counts[key],
+          }
+        }
+      } else if (h.state === 'done' && h.done_at && nowSec - h.done_at <= 15) {
+        if (!map[key]) {
+          const fl = h.files?.length ? `✓ ${h.files.length} ${h.files.length === 1 ? 'file' : 'files'}` : '✓ done'
+          map[key] = { state: 'returning', label: fl, title: h.files?.length ? `Changed: ${h.files.join(', ')}` : h.text }
+        }
+      }
+    }
+    return map
+  })
+
+  // Per-role live visual state for pulsing node rings.
+  const nodeStates = $derived.by(() => {
+    const map: Record<string, NodeLiveState> = {}
+    for (const m of team.members) {
+      const mine = live.filter((a) => a.role === m.role)
+      if (mine.some((a) => a.state === 'needs_input' || a.state === 'over_limit' || a.state === 'auth_required')) {
+        map[m.role] = 'needs_input'
+      } else if (mine.some((a) => waitsFor(a).length > 0)) {
+        map[m.role] = 'waiting'
+      } else if (mine.some((a) => a.state === 'working' || a.state === 'starting')) {
+        map[m.role] = 'working'
+      } else if (handoffs.some((h) => h.role === m.role && h.state === 'done' && h.done_at && nowSec - h.done_at <= 15)) {
+        map[m.role] = 'done'
       }
     }
     return map
@@ -69,7 +156,24 @@
   let draftRenames = $state<Record<string, string>>({})
   let savingTeam = $state(false)
   let teamErr = $state('')
-  const draftProblem = $derived(editOpen ? teamProblem(draftMembers) : '')
+  const sessionProject = $derived(dev.projects?.find((p) => p.id === s.project))
+  const isGit = $derived(sessionProject ? sessionProject.vcs === 'git' : true)
+  const draftProblem = $derived(
+    editOpen
+      ? !isGit && draftMembers.some((m) => m.worktree)
+        ? 'A role has “Own git worktree” enabled, which needs local git (initialize git or turn it off).'
+        : teamProblem(draftMembers)
+      : '',
+  )
+
+  async function initLocalGit() {
+    const { result } = await dev.api.initProjectGit(s.project)
+    await app.loadProjects(dev, true)
+    const skipped = result.skipped_large?.length
+      ? ` · ${result.skipped_large.length} heavy file(s) (> 5 MB) kept local only`
+      : ''
+    app.notify(`Local git ready on ${result.branch}: ${result.committed_files} file(s) versioned${skipped}`, 'happy')
+  }
 
   function openEditTeam() {
     draftMembers = (placed(team.members) ? team.members : tidy(team.members)).map((m) => ({ ...m }))
@@ -84,12 +188,15 @@
     savingTeam = true
     teamErr = ''
     try {
-      const next = withBriefs({
-        members: draftMembers,
-        claude_auto: draftClaudeAuto || undefined,
-        plan_first: team.plan_first || undefined,
-        blueprint: team.blueprint || undefined,
-      })
+      const next = withBriefs(
+        {
+          members: draftMembers,
+          claude_auto: draftClaudeAuto || undefined,
+          plan_first: team.plan_first || undefined,
+          blueprint: team.blueprint || undefined,
+        },
+        isGit,
+      )
       await dev.api.updateTeam(s.id, next, Object.keys(draftRenames).length ? draftRenames : undefined)
       await app.refreshDev(dev)
       editOpen = false
@@ -103,6 +210,32 @@
       teamErr = e instanceof Error ? e.message : String(e)
     } finally {
       savingTeam = false
+    }
+  }
+
+  async function pinNote() {
+    const text = noteDraft.trim()
+    if (!text || noteBusy) return
+    noteBusy = true
+    error = ''
+    try {
+      await dev.api.addSessionNote(s.id, text)
+      noteDraft = ''
+      await app.refreshDev(dev)
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      noteBusy = false
+    }
+  }
+
+  async function removeNote(id: string) {
+    error = ''
+    try {
+      await dev.api.deleteSessionNote(s.id, id)
+      await app.refreshDev(dev)
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
     }
   }
 
@@ -121,8 +254,16 @@
     needs_input: 'needs you',
     ended: 'stopped',
     refused: 'not sent',
+    canceled: 'canceled',
   }
-  const roleName = (r: string) => r[0].toUpperCase() + r.slice(1)
+  const handoffStateLabel = (h: Handoff) => {
+    if (h.state === 'needs_input') {
+      if (h.reason === 'budget') return 'budget cap'
+      if (h.reason === 'auth') return 'sign in'
+    }
+    return stateText[h.state] ?? h.state
+  }
+  const roleName = (r: string) => (r ? r[0].toUpperCase() + r.slice(1) : '')
 
   async function answer(h: Handoff, ok: boolean) {
     busy = h.id
@@ -174,11 +315,25 @@
       <Icon name="network" size={14} />
       <span>Team</span>
       <span class="muted">
-        {live.length} running{handoffs.length ? ` · ${handoffs.filter((h) => h.state === 'done').length}/${handoffs.length} tasks done` : ''}
+        {live.length} running{handoffs.length ? ` · ${handoffs.filter((h) => h.state === 'done').length}/${handoffs.length} done` : ''}
       </span>
+      {#if teamSpend}
+        <span class="spend mono" title="Total spend across all agents in this team session">{teamSpend}</span>
+      {/if}
       {#if live.some((a) => a.state === 'needs_input')}<span class="ask">asks you</span>{/if}
       {#if waiting.length}<span class="ask" class:next={live.some((a) => a.state === 'needs_input')}>{waiting.length} to approve</span>{/if}
       {#if remoteOpen.length}<span class="ask remote-pill" class:next={live.some((a) => a.state === 'needs_input') || waiting.length > 0}>{remoteOpen.length} remote</span>{/if}
+    </button>
+    <button
+      class="edit-btn"
+      class:active={boardOpen || notes.length > 0}
+      title="Shared team board (notes, contracts, asset paths)"
+      onclick={() => {
+        open = true
+        boardOpen = !boardOpen
+      }}
+    >
+      Board{#if notes.length} ({notes.length}){/if}
     </button>
     <button class="edit-btn" title="Edit team roles and org chart" disabled={dev.online === false} onclick={openEditTeam}>
       <Icon name="pencil" size={12} /> Edit team
@@ -198,9 +353,46 @@
       </ul>
     {:else}
       <div class="graph">
-        <TeamGraph members={chart} height={78} minHeight={200} {activeEdges} label="Team chart: open a role's agent" onselect={openRole}>
+        <TeamGraph members={chart} height={86} minHeight={216} {activeEdges} {nodeStates} label="Team chart: open a role's agent" onselect={openRole}>
           {#snippet node(m)}{@render nodeBody(m)}{/snippet}
         </TeamGraph>
+      </div>
+    {/if}
+
+    {#if boardOpen || notes.length > 0}
+      <div class="board">
+        <div class="board-head">
+          <span class="btitle">Shared board</span>
+          <span class="muted small">Contracts, asset paths &amp; rules visible to every role via <code>tofu team</code></span>
+        </div>
+        {#if notes.length}
+          <ul class="notes">
+            {#each notes as n (n.id)}
+              <li>
+                <span class="nby mono">{n.by}</span>
+                <span class="ntext">{n.text}</span>
+                <button class="ndel" title="Remove note" aria-label="Remove note" onclick={() => removeNote(n.id)}>
+                  <Icon name="x" size={11} />
+                </button>
+              </li>
+            {/each}
+          </ul>
+        {/if}
+        <form
+          class="note-form"
+          onsubmit={(e) => {
+            e.preventDefault()
+            pinNote()
+          }}
+        >
+          <input
+            class="field"
+            maxlength="500"
+            placeholder="Pin a shared note (e.g. sword.obj: scale 0.5, pivot at handle; EquipSword event)…"
+            bind:value={noteDraft}
+          />
+          <button class="btn small" type="submit" disabled={noteBusy || !noteDraft.trim()}>Pin</button>
+        </form>
       </div>
     {/if}
 
@@ -284,12 +476,28 @@
       <ul class="tasks">
         {#each recent as h (h.id)}
           <li>
-            <button class="task" disabled={!h.to} onclick={() => h.to && onselect(h.to)} title={h.text}>
-              <span class="st {h.state}">{stateText[h.state] ?? h.state}</span>
-              <span class="who">{roleName(h.role)}</span>
+            <button class="task" disabled={!h.to} onclick={() => h.to && onselect(h.to)} title={h.files?.length ? `${h.text}\nFiles: ${h.files.join(', ')}` : h.text}>
+              <span class="st {h.state}">{handoffStateLabel(h)}</span>
+              <span class="who">{roleName(h.by || ORCHESTRATOR)} → {roleName(h.role)}</span>
+              {#if h.branch}<span class="muted small mono">{h.branch}</span>{/if}
+              {#if h.wt_stat}<span class="muted small mono">{h.wt_stat}</span>{/if}
+              {#if h.wt_dirty}<span class="st needs_input">{h.wt_dirty} dirty</span>{/if}
               <span class="what">{h.text}</span>
+              {#if h.tokens}<span class="muted small mono">{shortTok(h.tokens)} tok</span>{/if}
               <span class="muted small">{ago(h.done_at ?? h.at)}</span>
             </button>
+            {#if h.files?.length && onopenfile}
+              <div class="fchips">
+                {#each h.files.slice(0, 5) as fp (fp)}
+                  <button class="fchip mono" title="Open {fp}" onclick={() => onopenfile(fp)}>
+                    <Icon name="file" size={10} /> {fp}
+                  </button>
+                {/each}
+                {#if h.files.length > 5}
+                  <span class="muted small">+{h.files.length - 5} more</span>
+                {/if}
+              </div>
+            {/if}
           </li>
         {/each}
       </ul>
@@ -305,7 +513,7 @@
       <button class="btn icon" title="Close" onclick={() => (editOpen = false)}><Icon name="x" /></button>
     </div>
     <div class="edit-body scroll">
-      <TeamEditor {dev} project={s.project} live bind:members={draftMembers} bind:claudeAuto={draftClaudeAuto} bind:renames={draftRenames} />
+      <TeamEditor {dev} project={s.project} {isGit} oninitgit={initLocalGit} live bind:members={draftMembers} bind:claudeAuto={draftClaudeAuto} bind:renames={draftRenames} />
       {#if teamErr}<p class="error">{teamErr}</p>{/if}
     </div>
     <div class="edit-foot">
@@ -324,6 +532,8 @@
   {@const asks = asking(m.role).length}
   {@const approve = approving(m.role)}
   {@const w = [...new Set(mine.flatMap(waitsFor))]}
+  {@const turnTok = mine.reduce((n, a) => n + sumTok(a.turn_tokens), 0)}
+  {@const runningCmd = mine.find((a) => a.waiting_cmd)?.waiting_cmd ?? ''}
   <span class="nname">
     <span class="mono kind">{kindShort[m.kind] ?? m.kind}</span>
     <span class="rname">{top ? 'Orchestrator' : roleName(m.role)}</span>
@@ -332,7 +542,15 @@
     {:else if approve}<span class="flag" title="Tasks for it wait for your approval">{approve} to approve</span>{/if}
   </span>
   <span class="muted small line">
-    {#if w.length}<span class="waits">{waitingText(w)}</span>{:else}{m.model || 'default'}{!top ? ` · ${mine.length}/${m.max || 1}` : ''}{/if}
+    {#if w.length}
+      <span class="waits">{waitingText(w)}</span>
+    {:else if turnTok > 0}
+      <span class="xray mono">{shortTok(turnTok)} tok{runningCmd ? ` · ${runningCmd}` : ''}</span>
+    {:else if runningCmd}
+      <span class="waits">{runningCmd}</span>
+    {:else}
+      {m.owns?.trim() ? m.owns.trim() : m.model || 'default'}{!top ? ` · ${mine.length}/${m.max || 1}` : ''}
+    {/if}
   </span>
   {#if mine.length}
     <span class="dots">
@@ -382,6 +600,16 @@
   .head .muted {
     white-space: nowrap;
   }
+  .spend {
+    padding: 1px 7px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg-raise);
+    color: var(--fg-soft);
+    font-size: 10.5px;
+    font-weight: 650;
+    white-space: nowrap;
+  }
   .edit-btn {
     flex: none;
     display: inline-flex;
@@ -396,7 +624,123 @@
     font-size: 11.5px;
     font-weight: 700;
   }
-  .edit-btn:hover {
+  .edit-btn:hover,
+  .edit-btn.active {
+    border-color: var(--ink);
+    color: var(--fg);
+  }
+  .board {
+    margin: 0 12px 8px;
+    padding: 8px 10px;
+    border: var(--stroke) solid var(--line);
+    border-radius: 12px;
+    background: var(--bg-raise);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .board-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 4px 8px;
+  }
+  .btitle {
+    font-weight: 800;
+    color: var(--fg);
+    font-size: 12px;
+  }
+  .notes {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .notes li {
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 3px 6px;
+    border-radius: 8px;
+    background: var(--bg);
+  }
+  .nby {
+    flex: none;
+    padding: 0 5px;
+    border-radius: 6px;
+    background: var(--bg-hover);
+    color: var(--fg);
+    font-size: 10.5px;
+    font-weight: 700;
+  }
+  .ntext {
+    flex: 1;
+    min-width: 0;
+    color: var(--fg);
+    font-size: 12px;
+    word-break: break-word;
+  }
+  .ndel {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted);
+  }
+  .ndel:hover {
+    background: var(--bg-hover);
+    color: var(--red);
+  }
+  .note-form {
+    display: flex;
+    gap: 6px;
+  }
+  .note-form .field {
+    flex: 1;
+    min-width: 0;
+    height: 28px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .note-form .btn.small {
+    height: 28px;
+    padding: 0 12px;
+    font-size: 12px;
+  }
+  .xray {
+    color: var(--blue);
+    font-weight: 700;
+  }
+  .fchips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 0 6px 4px 76px;
+  }
+  .fchip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg-raise);
+    color: var(--fg-soft);
+    font-size: 10.5px;
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .fchip:hover {
     border-color: var(--ink);
     color: var(--fg);
   }
@@ -463,6 +807,9 @@
     .edit-foot {
       padding: 10px 14px 14px;
       flex-wrap: wrap;
+    }
+    .fchips {
+      padding-left: 6px;
     }
   }
   .ask {

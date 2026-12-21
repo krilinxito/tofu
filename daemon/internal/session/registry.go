@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/errs"
+	"github.com/krilinxito/tofu/daemon/internal/files"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 	"github.com/krilinxito/tofu/daemon/internal/transcript"
@@ -62,9 +63,10 @@ type Registry struct {
 	// What agents use of the subscriptions; guarded by mu.
 	usage   *usage.Tracker
 	scanned map[string]time.Time   // when each agent's transcripts were last read
-	outside map[string]*usage.File // transcripts of agents Tofu didn't start, by path
-	tasks   map[string]string      // tasks to type into agents once they are ready
-	ended   map[string]time.Time   // sessions that ended by themselves, to forget if empty (forget.go)
+	outside  map[string]*usage.File // transcripts of agents Tofu didn't start, by path
+	tasks    map[string]string      // tasks to type into agents once they are ready
+	clearing map[string]string      // agent id → old conversation id while waiting for /clear to settle
+	ended    map[string]time.Time   // sessions that ended by themselves, to forget if empty (forget.go)
 
 	typing sync.Map // agent id → *sync.Mutex: one message or answer at a time
 	// windows holds each agent's context window size as its statusline
@@ -73,12 +75,17 @@ type Registry struct {
 	running    sync.Map // agent id → store.Running, from the statusline
 	waitingCmd sync.Map // agent id → string, running command label when not spending tokens
 	turnBase   sync.Map // agent id → agent.Tokens, usage at the start of the current turn
-	// handoffs are the teams' tasks in flight (team.go); kept in memory.
-	handoffs []*Handoff
-	hmu      sync.Mutex
+	// handoffs are the teams' tasks in flight (team.go); persisted in SQLite.
+	handoffs       []*Handoff
+	handoffsLoaded bool
+	hmu            sync.Mutex
+	hnotify        chan struct{} // closed & replaced inside hset to wake WaitMany immediately
 	// waits are the handoffs each agent waits for in `tofu team wait`
 	// (agent id → handoff ids, one per call); guarded by hmu.
 	waits map[string][]string
+	// sessionSnaps keeps a baseline disk snapshot for non-git orchestra
+	// sessions so `tofu team diff` works without git; guarded by hmu.
+	sessionSnaps map[string]files.Snapshot
 	// Goals and steps of the conversations being read.
 	progress transcript.Progress
 
@@ -99,15 +106,21 @@ type View struct {
 	store.Session
 	State  string        `json:"state"`
 	Agents []store.Agent `json:"agents"`
-	// Handoffs between the agents of a team (DESIGN §9.7).
-	Handoffs []Handoff `json:"handoffs,omitempty"`
+	// Handoffs and shared board notes of a team (DESIGN §9.7, ADR 0028).
+	Handoffs []Handoff          `json:"handoffs,omitempty"`
+	Notes    []store.TeamNote   `json:"notes,omitempty"`
 }
 
 func New(d Deps) *Registry {
 	if d.Now == nil {
 		d.Now = time.Now
 	}
-	return &Registry{d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{}, outside: map[string]*usage.File{}, tasks: map[string]string{}, ended: map[string]time.Time{}, waits: map[string][]string{}}
+	return &Registry{
+		d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{},
+		outside: map[string]*usage.File{}, tasks: map[string]string{}, clearing: map[string]string{},
+		ended: map[string]time.Time{}, waits: map[string][]string{}, sessionSnaps: map[string]files.Snapshot{},
+		hnotify: make(chan struct{}),
+	}
 }
 
 // MuxName is the multiplexer session name for an agent (ADR 0002).
@@ -146,7 +159,10 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 			return View{}, err
 		}
 		m, _ := o.Team.Member(store.Orchestrator)
-		first = AddOpts{Kind: m.Kind, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Task: o.Task, Role: m.Role}
+		first = AddOpts{
+			Kind: m.Kind, Model: m.Model, Effort: m.Effort, Mode: m.Mode,
+			Task: o.Task, Role: m.Role, WarnPct: m.WarnPct, StopPct: m.StopPct,
+		}
 	}
 	if first.Kind != "" {
 		if err := r.checkKind(first.Kind); err != nil {
@@ -238,7 +254,11 @@ func (r *Registry) viewOf(ctx context.Context, x store.Session) (View, error) {
 	}
 	v := View{Session: x, Agents: agents, State: summaryState(x, agents)}
 	if x.Team != nil {
+		r.loadHandoffs(ctx)
 		v.Handoffs = r.handoffsOf(x.ID)
+		if ns, nerr := r.d.Store.ListTeamNotes(ctx, x.ID, maxTeamNotes); nerr == nil && len(ns) > 0 {
+			v.Notes = ns
+		}
 		for _, h := range v.Handoffs { // the orchestrator waits for the user
 			if h.State == HandApproval {
 				for i := range v.Agents {

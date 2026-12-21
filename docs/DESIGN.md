@@ -374,13 +374,14 @@ Enter. Nothing is confirmed unless the screen still shows what the user saw, wit
 
 ---
 
-### 9.7 Teams (orchestra mode, ADR 0024, ADR 0025)
+### 9.7 Teams (orchestra mode, ADR 0024, ADR 0025, ADR 0028)
 
 A session is **Solo** (the user talks to each agent) or an **Orchestra**: an org chart stored on the session
-(`sessions.team`): one `orchestrator` and 1 to 7 roles, each `{role, kind, model?, effort?, mode?, max ≤ 4, note?,
-reports_to?, context?, subagents?, brief?, x?, y?}` (role names `[a-z0-9-]`, up to 24 characters; no shell).
+(`sessions.team`): one `orchestrator` and 1 to 15 roles, each `{role, kind, model?, effort?, mode?, max ≤ 6, note?,
+reports_to?, context?, subagents?, worktree?, brief?, device?, x?, y?}` (role names `[a-z0-9-]`, up to 24 characters; no shell).
 `reports_to` names the role's **lead** (empty: the orchestrator), up to 4 levels deep, no loops; roles under the same lead
 work side by side. `context` is the user's instructions for the role (≤ 6000), `subagents` says it may start subagents,
+`worktree` gives each new agent of that role its own git worktree and branch (`tofu/<role>-<id>`) so parallel edits don't collide,
 `brief` is what a new agent of the role is told first (≤ 10000, built by the client from those), `x`/`y` its place in the
 graph. `claude_auto` lets handoffs reach Claude agents without asking; `plan_first` marks a team whose orchestrator settles
 the architecture with the user first; `blueprint` names the blueprint it came from.
@@ -390,18 +391,23 @@ the architecture with the user first; `blueprint` names the blueprint it came fr
   ask the user questions (with its own question tool, §9.6) until the architecture is settled, write the plan down and wait
   for the user's OK before any handoff; Tofu enforces nothing. The client builds the briefs and shows them before starting;
   the daemon adds nothing. Every agent of a team gets `TOFU_TEAM_KEY`, a random key per start; the daemon keeps its SHA-256.
-- **Handoffs.** Inside an agent, `tofu team ask <role|agent> "<task>"` hands out a task to one of the caller's **direct
+- **Handoffs.** Inside an agent, `tofu team ask [--fresh] [--worktree W] [--file PATH|-] <role|agent> "<task>"` hands out a task to one of the caller's **direct
   reports** (403 otherwise, and for an agent with none): Tofu types it into an idle agent of that role, or starts one if the
-  role has room (409 when all are busy or it is full). A new agent gets its role's `brief` and the task in one message; the
-  agent's own `task` is the task alone. A handoff carries `by`, the role that handed it out. A task for
+  role has room (409 when all are busy or it is full). `--fresh` clears an idle `claude`/`agy` agent (`/clear`) and waits for
+  its new conversation before sending the role's `brief` + task; `--worktree` targets or creates a named worktree. A new agent gets its role's `brief` and the task in one message; the
+  agent's own `task` is the task alone. A handoff carries `by`, the role that handed it out, and once done records `files`
+  (relative paths edited/written in that turn, from its transcript), `tokens`, `worktree` and `branch`. A task for
   a Claude agent waits in `approval` until the user sends it (maybe edited) or refuses it, unless `claude_auto`.
-  States: `approval` → `starting` → `sent` → `working` → `done` | `needs_input` | `ended`; `refused`. `tofu team wait <id>`
-  blocks up to 9 minutes and prints the agent's answer (the text after the last user message of its transcript,
-  ≤ 30k characters). While it blocks, the caller's view carries `waiting: [roles]`; clients show it as "Waiting for <role>"
-  instead of working. Its state stays `working` (§10.1): the flag is only for the eye. `tofu team` lists the team (without
-  briefs and places), its agents and tasks; `tofu team stop <agent>` stops one (the orchestrator, or the agent's lead).
+  States: `approval` → `starting` → `sent` → `working` → `done` | `needs_input` | `ended`; `refused`. `tofu team wait <id> [<id>...] [--any] [--full]`
+  blocks up to 9 minutes until all (or `--any`) handoffs settle and prints duration, tokens, branch, files changed and the agent's answer
+  (clipped to 8k chars by default, `--full` up to 30k chars). While it blocks, the caller's view carries `waiting: [roles]`; clients show it as "Waiting for <role>"
+  instead of working. Its state stays `working` (§10.1): the flag is only for the eye. `tofu team` (read-only for all roles) lists the team (without
+  briefs and places), its agents (with context %, tokens and worktree/branch) and tasks (with files changed); `tofu team clear <agent>` clears an idle agent's context (`/clear`); `tofu team stop <agent>` stops one (the orchestrator, or the agent's lead).
 - Tofu never writes to an agent by itself: it relays only what the orchestrator or a lead asked to hand out, through the
-  agent's own input. Handoffs are kept in memory (200 at most) and lost on restart.
+  agent's own input. Handoffs are persisted in SQLite (`handoffs` table, `ON DELETE CASCADE` on `sessions`) so team history
+  survives daemon restarts. Leads can inspect and integrate isolated worker branches with `tofu team diff <id|agent|wt> [path]`
+  and `tofu team merge <id|agent|wt> [--remove]` (refuses uncommitted worktrees), cancel open handoffs with `tofu team cancel <id>`,
+  and configure per-role 5h budgets (`warn_pct`, `stop_pct`) on `Member`. `HandNeeds` carries `reason` (`question` | `budget` | `auth`).
 - An orchestrator with handoffs waiting for approval counts as needing the user (notifications, §14).
 - **Blueprints** (ADR 0025): a saved architecture, `{id, name, team, source}`, where `team` keeps the members (links,
   instructions, places) and `plan_first`, and nothing else: no goal, no project, no `claude_auto`, no briefs. A device keeps
@@ -1156,6 +1162,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 ---
 
 ## 27. Changelog
+
+- **v0.23:** Orchestra efficiency & visibility improvements (ADR 0028, §9.7): shared session board (`team_notes` SQLite table, `tofu team note`, `POST/DELETE /sessions/{s}/notes`) for pinning contracts and asset paths across all roles; per-role `owns` folder scope and `fresh` (fresh context per task) toggles; live animated task-flow graph (`TeamGraph` traveling packets downward for active tasks and upward for returning answers, midpoint task pills, pulsing node states), X-ray team spend header, per-node live turn tokens, and clickable file chips in `TeamBar` that open directly in `Files`; optional per-role git worktree isolation (`Member.worktree`, `tofu team ask --worktree <name>`) with commit guidance, worktree diffstat/dirty alerts, and `tofu team diff` / `tofu team merge [--remove]`; first-class non-git support with observe-only disk snapshots before/after handoffs (catching CLI/3D/script-generated outputs), snapshot fallback for `tofu team diff`, folder-ownership brief guidance, and optional 1-click local git init (`POST /projects/{p}/git-init`) with starter `.gitignore` and automatic local exclusion of heavy binaries (> 5 MB); per-role 5h budgets (`Member.warn_pct`, `Member.stop_pct`) in the team editor and blueprints; observe-only file traceability (`Handoff.files`), duration, tokens, pause reasons (`question`/`budget`/`auth`), and live agent context % shown in `tofu team` and `tofu team wait`; SQLite persistence for handoffs (`handoffs` table); explicit context hygiene via `tofu team clear <agent>` (`POST /internal/team/clear`) and `tofu team ask --fresh`; `tofu team cancel <id>` (`POST /internal/team/cancel`); instant event-driven wakeup and multi-ID `tofu team wait <id...> [--any] [--full]` with 8k-char default reply clipping; `tofu team ask --file <path|->`; full role model/effort/mode/brief forwarding in cross-device relay; lighter worker template defaults (`gemini-4-neon-medium`); and sharper, token-efficient editable team briefs.
 
 - **v0.22:** Image paste, drag-drop and attach in chat (`POST /sessions/{s}/agents/{a}/images`, saved under `.tofu/attachments/`, excluded via `.git/info/exclude`) and Ctrl+V image paste in terminals. File browser no longer resets open folders or the selected file when `session.updated` arrives; added folder/file change traceability (`GET /projects/{p}/changes`, `POST /projects/{p}/changes/reset`) using `git status` for git repos and an automatic baseline snapshot with **Reset base** for non-git projects, with `A/M/D/R` badges, parent folder dots and a **Changes** tab. Running shell commands without generating model tokens (`PreToolUse` async hook on Claude, `tool_use` on agy, plus live transcript fallback) now show as **Waiting** like orchestrator mode (`waiting_cmd`), and live turn tokens (`turn_tokens`, `↑ … · ↓ …`) appear next to the walking cat. Fixed 5-hour quota window resets: fresh `0%` readings without `reset_time` and expired reset times now reset account windows, clear live agents' `share_5h` and unlock `over_limit` agents automatically. Desktop sidebar removes the duplicate "tofu" wordmark under the native titlebar and centers the animated cat. Chat messages and markdown code blocks now have direct copy, edit/resend and **Stop & edit** actions, plus a categorized CLI commands palette & `/` slash autocomplete in both chat and terminal views. Upgraded orchestrator node graph with zoom, pan, fit, fullscreen expand, top/bottom ports, animated live handoff edges, double-click to add, per-node `+`/duplicate/delete actions, undo/redo, up to 16 roles (`maxMembers = 16`), and live team editing (`PATCH /sessions/{s}/team`). Extensions now report MCP transport (`stdio`/`http`/`sse`/`ws`/`sdk`) and per-agent incompatibility (`incompatible`, e.g. SSE/WebSocket/OAuth MCPs on `agy`), remove existing `agy` MCP entries before replacing, and display compatibility badges and explanations in the Extensions UI. Added **OpenCode** (`opencode`, auto-discovering OpenCode Desktop's `opencode-cli.exe` on Windows) and **Codex** (`codex`) as terminal-first agents usable in Solo sessions and Orchestra teams, with dedicated CLI command palettes. Added **Crons & Recipes** (ADR 0027, `/crons`, `/recipes`, Automation view; runs user-scheduled flows only while powered on with optional auto-worktree and `stop_pct` cap), **client-mediated project transfer** (`GET /projects/{p}/bundle`, `POST /projects/import`; always excludes secrets and validates `$HOME` paths), **cross-device Orchestra collaboration** (`Member.device`, `HandRemote`, `POST /sessions/{s}/handoffs/{h}/relay`), **Unified Inbox** (`#/inbox`), **Git Diff & Worktree Merge** (`GET /projects/{p}/diff`, `POST /projects/{p}/worktrees/{name}/merge`), and **device CPU/RAM/GPU metrics + Wake-on-LAN** (`GET /device/resources`, `POST /wol`).
 

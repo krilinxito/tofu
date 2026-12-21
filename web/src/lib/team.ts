@@ -19,7 +19,7 @@ export const templates: Template[] = [
     hint: 'Opus plans and checks; Gemini Neon agents write the code.',
     members: [
       { role: ORCHESTRATOR, kind: 'claude', model: 'opus', effort: 'high' },
-      { role: 'worker', kind: 'agy', model: 'gemini-4-neon-high', mode: 'accept-edits', max: 2, note: 'Writes and runs the code' },
+      { role: 'worker', kind: 'agy', model: 'gemini-4-neon-medium', mode: 'accept-edits', max: 2, note: 'Writes and runs the code' },
     ],
   },
   {
@@ -29,7 +29,7 @@ export const templates: Template[] = [
     members: [
       { role: ORCHESTRATOR, kind: 'claude', model: 'opus', effort: 'high' },
       { role: 'designer', kind: 'claude', model: 'opus', effort: 'high', note: 'Visual design, UI and UX decisions, reviews screens' },
-      { role: 'worker', kind: 'agy', model: 'gemini-4-neon-high', mode: 'accept-edits', max: 3, note: 'Writes and runs the code' },
+      { role: 'worker', kind: 'agy', model: 'gemini-4-neon-medium', mode: 'accept-edits', max: 3, note: 'Writes and runs the code' },
     ],
   },
   {
@@ -182,29 +182,52 @@ const describe = (m: Member) =>
 const sentence = (s: string) => s.trim().replace(/\.?$/, '.')
 
 /** The lines naming a lead's reports and how to reach them. */
-function teamLines(team: Team, lead: string): string[] {
+function teamLines(team: Team, lead: string, hasGit = true): string[] {
   const mine = reportsOf(team.members, lead)
+  const askFlags = hasGit
+    ? '(flags: --fresh to clear an idle worker first, --worktree <name>, --file <path>)'
+    : '(flags: --fresh to clear an idle worker first, --file <path>)'
   const lines = [
-    'Your team. Hand each role complete, self-contained tasks: they only see what you write.',
+    'Your team. Keep each task short and specific: name the exact files to read/edit, the goal, and the test or check to run. Avoid pasting large blocks of code or history—for multi-part work, write a short shared plan file in the repo and point workers to it.',
     ...mine.map((m) => {
       const under = reportsOf(team.members, m.role).map((r) => r.role)
+      const extras = [
+        (m.max ?? 1) > 1 ? `up to ${m.max} at once` : '',
+        m.owns?.trim() ? `owns ${m.owns.trim()}` : '',
+        hasGit && m.worktree ? 'own git worktree' : '',
+        m.fresh ? 'fresh context per task' : '',
+      ].filter(Boolean)
       return (
-        `- ${m.role}: ${describe(m)}${(m.max ?? 1) > 1 ? `, up to ${m.max} at once` : ''}.` +
+        `- ${m.role}: ${describe(m)}${extras.length ? `, ${extras.join(', ')}` : ''}.` +
         (m.note ? ` ${sentence(m.note)}` : '') +
         (under.length ? ` It leads ${under.join(', ')}: hand it a whole part and it splits it up.` : '')
       )
     }),
     '',
     'Run these in your shell:',
-    '- tofu team ask <role> "<task>"   hand out a task; prints its id',
-    '- tofu team wait <id>             wait for its answer; run it again while it says still working',
-    '- tofu team                       the team and its tasks',
-    '- tofu team stop <agent>          stop an agent you no longer need',
+    `- tofu team ask <role> "<task>"            hand out a task; prints its id ${askFlags}`,
+    '- tofu team wait <id> [<id>...] [--any]    wait for all (or --any) to finish; prints files changed and answer (--full for untruncated)',
+    '- tofu team                                the team, shared board notes, context %, tokens, and files changed per task',
+    '- tofu team note "<contract or path>"      pin a short shared note on the team board so every role sees it',
+    hasGit
+      ? '- tofu team diff [id|agent|wt] [path]      review the git diff of a worktree or checkout'
+      : '- tofu team diff [id] [path]               see disk snapshot changes (no git in this folder)',
+    ...(hasGit ? ['- tofu team merge <id|agent|wt> [--remove] merge a worker’s committed worktree branch into main'] : []),
+    '- tofu team clear <agent>                  clear an idle agent’s context before an unrelated task',
+    '- tofu team cancel <id>                    cancel an open handoff (e.g. pending approval or stuck)',
+    '- tofu team stop <agent>                   stop an agent you no longer need',
     '',
-    mine.length > 1
-      ? 'Roles can work at the same time: hand out several tasks, then wait for each. Check their work before you call it done.'
-      : 'Check its work before you call it done.',
+    mine.length > 1 || mine.some((m) => (m.max ?? 1) > 1)
+      ? 'Hand out independent tasks together, then wait with `tofu team wait <id1> <id2> ...` (or `--any`). Use `--fresh` or `clear` before giving an idle worker an unrelated task or when its context gets full. Verify changes before calling it done.'
+      : 'Use `--fresh` or `clear` before giving an idle worker an unrelated task or when its context gets full. Verify changes before calling it done.',
   ]
+  if (!hasGit) {
+    lines.push(
+      'This project is not a git repository (no worktrees). Assign distinct folders or files to parallel workers so they do not overwrite each other.',
+    )
+  } else if (mine.some((m) => !m.worktree) && (mine.length > 1 || mine.some((m) => (m.max ?? 1) > 1))) {
+    lines.push('For parallel workers sharing the main folder, assign non-overlapping files/folders (or pass `--worktree <name>`).')
+  }
   if (mine.some((m) => m.kind === 'claude') && !team.claude_auto) lines.push('Tasks for Claude agents wait until I approve them.')
   return lines
 }
@@ -226,7 +249,7 @@ function ownLines(m: Member): string[] {
  * in the team and how to reach them. It is a message from the user, shown
  * and editable before it is sent; Tofu adds nothing behind it.
  */
-export function brief(goal: string, team: Team): string {
+export function brief(goal: string, team: Team, hasGit = true): string {
   const top = team.members.find((m) => m.role === ORCHESTRATOR) ?? { role: ORCHESTRATOR, kind: '' }
   const g = goal.trim()
   const lines = g ? [g, '', '---'] : []
@@ -241,28 +264,34 @@ export function brief(goal: string, team: Team): string {
       'Plan with me first. Before you hand out any work, ask me questions (with your question tool when you have one, one question at a time) until we agree on the architecture: what to build, its parts, and which role does which. Then write the plan down in one message and wait for my OK. Only after that, hand out tasks.',
     )
   }
-  lines.push(...ownLines(top), '', ...teamLines(team, ORCHESTRATOR))
+  lines.push(...ownLines(top), '', ...teamLines(team, ORCHESTRATOR, hasGit))
   return lines.join('\n')
 }
 
 /** What a new agent of a role is told before its first task (ADR 0025). */
-export function roleBrief(team: Team, m: Member): string {
+export function roleBrief(team: Team, m: Member, hasGit = true): string {
   const lead = leadOf(m)
   const lines = [
-    `You are the ${m.role} in a team in Tofu. Your lead, the ${lead}, hands you tasks. Do each one, then end your turn with a short answer: what you did and what your lead must know. Your lead reads that answer.`,
+    `You are the ${m.role} in a team in Tofu. Your lead, the ${lead}, hands you tasks. Do each one, then end your turn with a brief structured answer: files changed, test/check results, and any blockers. Avoid long recaps. Run \`tofu team\` (read-only) to see shared board notes and what other roles changed, and use \`tofu team note "<contract or asset path>"\` to share interfaces, dimensions, or asset paths other roles need.`,
   ]
+  if (m.owns?.trim()) {
+    lines.push('', `Your assigned paths: ${m.owns.trim()}. Stay inside these paths unless your lead asks otherwise.`)
+  }
+  if (hasGit && m.worktree) {
+    lines.push('', 'You run in your own git worktree and branch so parallel work does not collide. Commit your changes on your branch (leaving the working tree clean) before ending your turn so your lead can diff and merge cleanly.')
+  }
   if (m.note?.trim()) lines.push('', `Your role: ${sentence(m.note)}`)
   lines.push(...ownLines(m))
   if (reportsOf(team.members, m.role).length) {
-    lines.push('', 'You lead part of the team. Split your tasks into parts for them.', ...teamLines(team, m.role))
+    lines.push('', 'You lead part of the team. Split your tasks into parts for them.', ...teamLines(team, m.role, hasGit))
   }
   lines.push('', '---', 'Your first task:')
   return lines.join('\n')
 }
 
 /** The team as it is sent: every role but the orchestrator gets its brief. */
-export function withBriefs(team: Team): Team {
-  return { ...team, members: team.members.map((m) => (m.role === ORCHESTRATOR ? { ...m, brief: undefined } : { ...m, brief: roleBrief(team, m) })) }
+export function withBriefs(team: Team, hasGit = true): Team {
+  return { ...team, members: team.members.map((m) => (m.role === ORCHESTRATOR ? { ...m, brief: undefined } : { ...m, brief: roleBrief(team, m, hasGit) })) }
 }
 
 /** A team as a blueprint keeps it: the architecture, no policy or briefs. */

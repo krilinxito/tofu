@@ -231,6 +231,72 @@ func MergeWorktree(ctx context.Context, root, name string, removeAfter bool) (Me
 	return res, nil
 }
 
+// WorktreeInfo summarizes a worktree's git state relative to the main checkout.
+type WorktreeInfo struct {
+	Commits int    `json:"commits"` // commits on tofu/<name> ahead of main HEAD
+	Dirty   int    `json:"dirty"`   // uncommitted/untracked files inside the worktree
+	Stat    string `json:"stat"`    // compact "+N -M" line summary
+}
+
+// WorktreeStatus inspects a Tofu worktree for commits ahead of main HEAD,
+// uncommitted/untracked files, and a compact diffstat.
+func WorktreeStatus(ctx context.Context, root, name string) (WorktreeInfo, error) {
+	var info WorktreeInfo
+	root, err := NormalizeRoot(root)
+	if err != nil {
+		return info, err
+	}
+	wtPath, err := WorktreePath(root, name)
+	if err != nil {
+		return info, err
+	}
+	if st, err := os.Stat(wtPath); err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return info, fmt.Errorf("%w: worktree %s", errs.NotFound, name)
+		}
+		return info, err
+	} else if !st.IsDir() {
+		return info, fmt.Errorf("%w: worktree %s is not a folder", errs.Conflict, name)
+	}
+	branch := BranchPrefix + name
+	if out, err := gitRun(ctx, root, "rev-list", "--count", "HEAD.."+branch); err == nil {
+		if n, err := strconv.Atoi(strings.TrimSpace(out)); err == nil && n > 0 {
+			info.Commits = n
+		}
+	}
+	if out, err := gitRun(ctx, wtPath, "status", "--porcelain"); err == nil {
+		for _, line := range strings.Split(out, "\n") {
+			if strings.TrimSpace(line) != "" {
+				info.Dirty++
+			}
+		}
+	}
+	// Line diffstat from main HEAD (or merge-base) to current worktree state.
+	baseRef := "HEAD"
+	if mb, err := gitRun(ctx, root, "merge-base", "HEAD", branch); err == nil && strings.TrimSpace(mb) != "" {
+		baseRef = strings.TrimSpace(mb)
+	}
+	if out, err := gitRun(ctx, wtPath, "diff", "--numstat", baseRef); err == nil {
+		var add, del int
+		for _, line := range strings.Split(out, "\n") {
+			fields := strings.Split(line, "\t")
+			if len(fields) < 3 {
+				continue
+			}
+			if a, err := strconv.Atoi(fields[0]); err == nil {
+				add += a
+			}
+			if d, err := strconv.Atoi(fields[1]); err == nil {
+				del += d
+			}
+		}
+		if add > 0 || del > 0 {
+			info.Stat = fmt.Sprintf("+%d -%d", add, del)
+		}
+	}
+	return info, nil
+}
+
 func validateDiffRelPath(baseDir, relPath string) (string, error) {
 	if strings.ContainsRune(relPath, 0) {
 		return "", fmt.Errorf("%w: invalid path", errs.BadRequest)

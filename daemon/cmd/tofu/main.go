@@ -25,8 +25,9 @@ Usage:
   tofu end <session>                       stop all of a session's agents
   tofu usage [--json]                      what agents used of the subscriptions; run by an
                                            agent, also its own task's budget and what's left
-  tofu team [ask|wait|stop] ...            run by an agent of a team: hand tasks to the
-                                           others and get their answers (tofu team --help)
+  tofu team [ask|wait|note|clear|cancel|diff|merge|stop] ...
+                                           run by an agent of a team: hand tasks to the
+                                           others, pin shared notes, inspect/merge worktrees
   tofu rm <session>                        delete an ended session from history
 
   tofu project ls

@@ -35,6 +35,8 @@
   let {
     dev,
     project = '',
+    isGit = true,
+    oninitgit,
     live = false,
     members = $bindable(),
     claudeAuto = $bindable(false),
@@ -44,6 +46,8 @@
   }: {
     dev: Dev
     project?: string
+    isGit?: boolean
+    oninitgit?: () => Promise<void> | void
     live?: boolean
     members: Member[]
     claudeAuto: boolean
@@ -312,6 +316,34 @@
 <svelte:window onkeydown={onkey} />
 
 <div class="team">
+  {#if !isGit && project}
+    <div class="nogit">
+      <div class="nogit-head">
+        <Icon name="folder" size={14} />
+        <b>This folder doesn’t use git yet</b>
+        {#if oninitgit}
+          <button
+            class="btn small"
+            disabled={busy}
+            onclick={() =>
+              act(async () => {
+                await oninitgit()
+              })}
+          >
+            <Icon name="git-branch" size={13} /> Initialize local git
+          </button>
+        {/if}
+      </div>
+      <p class="muted small">
+        Orchestra still works without git (Tofu tracks disk changes with snapshots), and parallel workers share this folder—assign distinct folders per role.
+      </p>
+      <ul class="nogit-tips muted small">
+        <li><b>Worth versioning locally (no GitHub needed):</b> source code, scripts (<code>.luau</code>, <code>.ts</code>, <code>.py</code>, <code>.go</code>), UI, configs &amp; plans (<code>.json</code>, <code>.md</code>) — unlocks parallel worktrees, diffs &amp; easy rollback.</li>
+        <li><b>Kept local only (auto-ignored):</b> secrets (<code>.env</code>), caches/builds, temp/lock files &amp; heavy binaries over 5 MB (<code>.rbxl</code> scenes, large 3D models/renders).</li>
+      </ul>
+    </div>
+  {/if}
+
   {#if !live}
     <div class="from">
       <span class="label">Start from</span>
@@ -345,7 +377,35 @@
     <button class="btn small" onclick={redo} disabled={!future.length} title="Redo (Ctrl+Shift+Z)">Redo</button>
     <span class="muted small count">{members.length - 1}/{MAX_MEMBERS - 1} roles</span>
     <span class="grow"></span>
-    {#if !live}
+    {#if !isGit && project}
+    <div class="nogit">
+      <div class="nogit-head">
+        <Icon name="folder" size={14} />
+        <b>This folder doesn’t use git yet</b>
+        {#if oninitgit}
+          <button
+            class="btn small"
+            disabled={busy}
+            onclick={() =>
+              act(async () => {
+                await oninitgit()
+              })}
+          >
+            <Icon name="git-branch" size={13} /> Initialize local git
+          </button>
+        {/if}
+      </div>
+      <p class="muted small">
+        Orchestra still works without git (Tofu tracks disk changes with snapshots), and parallel workers share this folder—assign distinct folders per role.
+      </p>
+      <ul class="nogit-tips muted small">
+        <li><b>Worth versioning locally (no GitHub needed):</b> source code, scripts (<code>.luau</code>, <code>.ts</code>, <code>.py</code>, <code>.go</code>), UI, configs &amp; plans (<code>.json</code>, <code>.md</code>) — unlocks parallel worktrees, diffs &amp; easy rollback.</li>
+        <li><b>Kept local only (auto-ignored):</b> secrets (<code>.env</code>), caches/builds, temp/lock files &amp; heavy binaries over 5 MB (<code>.rbxl</code> scenes, large 3D models/renders).</li>
+      </ul>
+    </div>
+  {/if}
+
+  {#if !live}
       {#if current}
         <button class="btn small" disabled={busy} onclick={saveChanges} title="Save the chart into “{current.name}”">Save changes</button>
         <button class="btn icon small" disabled={busy} onclick={renameBlueprint} title="Rename the blueprint" aria-label="Rename the blueprint"><Icon name="pencil" size={13} /></button>
@@ -473,6 +533,10 @@
               <span class="label">What it does</span>
               <input class="field" maxlength="400" placeholder="e.g. Writes the UI" value={sel.note ?? ''} oninput={(e) => update(sel.role, { note: e.currentTarget.value })} />
             </label>
+            <label class="wide">
+              <span class="label">Owns / folders <span class="muted small">(optional — avoids parallel clashes)</span></span>
+              <input class="field mono" maxlength="200" placeholder="e.g. models/, assets/ or src/ui/" value={sel.owns ?? ''} oninput={(e) => update(sel.role, { owns: e.currentTarget.value })} />
+            </label>
           </div>
         {/if}
         <label class="ctx">
@@ -491,14 +555,99 @@
           May use subagents of its own
         </label>
         {#if !top}
+          <label class="check">
+            <input type="checkbox" checked={!!sel.fresh} onchange={(e) => update(sel.role, { fresh: e.currentTarget.checked || undefined })} />
+            <span>
+              Fresh context per task
+              <span class="muted small"> — clears idle worker before each new task (great for independent code/UI)</span>
+            </span>
+          </label>
+          <label class="check" class:disabled={!isGit && !sel.worktree}>
+            <input
+              type="checkbox"
+              checked={!!sel.worktree}
+              disabled={!isGit && !sel.worktree}
+              onchange={(e) => update(sel.role, { worktree: e.currentTarget.checked || undefined })}
+            />
+            <span>
+              Own git worktree
+              <span class="muted small">
+                {#if !isGit} — needs local git in this project{:else} — isolates parallel edits on its own branch{/if}
+              </span>
+            </span>
+          </label>
+        {/if}
+        <div class="budgets">
+          <label>
+            <span class="label">Warn at % <span class="muted small">(5h)</span></span>
+            <input
+              class="field"
+              type="number"
+              min="0"
+              max="1000"
+              step="1"
+              placeholder="default"
+              value={sel.warn_pct ?? ''}
+              oninput={(e) => {
+                const v = e.currentTarget.value.trim()
+                update(sel.role, { warn_pct: v === '' ? undefined : Math.max(0, Number(v)) })
+              }}
+            />
+          </label>
+          <label>
+            <span class="label">Stop at % <span class="muted small">(5h cap)</span></span>
+            <input
+              class="field"
+              type="number"
+              min="0"
+              max="1000"
+              step="1"
+              placeholder="default"
+              value={sel.stop_pct ?? ''}
+              oninput={(e) => {
+                const v = e.currentTarget.value.trim()
+                update(sel.role, { stop_pct: v === '' ? undefined : Math.max(0, Number(v)) })
+              }}
+            />
+          </label>
+        </div>
+        {#if !top}
           <button class="linkish" aria-expanded={showBrief} onclick={() => (showBrief = !showBrief)}>
             <Icon name={showBrief ? 'chevron-down' : 'chevron-right'} size={12} /> What a new {sel.role} gets before its first task
           </button>
-          {#if showBrief}<pre class="brief">{roleBrief({ members, claude_auto: claudeAuto, plan_first: planFirst }, sel)}</pre>{/if}
+          {#if showBrief}<pre class="brief">{roleBrief({ members, claude_auto: claudeAuto, plan_first: planFirst }, sel, isGit)}</pre>{/if}
         {/if}
       </div>
     {/if}
   </div>
+
+  {#if !isGit && project}
+    <div class="nogit">
+      <div class="nogit-head">
+        <Icon name="folder" size={14} />
+        <b>This folder doesn’t use git yet</b>
+        {#if oninitgit}
+          <button
+            class="btn small"
+            disabled={busy}
+            onclick={() =>
+              act(async () => {
+                await oninitgit()
+              })}
+          >
+            <Icon name="git-branch" size={13} /> Initialize local git
+          </button>
+        {/if}
+      </div>
+      <p class="muted small">
+        Orchestra still works without git (Tofu tracks disk changes with snapshots), and parallel workers share this folder—assign distinct folders per role.
+      </p>
+      <ul class="nogit-tips muted small">
+        <li><b>Worth versioning locally (no GitHub needed):</b> source code, scripts (<code>.luau</code>, <code>.ts</code>, <code>.py</code>, <code>.go</code>), UI, configs &amp; plans (<code>.json</code>, <code>.md</code>) — unlocks parallel worktrees, diffs &amp; easy rollback.</li>
+        <li><b>Kept local only (auto-ignored):</b> secrets (<code>.env</code>), caches/builds, temp/lock files &amp; heavy binaries over 5 MB (<code>.rbxl</code> scenes, large 3D models/renders).</li>
+      </ul>
+    </div>
+  {/if}
 
   {#if !live}
     <label class="check plan">
@@ -533,10 +682,13 @@
     <span class="mono kind">{kindShort[m.kind] ?? m.kind}</span>
     <span class="rname">{m.role === ORCHESTRATOR ? 'Orchestrator' : m.role}</span>
     {#if m.device}<span class="dev-badge" title="Runs on {m.device}"><Icon name="laptop" size={10} /> {m.device}</span>{/if}
+    {#if m.worktree}<span class="flag" title="Runs in its own git worktree">wt</span>{/if}
+    {#if m.fresh}<span class="flag" title="Clears context before each new task">fresh</span>{/if}
+    {#if m.stop_pct}<span class="flag" title="Stops at {m.stop_pct}% of 5h window">≤{m.stop_pct}%</span>{/if}
     {#if m.subagents}<span class="flag" title="May use subagents">+sub</span>{/if}
   </span>
   <span class="muted small sub">
-    {m.model || 'default model'}{m.role !== ORCHESTRATOR && (m.max ?? 1) > 1 ? ` · ×${m.max}` : ''}{m.context?.trim() ? ' · instructions' : ''}
+    {m.model || 'default model'}{m.role !== ORCHESTRATOR && (m.max ?? 1) > 1 ? ` · ×${m.max}` : ''}{m.owns?.trim() ? ` · ${m.owns.trim()}` : ''}{m.context?.trim() ? ' · instructions' : ''}
   </span>
 {/snippet}
 
@@ -773,9 +925,24 @@
   .ctx .label {
     font-size: 11px;
   }
-  .more .field {
+  .more .field,
+  .budgets .field {
     height: 34px;
     padding: 0 8px;
+  }
+  .budgets {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+  }
+  .budgets label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    min-width: 0;
+  }
+  .budgets .label {
+    font-size: 11px;
   }
   .ctx textarea {
     resize: vertical;
@@ -793,6 +960,41 @@
     padding: 8px 10px;
     border: var(--stroke) solid var(--line);
     border-radius: 12px;
+  }
+  .check.disabled {
+    opacity: 0.6;
+  }
+  .nogit {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 9px 11px;
+    border: var(--stroke) solid var(--line);
+    border-radius: 12px;
+    background: var(--bg-raise);
+  }
+  .nogit-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+  }
+  .nogit-head .btn {
+    margin-left: auto;
+  }
+  .nogit p {
+    margin: 0;
+  }
+  .nogit-tips {
+    margin: 0;
+    padding-left: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .nogit-tips code {
+    font-size: 11px;
   }
   .linkish {
     align-self: flex-start;

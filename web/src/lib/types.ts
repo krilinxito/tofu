@@ -207,6 +207,11 @@ export interface Member {
   reports_to?: string // its lead; '' = the orchestrator (ADR 0025)
   context?: string // the user's instructions for this role
   subagents?: boolean // it may start subagents of its own
+  worktree?: boolean // each new agent gets its own git worktree and branch (ADR 0028)
+  owns?: string // folders or paths this role owns (e.g. "models/, assets/")
+  fresh?: boolean // clear idle agent (/clear) before each new task
+  warn_pct?: number // optional 5h-window warning budget % for agents of this role
+  stop_pct?: number // optional 5h-window stop cap % for agents of this role
   brief?: string // what a new agent of the role is told before its first task
   device?: string // target device name or tag (ADR 0027); '' = local
   x?: number // where it sits in the graph
@@ -234,9 +239,18 @@ export interface Handoff {
   role: string
   kind: string
   text: string
-  state: 'approval' | 'remote' | 'starting' | 'sent' | 'working' | 'done' | 'needs_input' | 'ended' | 'refused' | string
+  state: 'approval' | 'remote' | 'starting' | 'sent' | 'working' | 'done' | 'needs_input' | 'ended' | 'refused' | 'canceled' | string
+  reason?: 'question' | 'budget' | 'auth' | string
   at: number
   done_at?: number
+  fresh?: boolean
+  worktree?: string
+  branch?: string
+  files?: string[]
+  tokens?: number
+  wt_commits?: number
+  wt_dirty?: number
+  wt_stat?: string
   device?: string // remote target device name/tag (ADR 0027)
   remote_session?: string
   remote_agent?: string
@@ -336,6 +350,13 @@ export interface MergeResult {
   summary: string
 }
 
+export interface GitInitResult {
+  branch: string
+  committed_files: number
+  skipped_large?: string[]
+  created_ignore?: boolean
+}
+
 export interface ImportProjectResult {
   project: Project
   files: number
@@ -418,6 +439,14 @@ export interface Answer {
   cancel?: boolean
 }
 
+export interface TeamNote {
+  id: string
+  session: string
+  by: string
+  text: string
+  at: number
+}
+
 export interface Session {
   id: string
   project: string
@@ -429,6 +458,7 @@ export interface Session {
   agents: Agent[]
   team?: Team
   handoffs?: Handoff[]
+  notes?: TeamNote[]
 }
 
 /** One page of the folder picker (ADR 0006): folder names only. */

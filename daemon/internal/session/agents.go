@@ -319,6 +319,7 @@ func (r *Registry) endAgent(ctx context.Context, a *store.Agent) error {
 	now := r.d.Now().Unix()
 	a.State, a.EndedAt, a.UpdatedAt, a.MuxPane, a.Attention = StateEnded, now, now, "", false
 	delete(r.tracks, a.ID)
+	delete(r.clearing, a.ID)
 	if err := r.d.Store.EndSubagents(ctx, a.ID, now); err != nil {
 		return err
 	}

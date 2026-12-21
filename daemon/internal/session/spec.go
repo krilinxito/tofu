@@ -29,6 +29,7 @@ const (
 	maxMembers = 16
 	maxPerRole = 6
 	maxNote    = 400
+	maxOwns    = 200
 	maxContext = 6000  // a role's instructions
 	maxBrief   = 10000 // what a new agent of a role is told first
 	maxDepth   = 4     // levels of leads under the orchestrator
@@ -153,7 +154,7 @@ func CheckTeam(t *store.Team) error {
 	seen := map[string]bool{}
 	for i := range t.Members {
 		m := &t.Members[i]
-		m.Role, m.Note = strings.ToLower(strings.TrimSpace(m.Role)), strings.TrimSpace(m.Note)
+		m.Role, m.Note, m.Owns = strings.ToLower(strings.TrimSpace(m.Role)), strings.TrimSpace(m.Note), strings.TrimSpace(m.Owns)
 		m.Device = strings.ToLower(strings.TrimSpace(m.Device))
 		m.ReportsTo = strings.ToLower(strings.TrimSpace(m.ReportsTo))
 		m.Context, m.Brief = strings.TrimSpace(m.Context), strings.TrimSpace(m.Brief)
@@ -183,8 +184,16 @@ func CheckTeam(t *store.Team) error {
 		if len(m.Note) > maxNote {
 			return fmt.Errorf("%w: a role's note is too long", errs.BadRequest)
 		}
+		if len(m.Owns) > maxOwns {
+			return fmt.Errorf("%w: a role's owns/scope is too long", errs.BadRequest)
+		}
 		if len(m.Context) > maxContext || len(m.Brief) > maxBrief {
 			return fmt.Errorf("%w: the instructions of %s are too long", errs.BadRequest, m.Role)
+		}
+		for _, v := range []*float64{m.WarnPct, m.StopPct} {
+			if v != nil && (*v < 0 || *v > 1000 || *v != *v) {
+				return fmt.Errorf("%w: budget of %s must be between 0 and 1000", errs.BadRequest, m.Role)
+			}
 		}
 		if m.X != m.X || m.Y != m.Y || m.X < -1e5 || m.X > 1e5 || m.Y < -1e5 || m.Y > 1e5 {
 			m.X, m.Y = 0, 0
@@ -198,6 +207,9 @@ func CheckTeam(t *store.Team) error {
 		if m.Role == store.Orchestrator {
 			if m.ReportsTo != "" {
 				return fmt.Errorf("%w: the orchestrator reports to nobody", errs.BadRequest)
+			}
+			if m.Worktree {
+				return fmt.Errorf("%w: the orchestrator works in the session's folder, not its own worktree", errs.BadRequest)
 			}
 			continue
 		}

@@ -4,9 +4,19 @@
   import type { Member } from '../types'
   import Icon from './Icon.svelte'
 
-  // A team's org chart as an interactive node graph (ADR 0025): zoom, pan,
-  // fit-to-view, fullscreen expand, top/bottom ports, animated live edges,
-  // double-click to add, and quick per-node actions (+ child, duplicate, delete).
+  export type EdgeState = 'working' | 'returning' | 'approval' | 'needs_input'
+  export interface EdgeActivity {
+    state: EdgeState
+    label?: string
+    title?: string
+    count?: number
+  }
+  export type NodeLiveState = 'working' | 'needs_input' | 'waiting' | 'done'
+
+  // A team's org chart as an interactive node graph (ADR 0025, ADR 0028):
+  // zoom, pan, fit-to-view, fullscreen expand, top/bottom ports, live
+  // animated task-flow packets & midpoint labels, double-click to add, and
+  // quick per-node actions (+ child, duplicate, delete).
   let {
     members,
     selected = '',
@@ -15,6 +25,7 @@
     minHeight = 260,
     label = 'Team chart',
     activeEdges,
+    nodeStates,
     onselect,
     onmove,
     onconnect,
@@ -31,7 +42,9 @@
     minHeight?: number
     label?: string
     /** Live handoff edge states keyed by `${lead}>${report}`. */
-    activeEdges?: Record<string, 'working' | 'approval'>
+    activeEdges?: Record<string, EdgeActivity | 'working' | 'approval'>
+    /** Optional live visual state per role for pulsing node rings. */
+    nodeStates?: Record<string, NodeLiveState>
     onselect?: (role: string) => void
     onmove?: (role: string, x: number, y: number) => void
     onconnect?: (lead: string, report: string) => void
@@ -42,6 +55,7 @@
     node: Snippet<[Member]>
   } = $props()
 
+  const uid = `tg-${Math.random().toString(36).slice(2, 7)}`
   const PAD = 24
   const MIN_ZOOM = 0.45
   const MAX_ZOOM = 1.6
@@ -73,11 +87,26 @@
   const canvasH = $derived(Math.max(minHeight, bounds.maxY + PAD * 2 + (editable ? 20 : 0)))
 
   const edges = $derived(
-    members.flatMap((m) => {
+    members.flatMap((m, idx) => {
       const lead = at(leadOf(m))
       if (!lead) return []
       const key = `${lead.role}>${m.role}`
-      return [{ key, d: curve(lead, m), state: activeEdges?.[key] ?? '' }]
+      const raw = activeEdges?.[key]
+      const act: EdgeActivity | null = !raw ? null : typeof raw === 'string' ? { state: raw } : raw
+      const geom = curve(lead, m)
+      return [
+        {
+          id: `${uid}-e-${idx}`,
+          key,
+          d: geom.d,
+          mx: geom.mx,
+          my: geom.my,
+          state: act?.state ?? '',
+          label: act?.label ?? '',
+          title: act?.title ?? act?.label ?? '',
+          count: act?.count ?? 0,
+        },
+      ]
     }),
   )
 
@@ -87,7 +116,25 @@
     const x2 = (b.x ?? 0) + NODE_W / 2
     const y2 = b.y ?? 0
     const dy = Math.max(32, Math.abs(y2 - y1) * 0.5)
-    return `M${x1},${y1} C${x1},${y1 + dy} ${x2},${y2 - dy} ${x2},${y2}`
+    // Cubic Bezier midpoint at t = 0.5:
+    // B(0.5) = 0.125*P0 + 0.375*P1 + 0.375*P2 + 0.125*P3
+    const mx = (x1 + x2) / 2
+    const my = (y1 + y2) / 2
+    return { d: `M${x1},${y1} C${x1},${y1 + dy} ${x2},${y2 - dy} ${x2},${y2}`, mx, my }
+  }
+
+  function markerEnd(state: string) {
+    switch (state) {
+      case 'working':
+        return `url(#${uid}-arr-work)`
+      case 'returning':
+        return `url(#${uid}-arr-ret)`
+      case 'approval':
+      case 'needs_input':
+        return `url(#${uid}-arr-appr)`
+      default:
+        return `url(#${uid}-arr-def)`
+    }
   }
 
   function toWorld(clientX: number, clientY: number) {
@@ -268,24 +315,53 @@
     >
       <svg width={canvasW} height={canvasH} aria-hidden="true">
         <defs>
-          <marker id="arr-def" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+          <marker id="{uid}-arr-def" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
             <path class="arrow" d="M 1 2 L 8 5 L 1 8 z" />
           </marker>
-          <marker id="arr-work" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+          <marker id="{uid}-arr-work" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
             <path class="arrow working" d="M 1 2 L 8 5 L 1 8 z" />
           </marker>
-          <marker id="arr-appr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+          <marker id="{uid}-arr-ret" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+            <path class="arrow returning" d="M 1 2 L 8 5 L 1 8 z" />
+          </marker>
+          <marker id="{uid}-arr-appr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
             <path class="arrow approval" d="M 1 2 L 8 5 L 1 8 z" />
           </marker>
         </defs>
         {#each edges as e (e.key)}
           <path
+            id={e.id}
             class="edge"
             class:working={e.state === 'working'}
-            class:approval={e.state === 'approval'}
-            marker-end={e.state === 'working' ? 'url(#arr-work)' : e.state === 'approval' ? 'url(#arr-appr)' : 'url(#arr-def)'}
+            class:returning={e.state === 'returning'}
+            class:approval={e.state === 'approval' || e.state === 'needs_input'}
+            marker-end={markerEnd(e.state)}
             d={e.d}
           />
+          {#if e.state === 'working'}
+            <circle class="packet working" r="3.6">
+              <animateMotion dur="1.4s" repeatCount="indefinite" keyPoints="0;1" keyTimes="0;1" calcMode="linear">
+                <mpath href="#{e.id}" />
+              </animateMotion>
+            </circle>
+            <circle class="packet working" r="2.6" opacity="0.65">
+              <animateMotion dur="1.4s" begin="0.7s" repeatCount="indefinite" keyPoints="0;1" keyTimes="0;1" calcMode="linear">
+                <mpath href="#{e.id}" />
+              </animateMotion>
+            </circle>
+          {:else if e.state === 'returning'}
+            <circle class="packet returning" r="4">
+              <animateMotion dur="1.1s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear">
+                <mpath href="#{e.id}" />
+              </animateMotion>
+            </circle>
+          {:else if e.state === 'approval' || e.state === 'needs_input'}
+            <circle class="packet approval" r="3.6">
+              <animateMotion dur="1.8s" repeatCount="indefinite" keyPoints="0;0.55;0.55" keyTimes="0;0.6;1" calcMode="linear">
+                <mpath href="#{e.id}" />
+              </animateMotion>
+            </circle>
+          {/if}
         {/each}
         {#if link}
           {@const src = at(link.role)}
@@ -296,14 +372,34 @@
           {/if}
         {/if}
       </svg>
+
+      {#each edges as e (e.key)}
+        {#if e.state && e.label}
+          <div
+            class="epill {e.state}"
+            style:left="{e.mx}px"
+            style:top="{e.my}px"
+            title={e.title}
+          >
+            <span class="epill-text">{e.label}</span>
+            {#if e.count > 1}<span class="epill-cnt">×{e.count}</span>{/if}
+          </div>
+        {/if}
+      {/each}
+
       {#each members as m (m.role)}
         {@const isTop = m.role === ORCHESTRATOR}
+        {@const liveSt = nodeStates?.[m.role] ?? ''}
         <div
           class="node"
           class:top={isTop}
           class:sel={selected === m.role}
           class:target={link?.over === m.role}
           class:editable
+          class:live-working={liveSt === 'working'}
+          class:live-needs={liveSt === 'needs_input'}
+          class:live-waiting={liveSt === 'waiting'}
+          class:live-done={liveSt === 'done'}
           data-role={m.role}
           style:left="{m.x ?? 0}px"
           style:top="{m.y ?? 0}px"
@@ -448,6 +544,7 @@
     fill: none;
     stroke: var(--line-strong, var(--muted));
     stroke-width: 1.75;
+    transition: stroke 0.2s;
   }
   .edge.new {
     stroke: var(--ink);
@@ -455,9 +552,15 @@
   }
   .edge.working {
     stroke: var(--blue);
-    stroke-width: 2.2;
+    stroke-width: 2.3;
     stroke-dasharray: 6 4;
     animation: flow 0.7s linear infinite;
+  }
+  .edge.returning {
+    stroke: var(--green, #2f855a);
+    stroke-width: 2.3;
+    stroke-dasharray: 6 4;
+    animation: flow-rev 0.7s linear infinite;
   }
   .edge.approval {
     stroke: var(--amber);
@@ -471,8 +574,23 @@
   .arrow.working {
     fill: var(--blue);
   }
+  .arrow.returning {
+    fill: var(--green, #2f855a);
+  }
   .arrow.approval {
     fill: var(--amber);
+  }
+  .packet.working {
+    fill: var(--blue);
+    filter: drop-shadow(0 0 3px var(--blue));
+  }
+  .packet.returning {
+    fill: var(--green, #2f855a);
+    filter: drop-shadow(0 0 3px var(--green, #2f855a));
+  }
+  .packet.approval {
+    fill: var(--amber);
+    filter: drop-shadow(0 0 3px var(--amber));
   }
   @keyframes flow {
     from {
@@ -482,8 +600,58 @@
       stroke-dashoffset: 0;
     }
   }
+  @keyframes flow-rev {
+    from {
+      stroke-dashoffset: 0;
+    }
+    to {
+      stroke-dashoffset: 20;
+    }
+  }
+  .epill {
+    position: absolute;
+    z-index: 3;
+    transform: translate(-50%, -50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    max-width: 158px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--bg-raise);
+    font-size: 10px;
+    font-weight: 700;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px #00000014;
+    pointer-events: auto;
+  }
+  .epill-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .epill-cnt {
+    padding: 0 4px;
+    border-radius: 999px;
+    background: color-mix(in srgb, currentColor 15%, transparent);
+    font-size: 9.5px;
+  }
+  .epill.working {
+    border-color: color-mix(in srgb, var(--blue) 55%, var(--line));
+    color: var(--blue);
+  }
+  .epill.returning {
+    border-color: color-mix(in srgb, var(--green, #2f855a) 55%, var(--line));
+    color: var(--green, #2f855a);
+  }
+  .epill.approval,
+  .epill.needs_input {
+    border-color: color-mix(in srgb, var(--amber) 60%, var(--line));
+    color: var(--amber);
+  }
   .node {
     position: absolute;
+    z-index: 2;
     box-sizing: border-box;
     display: flex;
     flex-direction: column;
@@ -495,10 +663,36 @@
     background: var(--bg-raise);
     cursor: pointer;
     user-select: none;
-    transition: border-color 0.1s, box-shadow 0.1s;
+    transition: border-color 0.15s, box-shadow 0.15s;
   }
   .node.top {
     border-color: color-mix(in srgb, var(--ink) 45%, var(--line));
+  }
+  .node.live-working {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--blue) 22%, transparent);
+    animation: pulse-work 2.2s ease-in-out infinite;
+  }
+  .node.live-waiting {
+    border-style: dashed;
+    border-color: color-mix(in srgb, var(--blue) 55%, var(--line));
+  }
+  .node.live-needs {
+    border-color: var(--amber);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--amber) 28%, transparent);
+  }
+  .node.live-done {
+    border-color: var(--green, #2f855a);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--green, #2f855a) 22%, transparent);
+  }
+  @keyframes pulse-work {
+    0%,
+    100% {
+      box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--blue) 18%, transparent);
+    }
+    50% {
+      box-shadow: 0 0 0 3.5px color-mix(in srgb, var(--blue) 32%, transparent);
+    }
   }
   .node.editable {
     cursor: grab;

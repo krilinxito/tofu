@@ -26,6 +26,7 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.loadHandoffs(ctx)
 
 	byMux := map[string]mux.Pane{}
 	for _, p := range panes {

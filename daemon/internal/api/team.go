@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/session"
@@ -38,14 +39,21 @@ func (s *Server) teamList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
-// teamAsk is `tofu team ask <role|agent> <task>`.
+// teamAsk is `tofu team ask [--fresh] [--worktree W] <role|agent> <task>`.
 func (s *Server) teamAsk(w http.ResponseWriter, r *http.Request) {
-	var body struct{ To, Text string }
+	var body struct {
+		To       string `json:"to"`
+		Text     string `json:"text"`
+		Fresh    bool   `json:"fresh"`
+		Worktree string `json:"worktree"`
+	}
 	if !readJSON(w, r, &body) {
 		return
 	}
 	id, key := caller(r)
-	h, err := s.Registry.Ask(r.Context(), id, key, body.To, body.Text)
+	h, err := s.Registry.AskWithOpts(r.Context(), id, key, session.AskOpts{
+		To: body.To, Text: body.Text, Fresh: body.Fresh, Worktree: body.Worktree,
+	})
 	if err != nil {
 		writeFail(w, err)
 		return
@@ -53,19 +61,138 @@ func (s *Server) teamAsk(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, h)
 }
 
-// teamWait is `tofu team wait <handoff>`.
+// teamWait is `tofu team wait <handoff...> [--any]`.
 func (s *Server) teamWait(w http.ResponseWriter, r *http.Request) {
 	timeout := 5 * time.Minute
 	if v, err := strconv.Atoi(r.URL.Query().Get("timeout")); err == nil && v > 0 {
 		timeout = time.Duration(v) * time.Second
 	}
 	id, key := caller(r)
-	h, reply, err := s.Registry.Wait(r.Context(), id, key, r.URL.Query().Get("id"), timeout)
+	q := r.URL.Query()
+	if raw := strings.TrimSpace(q.Get("ids")); raw != "" {
+		ids := strings.Split(raw, ",")
+		anyDone := q.Get("any") == "1" || strings.EqualFold(q.Get("any"), "true")
+		res, err := s.Registry.WaitMany(r.Context(), id, key, ids, anyDone, timeout)
+		if err != nil {
+			writeFail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"results": res})
+		return
+	}
+	h, reply, err := s.Registry.Wait(r.Context(), id, key, q.Get("id"), timeout)
 	if err != nil {
 		writeFail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"handoff": h, "reply": reply})
+}
+
+// teamClear is `tofu team clear <agent>`.
+func (s *Server) teamClear(w http.ResponseWriter, r *http.Request) {
+	var body struct{ Agent string }
+	if !readJSON(w, r, &body) {
+		return
+	}
+	id, key := caller(r)
+	if err := s.Registry.ClearMember(r.Context(), id, key, body.Agent); err != nil {
+		writeFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// teamCancel is `tofu team cancel <handoff>`.
+func (s *Server) teamCancel(w http.ResponseWriter, r *http.Request) {
+	var body struct{ ID string }
+	if !readJSON(w, r, &body) {
+		return
+	}
+	id, key := caller(r)
+	h, err := s.Registry.CancelHandoff(r.Context(), id, key, body.ID)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h)
+}
+
+// teamDiff is `tofu team diff <handoff|agent|worktree> [path]`.
+func (s *Server) teamDiff(w http.ResponseWriter, r *http.Request) {
+	id, key := caller(r)
+	q := r.URL.Query()
+	res, err := s.Registry.TeamDiff(r.Context(), id, key, q.Get("target"), q.Get("path"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// teamMerge is `tofu team merge <handoff|agent|worktree> [--remove]`.
+func (s *Server) teamMerge(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Target string `json:"target"`
+		Remove bool   `json:"remove"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	id, key := caller(r)
+	res, err := s.Registry.TeamMerge(r.Context(), id, key, body.Target, body.Remove)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// teamAddNote is `tofu team note "<text>"`.
+func (s *Server) teamAddNote(w http.ResponseWriter, r *http.Request) {
+	var body struct{ Text string }
+	if !readJSON(w, r, &body) {
+		return
+	}
+	id, key := caller(r)
+	n, err := s.Registry.AddTeamNote(r.Context(), id, key, body.Text)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, n)
+}
+
+// teamDeleteNote is `tofu team note rm <id>`.
+func (s *Server) teamDeleteNote(w http.ResponseWriter, r *http.Request) {
+	id, key := caller(r)
+	if err := s.Registry.DeleteTeamNote(r.Context(), id, key, r.PathValue("id")); err != nil {
+		writeFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// addSessionNote lets the user pin a note on a team session's shared board.
+func (s *Server) addSessionNote(w http.ResponseWriter, r *http.Request) {
+	var body struct{ Text string }
+	if !readJSON(w, r, &body) {
+		return
+	}
+	n, err := s.Registry.AddSessionNote(r.Context(), r.PathValue("s"), body.Text)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, n)
+}
+
+// deleteSessionNote lets the user remove a note from a team session's board.
+func (s *Server) deleteSessionNote(w http.ResponseWriter, r *http.Request) {
+	if err := s.Registry.DeleteSessionNote(r.Context(), r.PathValue("s"), r.PathValue("id")); err != nil {
+		writeFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // teamStop is `tofu team stop <agent>`.

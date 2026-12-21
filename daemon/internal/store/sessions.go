@@ -57,6 +57,19 @@ type Member struct {
 	// into Brief, which the client builds from them and shows.
 	Context   string `json:"context,omitempty"`
 	Subagents bool   `json:"subagents,omitempty"`
+	// Worktree gives each new agent of this role its own git worktree and
+	// branch so parallel workers do not collide (ADR 0028).
+	Worktree bool `json:"worktree,omitempty"`
+	// Owns lists the folders or file globs this role is responsible for
+	// (e.g. "models/, assets/"), shown in the graph, `tofu team`, and briefs.
+	Owns string `json:"owns,omitempty"`
+	// Fresh automatically clears an idle agent of this role (/clear) before
+	// handing it a new task when its lead invokes `tofu team ask`.
+	Fresh bool `json:"fresh,omitempty"`
+	// WarnPct and StopPct set per-agent 5h-window budgets for agents of this
+	// role (0 or nil = inherit device default).
+	WarnPct *float64 `json:"warn_pct,omitempty"`
+	StopPct *float64 `json:"stop_pct,omitempty"`
 	// Brief is what a new agent of this role is told before its first
 	// task, in the same message (the orchestrator's is the session's task).
 	Brief string `json:"brief,omitempty"`

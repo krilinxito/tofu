@@ -58,6 +58,7 @@
 
   let tab = $state('')
   let showFiles = $state(false)
+  let openFileTarget = $state<{ path: string; nonce: number } | null>(null)
   let addOpen = $state(false)
   let adding = $state('') // the kind in the Add agent dialog
   let editing = $state(false)
@@ -355,6 +356,10 @@
                 if (sub) reading[id] = sub
               }}
               onclear={clearContext}
+              onopenfile={(path) => {
+                showFiles = true
+                openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
+              }}
             />{/if}
           <div class="strip">
             <!-- svelte-ignore a11y_interactive_supports_focus -->
@@ -493,7 +498,7 @@
       {#if showFiles}
         {#if !app.narrow}<Resizer name="files" panel="after" min={260} max={900} />{/if}
         <aside class="files" class:full={app.narrow} style:width={app.narrow ? undefined : widths.css('files')}>
-          <Files api={dev.api} project={s.project} layout="stack" onclose={() => (showFiles = false)} />
+          <Files api={dev.api} project={s.project} layout="stack" openTarget={openFileTarget} onclose={() => (showFiles = false)} />
         </aside>
       {/if}
     </div>

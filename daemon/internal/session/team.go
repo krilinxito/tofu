@@ -4,17 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/agent"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
+	"github.com/krilinxito/tofu/daemon/internal/files"
+	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 	"github.com/krilinxito/tofu/daemon/internal/transcript"
 )
 
-// A team (DESIGN §9.7, ADR 0024, ADR 0025) works by handoffs: its
+// A team (DESIGN §9.7, ADR 0024, ADR 0025, ADR 0028) works by handoffs: its
 // orchestrator, or a lead the user put in the org chart, runs
 // `tofu team ask <role> "<task>"` for a role that reports to it; Tofu types
 // the task into an agent of that role (starting one if needed, with the
@@ -31,28 +36,63 @@ const (
 	HandSent     = "sent"        // typed in, not started yet
 	HandWorking  = "working"     // the agent is at it
 	HandDone     = "done"        // the agent finished its turn
-	HandNeeds    = "needs_input" // the agent asks the user something
+	HandNeeds    = "needs_input" // the agent needs the user (question, budget, or auth)
 	HandEnded    = "ended"       // the agent was stopped or exited
 	HandRefused  = "refused"     // the user said no
+	HandCanceled = "canceled"    // its lead canceled it
+)
+
+// Reasons for HandNeeds.
+const (
+	ReasonQuestion = "question"
+	ReasonBudget   = "budget"
+	ReasonAuth     = "auth"
 )
 
 // Handoff is one task the orchestrator gave another agent of its team.
 type Handoff struct {
-	ID            string `json:"id"`
-	Session       string `json:"session"`
-	From          string `json:"from"`
-	By            string `json:"by"`           // the role of From
-	To            string `json:"to,omitempty"` // agent id, once there is one
-	Role          string `json:"role"`
-	Kind          string `json:"kind"`
-	Device        string `json:"device,omitempty"`
-	RemoteSession string `json:"remote_session,omitempty"`
-	RemoteAgent   string `json:"remote_agent,omitempty"`
-	RemoteReply   string `json:"remote_reply,omitempty"`
-	Text          string `json:"text"`
-	State         string `json:"state"`
-	At            int64  `json:"at"`
-	DoneAt        int64  `json:"done_at,omitempty"`
+	ID            string   `json:"id"`
+	Session       string   `json:"session"`
+	From          string   `json:"from"`
+	By            string   `json:"by"`           // the role of From
+	To            string   `json:"to,omitempty"` // agent id, once there is one
+	Role          string   `json:"role"`
+	Kind          string   `json:"kind"`
+	Device        string   `json:"device,omitempty"`
+	RemoteSession string   `json:"remote_session,omitempty"`
+	RemoteAgent   string   `json:"remote_agent,omitempty"`
+	RemoteReply   string   `json:"remote_reply,omitempty"`
+	Text          string   `json:"text"`
+	State         string   `json:"state"`
+	Reason        string   `json:"reason,omitempty"` // question | budget | auth (for HandNeeds)
+	At            int64    `json:"at"`
+	DoneAt        int64    `json:"done_at,omitempty"`
+	Fresh         bool     `json:"fresh,omitempty"`
+	Worktree      string   `json:"worktree,omitempty"`
+	Branch        string   `json:"branch,omitempty"`
+	Files         []string `json:"files,omitempty"`
+	Tokens        int64    `json:"tokens,omitempty"`
+	WTCommits     int      `json:"wt_commits,omitempty"`
+	WTDirty       int      `json:"wt_dirty,omitempty"`
+	WTStat        string   `json:"wt_stat,omitempty"`
+
+	startTokens  int64
+	startSnap    files.Snapshot
+	filesScanned bool
+}
+
+// AskOpts configures a team handoff (ADR 0024, ADR 0025, ADR 0028).
+type AskOpts struct {
+	To       string
+	Text     string
+	Fresh    bool   // clear an idle agent's context (/clear) before sending the task
+	Worktree string // optional git worktree name for a new agent (or to match an existing one)
+}
+
+// WaitResult is one handoff returned by WaitMany, with its reply when done.
+type WaitResult struct {
+	Handoff Handoff `json:"handoff"`
+	Reply   string  `json:"reply,omitempty"`
 }
 
 // RelayUpdate reports state and reply updates for a remote handoff relayed by
@@ -70,17 +110,116 @@ func (h *Handoff) open() bool {
 }
 
 const (
-	maxHandoffs = 200 // kept per daemon, oldest finished ones go first
-	maxWait     = 9 * time.Minute
-	maxReply    = 30_000
+	maxHandoffs    = 200 // kept in memory per daemon, oldest finished ones go first
+	maxWait        = 9 * time.Minute
+	maxReply       = 30_000
+	maxTouchedFile = 50
+	maxTeamNotes   = 40
+	maxTeamNoteLen = 500
 )
+
+// clearGrace bounds how long --fresh waits for /clear to switch conversations
+// before delivering the queued task anyway.
+var clearGrace = 3 * time.Second
+
+func supportsClear(kind string) bool { return kind == "claude" || kind == "agy" }
+
+// roleWorktreeName returns a valid git worktree name (≤ 40 chars) for a role's
+// isolated worker agent.
+func roleWorktreeName(role, handoffID string) string {
+	suffix := strings.TrimPrefix(strings.ToLower(handoffID), "h-")
+	if len(suffix) > 6 {
+		suffix = suffix[len(suffix)-6:]
+	}
+	if suffix == "" {
+		suffix = "wt"
+	}
+	maxRole := 40 - 1 - len(suffix)
+	r := strings.ToLower(role)
+	if len(r) > maxRole {
+		r = strings.TrimRight(r[:maxRole], "-")
+	}
+	if r == "" {
+		return "w-" + suffix
+	}
+	return r + "-" + suffix
+}
+
+func handoffToRecord(h Handoff) store.HandoffRecord {
+	return store.HandoffRecord{
+		ID: h.ID, Session: h.Session, From: h.From, By: h.By, To: h.To,
+		Role: h.Role, Kind: h.Kind, Device: h.Device,
+		RemoteSession: h.RemoteSession, RemoteAgent: h.RemoteAgent, RemoteReply: h.RemoteReply,
+		Text: h.Text, State: h.State, Reason: h.Reason, At: h.At, DoneAt: h.DoneAt,
+		Fresh: h.Fresh, Worktree: h.Worktree, Branch: h.Branch,
+		Files: slices.Clone(h.Files), Tokens: h.Tokens,
+		WTCommits: h.WTCommits, WTDirty: h.WTDirty, WTStat: h.WTStat,
+	}
+}
+
+func handoffFromRecord(rec store.HandoffRecord) Handoff {
+	return Handoff{
+		ID: rec.ID, Session: rec.Session, From: rec.From, By: rec.By, To: rec.To,
+		Role: rec.Role, Kind: rec.Kind, Device: rec.Device,
+		RemoteSession: rec.RemoteSession, RemoteAgent: rec.RemoteAgent, RemoteReply: rec.RemoteReply,
+		Text: rec.Text, State: rec.State, Reason: rec.Reason, At: rec.At, DoneAt: rec.DoneAt,
+		Fresh: rec.Fresh, Worktree: rec.Worktree, Branch: rec.Branch,
+		Files: rec.Files, Tokens: rec.Tokens,
+		WTCommits: rec.WTCommits, WTDirty: rec.WTDirty, WTStat: rec.WTStat,
+		filesScanned: rec.State == HandDone && len(rec.Files) > 0,
+	}
+}
+
+// loadHandoffs restores persisted handoffs from SQLite once per daemon run.
+// Safe to call with or without r.mu held.
+func (r *Registry) loadHandoffs(ctx context.Context) {
+	r.hmu.Lock()
+	loaded := r.handoffsLoaded
+	r.hmu.Unlock()
+	if loaded || r.d.Store == nil {
+		return
+	}
+	recs, err := r.d.Store.ListHandoffs(ctx, "", maxHandoffs)
+	if err != nil {
+		slog.Debug("load handoffs", "err", err)
+		return
+	}
+	r.hmu.Lock()
+	defer r.hmu.Unlock()
+	if r.handoffsLoaded {
+		return
+	}
+	r.handoffsLoaded = true
+	existing := map[string]bool{}
+	for _, h := range r.handoffs {
+		existing[h.ID] = true
+	}
+	var merged []*Handoff
+	for _, rec := range recs {
+		if !existing[rec.ID] {
+			h := handoffFromRecord(rec)
+			merged = append(merged, &h)
+		}
+	}
+	r.handoffs = append(merged, r.handoffs...)
+}
+
+func (r *Registry) saveHandoff(ctx context.Context, h Handoff) {
+	if r.d.Store == nil {
+		return
+	}
+	if err := r.d.Store.PutHandoff(ctx, handoffToRecord(h)); err != nil {
+		slog.Debug("save handoff", "id", h.ID, "err", err)
+	}
+}
 
 // TeamView is what `tofu team list` shows an agent of a team.
 type TeamView struct {
-	Me       string        `json:"me"` // the caller's role
-	Team     store.Team    `json:"team"`
-	Agents   []store.Agent `json:"agents"`
-	Handoffs []Handoff     `json:"handoffs"`
+	Me       string           `json:"me"` // the caller's role
+	Team     store.Team       `json:"team"`
+	Agents   []store.Agent    `json:"agents"`
+	Handoffs []Handoff        `json:"handoffs"`
+	Notes    []store.TeamNote `json:"notes,omitempty"`
 }
 
 // teamCaller checks who runs `tofu team`: a live agent of a team, with the
@@ -100,21 +239,30 @@ func (r *Registry) teamCaller(ctx context.Context, agentID, key string) (store.A
 	return a, x, nil
 }
 
-// Team shows the caller its team: roles, agents and handoffs.
+// Team shows the caller its team: roles, agents (with context, usage and
+// worktree) and handoffs (with files touched, worktree status and tokens).
 func (r *Registry) Team(ctx context.Context, agentID, key string) (TeamView, error) {
+	r.loadHandoffs(ctx)
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	a, x, err := r.teamCaller(ctx, agentID, key)
 	if err != nil {
+		r.mu.Unlock()
 		return TeamView{}, err
 	}
+	proj, _ := r.d.Store.GetProject(ctx, x.ProjectID)
 	agents, err := r.d.Store.ListAgents(ctx, x.ID)
 	if err != nil {
+		r.mu.Unlock()
 		return TeamView{}, err
 	}
+	handoffs := r.handoffsOf(x.ID)
 	live := []store.Agent{}
 	for _, o := range agents {
 		if o.EndedAt == 0 {
+			if filled, ferr := r.fill(ctx, o); ferr == nil {
+				o = filled
+			}
+			o.Waiting = r.waitingFor(o.ID, handoffs)
 			live = append(live, o)
 		}
 	}
@@ -126,14 +274,87 @@ func (r *Registry) Team(ctx context.Context, agentID, key string) (TeamView, err
 		m := &t.Members[i]
 		m.Brief, m.Context, m.X, m.Y = "", "", 0, 0
 	}
-	return TeamView{Me: a.Role, Team: t, Agents: live, Handoffs: r.handoffsOf(x.ID)}, nil
+	var toScan []Handoff
+	for _, h := range handoffs {
+		if h.State == HandDone && h.Device == "" && ((!h.filesScanned && h.To != "") || h.Worktree != "") {
+			toScan = append(toScan, h)
+		}
+	}
+	r.mu.Unlock()
+
+	if len(toScan) > 0 {
+		type scanOut struct {
+			files   []string
+			scanned bool
+			tokens  int64
+			wt      *project.WorktreeInfo
+		}
+		resMap := map[string]scanOut{}
+		for _, h := range toScan {
+			var so scanOut
+			if !h.filesScanned && h.To != "" {
+				_, fs := r.turnOutcome(ctx, h, proj.Root)
+				so.files, so.scanned = fs, true
+				if h.Tokens == 0 {
+					if d := r.agentTotalTokens(ctx, h.To) - h.startTokens; d > 0 {
+						so.tokens = d
+					}
+				}
+			}
+			if h.Worktree != "" && proj.Root != "" {
+				if info, err := project.WorktreeStatus(ctx, proj.Root, h.Worktree); err == nil {
+					so.wt = &info
+				}
+			}
+			resMap[h.ID] = so
+		}
+		var updated []Handoff
+		r.mu.Lock()
+		r.hset(func() {
+			for _, h := range r.handoffs {
+				so, ok := resMap[h.ID]
+				if !ok {
+					continue
+				}
+				changed := false
+				if so.scanned {
+					h.Files, h.filesScanned, changed = so.files, true, true
+				}
+				if so.tokens > 0 && h.Tokens == 0 {
+					h.Tokens, changed = so.tokens, true
+				}
+				if so.wt != nil && (h.WTCommits != so.wt.Commits || h.WTDirty != so.wt.Dirty || h.WTStat != so.wt.Stat) {
+					h.WTCommits, h.WTDirty, h.WTStat, changed = so.wt.Commits, so.wt.Dirty, so.wt.Stat, true
+				}
+				if changed {
+					updated = append(updated, *h)
+				}
+			}
+		})
+		handoffs = r.handoffsOf(x.ID)
+		r.mu.Unlock()
+		for _, u := range updated {
+			r.saveHandoff(ctx, u)
+		}
+	}
+	notes, _ := r.d.Store.ListTeamNotes(ctx, x.ID, maxTeamNotes)
+	return TeamView{Me: a.Role, Team: t, Agents: live, Handoffs: handoffs, Notes: notes}, nil
 }
 
 // Ask hands a task to an agent of the team: an agent id, or a role, which
 // takes a free agent of that role or starts one.
 func (r *Registry) Ask(ctx context.Context, agentID, key, to, text string) (Handoff, error) {
-	text = strings.TrimSpace(text)
-	if text == "" || len(text) > maxMessage {
+	return r.AskWithOpts(ctx, agentID, key, AskOpts{To: to, Text: text})
+}
+
+// AskWithOpts hands a task to an agent of the team with optional context
+// clearing (--fresh) and git worktree isolation (--worktree).
+func (r *Registry) AskWithOpts(ctx context.Context, agentID, key string, opts AskOpts) (Handoff, error) {
+	r.loadHandoffs(ctx)
+	opts.Text = strings.TrimSpace(opts.Text)
+	opts.To = strings.TrimSpace(opts.To)
+	opts.Worktree = strings.TrimSpace(opts.Worktree)
+	if opts.Text == "" || len(opts.Text) > maxMessage {
 		return Handoff{}, fmt.Errorf("%w: the task is empty or longer than %d characters", errs.BadRequest, maxMessage)
 	}
 	r.mu.Lock()
@@ -145,7 +366,16 @@ func (r *Registry) Ask(ctx context.Context, agentID, key, to, text string) (Hand
 	if len(x.Team.Reports(from.Role)) == 0 {
 		return Handoff{}, fmt.Errorf("%w: no role reports to you; answer your lead by finishing your turn", errs.Forbidden)
 	}
-	target, m, err := r.pickTarget(ctx, x, from, strings.TrimSpace(to))
+	if opts.Worktree != "" {
+		proj, err := r.d.Store.GetProject(ctx, x.ProjectID)
+		if err != nil {
+			return Handoff{}, err
+		}
+		if _, err := project.WorktreePath(proj.Root, opts.Worktree); err != nil {
+			return Handoff{}, err
+		}
+	}
+	target, m, err := r.pickTarget(ctx, x, from, opts)
 	if err != nil {
 		return Handoff{}, err
 	}
@@ -154,13 +384,16 @@ func (r *Registry) Ask(ctx context.Context, agentID, key, to, text string) (Hand
 	if !r.isLocalDevice(m.Device) {
 		device = m.Device
 	}
+	fresh := opts.Fresh || (m.Fresh && supportsClear(m.Kind))
 	h := &Handoff{
 		ID: "h-" + strings.ToLower(NewULID(now)[16:]), Session: x.ID, From: from.ID, By: from.Role, To: target.ID,
-		Role: m.Role, Kind: m.Kind, Device: device, Text: text, At: now.Unix(),
+		Role: m.Role, Kind: m.Kind, Device: device, Text: opts.Text, At: now.Unix(),
+		Fresh: fresh, Worktree: opts.Worktree,
 	}
 	if h.Kind == "claude" && !x.Team.ClaudeAuto {
 		h.State = HandApproval
 		r.keepHandoff(h)
+		r.saveHandoff(ctx, *h)
 		r.publish(ctx, EventUpdated, x.ID)
 		return *h, nil
 	}
@@ -168,13 +401,15 @@ func (r *Registry) Ask(ctx context.Context, agentID, key, to, text string) (Hand
 		return Handoff{}, err
 	}
 	r.keepHandoff(h)
+	r.saveHandoff(ctx, *h)
 	r.publish(ctx, EventUpdated, x.ID)
 	return *h, nil
 }
 
 // pickTarget finds the agent a handoff goes to; a zero agent means one of
 // the role must be started.
-func (r *Registry) pickTarget(ctx context.Context, x store.Session, from store.Agent, to string) (store.Agent, store.Member, error) {
+func (r *Registry) pickTarget(ctx context.Context, x store.Session, from store.Agent, opts AskOpts) (store.Agent, store.Member, error) {
+	to := opts.To
 	agents, err := r.d.Store.ListAgents(ctx, x.ID)
 	if err != nil {
 		return store.Agent{}, store.Member{}, err
@@ -194,6 +429,10 @@ func (r *Registry) pickTarget(ctx context.Context, x store.Session, from store.A
 				return a, m, fmt.Errorf("%w: %s doesn't report to you (%s)", errs.Forbidden, a.Role, reportNames(x.Team, from.Role))
 			case busy(a.ID):
 				return a, m, fmt.Errorf("%w: %s is still on another task; wait for it", errs.Conflict, to)
+			case opts.Worktree != "" && a.Worktree != opts.Worktree:
+				return a, m, fmt.Errorf("%w: %s is in worktree %q, not %q", errs.Conflict, to, a.Worktree, opts.Worktree)
+			case opts.Fresh && !supportsClear(a.Kind):
+				return a, m, fmt.Errorf("%w: %s does not support --fresh (only claude and agy)", errs.BadRequest, a.Kind)
 			}
 			return a, m, nil
 		}
@@ -223,6 +462,12 @@ func (r *Registry) pickTarget(ctx context.Context, x store.Session, from store.A
 			continue
 		}
 		n++
+		if opts.Worktree != "" && a.Worktree != opts.Worktree {
+			continue
+		}
+		if opts.Fresh && !supportsClear(a.Kind) {
+			continue
+		}
 		if !busy(a.ID) && (a.State == StateIdle || a.State == StateStarting) {
 			return a, m, nil
 		}
@@ -256,13 +501,23 @@ func (r *Registry) deliverLocked(ctx context.Context, x store.Session, h *Handof
 		if len(FirstMessage(m, h.Text)) > maxMessage {
 			return fmt.Errorf("%w: the task and %s's brief together are longer than %d characters", errs.BadRequest, m.Role, maxMessage)
 		}
+		wt := h.Worktree
+		if wt == "" && m.Worktree {
+			wt = roleWorktreeName(m.Role, h.ID)
+		}
+		var startSnap files.Snapshot
+		if wt == "" && proj.Root != "" {
+			startSnap = files.TakeSnapshot(proj.Root)
+			r.ensureSessionSnap(x.ID, startSnap)
+		}
 		a, err := r.addAgentLocked(ctx, x, proj, AddOpts{
-			Kind: m.Kind, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Role: m.Role, Brief: m.Brief, Task: h.Text,
+			Kind: m.Kind, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Role: m.Role,
+			Brief: m.Brief, Task: h.Text, Worktree: wt, WarnPct: m.WarnPct, StopPct: m.StopPct,
 		})
 		if err != nil {
 			return err
 		}
-		r.hset(func() { h.To, h.State = a.ID, HandStarting })
+		r.hset(func() { h.To, h.State, h.Worktree, h.Branch, h.startSnap = a.ID, HandStarting, a.Worktree, a.Branch, startSnap })
 		return nil
 	}
 	a, err := r.d.Store.GetAgent(ctx, h.To)
@@ -272,15 +527,66 @@ func (r *Registry) deliverLocked(ctx context.Context, x store.Session, h *Handof
 	if a.EndedAt != 0 {
 		return fmt.Errorf("%w: that agent has ended", errs.Conflict)
 	}
+	startToks := r.agentTotalTokens(ctx, a.ID)
+	var startSnap files.Snapshot
+	if a.Worktree == "" && a.Cwd != "" {
+		startSnap = files.TakeSnapshot(a.Cwd)
+		r.ensureSessionSnap(x.ID, startSnap)
+	}
+	if h.Fresh {
+		if !supportsClear(a.Kind) {
+			return fmt.Errorf("%w: %s does not support --fresh (only claude and agy)", errs.BadRequest, a.Kind)
+		}
+		msg := FirstMessage(m, h.Text)
+		if len(msg) > maxMessage {
+			return fmt.Errorf("%w: the task and %s's brief together are longer than %d characters", errs.BadRequest, m.Role, maxMessage)
+		}
+		r.clearing[a.ID] = a.Conversation
+		r.tasks[a.ID] = msg
+		r.hset(func() {
+			h.State, h.Worktree, h.Branch, h.startTokens, h.startSnap = HandStarting, a.Worktree, a.Branch, startToks, startSnap
+		})
+		r.sendClearAndQueue(a)
+		return nil
+	}
 	r.tasks[a.ID] = h.Text
-	r.hset(func() { h.State = HandSent })
+	r.hset(func() {
+		h.State, h.Worktree, h.Branch, h.startTokens, h.startSnap = HandSent, a.Worktree, a.Branch, startToks, startSnap
+	})
 	r.giveTask(a) // now if it is idle, else once it is
 	return nil
+}
+
+// sendClearAndQueue types /clear into an idle agent and ensures the queued
+// task is delivered once the conversation switches (or after clearGrace).
+func (r *Registry) sendClearAndQueue(a store.Agent) {
+	go func() {
+		bg := context.Background()
+		if err := r.Input(bg, a.SessionID, a.ID, "/clear", true); err != nil {
+			r.mu.Lock()
+			delete(r.clearing, a.ID)
+			if cur, err2 := r.d.Store.GetAgent(bg, a.ID); err2 == nil {
+				r.giveTask(cur)
+			}
+			r.mu.Unlock()
+			return
+		}
+		time.Sleep(clearGrace)
+		r.mu.Lock()
+		if _, still := r.clearing[a.ID]; still {
+			delete(r.clearing, a.ID)
+			if cur, err := r.d.Store.GetAgent(bg, a.ID); err == nil {
+				r.giveTask(cur)
+			}
+		}
+		r.mu.Unlock()
+	}()
 }
 
 // Approve lets a handoff waiting for the user go on (with text edited, if
 // given) or refuses it.
 func (r *Registry) Approve(ctx context.Context, sessionRef, id string, ok bool, text string) (Handoff, error) {
+	r.loadHandoffs(ctx)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	x, err := r.resolveSession(ctx, sessionRef)
@@ -298,6 +604,7 @@ func (r *Registry) Approve(ctx context.Context, sessionRef, id string, ok bool, 
 	defer r.publish(ctx, EventUpdated, x.ID)
 	if !ok {
 		r.hset(func() { h.State, h.DoneAt = HandRefused, r.d.Now().Unix() })
+		r.saveHandoff(ctx, *h)
 		return *h, nil
 	}
 	if text = strings.TrimSpace(text); text != "" {
@@ -318,14 +625,63 @@ func (r *Registry) Approve(ctx context.Context, sessionRef, id string, ok bool, 
 	if err := r.deliverLocked(ctx, x, h, m); err != nil {
 		return *h, err
 	}
+	r.saveHandoff(ctx, *h)
 	return *h, nil
+}
+
+// CancelHandoff cancels an open handoff (e.g. one waiting for approval or
+// stuck) so it frees up the role's slot without killing the worker process.
+func (r *Registry) CancelHandoff(ctx context.Context, agentID, key, id string) (Handoff, error) {
+	r.loadHandoffs(ctx)
+	r.mu.Lock()
+	from, x, err := r.teamCaller(ctx, agentID, key)
+	if err != nil {
+		r.mu.Unlock()
+		return Handoff{}, err
+	}
+	i := slices.IndexFunc(r.handoffs, func(h *Handoff) bool { return h.ID == id && h.Session == x.ID })
+	if i < 0 {
+		r.mu.Unlock()
+		return Handoff{}, fmt.Errorf("%w: no handoff %s in this team", errs.NotFound, id)
+	}
+	h := r.handoffs[i]
+	m, _ := x.Team.Member(h.Role)
+	if from.Role != store.Orchestrator && h.By != from.Role && m.Lead() != from.Role {
+		r.mu.Unlock()
+		return Handoff{}, fmt.Errorf("%w: only its lead or the orchestrator can cancel %s", errs.Forbidden, id)
+	}
+	if !h.open() {
+		cur := *h
+		r.mu.Unlock()
+		return cur, fmt.Errorf("%w: handoff %s is already %s", errs.Conflict, id, cur.State)
+	}
+	var interruptMux string
+	if h.To != "" {
+		delete(r.tasks, h.To)
+		delete(r.clearing, h.To)
+		if a, err := r.d.Store.GetAgent(ctx, h.To); err == nil && a.EndedAt == 0 && (a.State == StateWorking || a.State == StateNeedsInput) {
+			interruptMux = a.MuxSession
+		}
+	}
+	r.hset(func() {
+		h.State, h.Reason, h.DoneAt = HandCanceled, "", r.d.Now().Unix()
+	})
+	snapshot := *h
+	r.saveHandoff(ctx, snapshot)
+	r.publish(ctx, EventUpdated, x.ID)
+	r.mu.Unlock()
+	if interruptMux != "" {
+		_ = r.d.Mux.SendKeys(ctx, interruptMux, "Escape")
+	}
+	return snapshot, nil
 }
 
 // RelayHandoff updates a remote handoff's state, remote ids, and final reply
 // as the user's client relays it to and from the target device (ADR 0027).
 func (r *Registry) RelayHandoff(ctx context.Context, sessionRef, id string, u RelayUpdate) (Handoff, error) {
+	r.loadHandoffs(ctx)
 	switch u.State {
-	case HandStarting, HandSent, HandWorking, HandNeeds, HandDone, HandEnded, HandRefused:
+	case HandStarting, HandSent, HandWorking, HandNeeds, HandDone, HandEnded, HandRefused, HandCanceled:
 	default:
 		return Handoff{}, fmt.Errorf("%w: invalid relay state %q", errs.BadRequest, u.State)
 	}
@@ -360,10 +716,11 @@ func (r *Registry) RelayHandoff(ctx context.Context, sessionRef, id string, u Re
 		if u.Reply != "" {
 			h.RemoteReply = clip(u.Reply, maxReply)
 		}
-		if u.State == HandDone || u.State == HandEnded || u.State == HandRefused {
+		if u.State == HandDone || u.State == HandEnded || u.State == HandRefused || u.State == HandCanceled {
 			h.DoneAt = r.d.Now().Unix()
 		}
 	})
+	r.saveHandoff(ctx, *h)
 	r.publish(ctx, EventUpdated, x.ID)
 	return *h, nil
 }
@@ -372,73 +729,371 @@ func (r *Registry) RelayHandoff(ctx context.Context, sessionRef, id string, u Re
 // ends, or until timeout; then it returns the handoff and, when finished,
 // what the agent answered.
 func (r *Registry) Wait(ctx context.Context, agentID, key, id string, timeout time.Duration) (Handoff, string, error) {
+	res, err := r.WaitMany(ctx, agentID, key, []string{id}, true, timeout)
+	if err != nil {
+		return Handoff{}, "", err
+	}
+	return res[0].Handoff, res[0].Reply, nil
+}
+
+// WaitMany blocks until any (when anyDone is true) or all of the given
+// handoffs finish, need the user, or end, or until timeout (ADR 0028).
+// Uses an event signal channel so it wakes immediately when a handoff changes.
+func (r *Registry) WaitMany(ctx context.Context, agentID, key string, ids []string, anyDone bool, timeout time.Duration) ([]WaitResult, error) {
+	r.loadHandoffs(ctx)
+	var clean []string
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id != "" && !slices.Contains(clean, id) {
+			clean = append(clean, id)
+		}
+	}
+	if len(clean) == 0 {
+		return nil, fmt.Errorf("%w: at least one handoff id is required", errs.BadRequest)
+	}
 	timeout = min(max(timeout, time.Second), maxWait)
 	deadline := time.Now().Add(timeout)
 	waiting := false
 	defer func() {
 		if waiting {
-			r.stopWaiting(context.WithoutCancel(ctx), agentID, id)
+			r.stopWaitingMany(context.WithoutCancel(ctx), agentID, clean)
 		}
 	}()
 	for {
+		// Capture the signal channel BEFORE inspecting state so no wakeup is missed.
+		sig := r.handoffSignal()
+
 		r.mu.Lock()
 		caller, x, err := r.teamCaller(ctx, agentID, key)
-		var h Handoff
-		found := false
+		var projRoot string
+		got := make([]Handoff, len(clean))
+		missing := ""
+		ready := 0
 		if err == nil {
-			for _, o := range r.handoffs {
-				if o.ID == id && o.Session == x.ID {
-					r.settleHandoff(ctx, o)
-					h, found = *o, true
+			if p, perr := r.d.Store.GetProject(ctx, x.ProjectID); perr == nil {
+				projRoot = p.Root
+			}
+			for idx, id := range clean {
+				found := false
+				for _, o := range r.handoffs {
+					if o.ID == id && o.Session == x.ID {
+						r.settleHandoff(ctx, o)
+						got[idx], found = *o, true
+						if !o.open() || o.State == HandNeeds {
+							ready++
+						}
+						break
+					}
+				}
+				if !found {
+					missing = id
+					break
 				}
 			}
 		}
 		r.mu.Unlock()
 		if err != nil {
-			return h, "", err
+			return nil, err
 		}
-		if !found {
-			return h, "", fmt.Errorf("%w: no handoff %s in this team", errs.NotFound, id)
+		if missing != "" {
+			return nil, fmt.Errorf("%w: no handoff %s in this team", errs.NotFound, missing)
 		}
-		if !h.open() || h.State == HandNeeds || !time.Now().Before(deadline) {
-			reply := ""
-			if h.State == HandDone {
-				reply = r.reply(ctx, h)
+		done := (anyDone && ready > 0) || (!anyDone && ready == len(clean)) || !time.Now().Before(deadline)
+		if done {
+			out := make([]WaitResult, len(got))
+			type metaUpdate struct {
+				files   []string
+				scanned bool
+				tokens  int64
+				wt      *project.WorktreeInfo
 			}
-			return h, reply, nil
+			updates := map[string]metaUpdate{}
+			for i, h := range got {
+				reply := ""
+				if h.State == HandDone {
+					var touched []string
+					reply, touched = r.turnOutcome(ctx, h, projRoot)
+					var u metaUpdate
+					if h.Device == "" && h.To != "" {
+						h.Files = touched
+						u.files, u.scanned = touched, true
+						if h.Tokens == 0 {
+							if d := r.agentTotalTokens(ctx, h.To) - h.startTokens; d > 0 {
+								h.Tokens, u.tokens = d, d
+							}
+						}
+					}
+					if h.Worktree != "" && projRoot != "" {
+						if info, err := project.WorktreeStatus(ctx, projRoot, h.Worktree); err == nil {
+							h.WTCommits, h.WTDirty, h.WTStat = info.Commits, info.Dirty, info.Stat
+							u.wt = &info
+						}
+					}
+					if u.scanned || u.wt != nil {
+						updates[h.ID] = u
+					}
+				}
+				out[i] = WaitResult{Handoff: h, Reply: reply}
+			}
+			if len(updates) > 0 {
+				var toSave []Handoff
+				r.mu.Lock()
+				r.hset(func() {
+					for _, o := range r.handoffs {
+						u, ok := updates[o.ID]
+						if !ok {
+							continue
+						}
+						if u.scanned {
+							o.Files, o.filesScanned = u.files, true
+						}
+						if u.tokens > 0 && o.Tokens == 0 {
+							o.Tokens = u.tokens
+						}
+						if u.wt != nil {
+							o.WTCommits, o.WTDirty, o.WTStat = u.wt.Commits, u.wt.Dirty, u.wt.Stat
+						}
+						toSave = append(toSave, *o)
+					}
+				})
+				r.mu.Unlock()
+				for _, s := range toSave {
+					r.saveHandoff(ctx, s)
+				}
+			}
+			return out, nil
 		}
 		if !waiting {
 			waiting = true
-			r.startWaiting(ctx, caller.ID, x.ID, id)
+			r.startWaitingMany(ctx, caller.ID, x.ID, clean)
 		}
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			continue
+		}
+		tick := min(rem, 5*time.Second)
 		select {
 		case <-ctx.Done():
-			return h, "", ctx.Err()
-		case <-time.After(time.Second):
+			return nil, ctx.Err()
+		case <-sig:
+		case <-time.After(tick):
 		}
 	}
 }
 
-// startWaiting marks agent as blocked in `tofu team wait` for handoff id,
+// resolveTeamWorktree maps a handoff ID, agent ID/short-ID, or worktree name
+// within session x to the worktree name and the role that owns it.
+func (r *Registry) resolveTeamWorktree(ctx context.Context, x store.Session, target string) (wt, role string, err error) {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return "", "", fmt.Errorf("%w: target handoff, agent, or worktree is required", errs.BadRequest)
+	}
+	for _, h := range r.handoffs {
+		if h.Session == x.ID && h.ID == target {
+			if h.Worktree == "" {
+				return "", h.Role, fmt.Errorf("%w: handoff %s did not run in a worktree", errs.Conflict, target)
+			}
+			return h.Worktree, h.Role, nil
+		}
+	}
+	if agents, aerr := r.d.Store.ListAgents(ctx, x.ID); aerr == nil {
+		for _, a := range agents {
+			if a.ID == target || (len(target) >= 6 && strings.HasSuffix(a.ID, strings.ToUpper(target))) {
+				if a.Worktree == "" {
+					return "", a.Role, fmt.Errorf("%w: agent %s is not in a worktree", errs.Conflict, target)
+				}
+				return a.Worktree, a.Role, nil
+			}
+		}
+		for _, a := range agents {
+			if a.Worktree == target {
+				return a.Worktree, a.Role, nil
+			}
+		}
+	}
+	for _, h := range r.handoffs {
+		if h.Session == x.ID && h.Worktree == target {
+			return h.Worktree, h.Role, nil
+		}
+	}
+	return target, "", nil
+}
+
+// TeamDiff returns the git diff of a team worktree (or main checkout when
+// target is empty), or a snapshot file-change summary when the project does
+// not use git (ADR 0028).
+func (r *Registry) TeamDiff(ctx context.Context, agentID, key, target, relPath string) (project.DiffResult, error) {
+	r.loadHandoffs(ctx)
+	r.mu.Lock()
+	_, x, err := r.teamCaller(ctx, agentID, key)
+	if err != nil {
+		r.mu.Unlock()
+		return project.DiffResult{}, err
+	}
+	proj, err := r.d.Store.GetProject(ctx, x.ProjectID)
+	if err != nil {
+		r.mu.Unlock()
+		return project.DiffResult{}, err
+	}
+	target = strings.TrimSpace(target)
+	_, gitErr := os.Stat(filepath.Join(proj.Root, ".git"))
+	hasGit := gitErr == nil
+
+	if !hasGit {
+		// Non-git project: fall back to observe-only disk snapshot changes.
+		var base files.Snapshot
+		if target != "" {
+			for _, h := range r.handoffs {
+				if h.Session == x.ID && h.ID == target && !h.startSnap.Empty() {
+					base = h.startSnap
+					break
+				}
+			}
+		}
+		if base.Empty() {
+			r.hmu.Lock()
+			base = r.sessionSnaps[x.ID]
+			r.hmu.Unlock()
+		}
+		r.mu.Unlock()
+		return snapshotDiffResult(proj.Root, base, relPath)
+	}
+
+	if target == "" {
+		r.mu.Unlock()
+		return project.Diff(ctx, proj.Root, "", relPath)
+	}
+	wt, _, err := r.resolveTeamWorktree(ctx, x, target)
+	r.mu.Unlock()
+	if err != nil {
+		return project.DiffResult{}, err
+	}
+	return project.Diff(ctx, proj.Root, wt, relPath)
+}
+
+func (r *Registry) ensureSessionSnap(sessionID string, snap files.Snapshot) {
+	if snap.Empty() {
+		return
+	}
+	r.hmu.Lock()
+	if r.sessionSnaps == nil {
+		r.sessionSnaps = map[string]files.Snapshot{}
+	}
+	if r.sessionSnaps[sessionID].Empty() {
+		r.sessionSnaps[sessionID] = snap
+	}
+	r.hmu.Unlock()
+}
+
+func snapshotDiffResult(root string, base files.Snapshot, relPath string) (project.DiffResult, error) {
+	res := project.DiffResult{Branch: "(no git)", Base: "snapshot", Files: []project.DiffFile{}}
+	filterPrefix := ""
+	if strings.TrimSpace(relPath) != "" {
+		abs, err := files.Resolve(root, relPath)
+		if err != nil {
+			return res, err
+		}
+		if rel, err := filepath.Rel(root, abs); err == nil {
+			filterPrefix = filepath.ToSlash(rel)
+		}
+	}
+	if base.Empty() {
+		return res, nil
+	}
+	curr := files.TakeSnapshot(root)
+	for _, ch := range files.DiffSnapshot(base, curr) {
+		if ch.Kind == "dir" {
+			continue
+		}
+		if filterPrefix != "" && filterPrefix != "." && ch.Path != filterPrefix && !strings.HasPrefix(ch.Path, filterPrefix+"/") {
+			continue
+		}
+		res.Files = append(res.Files, project.DiffFile{Path: ch.Path, Status: ch.Status})
+	}
+	return res, nil
+}
+
+// TeamMerge merges a team worker's git worktree branch back into the main
+// checkout. Only the orchestrator or the role's direct lead may merge, and
+// uncommitted changes inside the worktree are refused so work isn't lost.
+func (r *Registry) TeamMerge(ctx context.Context, agentID, key, target string, removeAfter bool) (project.MergeResult, error) {
+	r.loadHandoffs(ctx)
+	r.mu.Lock()
+	from, x, err := r.teamCaller(ctx, agentID, key)
+	if err != nil {
+		r.mu.Unlock()
+		return project.MergeResult{}, err
+	}
+	if len(x.Team.Reports(from.Role)) == 0 {
+		r.mu.Unlock()
+		return project.MergeResult{}, fmt.Errorf("%w: only a lead or the orchestrator can merge worktrees", errs.Forbidden)
+	}
+	wt, role, err := r.resolveTeamWorktree(ctx, x, target)
+	if err != nil {
+		r.mu.Unlock()
+		return project.MergeResult{}, err
+	}
+	if role != "" && from.Role != store.Orchestrator {
+		if m, ok := x.Team.Member(role); !ok || m.Lead() != from.Role {
+			r.mu.Unlock()
+			return project.MergeResult{}, fmt.Errorf("%w: only its lead or the orchestrator can merge %s's worktree", errs.Forbidden, role)
+		}
+	}
+	proj, err := r.d.Store.GetProject(ctx, x.ProjectID)
+	if err != nil {
+		r.mu.Unlock()
+		return project.MergeResult{}, err
+	}
+	if removeAfter {
+		if live, lerr := r.d.Store.ListLiveAgents(ctx); lerr == nil {
+			for _, a := range live {
+				if ax, serr := r.d.Store.GetSession(ctx, a.SessionID); serr == nil && ax.ProjectID == proj.ID && a.Worktree == wt {
+					r.mu.Unlock()
+					return project.MergeResult{}, fmt.Errorf("%w: agent %s is still running in worktree %s; run `tofu team stop %s` first or omit --remove", errs.Conflict, Short(a.ID), wt, Short(a.ID))
+				}
+			}
+		}
+	}
+	r.mu.Unlock()
+
+	info, err := project.WorktreeStatus(ctx, proj.Root, wt)
+	if err != nil {
+		return project.MergeResult{}, err
+	}
+	if info.Dirty > 0 {
+		who := role
+		if who == "" {
+			who = "worker"
+		}
+		return project.MergeResult{}, fmt.Errorf("%w: worktree %s has %d uncommitted file(s); ask the %s to commit its changes first", errs.Conflict, wt, info.Dirty, who)
+	}
+	return project.MergeWorktree(ctx, proj.Root, wt, removeAfter)
+}
+
+// startWaitingMany marks agent as blocked in `tofu team wait` for handoffs,
 // so clients show it waiting instead of working. It changes no state.
-func (r *Registry) startWaiting(ctx context.Context, agent, session, id string) {
-	r.hset(func() { r.waits[agent] = append(r.waits[agent], id) })
+func (r *Registry) startWaitingMany(ctx context.Context, agent, session string, ids []string) {
+	r.hmu.Lock()
+	r.waits[agent] = append(r.waits[agent], ids...)
+	r.hmu.Unlock()
 	r.publish(ctx, EventUpdated, session)
 }
 
-// stopWaiting undoes one startWaiting.
-func (r *Registry) stopWaiting(ctx context.Context, agent, id string) {
-	r.hset(func() {
-		w := r.waits[agent]
+// stopWaitingMany undoes one startWaitingMany.
+func (r *Registry) stopWaitingMany(ctx context.Context, agent string, ids []string) {
+	r.hmu.Lock()
+	w := r.waits[agent]
+	for _, id := range ids {
 		if i := slices.Index(w, id); i >= 0 {
 			w = slices.Delete(w, i, i+1)
 		}
-		if len(w) == 0 {
-			delete(r.waits, agent)
-		} else {
-			r.waits[agent] = w
-		}
-	})
+	}
+	if len(w) == 0 {
+		delete(r.waits, agent)
+	} else {
+		r.waits[agent] = w
+	}
+	r.hmu.Unlock()
 	if a, err := r.d.Store.GetAgent(ctx, agent); err == nil {
 		r.publish(ctx, EventUpdated, a.SessionID)
 	}
@@ -460,12 +1115,11 @@ func (r *Registry) waitingFor(agent string, hs []Handoff) []string {
 	return roles
 }
 
-// UpdateTeam updates a running orchestra session's org chart (roles, leads,
-// models, instructions, policy). Optional renames maps old role names to new
 // UpdateTeam replaces the org chart of an orchestra session (live or ended,
 // e.g. before resuming it). `renames` maps old role names to new ones so
 // agents and handoffs follow a renamed role.
 func (r *Registry) UpdateTeam(ctx context.Context, sessionRef string, team store.Team, renames map[string]string) (View, error) {
+	r.loadHandoffs(ctx)
 	if err := r.checkTeam(&team); err != nil {
 		return View{}, err
 	}
@@ -496,19 +1150,27 @@ func (r *Registry) UpdateTeam(ctx context.Context, sessionRef string, team store
 				}
 			}
 		}
+		var renamedHandoffs []Handoff
 		r.hset(func() {
 			for _, h := range r.handoffs {
 				if h.Session != x.ID {
 					continue
 				}
+				changed := false
 				if next, ok := renames[h.Role]; ok && next != "" {
-					h.Role = next
+					h.Role, changed = next, true
 				}
 				if next, ok := renames[h.By]; ok && next != "" {
-					h.By = next
+					h.By, changed = next, true
+				}
+				if changed {
+					renamedHandoffs = append(renamedHandoffs, *h)
 				}
 			}
 		})
+		for _, h := range renamedHandoffs {
+			r.saveHandoff(ctx, h)
+		}
 	}
 	x.Team = &team
 	x.UpdatedAt = r.d.Now().Unix()
@@ -519,9 +1181,141 @@ func (r *Registry) UpdateTeam(ctx context.Context, sessionRef string, team store
 	return r.viewOf(ctx, x)
 }
 
+// ClearMember types /clear into an idle agent of the team that its lead (or
+// the orchestrator) wants to reset for a clean context without restarting it
+// (ADR 0028).
+func (r *Registry) ClearMember(ctx context.Context, agentID, key, target string) error {
+	r.loadHandoffs(ctx)
+	r.mu.Lock()
+	from, x, err := r.teamCaller(ctx, agentID, key)
+	var a store.Agent
+	if err == nil {
+		a, err = r.Agent(ctx, x.ID, target)
+		if err == nil && (a.Role == "" || a.ID == from.ID || a.EndedAt != 0) {
+			err = fmt.Errorf("%w: it can clear only another running agent of its team", errs.Forbidden)
+		}
+		if m, _ := x.Team.Member(a.Role); err == nil && from.Role != store.Orchestrator && m.Lead() != from.Role {
+			err = fmt.Errorf("%w: only its lead or the orchestrator clears an agent", errs.Forbidden)
+		}
+		if err == nil && !supportsClear(a.Kind) {
+			err = fmt.Errorf("%w: %s does not support clearing context (only claude and agy)", errs.BadRequest, a.Kind)
+		}
+		if err == nil && (a.State != StateIdle || slices.ContainsFunc(r.handoffs, func(h *Handoff) bool { return h.To == a.ID && h.open() })) {
+			err = fmt.Errorf("%w: %s is busy; wait for it to finish before clearing", errs.Conflict, target)
+		}
+		if err == nil {
+			err = refused(a)
+		}
+	}
+	r.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return r.Input(ctx, x.ID, a.ID, "/clear", true)
+}
+
+// AddTeamNote pins a short contract, asset path, or decision on the session's
+// shared team board (available to any live member of the team).
+func (r *Registry) AddTeamNote(ctx context.Context, agentID, key, text string) (store.TeamNote, error) {
+	text = strings.TrimSpace(text)
+	if text == "" || len(text) > maxTeamNoteLen {
+		return store.TeamNote{}, fmt.Errorf("%w: note must be 1 to %d characters", errs.BadRequest, maxTeamNoteLen)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	from, x, err := r.teamCaller(ctx, agentID, key)
+	if err != nil {
+		return store.TeamNote{}, err
+	}
+	return r.addNoteLocked(ctx, x.ID, from.Role, text)
+}
+
+// DeleteTeamNote removes a note from the session's shared board. The author,
+// the orchestrator, or the author's direct lead may delete it.
+func (r *Registry) DeleteTeamNote(ctx context.Context, agentID, key, noteID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	from, x, err := r.teamCaller(ctx, agentID, key)
+	if err != nil {
+		return err
+	}
+	n, err := r.d.Store.GetTeamNote(ctx, x.ID, noteID)
+	if err != nil {
+		return err
+	}
+	if from.Role != store.Orchestrator && n.By != from.Role {
+		m, ok := x.Team.Member(n.By)
+		if !ok || m.Lead() != from.Role {
+			return fmt.Errorf("%w: only its author, their lead, or the orchestrator can delete this note", errs.Forbidden)
+		}
+	}
+	if err := r.d.Store.DeleteTeamNote(ctx, x.ID, noteID); err != nil {
+		return err
+	}
+	r.publish(ctx, EventUpdated, x.ID)
+	return nil
+}
+
+// AddSessionNote lets the user pin a note on a team session's shared board.
+func (r *Registry) AddSessionNote(ctx context.Context, sessionRef, text string) (store.TeamNote, error) {
+	text = strings.TrimSpace(text)
+	if text == "" || len(text) > maxTeamNoteLen {
+		return store.TeamNote{}, fmt.Errorf("%w: note must be 1 to %d characters", errs.BadRequest, maxTeamNoteLen)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, err := r.resolveSession(ctx, sessionRef)
+	if err != nil {
+		return store.TeamNote{}, err
+	}
+	if x.Team == nil {
+		return store.TeamNote{}, fmt.Errorf("%w: this session has no team", errs.Conflict)
+	}
+	return r.addNoteLocked(ctx, x.ID, "user", text)
+}
+
+// DeleteSessionNote lets the user remove a note from a team session's board.
+func (r *Registry) DeleteSessionNote(ctx context.Context, sessionRef, noteID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, err := r.resolveSession(ctx, sessionRef)
+	if err != nil {
+		return err
+	}
+	if err := r.d.Store.DeleteTeamNote(ctx, x.ID, noteID); err != nil {
+		return err
+	}
+	r.publish(ctx, EventUpdated, x.ID)
+	return nil
+}
+
+func (r *Registry) addNoteLocked(ctx context.Context, sessionID, by, text string) (store.TeamNote, error) {
+	existing, err := r.d.Store.ListTeamNotes(ctx, sessionID, maxTeamNotes+1)
+	if err != nil {
+		return store.TeamNote{}, err
+	}
+	if len(existing) >= maxTeamNotes {
+		return store.TeamNote{}, fmt.Errorf("%w: shared board is full (%d notes max); remove old notes first", errs.Conflict, maxTeamNotes)
+	}
+	now := r.d.Now()
+	n := store.TeamNote{
+		ID:      "n-" + strings.ToLower(NewULID(now)[16:]),
+		Session: sessionID,
+		By:      by,
+		Text:    text,
+		At:      now.Unix(),
+	}
+	if err := r.d.Store.AddTeamNote(ctx, n); err != nil {
+		return store.TeamNote{}, err
+	}
+	r.publish(ctx, EventUpdated, sessionID)
+	return n, nil
+}
+
 // StopMember ends an agent of the team that its lead (or the orchestrator)
 // no longer needs.
 func (r *Registry) StopMember(ctx context.Context, agentID, key, target string) error {
+	r.loadHandoffs(ctx)
 	r.mu.Lock()
 	from, x, err := r.teamCaller(ctx, agentID, key)
 	var a store.Agent
@@ -574,20 +1368,44 @@ func (r *Registry) settleHandoff(ctx context.Context, h *Handoff) {
 	}
 	_, pending := r.tasks[a.ID]
 	now := r.d.Now().Unix()
-	r.hset(func() {
-		switch {
-		case err != nil || a.EndedAt != 0 || a.State == StateError:
-			h.State, h.DoneAt = HandEnded, now
-		case a.State == StateWorking:
-			h.State = HandWorking
-		case a.State == StateNeedsInput || a.State == StateAuthRequired || a.State == StateOverLimit:
-			h.State = HandNeeds
-		case a.State == StateIdle && !pending && (h.State == HandWorking || h.State == HandNeeds):
-			h.State, h.DoneAt = HandDone, now
-		case a.State == StateIdle && !pending && h.State == HandStarting:
-			h.State = HandSent // its task was typed in
+	var doneTokens int64
+	if err == nil && a.EndedAt == 0 && a.State == StateIdle && !pending && (h.State == HandWorking || h.State == HandNeeds) {
+		if d := r.agentTotalTokens(ctx, a.ID) - h.startTokens; d > 0 {
+			doneTokens = d
 		}
-	})
+	}
+	prevState, prevReason := h.State, h.Reason
+	var snapshot Handoff
+	changed := false
+	r.hmu.Lock()
+	switch {
+	case err != nil || a.EndedAt != 0 || a.State == StateError:
+		h.State, h.Reason, h.DoneAt = HandEnded, "", now
+	case a.State == StateWorking:
+		h.State, h.Reason = HandWorking, ""
+	case a.State == StateNeedsInput:
+		h.State, h.Reason = HandNeeds, ReasonQuestion
+	case a.State == StateOverLimit:
+		h.State, h.Reason = HandNeeds, ReasonBudget
+	case a.State == StateAuthRequired:
+		h.State, h.Reason = HandNeeds, ReasonAuth
+	case a.State == StateIdle && !pending && (h.State == HandWorking || h.State == HandNeeds):
+		h.State, h.Reason, h.DoneAt = HandDone, "", now
+		if doneTokens > 0 {
+			h.Tokens = doneTokens
+		}
+	case a.State == StateIdle && !pending && h.State == HandStarting:
+		h.State = HandSent // its task was typed in
+	}
+	if h.State != prevState || h.Reason != prevReason {
+		changed = true
+		snapshot = *h
+		r.wakeWaitersLocked()
+	}
+	r.hmu.Unlock()
+	if changed {
+		r.saveHandoff(ctx, snapshot)
+	}
 }
 
 // teamMoved follows an agent's handoffs when its state changes.
@@ -599,42 +1417,90 @@ func (r *Registry) teamMoved(ctx context.Context, a store.Agent) {
 	}
 }
 
-// reply is what the agent said in its last turn: its messages after the
-// last thing it was told.
-func (r *Registry) reply(ctx context.Context, h Handoff) string {
-	if h.RemoteReply != "" {
-		return h.RemoteReply
-	}
-	a, err := r.d.Store.GetAgent(ctx, h.To)
+// agentTotalTokens sums all recorded tokens for an agent (and its subagents).
+func (r *Registry) agentTotalTokens(ctx context.Context, agentID string) int64 {
+	rows, err := r.d.Store.AgentUsage(ctx, agentID)
 	if err != nil {
-		return ""
+		return 0
 	}
-	src, _, err := r.source(ctx, a, "")
-	if err != nil || src.Path == "" {
-		return ""
+	var sum int64
+	for _, u := range rows {
+		sum += u.Tokens.Total()
 	}
-	p, err := transcript.Before(src, -1, 80)
-	if err != nil {
-		return ""
-	}
-	var parts []string
-	for _, it := range p.Items {
-		switch it.Kind {
-		case agent.ItemUser:
-			parts = parts[:0]
-		case agent.ItemText:
-			parts = append(parts, it.Text)
-		}
-	}
-	return clip(strings.Join(parts, "\n\n"), maxReply)
+	return sum
 }
 
-// hset changes handoffs; it is called with r.mu held. Writers hold both
-// locks, so readers need either: the team's code holds r.mu, views hmu.
+// turnOutcome reads what the agent said and which files it edited/wrote in its
+// last turn (items after the last user message), merging observe-only disk
+// snapshot changes so shell/script-generated outputs (e.g. 3D/game assets in
+// non-git projects) are also captured.
+func (r *Registry) turnOutcome(ctx context.Context, h Handoff, projRoot string) (string, []string) {
+	if h.RemoteReply != "" {
+		return h.RemoteReply, nil
+	}
+	var parts []string
+	var touched []string
+	seen := map[string]bool{}
+	addFile := func(p string) {
+		if p != "" && !seen[p] && len(touched) < maxTouchedFile {
+			seen[p] = true
+			touched = append(touched, p)
+		}
+	}
+	if a, err := r.d.Store.GetAgent(ctx, h.To); err == nil {
+		if src, _, err := r.source(ctx, a, ""); err == nil && src.Path != "" {
+			if p, err := transcript.Before(src, -1, 200); err == nil {
+				for _, it := range p.Items {
+					switch it.Kind {
+					case agent.ItemUser:
+						parts = parts[:0]
+						touched = touched[:0]
+						clear(seen)
+					case agent.ItemText:
+						parts = append(parts, it.Text)
+					case agent.ItemTool:
+						if it.Tool != nil && (it.Tool.Kind == "edit" || it.Tool.Kind == "write") && it.Tool.Title != "" {
+							addFile(it.Tool.Title)
+						}
+					}
+				}
+			}
+		}
+	}
+	if !h.startSnap.Empty() && projRoot != "" {
+		curr := files.TakeSnapshot(projRoot)
+		for _, ch := range files.DiffSnapshot(h.startSnap, curr) {
+			if ch.Kind != "dir" {
+				addFile(ch.Path)
+			}
+		}
+	}
+	return clip(strings.Join(parts, "\n\n"), maxReply), touched
+}
+
+func (r *Registry) handoffSignal() <-chan struct{} {
+	r.hmu.Lock()
+	defer r.hmu.Unlock()
+	if r.hnotify == nil {
+		r.hnotify = make(chan struct{})
+	}
+	return r.hnotify
+}
+
+func (r *Registry) wakeWaitersLocked() {
+	if r.hnotify != nil {
+		close(r.hnotify)
+	}
+	r.hnotify = make(chan struct{})
+}
+
+// hset changes handoffs and wakes any blocked WaitMany callers; it is called
+// with r.mu held. Writers hold both locks, so readers need either.
 func (r *Registry) hset(f func()) {
 	r.hmu.Lock()
 	defer r.hmu.Unlock()
 	f()
+	r.wakeWaitersLocked()
 }
 
 func (r *Registry) keepHandoff(h *Handoff) {
@@ -648,6 +1514,7 @@ func (r *Registry) keepHandoff(h *Handoff) {
 		}
 		r.handoffs = slices.Delete(r.handoffs, i, i+1)
 	}
+	r.wakeWaitersLocked()
 }
 
 // handoffsOf lists a session's handoffs, newest last.

@@ -41,6 +41,29 @@ type snapEntry struct {
 	mtime int64
 }
 
+// Snapshot is a lightweight, observe-only point-in-time map of files inside a
+// project root, used to track disk changes without git (ADR 0028).
+type Snapshot struct {
+	entries map[string]snapEntry
+	capped  bool
+	since   int64
+}
+
+// Empty reports whether s has never been taken.
+func (s Snapshot) Empty() bool { return s.entries == nil }
+
+// TakeSnapshot walks root (respecting DefaultIgnore and .tofu/ internals) and
+// captures file sizes and mtimes.
+func TakeSnapshot(root string) Snapshot {
+	entries, capped := walkSnapshot(root)
+	return Snapshot{entries: entries, capped: capped, since: time.Now().Unix()}
+}
+
+// DiffSnapshot returns sorted file/folder changes between two snapshots.
+func DiffSnapshot(base, curr Snapshot) []FileChange {
+	return diffSnapshots(base.entries, curr.entries)
+}
+
 type baseline struct {
 	root    string
 	since   int64

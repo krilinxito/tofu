@@ -105,6 +105,15 @@ func (s *Server) removeProject(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+func (s *Server) initProjectGit(w http.ResponseWriter, r *http.Request) {
+	p, res, err := s.Projects.InitGit(r.Context(), r.PathValue("p"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"project": p, "result": res})
+}
+
 func (s *Server) tree(w http.ResponseWriter, r *http.Request) {
 	p, err := s.Projects.Get(r.Context(), r.PathValue("p"))
 	if err != nil {

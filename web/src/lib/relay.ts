@@ -92,11 +92,16 @@ export async function dispatchRemoteHandoff(
   const hasSameProject = projects.some((p) => p.id === session.project)
   const project = hasSameProject ? session.project : targetProject || 'scratch'
 
+  const member = session.team?.members.find((m) => m.role === handoff.role)
+  const taskText = member?.brief ? `${member.brief}\n\n${handoff.text}` : handoff.text
   const { session: remote } = await targetDev.api.createSession({
     project,
     title: `Remote · ${handoff.role}`,
     agent: handoff.kind,
-    task: handoff.text,
+    ...(member?.model ? { model: member.model } : {}),
+    ...(member?.effort ? { effort: member.effort } : {}),
+    ...(member?.mode ? { mode: member.mode } : {}),
+    task: taskText,
   })
   const remoteSessionId = remote.id
   const remoteAgentId = remote.agents[0]?.id ?? ''

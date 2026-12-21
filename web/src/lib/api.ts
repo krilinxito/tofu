@@ -21,6 +21,7 @@ import type {
   CronRun,
   DeviceResources,
   DiffResult,
+  GitInitResult,
   Handoff,
   ImportProjectResult,
   MergeResult,
@@ -37,6 +38,7 @@ import type {
   SettingsPatch,
   StartCard,
   Team,
+  TeamNote,
   TranscriptPage,
   UsageReport,
   Worktree,
@@ -176,6 +178,10 @@ export class Daemon {
   addProject(root: string, slug?: string) {
     return this.json<Project>('POST', '/projects', { root, slug: slug || undefined })
   }
+  /** Initializes a local git repo (no remote) with safe defaults and >5MB excludes. */
+  initProjectGit(project: string) {
+    return this.json<{ project: Project; result: GitInitResult }>('POST', `/projects/${encodeURIComponent(project)}/git-init`)
+  }
   /** Creates a folder inside the device's home and registers it. */
   createProject(parent: string, name: string, git: boolean) {
     return this.json<Project>('POST', '/projects', { parent, name, git })
@@ -256,6 +262,14 @@ export class Daemon {
   /** Lets a handoff to a Claude agent through (maybe edited), or refuses it. */
   approveHandoff(session: string, id: string, approve: boolean, text?: string) {
     return this.json<Handoff>('POST', `/sessions/${enc(session)}/handoffs/${enc(id)}`, { approve, text: text || undefined })
+  }
+  /** Pins a note on a team session's shared board (ADR 0028). */
+  addSessionNote(session: string, text: string) {
+    return this.json<TeamNote>('POST', `/sessions/${enc(session)}/notes`, { text })
+  }
+  /** Removes a note from a team session's shared board (ADR 0028). */
+  deleteSessionNote(session: string, id: string) {
+    return this.json<void>('DELETE', `/sessions/${enc(session)}/notes/${enc(id)}`)
   }
   /** Updates a cross-device remote handoff (ADR 0027). */
   relayHandoff(session: string, id: string, update: RelayUpdate) {

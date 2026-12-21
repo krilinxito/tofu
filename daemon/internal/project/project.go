@@ -135,6 +135,21 @@ func (m *Manager) Add(ctx context.Context, root, slug string) (store.Project, er
 	return m.st.GetProject(ctx, slug)
 }
 
+// InitGit initializes a local git repository in the project folder and
+// updates its stored VCS status.
+func (m *Manager) InitGit(ctx context.Context, slug string) (store.Project, GitInitResult, error) {
+	p, err := m.Get(ctx, slug)
+	if err != nil {
+		return store.Project{}, GitInitResult{}, err
+	}
+	res, err := InitGit(ctx, p.Root)
+	if err != nil {
+		return p, res, err
+	}
+	p = m.recheck(ctx, p)
+	return p, res, nil
+}
+
 // Archive puts a project away in the clients' lists, or brings it back.
 // Its sessions, agents and files are left as they are; Scratch and
 // projects from config.toml can be archived too.

@@ -40,6 +40,8 @@
 
   const dev = $derived(app.dev(deviceURL))
   const available = $derived(dev?.info?.agents ?? [])
+  const selectedProject = $derived(projects?.find((p) => p.id === projectID))
+  const isGit = $derived(selectedProject ? selectedProject.vcs === 'git' : true)
   const specOf = (k: string): Spec => specs[k] ?? { model: '', effort: '', mode: '' }
   $effect(() => {
     for (const k of kinds) if (!untrack(() => specs[k])) specs[k] = { model: '', effort: '', mode: '' }
@@ -59,12 +61,14 @@
         : 'Pick an agent.'
       : missing.length
         ? `This device has no ${kindLabel[missing[0]] ?? missing[0]}.`
-        : teamProblem(members),
+        : !isGit && members.some((m) => m.worktree)
+          ? 'A role has “Own git worktree” enabled, which needs local git (initialize git or turn it off).'
+          : teamProblem(members),
   )
   // Each role's brief goes with the team: the daemon types it before the
   // role's first task (ADR 0025).
   const team = $derived(
-    withBriefs({ members, claude_auto: claudeAuto || undefined, plan_first: planFirst || undefined, blueprint: blueprint || undefined }),
+    withBriefs({ members, claude_auto: claudeAuto || undefined, plan_first: planFirst || undefined, blueprint: blueprint || undefined }, isGit),
   )
 
   $effect(() => {
@@ -116,7 +120,7 @@
     try {
       let session
       if (mode === 'orchestra') {
-        ;({ session } = await dev.api.createSession({ project: projectID, title: title.trim(), team, task: brief(task, team) }))
+        ;({ session } = await dev.api.createSession({ project: projectID, title: title.trim(), team, task: brief(task, team, isGit) }))
       } else {
         const [first, ...rest] = kinds
         const s = (k: string) => ({ model: specOf(k).model || undefined, effort: specOf(k).effort || undefined, mode: specOf(k).mode || undefined })
@@ -142,6 +146,17 @@
     if (!dev) return
     projects = (await app.loadProjects(dev, true)).filter((x) => !x.archived || x.id === p.id)
     projectID = p.id
+  }
+
+  async function initLocalGit() {
+    if (!dev || !projectID) return
+    const { project: updated, result } = await dev.api.initProjectGit(projectID)
+    projects = (projects ?? []).map((p) => (p.id === updated.id ? updated : p))
+    await app.loadProjects(dev, true)
+    const skipped = result.skipped_large?.length
+      ? ` · ${result.skipped_large.length} heavy file(s) (> 5 MB) kept local only`
+      : ''
+    app.notify(`Local git ready on ${result.branch}: ${result.committed_files} file(s) versioned${skipped}`, 'happy')
   }
 </script>
 
@@ -214,7 +229,7 @@
         </button>
         <button class="mode" class:sel={mode === 'orchestra'} role="radio" aria-checked={mode === 'orchestra'} onclick={() => (mode = 'orchestra')}>
           <Icon name="network" size={18} />
-          <span class="opt-main"><span>Orchestra</span><span class="muted small">An orchestrator hands tasks to its team</span></span>
+          <span class="opt-main"><span>Orchestra</span><span class="muted small">Best for parallel or multi-model work; Solo is faster for small linear tasks</span></span>
         </button>
       </div>
     </section>
@@ -247,7 +262,7 @@
       <section>
         <span class="label">Team</span>
         {#key dev.url}
-          <TeamEditor {dev} project={projectID} bind:members bind:claudeAuto bind:planFirst bind:blueprint />
+          <TeamEditor {dev} project={projectID} {isGit} oninitgit={initLocalGit} bind:members bind:claudeAuto bind:planFirst bind:blueprint />
         {/key}
       </section>
       <section>
@@ -261,7 +276,7 @@
         <button class="linkish" aria-expanded={showBrief} onclick={() => (showBrief = !showBrief)}>
           <Icon name={showBrief ? 'chevron-down' : 'chevron-right'} size={12} /> What the orchestrator gets
         </button>
-        {#if showBrief}<pre class="brief">{brief(task, team)}</pre>{/if}
+        {#if showBrief}<pre class="brief">{brief(task, team, isGit)}</pre>{/if}
       </section>
     {/if}
 

@@ -263,6 +263,28 @@ describe('dispatchRemoteHandoff & completeRemoteHandoff', () => {
       agent: 'agy',
       task: 'Train model',
     })
+
+    // Preserves role model, effort, mode and prepends role brief when present on session.team
+    const teamSession = makeSession(sourceDev.url, {
+      id: 's-3',
+      project: 'tofu',
+      team: {
+        members: [
+          { role: 'orchestrator', kind: 'claude' },
+          { role: 'gpu-worker', kind: 'agy', model: 'gemini-4-neon-medium', effort: 'medium', mode: 'accept-edits', brief: 'You are gpu-worker.' },
+        ],
+      },
+    })
+    await dispatchRemoteHandoff(sourceDev, teamSession, handoff, targetDev)
+    expect(createSession).toHaveBeenLastCalledWith({
+      project: 'tofu',
+      title: 'Remote · gpu-worker',
+      agent: 'agy',
+      model: 'gemini-4-neon-medium',
+      effort: 'medium',
+      mode: 'accept-edits',
+      task: 'You are gpu-worker.\n\nTrain model',
+    })
   })
 
   it('completes remote handoff when remote agent is idle or ended and extracts last assistant text', async () => {

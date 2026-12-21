@@ -411,6 +411,12 @@ func (r *Registry) giveTask(a store.Agent) {
 	if !ok || a.State != StateIdle {
 		return
 	}
+	if oldConv, clearing := r.clearing[a.ID]; clearing {
+		if a.Conversation == oldConv {
+			return
+		}
+		delete(r.clearing, a.ID)
+	}
 	delete(r.tasks, a.ID)
 	go func() {
 		ctx := context.Background()

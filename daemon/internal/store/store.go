@@ -169,6 +169,43 @@ CREATE TABLE recipes (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+`, `
+CREATE TABLE handoffs (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  from_agent TEXT NOT NULL,
+  by_role TEXT NOT NULL DEFAULT '',
+  to_agent TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  device TEXT NOT NULL DEFAULT '',
+  remote_session TEXT NOT NULL DEFAULT '',
+  remote_agent TEXT NOT NULL DEFAULT '',
+  remote_reply TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL,
+  state TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  at INTEGER NOT NULL,
+  done_at INTEGER NOT NULL DEFAULT 0,
+  fresh INTEGER NOT NULL DEFAULT 0,
+  worktree TEXT NOT NULL DEFAULT '',
+  branch TEXT NOT NULL DEFAULT '',
+  files TEXT NOT NULL DEFAULT '[]',
+  tokens INTEGER NOT NULL DEFAULT 0,
+  wt_commits INTEGER NOT NULL DEFAULT 0,
+  wt_dirty INTEGER NOT NULL DEFAULT 0,
+  wt_stat TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX handoffs_session ON handoffs(session_id, at);
+`, `
+CREATE TABLE team_notes (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  by_role TEXT NOT NULL,
+  text TEXT NOT NULL,
+  at INTEGER NOT NULL
+);
+CREATE INDEX team_notes_session ON team_notes(session_id, at);
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

@@ -19,8 +19,9 @@
     api,
     project,
     layout = 'split',
+    openTarget,
     onclose,
-  }: { api: Daemon; project: string; layout?: 'stack' | 'split'; onclose?: () => void } = $props()
+  }: { api: Daemon; project: string; layout?: 'stack' | 'split'; openTarget?: { path: string; nonce: number } | null; onclose?: () => void } = $props()
 
   let dirs = $state<Record<string, Entry[]>>({}) // listings, by folder
   let errors = $state<Record<string, string>>({})
@@ -179,6 +180,30 @@
     queueMicrotask(() => {
       rev++
       reload()
+    })
+  })
+
+  let lastTargetNonce = 0
+  $effect(() => {
+    const t = openTarget
+    if (!t || !t.path || t.nonce === lastTargetNonce) return
+    lastTargetNonce = t.nonce
+    const rel = t.path.replace(/\\/g, '/').replace(/^\/+/, '')
+    const parts = rel.split('/')
+    let cur = ''
+    const folders: string[] = ['']
+    for (let i = 0; i < parts.length - 1; i++) {
+      cur = cur ? `${cur}/${parts[i]}` : parts[i]
+      open[cur] = true
+      folders.push(cur)
+    }
+    mode = 'tree'
+    file = { name: baseOf(rel), path: rel, type: 'file', size: 0, mtime: 0 }
+    rev++
+    Promise.all(folders.map((f) => load(f))).then(() => {
+      const parent = parentOf(rel)
+      const found = (dirs[parent] ?? []).find((e) => e.path === rel)
+      if (found) file = found
     })
   })
 
