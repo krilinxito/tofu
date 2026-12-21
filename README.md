@@ -23,44 +23,70 @@
 
 ## What is Tofu?
 
-Tofu pairs a lightweight Go daemon (`tofu`) with a fast Svelte 5 + Tauri 2 desktop and Android app so you can run **Claude Code**, **Antigravity CLI (`agy`)**, **OpenCode**, **Codex**, and **Git Bash shells** in parallel inside a real terminal multiplexer (**psmux** on Windows, **tmux** on Linux/macOS) — and control them seamlessly from your PC, laptop, or phone over **Tailscale**.
+Tofu pairs a lightweight Go daemon (`tofu`) with a fast Svelte 5 + Tauri 2 desktop and Android app so you can run **Claude Code**, **Antigravity CLI (`agy`)**, **OpenCode**, **Codex**, and **Git Bash shells** in parallel inside a real terminal multiplexer (**psmux** on Windows, **tmux** on Linux/macOS) — and steer them seamlessly from your desktop PC, laptop, or phone over **Tailscale**.
+
+Instead of juggling ten terminal windows or giving up your official CLIs for a wrapper that proxies your credentials, Tofu gives you a clean, real-time control room on top of the exact tools you already use.
 
 ### Core principles
 - **A window, not a harness:** Agents always run as their official, unmodified CLIs inside real multiplexer panes. You can attach from any terminal at any time.
 - **Zero credential touching:** Tofu never reads, copies, or proxies agent auth files or model APIs. Agent hooks are strictly observe-only.
-- **Sessions survive everything:** Closing the app, restarting the daemon, or dropping network never kills a running agent.
-- **Private by default:** The daemon binds `127.0.0.1` only, requires per-device bearer tokens, and uses Tailscale identity headers for remote access.
+- **Sessions survive everything:** Closing the app, restarting the daemon, updating Tofu, or losing Wi-Fi never kills a running agent.
+- **Private by default:** The daemon binds `127.0.0.1` only, requires per-device bearer tokens, and enforces Tailscale owner identity on remote access.
 
 ---
 
-## Highlights
+## How the pieces fit together
 
-### Orchestra Mode & Cross-Device Collaboration
-Build multi-agent org charts with a visual node editor (zoom, pan, top/bottom ports, undo/redo, up to 16 roles, live & post-session team editing, and reusable blueprints). Assign specific roles to another paired machine or tag (for example, routing GPU rendering or heavy builds to your desktop PC from your laptop over Tailscale) while keeping user approvals intact.
+Tofu keeps your workflow simple with **four building blocks** that work together cleanly:
 
-### Unified Inbox & Approvals
-Monitor every paired machine from a single screen: approve, edit, or refuse team handoffs, dispatch remote cross-device tasks, jump straight to agents waiting for input, and clear finished notifications.
+| Building block | What it is for | Example |
+|---|---|---|
+| **Solo session** | Fast 1-on-1 work with one or more agents side by side in tabs. | Fix a bug with Claude Code while keeping a Git Bash shell tab open next to it. |
+| **Orchestra & Blueprints** | Multi-agent org charts (up to 16 roles, 4 levels deep) where an orchestrator delegates parallel work to specialized roles. Save any team — before or mid-session — as a reusable **Blueprint** (on your device or inside `.tofu/blueprints/` in git). | Opus leads and reviews; two Gemini Neon workers build frontend & backend in isolated git worktrees; a remote GPU PC runs heavy builds/renders. |
+| **Native Skills** | Reusable instructions & workflows saved as real `SKILL.md` files (with natural-language triggers + manual `/skill` commands in chat). Create them interactively with **`+ Create skill`** and optionally wire a skill to spin up a **temporary Blueprint orchestra** on demand. | Say *"prepare the PR"* (or type `/pr-review`): your solo agent asks your OK (or auto-starts), spins up your PR Review blueprint temporarily, delegates checks, and disbands the workers when done. |
+| **Crons** | Scheduled Solo or Blueprint runs on a specific project and clock — only while the computer is powered on, never auto-retrying behind your back. | Weekday 09:00 repo health check in a fresh worktree capped at 10% of your 5-hour quota. |
+
+---
+
+## What you can do with Tofu
+
+### 1. Run parallel multi-model teams (Orchestra Mode)
+Design an org chart with a visual drag-and-drop node editor (zoom, pan, top/bottom ports, undo/redo, up to 16 roles, and live mid-session editing):
+- **Mix the best models per role:** pair Claude Opus for architecture & code review with Gemini Neon, OpenCode, or Codex for fast parallel implementation.
+- **Keep parallel workers from colliding:** give roles their own **git worktree** (`tofu/<role>-<id>`), assign **owned folders** (`models/`, `src/ui/`), enable **fresh context per task** (`/clear` between unrelated tasks), and pin shared contracts or asset paths on the **Shared Session Board** (`tofu team note`).
+- **Works even without git:** for non-git projects (game assets, 3D scenes, scripts), Tofu tracks disk changes with automatic before/after handoff snapshots and offers **1-click local git init** that auto-ignores secrets and heavy binaries (> 5 MB).
+- **Live task-flow visibility:** watch animated task packets flow down to workers and answers return up, see live turn tokens, per-role 5-hour quota budgets, clickable changed-file chips, and **Save blueprint** from any running or past orchestra session.
+- **Cross-device delegation:** route any role to another paired machine or tag (for example `gpu` or `studio-pc`) over Tailscale while keeping daemons completely isolated and user approvals intact.
+
+### 2. Turn repeatable workflows into Native Skills (+ Temporary Orchestras)
+- **Create skills by chatting:** open **Extensions → `+ Create skill`**, pick Claude Code or Antigravity (and optionally attach a saved Blueprint), and describe your workflow in plain language. Your agent interviews you and writes the official `SKILL.md`.
+- **Call skills manually or automatically:** invoke any installed skill from the chat `/` command palette, or let the agent trigger it automatically from its natural-language description.
+- **On-demand temporary orchestras:** a skill can run `tofu team start "<blueprint>"` inside a normal solo session to temporarily turn your agent into an orchestrator with that blueprint's roles, and `tofu team disband` when finished — stopping temporary workers and returning cleanly to solo mode. By default Tofu asks for confirmation (**Approve / Always allow / Decline**), with an optional auto-start toggle in **Settings → Teams**.
+- **Sync across agents and devices:** copy skills, MCP servers (secret-free, with transport/OAuth compatibility checks), and plugins between Claude Code, Antigravity, and your paired machines in one click.
+
+### 3. Supervise everything from one Unified Inbox (Desktop & Phone)
+Monitor all your paired computers from a single screen: approve, edit, or refuse Claude handoffs and temporary team requests, dispatch/sync remote cross-device tasks, jump straight to agents waiting for input, and clear finished alerts — with native Windows notifications and encrypted Android push notifications via ntfy/UnifiedPush.
 
 <p align="center">
   <img src="docs/screenshots/inbox.png" alt="Tofu Unified Inbox across paired devices" width="100%" />
 </p>
 
-### Scheduled Crons & Reusable Recipes
-Schedule recurring agentic flows (Solo or Orchestra blueprints) that run **only while the target machine is powered on** — with automatic fresh git worktrees, per-run 5-hour quota stop caps, run history, and reusable **Recipes** you can fire in one click.
+### 4. Schedule recurring flows with Crons
+Run Solo or Blueprint sessions on a schedule (hourly, daily, weekdays, or custom cron) with automatic fresh git worktrees, per-run 5-hour quota caps, and full run history — strictly while the machine is on, with zero silent retries.
 
 <p align="center">
-  <img src="docs/screenshots/automation.png" alt="Tofu Automation view with scheduled Crons and Recipes" width="100%" />
+  <img src="docs/screenshots/automation.png" alt="Tofu Automation view with scheduled Crons" width="100%" />
 </p>
 
-### Built-in Files, Change Tracking, Git Diff & Worktree Merge
-Browse project files, inspect live changes (`git status` or automatic baseline snapshots for non-git folders), review colorized unified diffs per worktree, merge `tofu/*` branches back to main cleanly, and transfer projects between paired devices (with secrets like `.env` and keys automatically excluded).
+### 5. Review diffs, merge worktrees, browse files & transfer projects
+Inspect live changes (`git status` or non-git snapshots), review colorized unified diffs per worktree, merge `tofu/*` branches cleanly back to main, preview images/PDFs/audio/video/Markdown, edit `.env` secrets with masked values, and transfer whole projects between paired devices over Tailscale (secrets and build caches automatically excluded).
 
 <p align="center">
   <img src="docs/screenshots/diff-viewer.png" alt="Tofu dark mode Git Diff and Worktree merge viewer" width="100%" />
 </p>
 
-### Desktop & Mobile (Android / Browser)
-Built for phones from day one: touch-friendly chat reader, swipeable tabs, on-screen terminal keys, biometric vault lock on Android, push notifications via ntfy/UnifiedPush, and live CPU / RAM / GPU / VRAM badges with Wake-on-LAN.
+### 6. Control from Desktop & Android with Hardware & Quota Awareness
+Built for phones from day one: touch-friendly chat reader, swipeable tabs, on-screen terminal keys, biometric vault lock on Android, live CPU / RAM / GPU / VRAM badges with Wake-on-LAN, 5-hour & weekly subscription quota meters, per-agent context bars with `/clear`, and hard stop budgets that keep runaway turns in check.
 
 <div align="center">
   <table>
@@ -77,20 +103,14 @@ Built for phones from day one: touch-friendly chat reader, swipeable tabs, on-sc
   </table>
 </div>
 
-### More built-in tools
-- **Rich Chat & Terminal:** Paste/drag-drop images in both chat and terminal, copy messages and code blocks, stop & edit mid-turn, and trigger CLI slash commands from a categorized `/` palette.
-- **Usage & Budgets:** Track 5-hour and weekly subscription windows, live turn tokens beside the walking cat, context meters, and per-task warn/stop budgets.
-- **Cross-Agent Extensions:** Sync skills, MCP servers, and plugins across devices and agents with upfront MCP transport/OAuth compatibility checks.
-- **Project Board:** Local `.tofu/cards` kanban board and roadmap with one-click session launch per card.
-
 ---
 
 ## Supported Agents
 
 | Agent | Default View | Features |
 |---|---|---|
-| **Claude Code** (`claude`) | Chat + Terminal | Structured transcript, dialogs, subagents, context & quota budgets, hooks, skills/MCP/plugins |
-| **Antigravity CLI** (`agy`) | Chat + Terminal | Structured transcript, dialogs, model/effort/mode pickers, subagents, budgets, skills/MCP |
+| **Claude Code** (`claude`) | Chat + Terminal | Structured transcript, interactive dialogs, subagents, context & quota budgets, hooks, skills (`/` & `+ Create skill`), MCP, plugins, temporary & permanent Orchestras |
+| **Antigravity CLI** (`agy`) | Chat + Terminal | Structured transcript, interactive dialogs, model/effort/mode pickers, subagents, budgets, skills (`/` & `+ Create skill`), MCP, temporary & permanent Orchestras |
 | **OpenCode** (`opencode`) | Terminal | Auto-discovers CLI & OpenCode Desktop binary, worktrees, Orchestra roles, `/` command palette |
 | **Codex** (`codex`) | Terminal | Optional `--model`, worktrees, Orchestra roles, `/` command palette |
 | **Shell** (`shell`) | Terminal | Git Bash (Windows) / default shell (Linux & macOS), image paste, quick git commands |
