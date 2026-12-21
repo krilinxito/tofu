@@ -347,6 +347,14 @@ export class Daemon {
   updateTeam(session: string, team: Team, renames?: Record<string, string>) {
     return this.json<Session>('PATCH', `/sessions/${enc(session)}/team`, { team, renames })
   }
+  /** Approves or declines a solo agent's request to activate a temporary blueprint team (ADR 0029). */
+  approveTeamStart(session: string, approve: boolean, alwaysAuto = false) {
+    return this.json<Session>('POST', `/sessions/${enc(session)}/team/approve`, { approve, always_auto: alwaysAuto || undefined })
+  }
+  /** Disbands a temporary team on a session, returning it to solo mode (ADR 0029). */
+  disbandTeam(session: string) {
+    return this.json<Session>('POST', `/sessions/${enc(session)}/team/disband`)
+  }
   renameSession(id: string, title: string) {
     return this.json<Session>('PATCH', `/sessions/${enc(id)}`, { title })
   }

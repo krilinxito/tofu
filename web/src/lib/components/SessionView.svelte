@@ -65,6 +65,7 @@
   let title = $state('')
   let ctrl = $state(false)
   let error = $state('')
+  let approvingTeam = $state(false)
   let panes: Record<string, TerminalPane> = $state({})
 
   // The subagent being read, per agent.
@@ -227,6 +228,28 @@
     editing = false
     if (s && title.trim() !== s.title) act(() => dev!.api.renameSession(s!.id, title.trim()))
   }
+  async function decideTeamStart(approve: boolean, alwaysAuto = false) {
+    if (!dev || !s || approvingTeam) return
+    approvingTeam = true
+    error = ''
+    try {
+      await dev.api.approveTeamStart(s.id, approve, alwaysAuto)
+      await app.refreshDev(dev)
+      app.notify(
+        approve
+          ? alwaysAuto
+            ? `Activated “${s.team_request?.blueprint}” and enabled auto-start`
+            : `Activated temporary team “${s.team_request?.blueprint}”`
+          : 'Declined temporary team',
+        approve ? 'happy' : 'loaf',
+      )
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      approvingTeam = false
+    }
+  }
+
   function press(seq: string | undefined) {
     if (seq === undefined) {
       ctrl = !ctrl
@@ -348,6 +371,28 @@
             </div>
           </div>
         {:else}
+          {#if s.team_request && s.team_request.state === 'pending'}
+            {@const req = s.team_request}
+            <div class="team-req" role="status">
+              <div class="req-head">
+                <Icon name="network" size={15} />
+                <strong>Activate temporary team “{req.blueprint}”?</strong>
+                <span class="muted small">{ago(req.at)}</span>
+              </div>
+              {#if req.reason}<p class="req-reason">{req.reason}</p>{/if}
+              <p class="muted small req-roles">
+                Roles: {req.team.members
+                  .filter((m) => m.role !== 'orchestrator')
+                  .map((m) => `${m.role} (${kindShort[m.kind] ?? m.kind})`)
+                  .join(' · ')}
+              </p>
+              <div class="req-actions">
+                <button class="btn primary" disabled={approvingTeam} onclick={() => decideTeamStart(true)}>Approve</button>
+                <button class="btn" disabled={approvingTeam} onclick={() => decideTeamStart(true, true)}>Always allow</button>
+                <button class="btn" disabled={approvingTeam} onclick={() => decideTeamStart(false)}>Decline</button>
+              </div>
+            </div>
+          {/if}
           {#if s.team}<TeamBar
               {dev}
               {s}
@@ -606,6 +651,37 @@
     font-size: 13px;
     color: var(--red);
     border-bottom: 1px solid var(--line);
+  }
+  .team-req {
+    flex: none;
+    margin: 8px 14px 4px;
+    padding: 10px 14px;
+    border: var(--stroke) solid var(--amber);
+    border-radius: 14px;
+    background: var(--bg-raise);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .req-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13.5px;
+  }
+  .req-reason {
+    margin: 0;
+    font-size: 13px;
+    color: var(--fg);
+  }
+  .req-roles {
+    margin: 0;
+  }
+  .req-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 2px;
   }
   .body {
     flex: 1;

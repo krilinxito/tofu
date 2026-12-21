@@ -191,7 +191,11 @@ describe('collectInbox', () => {
 
     const items = collectInbox([gpuDev, laptopDev])
 
-    expect(items.map((it) => `${it.kind}:${it.kind === 'approval' || it.kind === 'remote' ? it.handoff.id : it.agent.id}`)).toEqual([
+    expect(
+      items.map((it) =>
+        `${it.kind}:${it.kind === 'approval' || it.kind === 'remote' ? it.handoff.id : it.kind === 'team_start' ? it.request.id : it.agent.id}`,
+      ),
+    ).toEqual([
       'approval:h-appr-new',
       'approval:h-appr-old',
       'remote:h-rem-working',
@@ -200,6 +204,30 @@ describe('collectInbox', () => {
       'needs_input:a-ask-old',
       'attention:a-attn-new',
       'attention:a-attn-old',
+    ])
+
+    // Pending temporary-team activation requests appear at approval urgency.
+    const reqDev = makeDev({
+      name: 'pc',
+      url: 'https://pc.ts.net',
+      sessions: [
+        makeSession('https://pc.ts.net', {
+          id: 's-req',
+          team_request: {
+            id: 'tr-1',
+            session: 's-req',
+            agent: 'a-1',
+            blueprint: 'PR Review',
+            team: { members: [{ role: 'orchestrator', kind: 'claude' }, { role: 'worker', kind: 'agy' }] },
+            state: 'pending',
+            at: 900,
+          },
+          agents: [makeAgent({ id: 'a-1', state: 'working' })],
+        }),
+      ],
+    })
+    expect(collectInbox([reqDev]).map((it) => (it.kind === 'team_start' ? `${it.kind}:${it.request.blueprint}` : it.kind))).toEqual([
+      'team_start:PR Review',
     ])
 
     const remReady = items.find((it) => it.kind === 'remote' && it.handoff.id === 'h-rem-ready')

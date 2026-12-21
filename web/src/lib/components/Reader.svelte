@@ -5,7 +5,7 @@
   import { onDestroy, tick, untrack } from 'svelte'
   import { ApiError, type Daemon } from '../api'
   import { clearAsk } from '../clear'
-  import { commandsFor, copyToClipboard, GROUP_LABELS, matchSlashCommands, type AgentCommand } from '../commands'
+  import { commandsFor, copyToClipboard, GROUP_LABELS, matchSlashCommands, skillCommands, type AgentCommand } from '../commands'
   import { blocks, shots, stepTitle } from '../conversation'
   import { dialog } from '../dialog.svelte'
   import { composeWithImages, extractImages, isSupportedImage, MAX_IMAGE_BYTES, shouldInterceptPaste } from '../images'
@@ -13,7 +13,7 @@
   import { Conversation, drafts } from '../reader.svelte'
   import { kindLabel, since, waitingCommand, waitingText, waitsFor } from '../sessions'
   import { app } from '../state.svelte'
-  import type { Agent, Answer, Prompt, Subagent } from '../types'
+  import type { Agent, Answer, ExtItem, Prompt, Subagent } from '../types'
   import { turnTokensText } from '../usage'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
@@ -195,10 +195,30 @@
   let copyTimer = 0
   let cmdOpen = $state(false)
   let slashIndex = $state(0)
+  let extItems = $state<ExtItem[]>([])
   const touch = matchMedia('(pointer: coarse)').matches
 
-  const allCommands = $derived(commandsFor(agent.kind, 'chat'))
-  const slashMatches = $derived(talks && !agent.stopped ? matchSlashCommands(agent.kind, text) : [])
+  $effect(() => {
+    const a = api
+    const k = agent.kind
+    if (sub || (k !== 'claude' && k !== 'agy')) {
+      extItems = []
+      return
+    }
+    let alive = true
+    a.extensions()
+      .then((res) => {
+        if (alive) extItems = res.items ?? []
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  })
+
+  const skillCmds = $derived(skillCommands(extItems, agent.kind))
+  const allCommands = $derived(commandsFor(agent.kind, 'chat', skillCmds))
+  const slashMatches = $derived(talks && !agent.stopped ? matchSlashCommands(agent.kind, text, skillCmds) : [])
   const lastUserKey = $derived.by(() => {
     for (let i = list.length - 1; i >= 0; i--) {
       if (list[i].type === 'user' && (list[i] as { item: { text?: string } }).item.text?.trim()) return list[i].key
@@ -664,7 +684,7 @@
               <strong>{name} commands</strong>
               <span class="muted small">Typed into the agent CLI</span>
             </div>
-            {#each ['context', 'mode', 'workflow', 'tools', 'keys'] as const as g (g)}
+            {#each ['skills', 'context', 'mode', 'workflow', 'tools', 'keys'] as const as g (g)}
               {@const groupCmds = allCommands.filter((c) => c.group === g)}
               {#if groupCmds.length}
                 <div class="pal-group label">{GROUP_LABELS[g]}</div>

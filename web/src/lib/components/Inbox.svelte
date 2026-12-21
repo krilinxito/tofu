@@ -25,10 +25,19 @@
   const items = $derived(collectInbox(app.devices))
   const counts = $derived.by(() => {
     const c: Record<Filter, number> = { all: items.length, approval: 0, remote: 0, needs_input: 0, attention: 0 }
-    for (const it of items) c[it.kind]++
+    for (const it of items) {
+      if (it.kind === 'team_start') c.approval++
+      else c[it.kind]++
+    }
     return c
   })
-  const visible = $derived(filter === 'all' ? items : items.filter((it) => it.kind === filter))
+  const visible = $derived(
+    filter === 'all'
+      ? items
+      : filter === 'approval'
+        ? items.filter((it) => it.kind === 'approval' || it.kind === 'team_start')
+        : items.filter((it) => it.kind === filter),
+  )
 
   const roleName = (r: string) => (r ? r[0].toUpperCase() + r.slice(1) : '')
   const agentName = (a: Agent) => (a.role ? roleName(a.role) : kindLabel[a.kind] ?? a.kind)
@@ -36,6 +45,9 @@
   function itemKey(it: InboxItem): string {
     if (it.kind === 'approval' || it.kind === 'remote') {
       return `${it.kind}:${it.device.url}:${it.session.id}:${it.handoff.id}`
+    }
+    if (it.kind === 'team_start') {
+      return `team_start:${it.device.url}:${it.session.id}:${it.request.id}`
     }
     return `${it.kind}:${it.device.url}:${it.session.id}:${it.agent.id}`
   }
@@ -54,6 +66,17 @@
     } finally {
       if (busy === key) busy = ''
     }
+  }
+
+  async function decideTeamStart(key: string, dev: Dev, session: Session, approve: boolean, alwaysAuto = false) {
+    await run(key, async () => {
+      await dev.api.approveTeamStart(session.id, approve, alwaysAuto)
+      await app.refreshDev(dev)
+      app.notify(
+        approve ? (alwaysAuto ? 'Activated temporary team (auto-start on)' : 'Activated temporary team') : 'Declined temporary team',
+        approve ? 'happy' : 'loaf',
+      )
+    })
   }
 
   async function decideApproval(key: string, dev: Dev, session: Session, handoff: Handoff, approve: boolean) {
@@ -149,7 +172,42 @@
           {@const key = itemKey(item)}
           {@const isBusy = busy === key}
 
-          {#if item.kind === 'approval'}
+          {#if item.kind === 'team_start'}
+            {@const req = item.request}
+            <li class="card approval">
+              <div class="chead">
+                <span class="tag tag-approval"><Icon name="network" size={12} /> Temporary team</span>
+                <span class="who"><b>{req.blueprint}</b></span>
+                <span class="dev-chip"><Icon name="laptop" size={11} /> {item.device.name}</span>
+                <span class="muted small time">{ago(req.at)}</span>
+              </div>
+              <div class="meta muted small">
+                <span>{sessionTitle(item.session)}</span>
+                <span>
+                  {req.team.members
+                    .filter((m) => m.role !== 'orchestrator')
+                    .map((m) => `${m.role} (${kindShort[m.kind] ?? m.kind})`)
+                    .join(' · ')}
+                </span>
+              </div>
+              {#if req.reason}<p class="preview">{req.reason}</p>{/if}
+              <div class="actions">
+                <button class="btn primary" disabled={isBusy} onclick={() => decideTeamStart(key, item.device, item.session, true)}>
+                  <Icon name="check" size={14} /> Approve
+                </button>
+                <button class="btn" disabled={isBusy} onclick={() => decideTeamStart(key, item.device, item.session, true, true)}>
+                  Always allow
+                </button>
+                <button class="btn danger" disabled={isBusy} onclick={() => decideTeamStart(key, item.device, item.session, false)}>
+                  Decline
+                </button>
+                <span class="grow"></span>
+                <button class="btn subtle" onclick={() => openSession(item.device.url, item.session.id)}>
+                  Open session <Icon name="chevron-right" size={13} />
+                </button>
+              </div>
+            </li>
+          {:else if item.kind === 'approval'}
             {@const h = item.handoff}
             <li class="card approval">
               <div class="chead">

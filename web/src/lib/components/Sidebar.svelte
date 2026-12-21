@@ -136,7 +136,7 @@
     </button>
     <button
       class="btn icon"
-      title="Automation (Crons & Recipes)"
+      title="Crons"
       class:on={app.route.name === 'automation'}
       onclick={() => (app.route = { name: 'automation' })}
     >

@@ -140,6 +140,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST "+v1+"/sessions/{s}/notes", s.addSessionNote)
 	api.HandleFunc("DELETE "+v1+"/sessions/{s}/notes/{id}", s.deleteSessionNote)
 	api.HandleFunc("PATCH "+v1+"/sessions/{s}/team", s.updateTeam)
+	api.HandleFunc("POST "+v1+"/sessions/{s}/team/approve", s.approveTeamStart)
+	api.HandleFunc("POST "+v1+"/sessions/{s}/team/disband", s.disbandSessionTeam)
 	api.HandleFunc("DELETE "+v1+"/projects/{p}", s.removeProject)
 	api.HandleFunc("GET "+v1+"/projects/{p}/bundle", s.exportProjectBundle)
 	api.HandleFunc("POST "+v1+"/projects/import", s.importProjectBundle)
@@ -215,6 +217,8 @@ func (s *Server) Handler() http.Handler {
 	internal.HandleFunc("POST /internal/team/note", s.teamAddNote)
 	internal.HandleFunc("DELETE /internal/team/note/{id}", s.teamDeleteNote)
 	internal.HandleFunc("POST /internal/team/stop", s.teamStop)
+	internal.HandleFunc("POST /internal/team/start", s.teamStart)
+	internal.HandleFunc("POST /internal/team/disband", s.teamDisband)
 
 	root := http.NewServeMux()
 	root.Handle("/internal/", loopbackOnly(internal))

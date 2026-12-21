@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { commandsFor, matchSlashCommands } from './commands'
+import { commandsFor, matchSlashCommands, skillCommands } from './commands'
+import type { ExtItem } from './types'
 
 describe('agent commands', () => {
   it('lists agent-specific commands and hides terminal-only ones in chat', () => {
@@ -32,5 +33,18 @@ describe('agent commands', () => {
     expect(matchSlashCommands('claude', '/compact now')).toEqual([])
     expect(matchSlashCommands('claude', '/comp').map((c) => c.label)).toEqual(['/compact'])
     expect(matchSlashCommands('agy', '/gr').map((c) => c.label)).toEqual(['/grill-me'])
+  })
+
+  it('turns installed agent skills into manual slash commands', () => {
+    const items: ExtItem[] = [
+      { agent: 'claude', type: 'skill', name: 'pr-review', description: 'Review PR diff and tests', local: false, hash: '1' },
+      { agent: 'agy', type: 'skill', name: 'asset-gen', description: 'Build 3D assets', local: false, hash: '2' },
+      { agent: 'claude', type: 'mcp', name: 'github', local: false, hash: '3' },
+    ]
+    const claudeSkills = skillCommands(items, 'claude')
+    expect(claudeSkills).toHaveLength(1)
+    expect(claudeSkills[0]).toMatchObject({ label: '/pr-review', fill: true, group: 'skills' })
+    expect(matchSlashCommands('claude', '/pr-r', claudeSkills).map((c) => c.label)).toEqual(['/pr-review'])
+    expect(matchSlashCommands('claude', '/asset', claudeSkills)).toEqual([])
   })
 })

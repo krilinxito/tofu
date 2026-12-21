@@ -141,6 +141,18 @@
       </Switch>
       {#if s.status.awake_error}<p class="error">{s.status.awake_error}</p>{/if}
     </section>
+
+    <section>
+      <h3 class="label">Teams</h3>
+      <Switch
+        on={!!s.teams?.auto_start}
+        label="Auto-start temporary teams from skills"
+        {busy}
+        onchange={(auto_start) => change({ teams: { auto_start } })}
+      >
+        When off, a solo agent calling <code>tofu team start</code> asks for your approval before activating a saved blueprint. Tasks for Claude roles still ask for approval.
+      </Switch>
+    </section>
   {/if}
 {/if}
 

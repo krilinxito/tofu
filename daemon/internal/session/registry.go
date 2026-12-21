@@ -52,6 +52,9 @@ type Deps struct {
 	Transcripts transcript.Dirs
 	// Budget is the default budget of every agent (DESIGN §18).
 	Budget func() store.Budget
+	// TeamAutoStart reports whether solo agents may activate saved blueprints
+	// without asking the user first (ADR 0029). Nil/false = ask first.
+	TeamAutoStart func() bool
 }
 
 type Registry struct {
@@ -86,6 +89,9 @@ type Registry struct {
 	// sessionSnaps keeps a baseline disk snapshot for non-git orchestra
 	// sessions so `tofu team diff` works without git; guarded by hmu.
 	sessionSnaps map[string]files.Snapshot
+	// teamReqs holds pending temporary-team activation requests (ADR 0029),
+	// keyed by session id; guarded by mu.
+	teamReqs map[string]*teamReqEntry
 	// Goals and steps of the conversations being read.
 	progress transcript.Progress
 
@@ -107,8 +113,11 @@ type View struct {
 	State  string        `json:"state"`
 	Agents []store.Agent `json:"agents"`
 	// Handoffs and shared board notes of a team (DESIGN §9.7, ADR 0028).
-	Handoffs []Handoff          `json:"handoffs,omitempty"`
-	Notes    []store.TeamNote   `json:"notes,omitempty"`
+	Handoffs []Handoff        `json:"handoffs,omitempty"`
+	Notes    []store.TeamNote `json:"notes,omitempty"`
+	// TeamRequest is a pending request by an agent to activate a temporary
+	// blueprint orchestra on this session (ADR 0029).
+	TeamRequest *TeamRequest `json:"team_request,omitempty"`
 }
 
 func New(d Deps) *Registry {
@@ -119,7 +128,7 @@ func New(d Deps) *Registry {
 		d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{},
 		outside: map[string]*usage.File{}, tasks: map[string]string{}, clearing: map[string]string{},
 		ended: map[string]time.Time{}, waits: map[string][]string{}, sessionSnaps: map[string]files.Snapshot{},
-		hnotify: make(chan struct{}),
+		teamReqs: map[string]*teamReqEntry{}, hnotify: make(chan struct{}),
 	}
 }
 
@@ -272,6 +281,14 @@ func (r *Registry) viewOf(ctx context.Context, x store.Session) (View, error) {
 			v.Agents[i].Waiting = r.waitingFor(v.Agents[i].ID, v.Handoffs)
 		}
 	}
+	if req := r.pendingTeamRequest(x.ID); req != nil {
+		v.TeamRequest = req
+		for i := range v.Agents {
+			if v.Agents[i].ID == req.Agent {
+				v.Agents[i].Approvals++
+			}
+		}
+	}
 	return v, nil
 }
 
@@ -345,6 +362,7 @@ func (r *Registry) End(ctx context.Context, ref string) (View, error) {
 	if err != nil {
 		return View{}, err
 	}
+	r.cancelTeamReqLocked(x.ID)
 	agents, err := r.d.Store.ListAgents(ctx, x.ID)
 	if err != nil {
 		return View{}, err

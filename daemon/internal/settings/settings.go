@@ -21,6 +21,12 @@ type Settings struct {
 	Notify Notify `json:"notify"`
 	Power  Power  `json:"power"`
 	Budget Budget `json:"budget"`
+	Teams  Teams  `json:"teams"`
+}
+
+// Teams configures skill-activated temporary teams (ADR 0029).
+type Teams struct {
+	AutoStart bool `json:"auto_start"`
 }
 
 // Budget is every agent's budget unless it has its own, in percent of the
@@ -62,6 +68,9 @@ type Patch struct {
 		StopPct    *float64 `json:"stop_pct,omitempty"`
 		SubWarnPct *float64 `json:"sub_warn_pct,omitempty"`
 	} `json:"budget"`
+	Teams struct {
+		AutoStart *bool `json:"auto_start,omitempty"`
+	} `json:"teams"`
 }
 
 const (
@@ -138,6 +147,7 @@ func (p Patch) over(s Settings) Settings {
 	apply(&s.Budget.WarnPct, p.Budget.WarnPct)
 	apply(&s.Budget.StopPct, p.Budget.StopPct)
 	apply(&s.Budget.SubWarnPct, p.Budget.SubWarnPct)
+	apply(&s.Teams.AutoStart, p.Teams.AutoStart)
 	return s
 }
 
@@ -166,6 +176,7 @@ func (m *Manager) Update(ctx context.Context, p Patch) (Settings, error) {
 	keep(&next.Budget.WarnPct, p.Budget.WarnPct)
 	keep(&next.Budget.StopPct, p.Budget.StopPct)
 	keep(&next.Budget.SubWarnPct, p.Budget.SubWarnPct)
+	keep(&next.Teams.AutoStart, p.Teams.AutoStart)
 	s := next.over(m.def)
 	if s.Notify.Topic == "" && (s.Notify.On || p.Notify.Topic != nil) {
 		t := newTopic()

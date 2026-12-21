@@ -32,6 +32,9 @@ type Team struct {
 	PlanFirst bool `json:"plan_first,omitempty"`
 	// Blueprint names the saved blueprint the team came from, if any.
 	Blueprint string `json:"blueprint,omitempty"`
+	// Temporary marks a blueprint activated mid-session by an agent (ADR 0029),
+	// which can be disbanded to return the session to solo mode.
+	Temporary bool `json:"temporary,omitempty"`
 }
 
 // Orchestrator is the role that leads a team.

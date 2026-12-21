@@ -159,6 +159,7 @@
   let draftRenames = $state<Record<string, string>>({})
   let savingTeam = $state(false)
   let savingBlueprint = $state(false)
+  let disbanding = $state(false)
   let teamErr = $state('')
   const sessionProject = $derived(dev.projects?.find((p) => p.id === s.project))
   const isGit = $derived(sessionProject ? sessionProject.vcs === 'git' : true)
@@ -219,6 +220,28 @@
       error = e instanceof Error ? e.message : String(e)
     } finally {
       savingBlueprint = false
+    }
+  }
+
+  async function disbandTeam() {
+    if (disbanding || dev.online === false) return
+    const ok = await dialog.confirm({
+      title: 'Disband temporary team?',
+      body: 'Stops temporary worker agents and returns this session to solo mode. Your main agent and conversation stay open.',
+      ok: 'Disband',
+      danger: true,
+    })
+    if (!ok) return
+    disbanding = true
+    error = ''
+    try {
+      await dev.api.disbandTeam(s.id)
+      await app.refreshDev(dev)
+      app.notify('Temporary team disbanded', 'loaf')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      disbanding = false
     }
   }
 
@@ -353,6 +376,7 @@
       <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
       <Icon name="network" size={14} />
       <span>Team</span>
+      {#if team.temporary}<span class="temp-pill">Temporary</span>{/if}
       <span class="muted">
         {live.length} running{handoffs.length ? ` · ${handoffs.filter((h) => h.state === 'done').length}/${handoffs.length} done` : ''}
       </span>
@@ -385,6 +409,11 @@
     <button class="edit-btn" title="Edit team roles and org chart" disabled={dev.online === false} onclick={openEditTeam}>
       <Icon name="pencil" size={12} /> Edit team
     </button>
+    {#if team.temporary}
+      <button class="edit-btn danger-pill" title="Stop temporary workers and return to solo mode" disabled={dev.online === false || disbanding} onclick={disbandTeam}>
+        <Icon name="x" size={12} /> {disbanding ? 'Disbanding…' : 'Disband'}
+      </button>
+    {/if}
   </div>
 
   {#if open}
@@ -687,6 +716,19 @@
   .edit-btn.active {
     border-color: var(--ink);
     color: var(--fg);
+  }
+  .edit-btn.danger-pill:hover {
+    border-color: var(--red);
+    color: var(--red);
+  }
+  .temp-pill {
+    padding: 1px 6px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg-hover);
+    color: var(--fg-soft);
+    font-size: 10.5px;
+    font-weight: 700;
   }
   .board {
     margin: 0 12px 8px;

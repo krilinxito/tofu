@@ -1,7 +1,9 @@
 // CLI slash commands and shortcuts Tofu can type into each agent's own
 // interactive input (DESIGN §20: Tofu is a window, never a harness).
 
-export type CommandGroup = 'context' | 'mode' | 'workflow' | 'tools' | 'keys'
+import type { ExtItem } from './types'
+
+export type CommandGroup = 'skills' | 'context' | 'mode' | 'workflow' | 'tools' | 'keys'
 
 export interface AgentCommand {
   id: string
@@ -27,6 +29,7 @@ export interface AgentCommand {
 }
 
 export const GROUP_LABELS: Record<CommandGroup, string> = {
+  skills: 'Skills',
   context: 'Context',
   mode: 'Model & mode',
   workflow: 'Workflow & review',
@@ -112,10 +115,29 @@ const SHELL: AgentCommand[] = [
   { id: 'ctrl-l', label: 'Ctrl+L', description: 'Clear screen', group: 'keys', terminalSeq: '\x0c', terminalOnly: true },
 ]
 
-const GROUP_ORDER: CommandGroup[] = ['context', 'mode', 'workflow', 'tools', 'keys']
+const GROUP_ORDER: CommandGroup[] = ['skills', 'context', 'mode', 'workflow', 'tools', 'keys']
+
+/** Turns an agent's installed skills into manual slash commands for the composer. */
+export function skillCommands(items: ExtItem[], kind: string): AgentCommand[] {
+  const seen = new Set<string>()
+  const out: AgentCommand[] = []
+  for (const it of items) {
+    if (it.type !== 'skill' || it.agent !== kind || !it.name || seen.has(it.name)) continue
+    seen.add(it.name)
+    out.push({
+      id: `skill:${it.name}`,
+      label: `/${it.name}`,
+      description: it.description || 'Installed skill',
+      group: 'skills',
+      send: `/${it.name}`,
+      fill: true,
+    })
+  }
+  return out.sort((a, b) => a.label.localeCompare(b.label))
+}
 
 /** All commands for an agent kind, ordered by group. */
-export function commandsFor(kind: string, where: 'chat' | 'terminal' = 'chat'): AgentCommand[] {
+export function commandsFor(kind: string, where: 'chat' | 'terminal' = 'chat', extra: AgentCommand[] = []): AgentCommand[] {
   let raw: AgentCommand[]
   if (kind === 'shell') raw = SHELL
   else if (kind === 'claude') raw = [...SHARED, ...CLAUDE]
@@ -123,15 +145,17 @@ export function commandsFor(kind: string, where: 'chat' | 'terminal' = 'chat'): 
   else if (kind === 'opencode') raw = OPENCODE
   else if (kind === 'codex') raw = CODEX
   else raw = SHARED
-  const filtered = raw.filter((c) => (where === 'chat' ? !c.terminalOnly : true))
+  const filtered = [...extra, ...raw].filter((c) => (where === 'chat' ? !c.terminalOnly : true))
   return filtered.sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group))
 }
 
 /** Slash commands matching the user's current composer text (when starting with '/'). */
-export function matchSlashCommands(kind: string, text: string): AgentCommand[] {
+export function matchSlashCommands(kind: string, text: string, extra: AgentCommand[] = []): AgentCommand[] {
   if (!text.startsWith('/') || /[\s\n]/.test(text)) return []
   const q = text.slice(1).toLowerCase()
-  return commandsFor(kind, 'chat').filter((c) => c.send?.startsWith('/') && (c.send.slice(1).toLowerCase().includes(q) || c.description.toLowerCase().includes(q)))
+  return commandsFor(kind, 'chat', extra).filter(
+    (c) => c.send?.startsWith('/') && (c.send.slice(1).toLowerCase().includes(q) || c.description.toLowerCase().includes(q)),
+  )
 }
 
 /** Copies text to the clipboard, with a fallback for non-secure contexts. */

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/session"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
@@ -245,6 +246,80 @@ func (s *Server) relayHandoff(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, h)
+}
+
+// teamStart is `tofu team start <blueprint> [--reason "..."]` (ADR 0029).
+func (s *Server) teamStart(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Blueprint string `json:"blueprint"`
+		Reason    string `json:"reason"`
+		Timeout   int    `json:"timeout"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	timeout := 5 * time.Minute
+	if body.Timeout > 0 {
+		timeout = time.Duration(body.Timeout) * time.Second
+	}
+	id, key := caller(r)
+	res, err := s.Registry.StartTeam(r.Context(), id, key, body.Blueprint, body.Reason, timeout)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// teamDisband is `tofu team disband` (ADR 0029).
+func (s *Server) teamDisband(w http.ResponseWriter, r *http.Request) {
+	id, key := caller(r)
+	if err := s.Registry.DisbandTeam(r.Context(), id, key); err != nil {
+		writeFail(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// approveTeamStart lets the user approve or decline a pending temporary team
+// activation request, optionally enabling auto-start for future requests.
+func (s *Server) approveTeamStart(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Approve    *bool `json:"approve"`
+		AlwaysAuto bool  `json:"always_auto"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.Approve == nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "approve is required")
+		return
+	}
+	if *body.Approve && body.AlwaysAuto && s.Settings != nil {
+		var p settings.Patch
+		on := true
+		p.Teams.AutoStart = &on
+		if _, err := s.Settings.Update(r.Context(), p); err != nil {
+			writeFail(w, err)
+			return
+		}
+	}
+	v, err := s.Registry.ApproveTeamStart(r.Context(), r.PathValue("s"), *body.Approve)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
+// disbandSessionTeam lets the user disband a temporary team from the UI.
+func (s *Server) disbandSessionTeam(w http.ResponseWriter, r *http.Request) {
+	v, err := s.Registry.DisbandSessionTeam(r.Context(), r.PathValue("s"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
 }
 
 // updateTeam edits a running orchestra session's org chart.

@@ -1,5 +1,5 @@
 import type { Dev } from './state.svelte'
-import type { Agent, Handoff, Session } from './types'
+import type { Agent, Handoff, Session, TeamRequest } from './types'
 
 /** Finds an online device matching `target` (case-insensitive) by name or tag. */
 export function findTargetDevice(devices: Dev[], target: string): Dev | undefined {
@@ -19,12 +19,14 @@ export function findTargetDevice(devices: Dev[], target: string): Dev | undefine
 /** An actionable item across all devices' live sessions. */
 export type InboxItem =
   | { kind: 'approval'; device: Dev; session: Session; handoff: Handoff }
+  | { kind: 'team_start'; device: Dev; session: Session; request: TeamRequest }
   | { kind: 'remote'; device: Dev; session: Session; handoff: Handoff; target?: Dev }
   | { kind: 'needs_input'; device: Dev; session: Session; agent: Agent }
   | { kind: 'attention'; device: Dev; session: Session; agent: Agent }
 
 const URGENCY: Record<InboxItem['kind'], number> = {
   approval: 0,
+  team_start: 0,
   remote: 1,
   needs_input: 2,
   attention: 3,
@@ -42,6 +44,9 @@ function itemTime(item: InboxItem): number {
   if (item.kind === 'approval' || item.kind === 'remote') {
     return item.handoff.at || item.session.updated_at || 0
   }
+  if (item.kind === 'team_start') {
+    return item.request.at || item.session.updated_at || 0
+  }
   return item.agent.updated_at || item.agent.created_at || item.session.updated_at || 0
 }
 
@@ -52,6 +57,9 @@ export function collectInbox(devices: Dev[]): InboxItem[] {
   for (const device of devices) {
     for (const session of device.sessions) {
       if (session.ended_at) continue
+      if (session.team_request?.state === 'pending') {
+        items.push({ kind: 'team_start', device, session, request: session.team_request })
+      }
       for (const handoff of session.handoffs ?? []) {
         if (handoff.state === 'approval') {
           items.push({ kind: 'approval', device, session, handoff })

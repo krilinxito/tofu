@@ -26,7 +26,7 @@ func TidyBlueprint(b *store.Blueprint) error {
 	if err := CheckTeam(&b.Team); err != nil {
 		return err
 	}
-	b.Team.ClaudeAuto, b.Team.Blueprint = false, ""
+	b.Team.ClaudeAuto, b.Team.Blueprint, b.Team.Temporary = false, "", false
 	for i := range b.Team.Members {
 		b.Team.Members[i].Brief = "" // built again from the instructions
 	}

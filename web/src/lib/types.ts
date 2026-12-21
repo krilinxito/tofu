@@ -194,6 +194,21 @@ export interface Team {
   claude_auto?: boolean // handoffs reach Claude agents without asking
   plan_first?: boolean // the orchestrator settles the architecture with the user first
   blueprint?: string // the saved blueprint it came from
+  temporary?: boolean // skill-activated temporary team (ADR 0029)
+}
+
+/** A solo agent's pending request to activate a saved blueprint as a temporary
+ *  team on its session (ADR 0029). */
+export interface TeamRequest {
+  id: string
+  session: string
+  agent: string
+  blueprint: string
+  reason?: string
+  team: Team
+  state: 'pending' | 'approved' | 'refused' | 'canceled' | string
+  at: number
+  done_at?: number
 }
 
 export interface Member {
@@ -459,6 +474,7 @@ export interface Session {
   team?: Team
   handoffs?: Handoff[]
   notes?: TeamNote[]
+  team_request?: TeamRequest
 }
 
 /** One page of the folder picker (ADR 0006): folder names only. */
@@ -511,6 +527,7 @@ export interface DeviceSettings {
   notify: NotifySettings
   power: { keep_awake: boolean; release_after_minutes: number }
   budget: Budget
+  teams?: { auto_start: boolean }
   status: { awake: boolean; awake_error?: string; notify_error?: string }
 }
 
@@ -518,6 +535,7 @@ export interface SettingsPatch {
   notify?: Partial<Pick<NotifySettings, 'on' | 'url' | 'topic' | 'details'>>
   power?: { keep_awake?: boolean }
   budget?: Partial<Omit<Budget, 'custom'>>
+  teams?: { auto_start?: boolean }
 }
 
 /** A secret file without its values (daemon/internal/files/secrets.go). */

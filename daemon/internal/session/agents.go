@@ -119,7 +119,7 @@ func (r *Registry) startLocked(ctx context.Context, a store.Agent, proj store.Pr
 		"TOFU_SESSION_ID": a.SessionID, "TOFU_AGENT_ID": a.ID, "TOFU_DEVICE": r.d.Device,
 		"TOFU_PROJECT": proj.ID, "TOFU_API": r.d.APIURL,
 	}
-	if a.Role != "" { // a fresh key each start: only this process has it
+	if a.Kind != "shell" { // a fresh key each start: only this process has it (ADR 0024, ADR 0029)
 		key := newTeamKey()
 		env["TOFU_TEAM_KEY"], a.TeamKey = key, hashKey(key)
 	}

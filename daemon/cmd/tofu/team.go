@@ -43,6 +43,10 @@ const teamHelp = `tofu team: work with the other agents of this session's team (
   tofu team clear <agent>           clear an idle agent's context (/clear) without restarting it
   tofu team cancel <id>             cancel an open handoff (e.g. pending approval or stuck)
   tofu team stop <agent>            stop an agent the team no longer needs
+  tofu team start <blueprint> [--reason "..."] [--timeout SECONDS]
+                                    activate a saved blueprint as a temporary team on this session
+                                    (waits for user confirmation unless auto-start is enabled)
+  tofu team disband                 stop temporary team workers and return this session to solo mode
 
 You hand tasks only to the roles that report to you (the orchestrator's are
 the roles with no other lead). A task for a Claude agent may wait for
@@ -56,7 +60,7 @@ func runTeam(args []string) error {
 		return nil
 	}
 	if base == "" || id == "" || key == "" {
-		return errors.New("tofu team works only inside an agent of a Tofu team")
+		return errors.New("tofu team works only inside a live coding agent started by Tofu")
 	}
 	t := teamClient{base: base, id: id, key: key}
 	switch {
@@ -192,8 +196,94 @@ func runTeam(args []string) error {
 		return nil
 	case args[0] == "stop" && len(args) == 2:
 		return t.do("POST", "/internal/team/stop", map[string]string{"agent": args[1]}, nil)
+	case args[0] == "start":
+		bp, reason, timeout, err := parseStartArgs(args[1:])
+		if err != nil {
+			return err
+		}
+		var res session.StartTeamResult
+		if err := t.do("POST", "/internal/team/start", map[string]any{
+			"blueprint": bp, "reason": reason, "timeout": timeout,
+		}, &res); err != nil {
+			return err
+		}
+		switch res.State {
+		case session.TeamReqApproved:
+			fmt.Printf("Temporary team %q activated. You are now the orchestrator.\n", res.Blueprint)
+			fmt.Println("Roles:")
+			for _, m := range res.Team.Members {
+				if m.Role == "orchestrator" {
+					continue
+				}
+				line := fmt.Sprintf("  - %s (%s", m.Role, m.Kind)
+				if m.Model != "" {
+					line += ", " + m.Model
+				}
+				if m.Max > 1 {
+					line += fmt.Sprintf(", up to %d", m.Max)
+				}
+				line += ")"
+				if m.Note != "" {
+					line += " — " + m.Note
+				}
+				fmt.Println(line)
+			}
+			fmt.Println("Use `tofu team ask <role> \"<task>\"` and `tofu team wait <id>` to delegate, and `tofu team disband` when finished.")
+			return nil
+		case session.TeamReqRefused:
+			return fmt.Errorf("user declined activating temporary team %q — continue working solo", res.Blueprint)
+		default:
+			return fmt.Errorf("temporary team activation for %q timed out or was canceled", res.Blueprint)
+		}
+	case args[0] == "disband" && len(args) == 1:
+		if err := t.do("POST", "/internal/team/disband", nil, nil); err != nil {
+			return err
+		}
+		fmt.Println("Temporary team disbanded; session returned to solo mode.")
+		return nil
 	}
 	return errors.New(teamHelp)
+}
+
+func parseStartArgs(args []string) (blueprint, reason string, timeout int, err error) {
+	var pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--reason" || a == "-r":
+			if i+1 >= len(args) {
+				return "", "", 0, errors.New("--reason takes a text argument")
+			}
+			i++
+			reason = args[i]
+		case strings.HasPrefix(a, "--reason="):
+			reason = strings.TrimPrefix(a, "--reason=")
+		case a == "--timeout":
+			if i+1 >= len(args) {
+				return "", "", 0, errors.New("--timeout takes seconds")
+			}
+			i++
+			n, convErr := strconv.Atoi(args[i])
+			if convErr != nil || n <= 0 {
+				return "", "", 0, errors.New("--timeout must be a positive number of seconds")
+			}
+			timeout = n
+		case strings.HasPrefix(a, "--timeout="):
+			n, convErr := strconv.Atoi(strings.TrimPrefix(a, "--timeout="))
+			if convErr != nil || n <= 0 {
+				return "", "", 0, errors.New("--timeout must be a positive number of seconds")
+			}
+			timeout = n
+		case strings.HasPrefix(a, "-"):
+			return "", "", 0, fmt.Errorf("unknown flag %q\n\n%s", a, teamHelp)
+		default:
+			pos = append(pos, a)
+		}
+	}
+	if len(pos) == 0 {
+		return "", "", 0, errors.New("usage: tofu team start <blueprint> [--reason \"...\"] [--timeout SECONDS]")
+	}
+	return strings.Join(pos, " "), reason, timeout, nil
 }
 
 type askPayload struct {

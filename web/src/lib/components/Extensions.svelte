@@ -4,6 +4,7 @@
   import { agentLabel, canReceive, placeKey, rows, typeLabel, typeOrder, type Cell, type Place, type Row } from '../extensions'
   import type { ExtItem } from '../types'
   import Cat from './Cat.svelte'
+  import CreateSkillDialog from './CreateSkillDialog.svelte'
   import ExtDialog from './ExtDialog.svelte'
   import Icon from './Icon.svelte'
 
@@ -12,6 +13,7 @@
   const devs = $derived(app.devices.filter((d) => d.online !== false))
   let lists = $state<Record<string, { agents: string[]; items: ExtItem[] } | string>>({})
   let open = $state<{ row: Row; cell: Cell } | null>(null)
+  let creatingSkill = $state(false)
 
   async function load(d: Dev) {
     try {
@@ -63,6 +65,9 @@
     {/if}
     <h2>Extensions</h2>
     <span class="grow"></span>
+    <button class="btn primary small-btn" disabled={!devs.length} onclick={() => (creatingSkill = true)}>
+      <Icon name="plus" size={14} /> Create skill
+    </button>
     <button class="btn icon" title="Refresh" onclick={loadAll}><Icon name="refresh-cw" size={16} /></button>
   </header>
 
@@ -186,6 +191,10 @@
   {/if}
 {/if}
 
+{#if creatingSkill}
+  <CreateSkillDialog onclose={() => (creatingSkill = false)} />
+{/if}
+
 <style>
   .ext {
     height: 100%;
@@ -204,6 +213,12 @@
   }
   .grow {
     flex: 1;
+  }
+  .small-btn {
+    height: 30px;
+    padding: 0 12px;
+    font-size: 12.5px;
+    gap: 5px;
   }
   .content {
     max-width: 860px;
