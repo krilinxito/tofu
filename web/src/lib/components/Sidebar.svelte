@@ -25,7 +25,8 @@
   $effect(() => {
     for (const d of app.devices) if (d.online && !d.projects) app.loadProjects(d).catch(() => {})
   })
-  const m = $derived(homeMood({ devices: app.devices, live: app.sessions.live }))
+  const viewing = $derived(app.route.name === 'session' && !!app.session(app.route.device, app.route.id))
+  const m = $derived(homeMood({ devices: app.devices, live: app.sessions.live, viewing }))
   const inboxCount = $derived(collectInbox(app.devices).length)
   const deviceName = (url: string) => app.dev(url)?.name ?? ''
 </script>
@@ -101,7 +102,7 @@
       </div>
       {#each g.sessions as s (s.device + s.id)}<SessionRow {s} />{/each}
     {:else}
-      {#if !app.narrow}<p class="empty muted">Nothing running</p>{/if}
+      {#if !app.narrow && m.line !== 'Nothing running'}<p class="empty muted">No active sessions</p>{/if}
     {/each}
 
     {#if history.length}

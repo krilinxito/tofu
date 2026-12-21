@@ -8,6 +8,7 @@ export type Mood = 'happy' | 'sleepy' | 'surprised' | 'grumpy' | 'wink' | 'walki
 export interface MoodInput {
   devices: { name: string; online: boolean | null }[]
   live: { device: string; id: string; agents: { kind: string; state: AgentState; attention: boolean; waiting?: string[]; waiting_cmd?: string }[] }[]
+  viewing?: boolean // a past session is open on screen while nothing runs
 }
 
 export interface HomeMood {
@@ -52,6 +53,7 @@ export function homeMood(s: MoodInput): HomeMood {
   // Agents waiting on their team or a shell command aren't generating tokens.
   const working = agents.filter((a) => a.state === 'working' && !isWaiting(a)).length
   if (working) return { mood: 'walking', line: working > 1 ? `${working} agents working` : '1 agent working' }
-  if (s.live.length) return { mood: 'loaf', line: 'All quiet' }
+  if (s.live.length) return { mood: 'loaf', line: s.live.length > 1 ? `${s.live.length} sessions active` : '1 session active' }
+  if (s.viewing) return { mood: 'loaf', line: 'Viewing history' }
   return { mood: 'sleepy', line: 'Nothing running' }
 }

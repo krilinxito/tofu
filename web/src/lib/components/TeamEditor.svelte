@@ -20,6 +20,7 @@
     reportsOf,
     roleBrief,
     roleSlug,
+    teamProblem,
     templates,
     tidy,
     withoutRole,
@@ -38,6 +39,7 @@
     isGit = true,
     oninitgit,
     live = false,
+    suggestedName = '',
     members = $bindable(),
     claudeAuto = $bindable(false),
     planFirst = $bindable(false),
@@ -49,6 +51,7 @@
     isGit?: boolean
     oninitgit?: () => Promise<void> | void
     live?: boolean
+    suggestedName?: string
     members: Member[]
     claudeAuto: boolean
     planFirst?: boolean
@@ -58,7 +61,8 @@
 
   const kinds = $derived((dev.info?.agents ?? []).filter((k) => k !== 'shell'))
   const claudeBelow = $derived(members.some((m) => m.role !== ORCHESTRATOR && m.kind === 'claude'))
-  let picked = $state(`t:${templates[0].id}`)
+  const chartProblem = $derived(teamProblem(members))
+  let picked = $state(untrack(() => (live ? '' : `t:${templates[0].id}`)))
   let selected = $state(ORCHESTRATOR)
   let saved = $state<Blueprint[]>([])
   let shared = $state<Blueprint[]>([])
@@ -131,7 +135,6 @@
   $effect(() => {
     const d = dev
     const p = project
-    if (live) return
     untrack(() => load(d, p))
   })
 
@@ -139,6 +142,10 @@
     error = ''
     try {
       saved = await d.api.blueprints()
+      if (live && blueprint && !picked) {
+        const match = saved.find((b) => b.name === blueprint)
+        if (match) picked = `d:${match.id}`
+      }
     } catch {
       saved = [] // an older daemon has none
     }
@@ -257,12 +264,18 @@
 
   const saveAs = () =>
     act(async () => {
-      const name = await dialog.text({ title: 'Save as a blueprint', body: 'The roles, who reports to whom and their instructions. No goal.', input: blueprint, ok: 'Save' })
+      const name = await dialog.text({
+        title: 'Save as a blueprint',
+        body: 'The roles, who reports to whom and their instructions. No goal.',
+        input: blueprint || suggestedName,
+        ok: 'Save',
+      })
       if (!name?.trim()) return
       const b = await dev.api.saveBlueprint({ name: name.trim(), team: arch() })
       saved = await dev.api.blueprints()
       picked = `d:${b.id}`
       blueprint = b.name
+      app.notify(`Saved blueprint “${b.name}”`, 'happy')
     })
 
   const saveChanges = () =>
@@ -270,6 +283,7 @@
       if (!current) return
       await dev.api.saveBlueprint({ name: current.name, team: arch() }, current.id)
       saved = await dev.api.blueprints()
+      app.notify(`Updated blueprint “${current.name}”`, 'happy')
     })
 
   const renameBlueprint = () =>
@@ -297,7 +311,7 @@
       const name = await dialog.text({
         title: 'Put it in the project',
         body: 'Writes .tofu/blueprints/<name>.json, so it travels with git and every device opening the project sees it.',
-        input: blueprint || current?.name || '',
+        input: blueprint || current?.name || suggestedName,
         ok: 'Write it',
       })
       if (!name?.trim()) return
@@ -310,6 +324,7 @@
         await dev.api.exportBlueprint(project, { name: name.trim(), team: arch() }, true)
       }
       shared = await dev.api.projectBlueprints(project)
+      app.notify(`Saved “${name.trim()}” to .tofu/blueprints`, 'happy')
     })
 </script>
 
@@ -377,44 +392,16 @@
     <button class="btn small" onclick={redo} disabled={!future.length} title="Redo (Ctrl+Shift+Z)">Redo</button>
     <span class="muted small count">{members.length - 1}/{MAX_MEMBERS - 1} roles</span>
     <span class="grow"></span>
-    {#if !isGit && project}
-    <div class="nogit">
-      <div class="nogit-head">
-        <Icon name="folder" size={14} />
-        <b>This folder doesn’t use git yet</b>
-        {#if oninitgit}
-          <button
-            class="btn small"
-            disabled={busy}
-            onclick={() =>
-              act(async () => {
-                await oninitgit()
-              })}
-          >
-            <Icon name="git-branch" size={13} /> Initialize local git
-          </button>
-        {/if}
-      </div>
-      <p class="muted small">
-        Orchestra still works without git (Tofu tracks disk changes with snapshots), and parallel workers share this folder—assign distinct folders per role.
-      </p>
-      <ul class="nogit-tips muted small">
-        <li><b>Worth versioning locally (no GitHub needed):</b> source code, scripts (<code>.luau</code>, <code>.ts</code>, <code>.py</code>, <code>.go</code>), UI, configs &amp; plans (<code>.json</code>, <code>.md</code>) — unlocks parallel worktrees, diffs &amp; easy rollback.</li>
-        <li><b>Kept local only (auto-ignored):</b> secrets (<code>.env</code>), caches/builds, temp/lock files &amp; heavy binaries over 5 MB (<code>.rbxl</code> scenes, large 3D models/renders).</li>
-      </ul>
-    </div>
-  {/if}
-
-  {#if !live}
-      {#if current}
-        <button class="btn small" disabled={busy} onclick={saveChanges} title="Save the chart into “{current.name}”">Save changes</button>
+    {#if current}
+      <button class="btn small" disabled={busy || !!chartProblem} onclick={saveChanges} title="Save the chart into “{current.name}”">Save changes</button>
+      {#if !live}
         <button class="btn icon small" disabled={busy} onclick={renameBlueprint} title="Rename the blueprint" aria-label="Rename the blueprint"><Icon name="pencil" size={13} /></button>
         <button class="btn icon small" disabled={busy} onclick={deleteBlueprint} title="Delete the blueprint" aria-label="Delete the blueprint"><Icon name="trash-2" size={13} /></button>
       {/if}
-      <button class="btn small" disabled={busy} onclick={saveAs}>Save as blueprint</button>
-      {#if project}
-        <button class="btn icon small" disabled={busy} onclick={exportBlueprint} title="Put this blueprint in the project (.tofu/blueprints)" aria-label="Put this blueprint in the project"><Icon name="folder" size={13} /></button>
-      {/if}
+    {/if}
+    <button class="btn small" disabled={busy || !!chartProblem} onclick={saveAs}>Save as blueprint</button>
+    {#if project}
+      <button class="btn icon small" disabled={busy || !!chartProblem} onclick={exportBlueprint} title="Put this blueprint in the project (.tofu/blueprints)" aria-label="Put this blueprint in the project"><Icon name="folder" size={13} /></button>
     {/if}
   </div>
   {#if error}<p class="error small">{error}</p>{/if}
@@ -620,34 +607,6 @@
       </div>
     {/if}
   </div>
-
-  {#if !isGit && project}
-    <div class="nogit">
-      <div class="nogit-head">
-        <Icon name="folder" size={14} />
-        <b>This folder doesn’t use git yet</b>
-        {#if oninitgit}
-          <button
-            class="btn small"
-            disabled={busy}
-            onclick={() =>
-              act(async () => {
-                await oninitgit()
-              })}
-          >
-            <Icon name="git-branch" size={13} /> Initialize local git
-          </button>
-        {/if}
-      </div>
-      <p class="muted small">
-        Orchestra still works without git (Tofu tracks disk changes with snapshots), and parallel workers share this folder—assign distinct folders per role.
-      </p>
-      <ul class="nogit-tips muted small">
-        <li><b>Worth versioning locally (no GitHub needed):</b> source code, scripts (<code>.luau</code>, <code>.ts</code>, <code>.py</code>, <code>.go</code>), UI, configs &amp; plans (<code>.json</code>, <code>.md</code>) — unlocks parallel worktrees, diffs &amp; easy rollback.</li>
-        <li><b>Kept local only (auto-ignored):</b> secrets (<code>.env</code>), caches/builds, temp/lock files &amp; heavy binaries over 5 MB (<code>.rbxl</code> scenes, large 3D models/renders).</li>
-      </ul>
-    </div>
-  {/if}
 
   {#if !live}
     <label class="check plan">

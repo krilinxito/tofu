@@ -136,8 +136,17 @@ describe('team', () => {
     const sent = withBriefs(team)
     expect(sent.members[0].brief).toBeUndefined()
     expect(sent.members[2].brief).toBe(db)
-    expect(architecture({ ...sent, claude_auto: true }).members.every((m) => !m.brief)).toBe(true)
-    expect(architecture({ ...sent, claude_auto: true }).claude_auto).toBeUndefined()
+    const arch = architecture({
+      ...withBriefs(wtTeam),
+      claude_auto: true,
+      plan_first: true,
+      blueprint: 'Old Name',
+    })
+    expect(arch.members.every((m) => !m.brief)).toBe(true)
+    expect(arch.claude_auto).toBeUndefined()
+    expect(arch.blueprint).toBeUndefined()
+    expect(arch.plan_first).toBe(true)
+    expect(arch.members[4]).toMatchObject({ role: 'mobile', worktree: true, owns: 'models/, assets/', fresh: true })
   })
 
   it('lays the chart out as a tree', () => {

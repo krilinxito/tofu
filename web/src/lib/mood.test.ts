@@ -43,8 +43,12 @@ describe('homeMood', () => {
     const two = [sess('a', agent('claude', 'needs_input'), agent('agy', 'needs_input'))]
     expect(mood({ devices: [dev(true)], live: two }).line).toBe('2 agents need you')
     expect(mood({ devices: [dev(true)], live: [sess('a', agent('claude', 'auth_required'))] }).line).toBe('Claude Code needs you to sign in')
-    expect(mood({ devices: [dev(true)], live: [sess('a', agent('shell', 'starting'))] })).toEqual({ mood: 'loaf', line: 'All quiet' })
-    expect(mood({ devices: [dev(true)], live: [sess('a', agent('claude', 'ended'))] }).mood).toBe('loaf')
+    expect(mood({ devices: [dev(true)], live: [sess('a', agent('shell', 'starting'))] })).toEqual({ mood: 'loaf', line: '1 session active' })
+    expect(mood({ devices: [dev(true)], live: [sess('a', agent('claude', 'ended')), sess('b', agent('agy', 'idle'))] })).toEqual({
+      mood: 'loaf',
+      line: '2 sessions active',
+    })
+    expect(mood({ devices: [dev(true)], live: [], viewing: true })).toEqual({ mood: 'loaf', line: 'Viewing history' })
     expect(mood({ devices: [dev(true)], live: [] })).toEqual({ mood: 'sleepy', line: 'Nothing running' })
   })
 })

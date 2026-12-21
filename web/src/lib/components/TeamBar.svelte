@@ -1,8 +1,9 @@
 <script lang="ts">
   import { app, type Dev } from '../state.svelte'
+  import { dialog } from '../dialog.svelte'
   import { completeRemoteHandoff, dispatchRemoteHandoff, findTargetDevice, isActionableRemote } from '../relay'
   import { agentStateText, ago, kindShort, waitingLabel, waitingText, waitsFor } from '../sessions'
-  import { ORCHESTRATOR, inOrder, placed, teamProblem, tidy, withBriefs } from '../team'
+  import { ORCHESTRATOR, architecture, inOrder, placed, teamProblem, tidy, withBriefs } from '../team'
   import { canClear } from '../clear'
   import type { Agent, Handoff, Member, Session, Tokens } from '../types'
   import ContextMeter from './ContextMeter.svelte'
@@ -153,8 +154,11 @@
   let editOpen = $state(false)
   let draftMembers = $state<Member[]>([])
   let draftClaudeAuto = $state(false)
+  let draftPlanFirst = $state(false)
+  let draftBlueprint = $state('')
   let draftRenames = $state<Record<string, string>>({})
   let savingTeam = $state(false)
+  let savingBlueprint = $state(false)
   let teamErr = $state('')
   const sessionProject = $derived(dev.projects?.find((p) => p.id === s.project))
   const isGit = $derived(sessionProject ? sessionProject.vcs === 'git' : true)
@@ -178,9 +182,44 @@
   function openEditTeam() {
     draftMembers = (placed(team.members) ? team.members : tidy(team.members)).map((m) => ({ ...m }))
     draftClaudeAuto = !!team.claude_auto
+    draftPlanFirst = !!team.plan_first
+    draftBlueprint = team.blueprint ?? ''
     draftRenames = {}
     teamErr = ''
     editOpen = true
+  }
+
+  async function saveSessionBlueprint() {
+    if (savingBlueprint || dev.online === false) return
+    const name = await dialog.text({
+      title: 'Save as a blueprint',
+      body: 'The roles, who reports to whom and their instructions. No goal and no project.',
+      input: team.blueprint || s.title || '',
+      ok: 'Save',
+    })
+    const trimmed = name?.trim()
+    if (!trimmed) return
+    savingBlueprint = true
+    error = ''
+    try {
+      const existing = (await dev.api.blueprints().catch(() => [])).find((b) => b.name === trimmed)
+      let updateId: string | undefined
+      if (existing) {
+        const replace = await dialog.confirm({
+          title: `Update “${existing.name}”?`,
+          body: 'A blueprint with this name already exists on this device. Replace it with this session’s workflow?',
+          ok: 'Update',
+        })
+        if (!replace) return
+        updateId = existing.id
+      }
+      const b = await dev.api.saveBlueprint({ name: trimmed, team: architecture({ ...team, members: chart }) }, updateId)
+      app.notify(updateId ? `Updated blueprint “${b.name}”` : `Saved blueprint “${b.name}”`, 'happy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      savingBlueprint = false
+    }
   }
 
   async function saveLiveTeam() {
@@ -192,8 +231,8 @@
         {
           members: draftMembers,
           claude_auto: draftClaudeAuto || undefined,
-          plan_first: team.plan_first || undefined,
-          blueprint: team.blueprint || undefined,
+          plan_first: draftPlanFirst || undefined,
+          blueprint: draftBlueprint || undefined,
         },
         isGit,
       )
@@ -334,6 +373,14 @@
       }}
     >
       Board{#if notes.length} ({notes.length}){/if}
+    </button>
+    <button
+      class="edit-btn"
+      title="Save this workflow as a reusable blueprint"
+      disabled={dev.online === false || savingBlueprint}
+      onclick={saveSessionBlueprint}
+    >
+      <Icon name="workflow" size={12} /> Save blueprint
     </button>
     <button class="edit-btn" title="Edit team roles and org chart" disabled={dev.online === false} onclick={openEditTeam}>
       <Icon name="pencil" size={12} /> Edit team
@@ -513,7 +560,19 @@
       <button class="btn icon" title="Close" onclick={() => (editOpen = false)}><Icon name="x" /></button>
     </div>
     <div class="edit-body scroll">
-      <TeamEditor {dev} project={s.project} {isGit} oninitgit={initLocalGit} live bind:members={draftMembers} bind:claudeAuto={draftClaudeAuto} bind:renames={draftRenames} />
+      <TeamEditor
+        {dev}
+        project={s.project}
+        {isGit}
+        oninitgit={initLocalGit}
+        live
+        suggestedName={s.title}
+        bind:members={draftMembers}
+        bind:claudeAuto={draftClaudeAuto}
+        bind:planFirst={draftPlanFirst}
+        bind:blueprint={draftBlueprint}
+        bind:renames={draftRenames}
+      />
       {#if teamErr}<p class="error">{teamErr}</p>{/if}
     </div>
     <div class="edit-foot">
