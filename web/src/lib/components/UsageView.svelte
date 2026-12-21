@@ -4,6 +4,7 @@
   import { ago, kindLabel } from '../sessions'
   import type { QuotaWindow, UsageReport } from '../types'
   import { fill, level, parsePct, pct, poolName, resetsIn, tokenCount } from '../usage'
+  import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
 
@@ -106,7 +107,7 @@
             <button class="task" onclick={() => (app.route = { name: 'session', device: d.url, id: t.session })}>
               <span class="main">
                 <span class="name">{t.title || 'Untitled'}</span>
-                <span class="muted small">{kindLabel[a.kind] ?? a.kind} · {t.project}{a.worktree ? ` · ${a.worktree}` : ''}</span>
+                <span class="muted small sub-line"><AgentIcon kind={a.kind} size={13} /> {kindLabel[a.kind] ?? a.kind} · {t.project}{a.worktree ? ` · ${a.worktree}` : ''}</span>
               </span>
               <span class="meter {level(a)}">
                 <span class="bar"><span style:width="{fill(a.usage.share_5h, a.budget) * 100}%"></span></span>
@@ -264,6 +265,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-weight: 650;
+  }
+  .sub-line {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
   .meter {
     display: flex;

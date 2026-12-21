@@ -2,9 +2,10 @@
   import Loading from './Loading.svelte'
   import { untrack } from 'svelte'
   import { app, type Dev } from '../state.svelte'
-  import { kindLabel, kindShort } from '../sessions'
+  import { kindLabel } from '../sessions'
   import type { Member, Project } from '../types'
   import { brief, fromTemplate, teamProblem, templates, withBriefs } from '../team'
+  import AgentIcon from './AgentIcon.svelte'
   import AgentSpec from './AgentSpec.svelte'
   import DeviceResources from './DeviceResources.svelte'
   import Icon from './Icon.svelte'
@@ -242,14 +243,14 @@
         <div class="chips">
           {#each available as k (k)}
             <button class="chip" class:sel={kinds.includes(k)} onclick={() => toggle(k)}>
-              <span class="mono">{kindShort[k] ?? k}</span>{kindLabel[k] ?? k}
+              <AgentIcon kind={k} size={16} />{kindLabel[k] ?? k}
             </button>
           {/each}
         </div>
         {#if dev}
           {#each kinds.filter((k) => k !== 'shell' && specs[k]) as k (k)}
             <div class="spec">
-              {#if kinds.filter((k) => k !== 'shell').length > 1}<span class="muted small">{kindLabel[k] ?? k}</span>{/if}
+              {#if kinds.filter((k) => k !== 'shell').length > 1}<span class="muted small spec-head"><AgentIcon kind={k} size={13} />{kindLabel[k] ?? k}</span>{/if}
               <AgentSpec {dev} kind={k} bind:model={specs[k].model} bind:effort={specs[k].effort} bind:mode={specs[k].mode} />
             </div>
           {/each}
@@ -418,15 +419,8 @@
     color: var(--fg-soft);
     font-weight: 650;
   }
-  .chip .mono {
-    font-size: 11px;
-    color: var(--muted);
-  }
   .chip.sel {
     border-color: var(--ink);
-    color: var(--fg);
-  }
-  .chip.sel .mono {
     color: var(--fg);
   }
   .error {
@@ -459,6 +453,11 @@
     flex-direction: column;
     gap: 4px;
     margin-top: 4px;
+  }
+  .spec-head {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
   textarea.field {
     resize: vertical;

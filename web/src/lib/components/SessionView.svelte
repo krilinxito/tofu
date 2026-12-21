@@ -4,7 +4,7 @@
   import { widths } from '../widths.svelte'
   import { app } from '../state.svelte'
   import { ROW } from '../keys'
-  import { agentStateText, ago, hasReader, kindLabel, kindShort, sessionTitle, since, waitingLabel } from '../sessions'
+  import { agentStateText, ago, hasReader, kindLabel, sessionTitle, since, waitingLabel } from '../sessions'
   import type { Agent } from '../types'
   import { modelText } from '../usage'
   import { pct } from '../usage'
@@ -12,6 +12,7 @@
   import { canClear, clearAsk, clearCommand } from '../clear'
   import { downloadMarkdown, exportFilename, transcriptToMarkdown } from '../exportChat'
   import AddAgent from './AddAgent.svelte'
+  import AgentIcon from './AgentIcon.svelte'
   import BudgetMeter from './BudgetMeter.svelte'
   import Cat from './Cat.svelte'
   import ContextMeter from './ContextMeter.svelte'
@@ -407,10 +408,10 @@
             <p class="muted">No agents running</p>
             <div class="starts">
               {#each dev.info?.agents ?? [] as k (k)}
-                <button class="btn" onclick={() => addAgent(k)}><Icon name="plus" size={14} />{kindLabel[k] ?? k}</button>
+                <button class="btn" onclick={() => addAgent(k)}><AgentIcon kind={k} size={14} />{kindLabel[k] ?? k}</button>
               {/each}
               {#each resumable as a (a.id)}
-                <button class="btn" onclick={() => resume(a)}><Icon name="play" size={13} />Resume {kindLabel[a.kind] ?? a.kind}</button>
+                <button class="btn" onclick={() => resume(a)}><Icon name="play" size={13} /><AgentIcon kind={a.kind} size={14} />Resume {kindLabel[a.kind] ?? a.kind}</button>
               {/each}
             </div>
           </div>
@@ -424,12 +425,12 @@
                 <span class="muted small">{ago(req.at)}</span>
               </div>
               {#if req.reason}<p class="req-reason">{req.reason}</p>{/if}
-              <p class="muted small req-roles">
-                Roles: {req.team.members
-                  .filter((m) => m.role !== 'orchestrator')
-                  .map((m) => `${m.role} (${kindShort[m.kind] ?? m.kind})`)
-                  .join(' · ')}
-              </p>
+              <div class="muted small req-roles">
+                <span>Roles:</span>
+                {#each req.team.members.filter((m) => m.role !== 'orchestrator') as m (m.role)}
+                  <span class="req-role-chip"><AgentIcon kind={m.kind} size={13} /> {m.role}</span>
+                {/each}
+              </div>
               <div class="req-actions">
                 <button class="btn primary" disabled={approvingTeam} onclick={() => decideTeamStart(true)}>Approve</button>
                 <button class="btn" disabled={approvingTeam} onclick={() => decideTeamStart(true, true)}>Always allow</button>
@@ -466,7 +467,7 @@
                     onclick={() => select(a.id, true)}
                   >
                     <Dot state={a.state} attention={a.attention} waiting={waitingLabel(a)} {away} />
-                    <span class="mono kind">{kindShort[a.kind] ?? a.kind}</span>
+                    <span class="kind"><AgentIcon kind={a.kind} size={14} /></span>
                     <span class="label">{names[a.id]}</span>
                     {#if a.state === 'needs_input'}<span class="needs-tag">Needs you</span>{/if}
                   </button>
@@ -485,7 +486,7 @@
                   <div class="menu surface" role="menu">
                     {#each dev.info?.agents ?? [] as k (k)}
                       <button role="menuitem" onclick={() => addAgent(k)}>
-                        <span class="mono kind">{kindShort[k] ?? k}</span>{kindLabel[k] ?? k}
+                        <span class="kind"><AgentIcon kind={k} size={15} /></span>{kindLabel[k] ?? k}
                       </button>
                     {/each}
                     {#each resumable as a (a.id)}
@@ -858,7 +859,24 @@
     text-overflow: ellipsis;
   }
   .tab .kind {
+    display: inline-flex;
+    align-items: center;
     width: auto;
+  }
+  .req-roles {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .req-role-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+    color: var(--fg);
   }
   .needs-tag {
     font-size: 11px;

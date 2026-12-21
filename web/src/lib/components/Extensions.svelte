@@ -3,6 +3,7 @@
   import { app, type Dev } from '../state.svelte'
   import { agentLabel, canReceive, placeKey, rows, typeLabel, typeOrder, type Cell, type Place, type Row } from '../extensions'
   import type { ExtItem } from '../types'
+  import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import CreateSkillDialog from './CreateSkillDialog.svelte'
   import ExtDialog from './ExtDialog.svelte'
@@ -97,7 +98,7 @@
                     <th></th>
                     {#each places as p (placeKey(p))}
                       <th>
-                        <span class="agent">{agentLabel[p.agent] ?? p.agent}</span>
+                        <span class="agent"><AgentIcon kind={p.agent} size={15} /> {agentLabel[p.agent] ?? p.agent}</span>
                         {#if many}<span class="dev muted">{p.devName}</span>{/if}
                       </th>
                     {/each}
@@ -249,6 +250,12 @@
     text-align: center;
     white-space: nowrap;
     vertical-align: bottom;
+  }
+  th .agent {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
   }
   th .dev {
     display: block;

@@ -5,6 +5,7 @@
   import { kindLabel } from '../sessions'
   import type { Card, CardStatus, Project } from '../types'
   import { parsePct } from '../usage'
+  import AgentIcon from './AgentIcon.svelte'
   import Icon from './Icon.svelte'
 
   // A card: its title, column, milestone and notes, and the button that
@@ -161,7 +162,7 @@
           {#if kinds.length > 1}
             <div class="tabs small-tabs">
               {#each kinds as k (k)}
-                <button class:sel={kind === k} onclick={() => (kind = k)}>{kindLabel[k] ?? k}</button>
+                <button class:sel={kind === k} onclick={() => (kind = k)}><AgentIcon kind={k} size={14} />{kindLabel[k] ?? k}</button>
               {/each}
             </div>
           {/if}
@@ -191,7 +192,7 @@
     <span class="grow"></span>
     {#if card && status !== 'done'}
       <button class="btn" disabled={busy || !title.trim() || !kind || parsePct(warn) === null || parsePct(stop) === null} onclick={begin}>
-        Start {kindLabel[kind] ?? kind}
+        <AgentIcon kind={kind} size={14} /> Start {kindLabel[kind] ?? kind}
       </button>
     {/if}
     <button class="btn primary" disabled={busy || !title.trim() || !changed} onclick={save}>{card ? 'Save' : 'Add card'}</button>
@@ -316,6 +317,11 @@
     align-items: center;
     gap: 14px;
     flex-wrap: wrap;
+  }
+  .small-tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
   }
   .check {
     display: flex;

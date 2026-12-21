@@ -2,7 +2,7 @@
   import { untrack } from 'svelte'
   import { app, type Dev } from '../state.svelte'
   import { dialog } from '../dialog.svelte'
-  import { kindLabel, kindShort } from '../sessions'
+  import { kindLabel } from '../sessions'
   import {
     MAX_CONTEXT,
     MAX_MEMBERS,
@@ -26,6 +26,7 @@
     withoutRole,
   } from '../team'
   import type { Blueprint, Member } from '../types'
+  import AgentIcon from './AgentIcon.svelte'
   import AgentSpec from './AgentSpec.svelte'
   import Icon from './Icon.svelte'
   import TeamGraph from './TeamGraph.svelte'
@@ -445,7 +446,7 @@
       {@const i = members.indexOf(sel)}
       <div class="detail">
         <div class="dhead">
-          <span class="kind mono">{kindShort[sel.kind] ?? sel.kind}</span>
+          <span class="kind" title={kindLabel[sel.kind] ?? sel.kind}><AgentIcon kind={sel.kind} size={16} /></span>
           {#if top}
             <span class="role">Orchestrator</span>
           {:else}
@@ -460,7 +461,9 @@
         </div>
         <div class="kinds">
           {#each kinds as k (k)}
-            <button class:sel={sel.kind === k} onclick={() => update(sel.role, { kind: k, model: undefined, effort: undefined, mode: undefined })}>{kindLabel[k] ?? k}</button>
+            <button class:sel={sel.kind === k} onclick={() => update(sel.role, { kind: k, model: undefined, effort: undefined, mode: undefined })}>
+              <AgentIcon kind={k} size={14} />{kindLabel[k] ?? k}
+            </button>
           {/each}
         </div>
         <AgentSpec {dev} kind={sel.kind} bind:model={members[i].model} bind:effort={members[i].effort} bind:mode={members[i].mode} />
@@ -638,7 +641,7 @@
 
 {#snippet card(m: Member)}
   <span class="nname">
-    <span class="mono kind">{kindShort[m.kind] ?? m.kind}</span>
+    <span class="kind" title={kindLabel[m.kind] ?? m.kind}><AgentIcon kind={m.kind} size={14} /></span>
     <span class="rname">{m.role === ORCHESTRATOR ? 'Orchestrator' : m.role}</span>
     {#if m.device}<span class="dev-badge" title="Runs on {m.device}"><Icon name="laptop" size={10} /> {m.device}</span>{/if}
     {#if m.worktree}<span class="flag" title="Runs in its own git worktree">wt</span>{/if}
@@ -851,7 +854,10 @@
   }
   .kinds button,
   .seg button {
-    padding: 3px 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
     border: 0;
     border-radius: 999px;
     background: none;

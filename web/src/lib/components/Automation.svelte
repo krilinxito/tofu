@@ -5,6 +5,7 @@
   import { kindLabel, since } from '../sessions'
   import { brief, withBriefs } from '../team'
   import type { Blueprint, Cron, CronRun, Project, Team } from '../types'
+  import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
@@ -471,7 +472,13 @@
                   </span>
                   <span class="dot">·</span>
                   <span class="meta-item">
-                    <Icon name={c.team ? 'network' : 'bot'} size={13} />
+                    {#if c.team}
+                      <Icon name="network" size={13} />
+                    {:else if c.kind}
+                      <AgentIcon kind={c.kind} size={13} />
+                    {:else}
+                      <Icon name="bot" size={13} />
+                    {/if}
                     <span>{modeSummary(c)}</span>
                   </span>
                 </div>

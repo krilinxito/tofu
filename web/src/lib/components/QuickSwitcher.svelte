@@ -3,6 +3,7 @@
   import { app } from '../state.svelte'
   import { ago, sessionTitle } from '../sessions'
   import { filterSwitchItems, type SwitchItem } from '../switcher'
+  import AgentIcon from './AgentIcon.svelte'
   import Icon from './Icon.svelte'
 
   // Global Quick Switcher (Ctrl+K): jump to any live or history session,
@@ -89,6 +90,7 @@
     ]
 
     for (const s of app.sessions.live) {
+      const lead = !s.team ? (s.agents.find((a) => a.state !== 'ended' && a.kind !== 'shell') ?? s.agents[0]) : undefined
       out.push({
         id: `live:${s.device}:${s.id}`,
         kind: 'live',
@@ -96,6 +98,7 @@
         subtitle: [s.project, multi ? devName(s.device) : '', ago(s.updated_at)].filter(Boolean).join(' · '),
         keywords: [s.project, s.team?.blueprint ?? '', ...s.agents.map((a) => a.kind)].join(' '),
         icon: s.team ? 'network' : 'message-circle',
+        agentKind: lead?.kind,
         badge: 'live',
         run: () => (app.route = { name: 'session', device: s.device, id: s.id }),
       })
@@ -117,6 +120,7 @@
     }
 
     for (const s of app.sessions.history) {
+      const lead = !s.team ? (s.agents.find((a) => a.kind !== 'shell') ?? s.agents[0]) : undefined
       out.push({
         id: `hist:${s.device}:${s.id}`,
         kind: 'history',
@@ -124,6 +128,7 @@
         subtitle: [s.project, multi ? devName(s.device) : '', ago(s.ended_at ?? s.updated_at)].filter(Boolean).join(' · '),
         keywords: [s.project, s.team?.blueprint ?? '', 'history'].join(' '),
         icon: s.team ? 'network' : 'message-circle',
+        agentKind: lead?.kind,
         badge: 'history',
         run: () => (app.route = { name: 'session', device: s.device, id: s.id }),
       })
@@ -188,7 +193,9 @@
         onmouseenter={() => (index = i)}
         onclick={() => choose(it)}
       >
-        <span class="ico"><Icon name={it.icon} size={15} /></span>
+        <span class="ico">
+          {#if it.agentKind}<AgentIcon kind={it.agentKind} size={15} />{:else}<Icon name={it.icon} size={15} />{/if}
+        </span>
         <span class="main">
           <span class="t">{it.title}</span>
           <span class="sub muted">{it.subtitle}</span>

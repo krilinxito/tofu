@@ -10,6 +10,7 @@ export interface SwitchItem {
   subtitle: string
   keywords?: string
   icon: IconName
+  agentKind?: string
   badge?: string
   run: () => void
 }

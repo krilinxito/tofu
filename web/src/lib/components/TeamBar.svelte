@@ -2,10 +2,11 @@
   import { app, type Dev } from '../state.svelte'
   import { dialog } from '../dialog.svelte'
   import { completeRemoteHandoff, dispatchRemoteHandoff, findTargetDevice, isActionableRemote } from '../relay'
-  import { agentStateText, ago, kindShort, waitingLabel, waitingText, waitsFor } from '../sessions'
+  import { agentStateText, ago, kindLabel, waitingLabel, waitingText, waitsFor } from '../sessions'
   import { ORCHESTRATOR, architecture, inOrder, placed, teamProblem, tidy, withBriefs } from '../team'
   import { canClear } from '../clear'
   import type { Agent, Handoff, Member, Session, Tokens } from '../types'
+  import AgentIcon from './AgentIcon.svelte'
   import ContextMeter from './ContextMeter.svelte'
   import Dot from './Dot.svelte'
   import Icon from './Icon.svelte'
@@ -623,7 +624,7 @@
   {@const turnTok = mine.reduce((n, a) => n + sumTok(a.turn_tokens), 0)}
   {@const runningCmd = mine.find((a) => a.waiting_cmd)?.waiting_cmd ?? ''}
   <span class="nname">
-    <span class="mono kind">{kindShort[m.kind] ?? m.kind}</span>
+    <span class="kind" title={kindLabel[m.kind] ?? m.kind}><AgentIcon kind={m.kind} size={14} /></span>
     <span class="rname">{top ? 'Orchestrator' : roleName(m.role)}</span>
     {#if m.device}<span class="dev-pill" title="Runs on {m.device}"><Icon name="laptop" size={10} /> {m.device}</span>{/if}
     {#if asks}<span class="flag ask-flag" title="An agent of this role asks you something: tap to answer">asks you</span>
@@ -1025,8 +1026,9 @@
     font-weight: 750;
   }
   .kind {
-    font-size: 10.5px;
-    color: var(--muted);
+    display: inline-flex;
+    align-items: center;
+    color: var(--fg-soft);
   }
   .small {
     font-size: 11px;

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { app } from '../state.svelte'
-  import { ago, isWaiting, kindShort, liveAgents, sessionTitle, sessionWaitingLabel, type DeviceSession } from '../sessions'
+  import { ago, isWaiting, kindLabel, liveAgents, sessionTitle, sessionWaitingLabel, type DeviceSession } from '../sessions'
+  import AgentIcon from './AgentIcon.svelte'
   import Dot from './Dot.svelte'
 
   // One session in a list (sidebar, a project's sessions): title, its agents,
@@ -19,7 +20,9 @@
     <span class="name">{sessionTitle(s)}</span>
     <span class="meta">
       {#each s.ended_at ? s.agents.filter((a) => a.kind !== 'shell') : liveAgents(s) as a (a.id)}
-        <span class="kind" class:busy={a.state === 'working' && !isWaiting(a) && !away}>{kindShort[a.kind] ?? a.kind}</span>
+        <span class="kind" class:busy={a.state === 'working' && !isWaiting(a) && !away} title={kindLabel[a.kind] ?? a.kind}>
+          <AgentIcon kind={a.kind} size={13} busy={a.state === 'working' && !isWaiting(a) && !away} />
+        </span>
       {/each}
       {#if where}<span class="muted">{where}</span>{/if}
     </span>
@@ -62,14 +65,15 @@
   }
   .meta {
     display: flex;
+    align-items: center;
     gap: 6px;
     font-size: 12px;
     white-space: nowrap;
     overflow: hidden;
   }
   .kind {
-    font-family: var(--font-mono);
-    font-size: 11px;
+    display: inline-flex;
+    align-items: center;
     color: var(--fg-soft);
   }
   .kind.busy {

@@ -3,6 +3,7 @@
   import { hasReader, kindLabel } from '../sessions'
   import type { Agent, Budget, Project } from '../types'
   import { parsePct, validWorktree, worktreeSlug } from '../usage'
+  import AgentIcon from './AgentIcon.svelte'
   import AgentSpec from './AgentSpec.svelte'
   import Icon from './Icon.svelte'
 
@@ -86,7 +87,7 @@
   <header>
     <div class="tabs">
       {#each kinds as k (k)}
-        <button class:sel={kind === k} onclick={() => (kind = k)}>{kindLabel[k] ?? k}</button>
+        <button class:sel={kind === k} onclick={() => (kind = k)}><AgentIcon kind={k} size={14} />{kindLabel[k] ?? k}</button>
       {/each}
     </div>
     <button class="btn icon" title="Close" onclick={onclose}><Icon name="x" /></button>
@@ -199,6 +200,9 @@
     overflow-x: auto;
   }
   .tabs button {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     padding: 6px 12px;
     border: 0;
     border-radius: 999px;

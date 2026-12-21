@@ -1,9 +1,10 @@
 <script lang="ts">
   import { app, type Dev } from '../state.svelte'
   import { collectInbox, completeRemoteHandoff, dispatchRemoteHandoff, type InboxItem } from '../relay'
-  import { ago, kindLabel, kindShort, sessionTitle } from '../sessions'
+  import { ago, kindLabel, sessionTitle } from '../sessions'
   import { ORCHESTRATOR } from '../team'
   import type { Agent, Handoff, Session } from '../types'
+  import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
 
@@ -183,12 +184,9 @@
               </div>
               <div class="meta muted small">
                 <span>{sessionTitle(item.session)}</span>
-                <span>
-                  {req.team.members
-                    .filter((m) => m.role !== 'orchestrator')
-                    .map((m) => `${m.role} (${kindShort[m.kind] ?? m.kind})`)
-                    .join(' · ')}
-                </span>
+                {#each req.team.members.filter((m) => m.role !== 'orchestrator') as m (m.role)}
+                  <span class="agent-pill"><AgentIcon kind={m.kind} size={13} /> {m.role}</span>
+                {/each}
               </div>
               {#if req.reason}<p class="preview">{req.reason}</p>{/if}
               <div class="actions">
@@ -220,7 +218,7 @@
               </div>
               <div class="meta muted small">
                 <span>{sessionTitle(item.session)}</span>
-                <span class="mono">{kindShort[h.kind] ?? h.kind}</span>
+                <span class="agent-pill"><AgentIcon kind={h.kind} size={13} /> {kindLabel[h.kind] ?? h.kind}</span>
               </div>
               {#if editing[key] !== undefined}
                 <textarea class="field task-edit" rows="4" aria-label="Edit task" bind:value={editing[key]}></textarea>
@@ -265,7 +263,7 @@
               </div>
               <div class="meta muted small">
                 <span>{sessionTitle(item.session)}</span>
-                <span class="mono">{kindShort[h.kind] ?? h.kind}</span>
+                <span class="agent-pill"><AgentIcon kind={h.kind} size={13} /> {kindLabel[h.kind] ?? h.kind}</span>
               </div>
               {#if !item.target}
                 <div class="warn">
@@ -317,7 +315,7 @@
               </div>
               <div class="meta muted small">
                 <span>{sessionTitle(item.session)}</span>
-                <span class="mono">{kindShort[a.kind] ?? a.kind}</span>
+                <span class="agent-pill"><AgentIcon kind={a.kind} size={13} /> {kindLabel[a.kind] ?? a.kind}</span>
                 {#if a.task}<span>· {a.task}</span>{/if}
               </div>
               <div class="actions">
@@ -337,7 +335,7 @@
               </div>
               <div class="meta muted small">
                 <span>{sessionTitle(item.session)}</span>
-                <span class="mono">{kindShort[a.kind] ?? a.kind}</span>
+                <span class="agent-pill"><AgentIcon kind={a.kind} size={13} /> {kindLabel[a.kind] ?? a.kind}</span>
                 {#if a.task}<span>· {a.task}</span>{/if}
               </div>
               <div class="actions">
@@ -544,6 +542,15 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
+  }
+  .agent-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--bg-hover);
+    color: var(--fg);
   }
   .warn {
     display: flex;

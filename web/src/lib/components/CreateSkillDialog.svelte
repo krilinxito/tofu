@@ -3,6 +3,7 @@
   import { app, type Dev } from '../state.svelte'
   import { kindLabel } from '../sessions'
   import type { Blueprint } from '../types'
+  import AgentIcon from './AgentIcon.svelte'
   import AgentSpec from './AgentSpec.svelte'
   import Icon from './Icon.svelte'
 
@@ -163,7 +164,7 @@
                 effort = ''
                 mode = ''
               }}
-            >{kindLabel[k] ?? k}</button>
+            ><AgentIcon kind={k} size={14} />{kindLabel[k] ?? k}</button>
           {/each}
         </div>
         <AgentSpec {dev} {kind} bind:model bind:effort bind:mode />
@@ -268,6 +269,11 @@
   .field-group {
     display: flex;
     flex-direction: column;
+    gap: 6px;
+  }
+  .seg button {
+    display: inline-flex;
+    align-items: center;
     gap: 6px;
   }
   textarea.field {
