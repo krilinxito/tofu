@@ -98,6 +98,8 @@ func runTeam(args []string) error {
 		fmt.Printf("%s: %s, task for %s%s\n", h.ID, h.State, h.Role, suffix)
 		if h.State == session.HandApproval {
 			fmt.Println("It waits for the user to approve it. `tofu team wait` follows it.")
+		} else if h.State == session.HandPaused {
+			fmt.Println("Team is paused by the user. `tofu team wait` holds until they resume.")
 		}
 		return nil
 	case args[0] == "wait":
@@ -466,7 +468,11 @@ func (t teamClient) do(method, path string, body, out any) error {
 }
 
 func printTeam(w io.Writer, v session.TeamView) {
-	fmt.Fprintf(w, "You are the %s.\n\nRoles\n", v.Me)
+	fmt.Fprintf(w, "You are the %s.\n", v.Me)
+	if v.Team.Paused {
+		fmt.Fprintln(w, "Status: PAUSED by the user (human intervention in progress; new tasks wait until resumed).")
+	}
+	fmt.Fprintln(w, "\nRoles")
 	tw := tabwriter.NewWriter(w, 2, 4, 2, ' ', 0)
 	for _, m := range v.Team.Members {
 		model := m.Model
@@ -582,6 +588,8 @@ func printWait(w io.Writer, h session.Handoff, reply string, full bool) {
 		}
 	case session.HandApproval:
 		fmt.Fprintf(w, "%s still waits for the user to approve it. Wait again later.\n", h.ID)
+	case session.HandPaused:
+		fmt.Fprintf(w, "%s: held while the team is paused by the user. Run tofu team wait %s again once resumed.\n", h.ID, h.ID)
 	case session.HandEnded:
 		fmt.Fprintf(w, "%s: the %s's agent ended before finishing.\n", h.ID, h.Role)
 	case session.HandRefused:

@@ -144,4 +144,24 @@ func TestTeamRoutes(t *testing.T) {
 		t.Fatalf("team note delete: %v %d", err, res.StatusCode)
 	}
 	res.Body.Close()
+
+	// Soft pause / resume via API.
+	var pausedView session.View
+	if code := e.do(t, "POST", "/sessions/"+created.Session.ID+"/team/pause", map[string]any{"paused": true}, &pausedView); code != 200 || pausedView.Team == nil || !pausedView.Team.Paused {
+		t.Fatalf("pause team: %d %+v", code, pausedView.Team)
+	}
+	res, err = internal("POST", "/internal/team/ask", map[string]string{"to": "reviewer", "text": "Queued while paused"}, key)
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("ask while paused: %v %d", err, res.StatusCode)
+	}
+	var ph session.Handoff
+	json.NewDecoder(res.Body).Decode(&ph)
+	res.Body.Close()
+	if ph.State != session.HandPaused {
+		t.Fatalf("expected HandPaused, got %+v", ph)
+	}
+	var resumedView session.View
+	if code := e.do(t, "POST", "/sessions/"+created.Session.ID+"/team/pause", map[string]any{"paused": false}, &resumedView); code != 200 || resumedView.Team == nil || resumedView.Team.Paused {
+		t.Fatalf("resume team: %d %+v", code, resumedView.Team)
+	}
 }

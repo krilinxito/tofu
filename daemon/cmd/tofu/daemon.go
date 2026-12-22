@@ -19,6 +19,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/config"
 	"github.com/krilinxito/tofu/daemon/internal/cron"
 	"github.com/krilinxito/tofu/daemon/internal/ext"
+	"github.com/krilinxito/tofu/daemon/internal/integrate"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/notify"
 	"github.com/krilinxito/tofu/daemon/internal/paired"
@@ -134,6 +135,11 @@ func runDaemon(args []string) error {
 		if e.cfg.AgentEnabled(name) {
 			cmds[name] = resolveAgentCommand(e.cfg, name, defaultCommands[name])
 			agents = append(agents, name)
+		}
+	}
+	if installed := integrate.EnsureDefaultSkills(userHome(), os.Getenv("CLAUDE_CONFIG_DIR"), agents); len(installed) > 0 {
+		for _, ch := range installed {
+			slog.Info("installed default tofu skill", "path", ch.Path)
 		}
 	}
 	set, err := settings.New(ctx, st, e.cfg)

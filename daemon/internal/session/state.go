@@ -411,6 +411,9 @@ func (r *Registry) giveTask(a store.Agent) {
 	if !ok || a.State != StateIdle {
 		return
 	}
+	if a.Role != "" && a.Role != store.Orchestrator && r.isTeamPaused(context.Background(), a.SessionID) {
+		return
+	}
 	if oldConv, clearing := r.clearing[a.ID]; clearing {
 		if a.Conversation == oldConv {
 			return

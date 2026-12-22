@@ -817,3 +817,71 @@ func TestTeamNotesOwnsAndFreshDefault(t *testing.T) {
 	}
 	typed(t, f, ui, "text:/clear")
 }
+
+func TestTeamSoftPause(t *testing.T) {
+	r, f, _, c := setup(t)
+	v, err := r.Create(ctx, CreateOpts{Project: "proj", Team: team(false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := v.Agents[0]
+	okey := keyOf(t, f, o)
+
+	// Start a frontend worker on an active handoff.
+	h1, err := r.Ask(ctx, o.ID, okey, "frontend", "Build login form")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w1 := agentOf(t, r, v.ID, h1.To)
+	observe(t, r, c, w1.ID, agent.Registered, agent.Prompted)
+
+	// Soft-pause the team so the user can intervene calmly.
+	pv, err := r.SetTeamPaused(ctx, v.ID, true)
+	if err != nil || !pv.Team.Paused {
+		t.Fatalf("pause: %+v %v", pv.Team, err)
+	}
+
+	// While paused, stopping/finishing a turn on w1 does NOT close h1 as HandDone.
+	observe(t, r, c, w1.ID, agent.TurnDone)
+	tv, err := r.Team(ctx, o.ID, okey)
+	if err != nil || !tv.Team.Paused {
+		t.Fatalf("team view while paused: %+v %v", tv.Team, err)
+	}
+	if tv.Handoffs[0].State == HandDone {
+		t.Fatalf("handoff closed prematurely while paused: %+v", tv.Handoffs[0])
+	}
+
+	// New delegations from orchestrator are queued as HandPaused without starting agents.
+	h2, err := r.Ask(ctx, o.ID, okey, "reviewer", "Check auth")
+	if err != nil || h2.State != HandPaused || h2.To != "" {
+		t.Fatalf("ask while paused: %+v %v", h2, err)
+	}
+	// Clear / Stop are refused while paused.
+	if err := r.ClearMember(ctx, o.ID, okey, w1.ID); !errors.Is(err, errs.Conflict) {
+		t.Fatalf("clear while paused: %v", err)
+	}
+	if err := r.StopMember(ctx, o.ID, okey, w1.ID); !errors.Is(err, errs.Conflict) {
+		t.Fatalf("stop while paused: %v", err)
+	}
+
+	// Resume releases queued handoffs (Claude without auto goes to HandApproval)
+	// and settles w1's idle handoff cleanly to HandDone.
+	rv, err := r.SetTeamPaused(ctx, v.ID, false)
+	if err != nil || rv.Team.Paused {
+		t.Fatalf("resume: %+v %v", rv.Team, err)
+	}
+	tv, err = r.Team(ctx, o.ID, okey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states := map[string]string{}
+	for _, h := range tv.Handoffs {
+		states[h.ID] = h.State
+	}
+	if states[h1.ID] != HandDone {
+		t.Fatalf("h1 after resume: want %s, got %s", HandDone, states[h1.ID])
+	}
+	if states[h2.ID] != HandApproval {
+		t.Fatalf("h2 (claude) after resume: want %s, got %s", HandApproval, states[h2.ID])
+	}
+}

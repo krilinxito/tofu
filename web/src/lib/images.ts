@@ -33,17 +33,25 @@ function extractMatching(dt: DataTransfer | null | undefined, pred: (f: File) =>
   const seen = new Set<string>()
   const add = (f: File | null) => {
     if (!f || !pred(f)) return
-    const key = `${f.name}:${f.size}:${f.type}:${f.lastModified}`
+    // Chromium/WebView2 stamps a fresh lastModified on clipboard synthetic files,
+    // so deduplicate without lastModified to avoid duplicating pasted images.
+    const key = `${f.name}:${f.size}:${f.type}`
     if (seen.has(key)) return
     seen.add(key)
     out.push(f)
   }
-  if (dt.items) {
+  // Prefer dt.items when it exposes file entries; dt.files mirrors the exact same
+  // clipboard payload with potentially different File instances / timestamps.
+  let hasFileItems = false
+  if (dt.items && dt.items.length > 0) {
     for (const item of Array.from(dt.items)) {
-      if (item.kind === 'file') add(item.getAsFile())
+      if (item.kind === 'file') {
+        hasFileItems = true
+        add(item.getAsFile())
+      }
     }
   }
-  if (dt.files) {
+  if (!hasFileItems && dt.files) {
     for (const file of Array.from(dt.files)) add(file)
   }
   return out

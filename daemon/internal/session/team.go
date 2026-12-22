@@ -31,6 +31,7 @@ import (
 // Handoff states.
 const (
 	HandApproval = "approval"    // waits for the user
+	HandPaused   = "paused"      // held while the team is paused by the user
 	HandRemote   = "remote"      // ready for the user's client to relay to another device
 	HandStarting = "starting"    // its agent is starting; the task goes in once ready
 	HandSent     = "sent"        // typed in, not started yet
@@ -106,7 +107,7 @@ type RelayUpdate struct {
 
 // open reports whether the handoff still holds its agent.
 func (h *Handoff) open() bool {
-	return h.State == HandApproval || h.State == HandRemote || h.State == HandStarting || h.State == HandSent || h.State == HandWorking || h.State == HandNeeds
+	return h.State == HandApproval || h.State == HandPaused || h.State == HandRemote || h.State == HandStarting || h.State == HandSent || h.State == HandWorking || h.State == HandNeeds
 }
 
 const (
@@ -390,6 +391,13 @@ func (r *Registry) AskWithOpts(ctx context.Context, agentID, key string, opts As
 		Role: m.Role, Kind: m.Kind, Device: device, Text: opts.Text, At: now.Unix(),
 		Fresh: fresh, Worktree: opts.Worktree,
 	}
+	if x.Team.Paused {
+		h.State = HandPaused
+		r.keepHandoff(h)
+		r.saveHandoff(ctx, *h)
+		r.publish(ctx, EventUpdated, x.ID)
+		return *h, nil
+	}
 	if h.Kind == "claude" && !x.Team.ClaudeAuto {
 		h.State = HandApproval
 		r.keepHandoff(h)
@@ -616,6 +624,11 @@ func (r *Registry) Approve(ctx context.Context, sessionRef, id string, ok bool, 
 	if x.Team == nil {
 		return *h, fmt.Errorf("%w: this session has no team", errs.Conflict)
 	}
+	if x.Team.Paused {
+		r.hset(func() { h.State = HandPaused })
+		r.saveHandoff(ctx, *h)
+		return *h, nil
+	}
 	m, _ := x.Team.Member(h.Role)
 	if h.To != "" { // the agent it was for may have ended or got busy since
 		if a, err := r.d.Store.GetAgent(ctx, h.To); err != nil || a.EndedAt != 0 {
@@ -777,9 +790,9 @@ func (r *Registry) WaitMany(ctx context.Context, agentID, key string, ids []stri
 				found := false
 				for _, o := range r.handoffs {
 					if o.ID == id && o.Session == x.ID {
-						r.settleHandoff(ctx, o)
+						r.settleHandoff(ctx, o, x.Team.Paused)
 						got[idx], found = *o, true
-						if !o.open() || o.State == HandNeeds {
+						if !o.open() || (!x.Team.Paused && o.State == HandNeeds) {
 							ready++
 						}
 						break
@@ -1028,6 +1041,10 @@ func (r *Registry) TeamMerge(ctx context.Context, agentID, key, target string, r
 		r.mu.Unlock()
 		return project.MergeResult{}, fmt.Errorf("%w: only a lead or the orchestrator can merge worktrees", errs.Forbidden)
 	}
+	if x.Team.Paused {
+		r.mu.Unlock()
+		return project.MergeResult{}, fmt.Errorf("%w: team is paused by the user; wait until they resume", errs.Conflict)
+	}
 	wt, role, err := r.resolveTeamWorktree(ctx, x, target)
 	if err != nil {
 		r.mu.Unlock()
@@ -1172,10 +1189,90 @@ func (r *Registry) UpdateTeam(ctx context.Context, sessionRef string, team store
 			r.saveHandoff(ctx, h)
 		}
 	}
+	team.Paused = x.Team.Paused
 	x.Team = &team
 	x.UpdatedAt = r.d.Now().Unix()
 	if err := r.d.Store.UpdateSession(ctx, x); err != nil {
 		return View{}, err
+	}
+	r.publish(ctx, EventUpdated, x.ID)
+	return r.viewOf(ctx, x)
+}
+
+// isTeamPaused reports whether sessionID has a team that is currently paused.
+func (r *Registry) isTeamPaused(ctx context.Context, sessionID string) bool {
+	x, err := r.d.Store.GetSession(ctx, sessionID)
+	return err == nil && x.Team != nil && x.Team.Paused
+}
+
+// SetTeamPaused toggles soft pause on an orchestra session. While paused,
+// running agents may finish their current turn peacefully, `tofu team wait`
+// holds without closing active handoffs, and new delegations are queued in
+// HandPaused until the user resumes.
+func (r *Registry) SetTeamPaused(ctx context.Context, sessionRef string, paused bool) (View, error) {
+	r.loadHandoffs(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, err := r.resolveSession(ctx, sessionRef)
+	if err != nil {
+		return View{}, err
+	}
+	if x.Team == nil {
+		return View{}, fmt.Errorf("%w: this session has no team", errs.Conflict)
+	}
+	if x.Team.Paused == paused {
+		return r.viewOf(ctx, x)
+	}
+	t := *x.Team
+	t.Paused = paused
+	x.Team = &t
+	x.UpdatedAt = r.d.Now().Unix()
+	if err := r.d.Store.UpdateSession(ctx, x); err != nil {
+		return View{}, err
+	}
+	if !paused {
+		// 1. Release queued HandPaused handoffs.
+		for _, h := range r.handoffs {
+			if h.Session != x.ID || h.State != HandPaused {
+				continue
+			}
+			if h.Kind == "claude" && !x.Team.ClaudeAuto {
+				r.hset(func() { h.State = HandApproval })
+				r.saveHandoff(ctx, *h)
+				continue
+			}
+			m, ok := x.Team.Member(h.Role)
+			if !ok {
+				r.hset(func() { h.State, h.DoneAt = HandCanceled, r.d.Now().Unix() })
+				r.saveHandoff(ctx, *h)
+				continue
+			}
+			if h.To != "" {
+				if a, err := r.d.Store.GetAgent(ctx, h.To); err != nil || a.EndedAt != 0 {
+					r.hset(func() { h.To = "" })
+				}
+			}
+			if err := r.deliverLocked(ctx, x, h, m); err != nil {
+				slog.Warn("deliver paused handoff on resume", "handoff", h.ID, "err", err)
+				continue
+			}
+			r.saveHandoff(ctx, *h)
+		}
+		// 2. Deliver any queued tasks held by giveTask during pause.
+		if agents, err := r.d.Store.ListAgents(ctx, x.ID); err == nil {
+			for _, a := range agents {
+				if a.EndedAt == 0 && a.State == StateIdle {
+					r.giveTask(a)
+				}
+			}
+		}
+		// 3. Settle open handoffs whose workers finished while paused.
+		for _, h := range r.handoffs {
+			if h.Session == x.ID && h.open() {
+				r.settleHandoff(ctx, h, false)
+			}
+		}
+		r.hset(func() {})
 	}
 	r.publish(ctx, EventUpdated, x.ID)
 	return r.viewOf(ctx, x)
@@ -1189,6 +1286,9 @@ func (r *Registry) ClearMember(ctx context.Context, agentID, key, target string)
 	r.mu.Lock()
 	from, x, err := r.teamCaller(ctx, agentID, key)
 	var a store.Agent
+	if err == nil && x.Team.Paused {
+		err = fmt.Errorf("%w: team is paused by the user; wait until they resume", errs.Conflict)
+	}
 	if err == nil {
 		a, err = r.Agent(ctx, x.ID, target)
 		if err == nil && (a.Role == "" || a.ID == from.ID || a.EndedAt != 0) {
@@ -1319,6 +1419,9 @@ func (r *Registry) StopMember(ctx context.Context, agentID, key, target string) 
 	r.mu.Lock()
 	from, x, err := r.teamCaller(ctx, agentID, key)
 	var a store.Agent
+	if err == nil && x.Team.Paused {
+		err = fmt.Errorf("%w: team is paused by the user; wait until they resume", errs.Conflict)
+	}
 	if err == nil {
 		a, err = r.Agent(ctx, x.ID, target)
 		if err == nil && (a.Role == "" || a.ID == from.ID) {
@@ -1357,9 +1460,11 @@ func reportNames(t *store.Team, role string) string {
 	return strings.Join(names, ", ")
 }
 
-// settleHandoff moves a handoff along with its agent's state.
-func (r *Registry) settleHandoff(ctx context.Context, h *Handoff) {
-	if !h.open() || h.State == HandApproval || h.Device != "" || h.To == "" {
+// settleHandoff moves a handoff along with its agent's state. When paused is
+// true (soft pause by the user), an active handoff is never closed as HandDone
+// so the user can stop and converse with the worker without waking waiters.
+func (r *Registry) settleHandoff(ctx context.Context, h *Handoff, paused bool) {
+	if !h.open() || h.State == HandApproval || h.State == HandPaused || h.Device != "" || h.To == "" {
 		return
 	}
 	a, err := r.d.Store.GetAgent(ctx, h.To)
@@ -1369,7 +1474,7 @@ func (r *Registry) settleHandoff(ctx context.Context, h *Handoff) {
 	_, pending := r.tasks[a.ID]
 	now := r.d.Now().Unix()
 	var doneTokens int64
-	if err == nil && a.EndedAt == 0 && a.State == StateIdle && !pending && (h.State == HandWorking || h.State == HandNeeds) {
+	if !paused && err == nil && a.EndedAt == 0 && a.State == StateIdle && !pending && (h.State == HandWorking || h.State == HandNeeds) {
 		if d := r.agentTotalTokens(ctx, a.ID) - h.startTokens; d > 0 {
 			doneTokens = d
 		}
@@ -1389,12 +1494,12 @@ func (r *Registry) settleHandoff(ctx context.Context, h *Handoff) {
 		h.State, h.Reason = HandNeeds, ReasonBudget
 	case a.State == StateAuthRequired:
 		h.State, h.Reason = HandNeeds, ReasonAuth
-	case a.State == StateIdle && !pending && (h.State == HandWorking || h.State == HandNeeds):
+	case !paused && a.State == StateIdle && !pending && (h.State == HandWorking || h.State == HandNeeds):
 		h.State, h.Reason, h.DoneAt = HandDone, "", now
 		if doneTokens > 0 {
 			h.Tokens = doneTokens
 		}
-	case a.State == StateIdle && !pending && h.State == HandStarting:
+	case !paused && a.State == StateIdle && !pending && h.State == HandStarting:
 		h.State = HandSent // its task was typed in
 	}
 	if h.State != prevState || h.Reason != prevReason {
@@ -1410,9 +1515,10 @@ func (r *Registry) settleHandoff(ctx context.Context, h *Handoff) {
 
 // teamMoved follows an agent's handoffs when its state changes.
 func (r *Registry) teamMoved(ctx context.Context, a store.Agent) {
+	paused := r.isTeamPaused(ctx, a.SessionID)
 	for _, h := range r.handoffs {
 		if h.To == a.ID {
-			r.settleHandoff(ctx, h)
+			r.settleHandoff(ctx, h, paused)
 		}
 	}
 }

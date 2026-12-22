@@ -77,6 +77,11 @@ func (g Integrator) Apply(kind string, remove bool) ([]Change, error) {
 		}
 		out = append(out, Change{path, ch})
 	}
+	if ch, err := g.EnsureSkill(kind, remove); err != nil {
+		return out, err
+	} else if ch.Path != "" && (!remove || ch.Changed) {
+		out = append(out, ch)
+	}
 	return out, nil
 }
 

@@ -195,6 +195,7 @@ export interface Team {
   plan_first?: boolean // the orchestrator settles the architecture with the user first
   blueprint?: string // the saved blueprint it came from
   temporary?: boolean // skill-activated temporary team (ADR 0029)
+  paused?: boolean // soft-paused by the user for calm worker intervention
 }
 
 /** A solo agent's pending request to activate a saved blueprint as a temporary

@@ -2,6 +2,7 @@
   import { dialog } from '../dialog.svelte'
   import Resizer from './Resizer.svelte'
   import { widths } from '../widths.svelte'
+  import { teamLayout } from '../teamLayout.svelte'
   import { app } from '../state.svelte'
   import { ROW } from '../keys'
   import { agentStateText, ago, hasReader, kindLabel, sessionTitle, since, waitingLabel } from '../sessions'
@@ -16,6 +17,7 @@
   import BudgetMeter from './BudgetMeter.svelte'
   import Cat from './Cat.svelte'
   import ContextMeter from './ContextMeter.svelte'
+  import TeamAlertsFloat from './TeamAlertsFloat.svelte'
   import TeamBar from './TeamBar.svelte'
   import Dot from './Dot.svelte'
   import Files from './Files.svelte'
@@ -67,9 +69,9 @@
   let title = $state('')
   let ctrl = $state(false)
   let error = $state('')
-  let approvingTeam = $state(false)
   let exporting = $state(false)
   let panes: Record<string, TerminalPane> = $state({})
+  const effectiveDock = $derived(app.narrow ? 'top' : teamLayout.dock)
 
   // The subagent being read, per agent.
   let reading = $state<Record<string, string>>({})
@@ -231,27 +233,6 @@
     editing = false
     if (s && title.trim() !== s.title) act(() => dev!.api.renameSession(s!.id, title.trim()))
   }
-  async function decideTeamStart(approve: boolean, alwaysAuto = false) {
-    if (!dev || !s || approvingTeam) return
-    approvingTeam = true
-    error = ''
-    try {
-      await dev.api.approveTeamStart(s.id, approve, alwaysAuto)
-      await app.refreshDev(dev)
-      app.notify(
-        approve
-          ? alwaysAuto
-            ? `Activated “${s.team_request?.blueprint}” and enabled auto-start`
-            : `Activated temporary team “${s.team_request?.blueprint}”`
-          : 'Declined temporary team',
-        approve ? 'happy' : 'loaf',
-      )
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
-    } finally {
-      approvingTeam = false
-    }
-  }
 
   async function exportChat() {
     if (!dev || !s || !current || !hasReader(current.kind) || exporting) return
@@ -393,6 +374,24 @@
     {#if error}<p class="error">{error}</p>{/if}
 
     <div class="body">
+      {#if s.team && effectiveDock === 'left' && agents.length > 0}
+        <TeamBar
+          {dev}
+          {s}
+          dock="left"
+          onselect={(id, sub) => {
+            select(id, !sub)
+            if (sub) reading[id] = sub
+          }}
+          onclear={clearContext}
+          onopenfile={(path) => {
+            showFiles = true
+            openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
+          }}
+        />
+        <Resizer name="team-w" panel="before" min={260} max={760} />
+      {/if}
+
       <div class="agents">
         {#if ended && !agents.length}
           <div class="gone">
@@ -416,31 +415,11 @@
             </div>
           </div>
         {:else}
-          {#if s.team_request && s.team_request.state === 'pending'}
-            {@const req = s.team_request}
-            <div class="team-req" role="status">
-              <div class="req-head">
-                <Icon name="network" size={15} />
-                <strong>Activate temporary team “{req.blueprint}”?</strong>
-                <span class="muted small">{ago(req.at)}</span>
-              </div>
-              {#if req.reason}<p class="req-reason">{req.reason}</p>{/if}
-              <div class="muted small req-roles">
-                <span>Roles:</span>
-                {#each req.team.members.filter((m) => m.role !== 'orchestrator') as m (m.role)}
-                  <span class="req-role-chip"><AgentIcon kind={m.kind} size={13} /> {m.role}</span>
-                {/each}
-              </div>
-              <div class="req-actions">
-                <button class="btn primary" disabled={approvingTeam} onclick={() => decideTeamStart(true)}>Approve</button>
-                <button class="btn" disabled={approvingTeam} onclick={() => decideTeamStart(true, true)}>Always allow</button>
-                <button class="btn" disabled={approvingTeam} onclick={() => decideTeamStart(false)}>Decline</button>
-              </div>
-            </div>
-          {/if}
-          {#if s.team}<TeamBar
+          {#if s.team && (effectiveDock === 'top' || effectiveDock === 'float')}
+            <TeamBar
               {dev}
               {s}
+              dock={effectiveDock}
               onselect={(id, sub) => {
                 select(id, !sub)
                 if (sub) reading[id] = sub
@@ -450,7 +429,11 @@
                 showFiles = true
                 openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
               }}
-            />{/if}
+            />
+            {#if !app.narrow && effectiveDock === 'top' && teamLayout.open}
+              <Resizer axis="y" name="team-h" panel="before" min={140} max={560} />
+            {/if}
+          {/if}
           <div class="strip">
             <!-- svelte-ignore a11y_interactive_supports_focus -->
             <div class="tabs" role="tablist" aria-label="Agents" tabindex="-1" onkeydown={arrows}>
@@ -583,6 +566,23 @@
         {/if}
       </div>
 
+      {#if s.team && effectiveDock === 'right' && agents.length > 0}
+        <Resizer name="team-w" panel="after" min={260} max={760} />
+        <TeamBar
+          {dev}
+          {s}
+          dock="right"
+          onselect={(id, sub) => {
+            select(id, !sub)
+            if (sub) reading[id] = sub
+          }}
+          onclear={clearContext}
+          onopenfile={(path) => {
+            showFiles = true
+            openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
+          }}
+        />
+      {/if}
       {#if adding}
         <AddAgent {dev} session={s.id} project={s.project} bind:kind={adding} onclose={() => (adding = '')} ondone={added} />
       {/if}
@@ -593,6 +593,9 @@
         </aside>
       {/if}
     </div>
+    {#if s.team || s.team_request}
+      <TeamAlertsFloat {dev} {s} />
+    {/if}
   </section>
 {/if}
 
@@ -697,37 +700,6 @@
     font-size: 13px;
     color: var(--red);
     border-bottom: 1px solid var(--line);
-  }
-  .team-req {
-    flex: none;
-    margin: 8px 14px 4px;
-    padding: 10px 14px;
-    border: var(--stroke) solid var(--amber);
-    border-radius: 14px;
-    background: var(--bg-raise);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .req-head {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 13.5px;
-  }
-  .req-reason {
-    margin: 0;
-    font-size: 13px;
-    color: var(--fg);
-  }
-  .req-roles {
-    margin: 0;
-  }
-  .req-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: 2px;
   }
   .body {
     flex: 1;
@@ -862,21 +834,6 @@
     display: inline-flex;
     align-items: center;
     width: auto;
-  }
-  .req-roles {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .req-role-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: var(--bg-hover);
-    color: var(--fg);
   }
   .needs-tag {
     font-size: 11px;

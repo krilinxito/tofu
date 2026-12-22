@@ -59,6 +59,28 @@ describe('image & attachment helpers', () => {
     expect(shouldInterceptAttachmentPaste(fakeDT([pdf], 'hello'))).toBe(false)
   })
 
+  it('does not duplicate a pasted image when items and files have different lastModified timestamps', () => {
+    const fromItem = new File(['x'.repeat(512)], 'image.png', { type: 'image/png', lastModified: 1001 })
+    const fromFiles = new File(['x'.repeat(512)], 'image.png', { type: 'image/png', lastModified: 1005 })
+    const dt = {
+      items: [{ kind: 'file', type: 'image/png', getAsFile: () => fromItem }],
+      files: [fromFiles],
+      getData: () => '',
+    } as unknown as DataTransfer
+    expect(extractImages(dt)).toEqual([fromItem])
+    expect(extractAttachments(dt)).toEqual([fromItem])
+  })
+
+  it('falls back to dt.files when dt.items has no file entries', () => {
+    const img = fakeFile('shot.png', 'image/png')
+    const dt = {
+      items: [],
+      files: [img],
+      getData: () => '',
+    } as unknown as DataTransfer
+    expect(extractAttachments(dt)).toEqual([img])
+  })
+
   it('composes mentions and message text cleanly', () => {
     expect(composeWithImages('fix this', [])).toBe('fix this')
     expect(composeWithImages('', ['@.tofu/attachments/img-1.png'])).toBe('@.tofu/attachments/img-1.png')

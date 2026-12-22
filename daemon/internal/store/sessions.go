@@ -35,6 +35,9 @@ type Team struct {
 	// Temporary marks a blueprint activated mid-session by an agent (ADR 0029),
 	// which can be disbanded to return the session to solo mode.
 	Temporary bool `json:"temporary,omitempty"`
+	// Paused holds team orchestration (soft pause) so the user can talk to
+	// workers directly without the orchestrator or leads interrupting.
+	Paused bool `json:"paused,omitempty"`
 }
 
 // Orchestrator is the role that leads a team.

@@ -343,6 +343,27 @@ func (s *Server) updateTeam(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
+// pauseTeam toggles soft pause on an orchestra session so the user can
+// intervene with a worker without orchestrator/lead interruptions.
+func (s *Server) pauseTeam(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Paused *bool `json:"paused"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.Paused == nil {
+		writeErr(w, http.StatusBadRequest, "bad_request", "paused is required")
+		return
+	}
+	v, err := s.Registry.SetTeamPaused(r.Context(), r.PathValue("s"), *body.Paused)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, v)
+}
+
 // listModels lists what an agent kind can be started with.
 func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 	if s.Models == nil {

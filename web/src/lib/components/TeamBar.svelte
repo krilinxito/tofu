@@ -1,9 +1,11 @@
 <script lang="ts">
   import { app, type Dev } from '../state.svelte'
   import { dialog } from '../dialog.svelte'
-  import { completeRemoteHandoff, dispatchRemoteHandoff, findTargetDevice, isActionableRemote } from '../relay'
+  import { isActionableRemote } from '../relay'
   import { agentStateText, ago, kindLabel, waitingLabel, waitingText, waitsFor } from '../sessions'
   import { ORCHESTRATOR, architecture, inOrder, placed, teamProblem, tidy, withBriefs } from '../team'
+  import { clampRect, teamLayout, type TeamDock } from '../teamLayout.svelte'
+  import { widths } from '../widths.svelte'
   import { canClear } from '../clear'
   import type { Agent, Handoff, Member, Session, Tokens } from '../types'
   import AgentIcon from './AgentIcon.svelte'
@@ -13,28 +15,33 @@
   import TeamEditor from './TeamEditor.svelte'
   import TeamGraph, { type EdgeActivity, type NodeLiveState } from './TeamGraph.svelte'
 
-  // An orchestra at work (DESIGN §9.7, §13.1, ADR 0025, ADR 0028): live
-  // animated task-flow graph, X-ray team spend meter, shared session board
-  // (notes), approval/remote cards, and clickable file chips per handoff.
+  // An orchestra at work (DESIGN §9.7, §13.1, ADR 0025, ADR 0028, ADR 0030):
+  // customizable dock (top / left / right / draggable+resizable floating window),
+  // soft pause for calm human intervention, independent node-graph toggle,
+  // X-ray team spend meter, shared session board, and clickable file chips.
   let {
     dev,
     s,
+    dock = 'top',
     onselect,
     onclear,
     onopenfile,
   }: {
     dev: Dev
     s: Session
+    dock?: TeamDock
     onselect: (agent: string, sub?: string) => void
     onclear?: (a: Agent) => void
     onopenfile?: (path: string) => void
   } = $props()
 
   const team = $derived(s.team!)
+  const paused = $derived(!!team.paused)
   const live = $derived(s.agents.filter((a) => a.state !== 'ended' && a.role))
   const handoffs = $derived(s.handoffs ?? [])
   const notes = $derived(s.notes ?? [])
   const waiting = $derived(handoffs.filter((h) => h.state === 'approval'))
+  const pausedTasks = $derived(handoffs.filter((h) => h.state === 'paused'))
   const remoteOpen = $derived(handoffs.filter(isActionableRemote))
   const recent = $derived(
     handoffs
@@ -43,15 +50,115 @@
       .reverse(),
   )
   const chart = $derived(placed(team.members) ? team.members : tidy(team.members))
-  // Subagents at work inside the team's agents (DESIGN §9.5).
   const subs = $derived(live.flatMap((a) => (a.subagents ?? []).filter((x) => x.state !== 'ended').map((x) => ({ a, x }))))
   const asking = (role: string) => live.filter((a) => a.role === role && a.state === 'needs_input')
   const approving = (role: string) => waiting.filter((h) => h.role === role).length
-  const memberOf = (role: string) => team.members.find((m) => m.role === role)
-  let showBrief = $state<Record<string, boolean>>({})
+
   let boardOpen = $state(false)
   let noteDraft = $state('')
   let noteBusy = $state(false)
+  let pausing = $state(false)
+  let mobileOpen = $state(false)
+
+  const open = $derived(app.narrow ? mobileOpen : teamLayout.open)
+  const side = $derived(!app.narrow && (dock === 'left' || dock === 'right'))
+  const floating = $derived(!app.narrow && dock === 'float')
+
+  function toggleOpen() {
+    if (app.narrow) mobileOpen = !mobileOpen
+    else teamLayout.open = !teamLayout.open
+  }
+
+  // Viewport size tracking so floating panel stays clamped inside the window.
+  let vw = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
+  let vh = $state(typeof window !== 'undefined' ? window.innerHeight : 800)
+  let dragging = $state(false)
+  let resizing = $state(false)
+
+  $effect(() => {
+    const onResize = () => {
+      vw = window.innerWidth
+      vh = window.innerHeight
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  })
+
+  const clampedFloat = $derived(clampRect(teamLayout.floatRect, vw, vh, 320, open ? 220 : 44))
+  const panelStyle = $derived.by(() => {
+    if (floating) {
+      const r = clampedFloat
+      return `left:${r.x}px;top:${r.y}px;width:${r.w}px;${open ? `height:${r.h}px;` : 'height:auto;'}`
+    }
+    if (side) {
+      if (!open) return ''
+      const w = widths.css('team-w')
+      return w ? `width:${w};` : ''
+    }
+    if (!app.narrow && open) {
+      const h = widths.css('team-h')
+      return h ? `height:${h};max-height:none;` : ''
+    }
+    return ''
+  })
+
+  function startFloatDrag(e: PointerEvent) {
+    if (!floating || e.button !== 0) return
+    if ((e.target as HTMLElement).closest('button, input, textarea')) return
+    e.preventDefault()
+    const el = e.currentTarget as HTMLElement
+    el.setPointerCapture(e.pointerId)
+    const start = clampedFloat
+    const x0 = e.clientX
+    const y0 = e.clientY
+    dragging = true
+    const move = (m: PointerEvent) => {
+      teamLayout.setFloatRect(
+        clampRect({ ...start, x: start.x + (m.clientX - x0), y: start.y + (m.clientY - y0) }, window.innerWidth, window.innerHeight, 320, open ? 220 : 44),
+      )
+    }
+    const up = () => {
+      dragging = false
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+    }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+  }
+
+  function startFloatResize(e: PointerEvent) {
+    if (!floating || e.button !== 0) return
+    e.preventDefault()
+    e.stopPropagation()
+    const el = e.currentTarget as HTMLElement
+    el.setPointerCapture(e.pointerId)
+    const start = clampedFloat
+    const x0 = e.clientX
+    const y0 = e.clientY
+    resizing = true
+    const move = (m: PointerEvent) => {
+      teamLayout.setFloatRect(
+        clampRect(
+          { ...start, w: start.w + (m.clientX - x0), h: start.h + (m.clientY - y0) },
+          window.innerWidth,
+          window.innerHeight,
+          320,
+          220,
+        ),
+      )
+    }
+    const up = () => {
+      resizing = false
+      el.removeEventListener('pointermove', move)
+      el.removeEventListener('pointerup', up)
+      el.removeEventListener('pointercancel', up)
+    }
+    el.addEventListener('pointermove', move)
+    el.addEventListener('pointerup', up)
+    el.addEventListener('pointercancel', up)
+  }
 
   // Tick every 3s so recently completed "returning" edge animations settle smoothly.
   let nowSec = $state(Math.floor(Date.now() / 1000))
@@ -86,25 +193,22 @@
     return parts.join(' · ')
   })
 
-  /** A tap on a role opens the agent that needs the user, else its first. */
   function openRole(role: string) {
     const mine = live.filter((a) => a.role === role)
     const a = mine.find((x) => x.state === 'needs_input') ?? mine[0]
     if (a) onselect(a.id)
   }
 
-  // Live animated edges showing tasks flowing down (working), answers flowing
-  // back up (returning), and blocked/approval states with midpoint task pills.
   const activeEdges = $derived.by(() => {
     const map: Record<string, EdgeActivity> = {}
     const counts: Record<string, number> = {}
     for (const h of handoffs) {
       const from = h.by || ORCHESTRATOR
       const key = `${from}>${h.role}`
-      if (h.state === 'approval' || h.state === 'remote') {
+      if (h.state === 'approval' || h.state === 'remote' || h.state === 'paused') {
         map[key] = {
           state: 'approval',
-          label: h.state === 'remote' ? 'Remote' : 'Approve?',
+          label: h.state === 'remote' ? 'Remote' : h.state === 'paused' ? 'Paused' : 'Approve?',
           title: h.text,
           count: (counts[key] = (counts[key] ?? 0) + 1),
         }
@@ -133,7 +237,6 @@
     return map
   })
 
-  // Per-role live visual state for pulsing node rings.
   const nodeStates = $derived.by(() => {
     const map: Record<string, NodeLiveState> = {}
     for (const m of team.members) {
@@ -162,6 +265,7 @@
   let savingBlueprint = $state(false)
   let disbanding = $state(false)
   let teamErr = $state('')
+  let error = $state('')
   const sessionProject = $derived(dev.projects?.find((p) => p.id === s.project))
   const isGit = $derived(sessionProject ? sessionProject.vcs === 'git' : true)
   const draftProblem = $derived(
@@ -189,6 +293,25 @@
     draftRenames = {}
     teamErr = ''
     editOpen = true
+  }
+
+  async function togglePause() {
+    if (pausing || dev.online === false || s.ended_at) return
+    pausing = true
+    error = ''
+    try {
+      const next = !paused
+      await dev.api.pauseTeam(s.id, next)
+      await app.refreshDev(dev)
+      app.notify(
+        next ? 'Team paused — talk to any worker without interruption' : 'Team resumed',
+        next ? 'loaf' : 'happy',
+      )
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      pausing = false
+    }
   }
 
   async function saveSessionBlueprint() {
@@ -257,6 +380,7 @@
           claude_auto: draftClaudeAuto || undefined,
           plan_first: draftPlanFirst || undefined,
           blueprint: draftBlueprint || undefined,
+          paused: team.paused || undefined,
         },
         isGit,
       )
@@ -302,13 +426,8 @@
     }
   }
 
-  // On a phone it starts folded; its head still says what waits for you.
-  let open = $state(!app.narrow)
-  let editing = $state<Record<string, string>>({})
-  let busy = $state('')
-  let error = $state('')
-
   const stateText: Record<string, string> = {
+    paused: 'paused',
     remote: 'remote',
     starting: 'starting',
     sent: 'sent',
@@ -328,56 +447,37 @@
   }
   const roleName = (r: string) => (r ? r[0].toUpperCase() + r.slice(1) : '')
 
-  async function answer(h: Handoff, ok: boolean) {
-    busy = h.id
-    error = ''
-    try {
-      await dev.api.approveHandoff(s.id, h.id, ok, ok ? editing[h.id] : undefined)
-      delete editing[h.id]
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
-    } finally {
-      busy = ''
-    }
-  }
-
-  async function dispatchRemote(h: Handoff, target: Dev) {
-    busy = h.id
-    error = ''
-    try {
-      await dispatchRemoteHandoff(dev, s, h, target)
-      await Promise.all([app.refreshDev(dev), app.refreshDev(target)])
-      app.notify(`Dispatched ${roleName(h.role)} to ${target.name}`, 'happy')
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
-    } finally {
-      busy = ''
-    }
-  }
-
-  async function syncRemote(h: Handoff, target: Dev) {
-    busy = h.id
-    error = ''
-    try {
-      const done = await completeRemoteHandoff(dev, s, h, target)
-      await app.refreshDev(dev)
-      if (done) app.notify(`Synced reply from ${target.name}`, 'happy')
-      else app.notify(`${roleName(h.role)} on ${target.name} is still working`, 'loaf')
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
-    } finally {
-      busy = ''
-    }
+  function focusAlerts() {
+    teamLayout.alertsCollapsed = false
   }
 </script>
 
-<div class="team" class:open>
-  <div class="head-row">
-    <button class="head" aria-expanded={open} onclick={() => (open = !open)}>
+<div
+  class="team"
+  class:open
+  class:side
+  class:side-left={!app.narrow && dock === 'left'}
+  class:side-right={!app.narrow && dock === 'right'}
+  class:floating
+  class:surface={floating}
+  class:dragging
+  class:resizing
+  class:paused
+  style={panelStyle}
+>
+  <div
+    class="head-row"
+    role="presentation"
+    onpointerdown={startFloatDrag}
+    title={floating ? 'Drag header to move panel' : undefined}
+  >
+    {#if floating}<span class="fgrip"><Icon name="grip-horizontal" size={14} /></span>{/if}
+    <button class="head" aria-expanded={open} onclick={toggleOpen}>
       <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
       <Icon name="network" size={14} />
       <span>Team</span>
       {#if team.temporary}<span class="temp-pill">Temporary</span>{/if}
+      {#if paused}<span class="pause-pill">Paused</span>{/if}
       <span class="muted">
         {live.length} running{handoffs.length ? ` · ${handoffs.filter((h) => h.state === 'done').length}/${handoffs.length} done` : ''}
       </span>
@@ -385,15 +485,55 @@
         <span class="spend mono" title="Total spend across all agents in this team session">{teamSpend}</span>
       {/if}
       {#if live.some((a) => a.state === 'needs_input')}<span class="ask">asks you</span>{/if}
-      {#if waiting.length}<span class="ask" class:next={live.some((a) => a.state === 'needs_input')}>{waiting.length} to approve</span>{/if}
-      {#if remoteOpen.length}<span class="ask remote-pill" class:next={live.some((a) => a.state === 'needs_input') || waiting.length > 0}>{remoteOpen.length} remote</span>{/if}
     </button>
+
+    {#if waiting.length}
+      <button class="ask btn-pill" title="Show pending approvals" onclick={focusAlerts}>{waiting.length} to approve</button>
+    {/if}
+    {#if remoteOpen.length}
+      <button class="ask remote-pill btn-pill" title="Show remote handoffs" onclick={focusAlerts}>{remoteOpen.length} remote</button>
+    {/if}
+
+    {#if !s.ended_at}
+      <button
+        class="edit-btn"
+        class:pause-on={paused}
+        title={paused
+          ? 'Resume orchestra flow (releases held tasks and waiters)'
+          : 'Soft pause: hold orchestrator & new delegations so you can talk to a worker calmly'}
+        disabled={dev.online === false || pausing}
+        onclick={togglePause}
+      >
+        <Icon name={paused ? 'play' : 'pause'} size={11} />
+        {paused ? 'Resume' : 'Pause'}
+      </button>
+    {/if}
+
+    {#if !app.narrow}
+      <button
+        class="edit-btn"
+        class:active={open && teamLayout.showGraph}
+        title="Show or hide node graph"
+        onclick={() => {
+          if (!open) {
+            teamLayout.open = true
+            teamLayout.showGraph = true
+          } else {
+            teamLayout.showGraph = !teamLayout.showGraph
+          }
+        }}
+      >
+        Graph
+      </button>
+    {/if}
+
     <button
       class="edit-btn"
       class:active={boardOpen || notes.length > 0}
       title="Shared team board (notes, contracts, asset paths)"
       onclick={() => {
-        open = true
+        if (app.narrow) mobileOpen = true
+        else teamLayout.open = true
         boardOpen = !boardOpen
       }}
     >
@@ -415,170 +555,148 @@
         <Icon name="x" size={12} /> {disbanding ? 'Disbanding…' : 'Disband'}
       </button>
     {/if}
+
+    {#if !app.narrow}
+      <div class="dock-seg" role="group" aria-label="Team panel position">
+        <button class:on={dock === 'top'} title="Dock at top" onclick={() => (teamLayout.dock = 'top')}>
+          <Icon name="panel-top" size={12} />
+        </button>
+        <button class:on={dock === 'left'} title="Dock on left" onclick={() => (teamLayout.dock = 'left')}>
+          <Icon name="panel-left" size={12} />
+        </button>
+        <button class:on={dock === 'right'} title="Dock on right" onclick={() => (teamLayout.dock = 'right')}>
+          <Icon name="panel-right" size={12} />
+        </button>
+        <button class:on={dock === 'float'} title="Pop out as movable floating panel" onclick={() => (teamLayout.dock = 'float')}>
+          <Icon name="picture-in-picture-2" size={12} />
+        </button>
+      </div>
+    {/if}
   </div>
 
+  {#if paused}
+    <div class="pause-bar" role="status">
+      <Icon name="pause" size={13} />
+      <span>
+        <b>Soft pause active.</b> Orchestrator waiters and new delegations are on hold so you can guide any worker calmly.{#if pausedTasks.length}
+          <b> {pausedTasks.length} {pausedTasks.length === 1 ? 'task' : 'tasks'} held.</b>
+        {/if}
+      </span>
+      <button class="btn primary small-resume" disabled={dev.online === false || pausing} onclick={togglePause}>
+        <Icon name="play" size={11} /> Resume
+      </button>
+    </div>
+  {/if}
+
   {#if open}
-    {#if app.narrow}
-      <ul class="list" aria-label="Team chart">
-        {#each inOrder(chart) as { m, depth } (m.role)}
-          <li style:padding-left="{depth * 14}px">
-            <div class="lnode" role="button" tabindex="0" onclick={() => openRole(m.role)} onkeydown={(e) => e.key === 'Enter' && openRole(m.role)}>
-              {@render node(m)}
-            </div>
-          </li>
-        {/each}
-      </ul>
-    {:else}
-      <div class="graph">
-        <TeamGraph members={chart} height={86} minHeight={216} {activeEdges} {nodeStates} label="Team chart: open a role's agent" onselect={openRole}>
-          {#snippet node(m)}{@render nodeBody(m)}{/snippet}
-        </TeamGraph>
-      </div>
-    {/if}
-
-    {#if boardOpen || notes.length > 0}
-      <div class="board">
-        <div class="board-head">
-          <span class="btitle">Shared board</span>
-          <span class="muted small">Contracts, asset paths &amp; rules visible to every role via <code>tofu team</code></span>
-        </div>
-        {#if notes.length}
-          <ul class="notes">
-            {#each notes as n (n.id)}
-              <li>
-                <span class="nby mono">{n.by}</span>
-                <span class="ntext">{n.text}</span>
-                <button class="ndel" title="Remove note" aria-label="Remove note" onclick={() => removeNote(n.id)}>
-                  <Icon name="x" size={11} />
-                </button>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-        <form
-          class="note-form"
-          onsubmit={(e) => {
-            e.preventDefault()
-            pinNote()
-          }}
-        >
-          <input
-            class="field"
-            maxlength="500"
-            placeholder="Pin a shared note (e.g. sword.obj: scale 0.5, pivot at handle; EquipSword event)…"
-            bind:value={noteDraft}
-          />
-          <button class="btn small" type="submit" disabled={noteBusy || !noteDraft.trim()}>Pin</button>
-        </form>
-      </div>
-    {/if}
-
-    {#if subs.length}
-      <ul class="subs" aria-label="Subagents at work">
-        {#each subs as { a, x } (a.id + x.id)}
-          <li>
-            <button class="task" onclick={() => onselect(a.id, x.id)} title="Read what it does">
-              <span class="st working">subagent</span>
-              <span class="who">{a.role ? roleName(a.role) : ''}</span>
-              <span class="what">{x.description || x.type || 'Subagent'}</span>
-              <span class="muted small">{ago(x.started_at)}</span>
-            </button>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-
-    {#each waiting as h (h.id)}
-      <div class="approve">
-        <div class="ahead">
-          <Icon name="send" size={14} />
-          <span><b>{roleName(h.by || ORCHESTRATOR)}</b> → <b>{roleName(h.role)}</b></span>
-          <span class="muted small">{ago(h.at)}</span>
-        </div>
-        {#if editing[h.id] !== undefined}
-          <textarea class="field" rows="4" bind:value={editing[h.id]}></textarea>
-        {:else}
-          <p class="text">{h.text}</p>
-        {/if}
-        {#if !h.to && memberOf(h.role)?.brief}
-          <button class="linkish" aria-expanded={!!showBrief[h.id]} onclick={() => (showBrief[h.id] = !showBrief[h.id])}>
-            <Icon name={showBrief[h.id] ? 'chevron-down' : 'chevron-right'} size={12} /> A new {h.role} gets its role's brief first
-          </button>
-          {#if showBrief[h.id]}<pre class="rbrief">{memberOf(h.role)?.brief}</pre>{/if}
-        {/if}
-        <div class="actions">
-          <button class="btn primary" disabled={busy === h.id} onclick={() => answer(h, true)}>Send</button>
-          {#if editing[h.id] === undefined}
-            <button class="btn" onclick={() => (editing[h.id] = h.text)}>Edit</button>
-          {/if}
-          <button class="btn" disabled={busy === h.id} onclick={() => answer(h, false)}>Don't send</button>
-        </div>
-      </div>
-    {/each}
-    {#each remoteOpen as h (h.id)}
-      {@const target = h.device ? findTargetDevice(app.devices, h.device) : undefined}
-      {@const dispatched = !!h.remote_session && h.state !== 'remote'}
-      <div class="remote-card">
-        <div class="ahead">
-          <Icon name="laptop" size={14} />
-          <span><b>{roleName(h.by || ORCHESTRATOR)}</b> → <b>{roleName(h.role)}</b></span>
-          <span class="rroute" class:offline={!target}>{dev.name} → {target ? target.name : h.device || 'remote'}</span>
-          <span class="muted small">{ago(h.at)}</span>
-        </div>
-        {#if !target}
-          <p class="rwarn"><Icon name="triangle-alert" size={13} /> Target “{h.device || 'unknown'}” is offline or not paired.</p>
-        {/if}
-        <p class="text">{h.text}</p>
-        <div class="actions">
-          {#if !dispatched}
-            <button class="btn primary" disabled={!target || busy === h.id} onclick={() => target && dispatchRemote(h, target)}>
-              Dispatch to {target ? target.name : h.device || 'target'}
-            </button>
-          {:else}
-            <button class="btn primary" disabled={!target || busy === h.id} onclick={() => target && syncRemote(h, target)}>
-              Sync reply
-            </button>
-            {#if target && h.remote_session}
-              <button class="btn" onclick={() => (app.route = { name: 'session', device: target.url, id: h.remote_session! })}>
-                Open remote session
-              </button>
-            {/if}
-          {/if}
-        </div>
-      </div>
-    {/each}
-    {#if error}<p class="error">{error}</p>{/if}
-
-    {#if recent.length}
-      <ul class="tasks">
-        {#each recent as h (h.id)}
-          <li>
-            <button class="task" disabled={!h.to} onclick={() => h.to && onselect(h.to)} title={h.files?.length ? `${h.text}\nFiles: ${h.files.join(', ')}` : h.text}>
-              <span class="st {h.state}">{handoffStateLabel(h)}</span>
-              <span class="who">{roleName(h.by || ORCHESTRATOR)} → {roleName(h.role)}</span>
-              {#if h.branch}<span class="muted small mono">{h.branch}</span>{/if}
-              {#if h.wt_stat}<span class="muted small mono">{h.wt_stat}</span>{/if}
-              {#if h.wt_dirty}<span class="st needs_input">{h.wt_dirty} dirty</span>{/if}
-              <span class="what">{h.text}</span>
-              {#if h.tokens}<span class="muted small mono">{shortTok(h.tokens)} tok</span>{/if}
-              <span class="muted small">{ago(h.done_at ?? h.at)}</span>
-            </button>
-            {#if h.files?.length && onopenfile}
-              <div class="fchips">
-                {#each h.files.slice(0, 5) as fp (fp)}
-                  <button class="fchip mono" title="Open {fp}" onclick={() => onopenfile(fp)}>
-                    <Icon name="file" size={10} /> {fp}
-                  </button>
-                {/each}
-                {#if h.files.length > 5}
-                  <span class="muted small">+{h.files.length - 5} more</span>
-                {/if}
+    <div class="tcontent scroll">
+      {#if app.narrow}
+        <ul class="list" aria-label="Team chart">
+          {#each inOrder(chart) as { m, depth } (m.role)}
+            <li style:padding-left="{depth * 14}px">
+              <div class="lnode" role="button" tabindex="0" onclick={() => openRole(m.role)} onkeydown={(e) => e.key === 'Enter' && openRole(m.role)}>
+                {@render node(m)}
               </div>
-            {/if}
-          </li>
-        {/each}
-      </ul>
-    {/if}
+            </li>
+          {/each}
+        </ul>
+      {:else if teamLayout.showGraph}
+        <div class="graph">
+          <TeamGraph members={chart} height={86} minHeight={side ? 240 : 196} {activeEdges} {nodeStates} label="Team chart: open a role's agent" onselect={openRole}>
+            {#snippet node(m)}{@render nodeBody(m)}{/snippet}
+          </TeamGraph>
+        </div>
+      {/if}
+
+      {#if boardOpen || notes.length > 0}
+        <div class="board">
+          <div class="board-head">
+            <span class="btitle">Shared board</span>
+            <span class="muted small">Contracts, asset paths &amp; rules visible to every role via <code>tofu team</code></span>
+          </div>
+          {#if notes.length}
+            <ul class="notes">
+              {#each notes as n (n.id)}
+                <li>
+                  <span class="nby mono">{n.by}</span>
+                  <span class="ntext">{n.text}</span>
+                  <button class="ndel" title="Remove note" aria-label="Remove note" onclick={() => removeNote(n.id)}>
+                    <Icon name="x" size={11} />
+                  </button>
+                </li>
+              {/each}
+            </ul>
+          {/if}
+          <form
+            class="note-form"
+            onsubmit={(e) => {
+              e.preventDefault()
+              pinNote()
+            }}
+          >
+            <input
+              class="field"
+              maxlength="500"
+              placeholder="Pin a shared note (e.g. sword.obj: scale 0.5, pivot at handle; EquipSword event)…"
+              bind:value={noteDraft}
+            />
+            <button class="btn small" type="submit" disabled={noteBusy || !noteDraft.trim()}>Pin</button>
+          </form>
+        </div>
+      {/if}
+
+      {#if subs.length}
+        <ul class="subs" aria-label="Subagents at work">
+          {#each subs as { a, x } (a.id + x.id)}
+            <li>
+              <button class="task" onclick={() => onselect(a.id, x.id)} title="Read what it does">
+                <span class="st working">subagent</span>
+                <span class="who">{a.role ? roleName(a.role) : ''}</span>
+                <span class="what">{x.description || x.type || 'Subagent'}</span>
+                <span class="muted small">{ago(x.started_at)}</span>
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+
+      {#if error}<p class="error">{error}</p>{/if}
+
+      {#if recent.length}
+        <ul class="tasks">
+          {#each recent as h (h.id)}
+            <li>
+              <button class="task" disabled={!h.to} onclick={() => h.to && onselect(h.to)} title={h.files?.length ? `${h.text}\nFiles: ${h.files.join(', ')}` : h.text}>
+                <span class="st {h.state}">{handoffStateLabel(h)}</span>
+                <span class="who">{roleName(h.by || ORCHESTRATOR)} → {roleName(h.role)}</span>
+                {#if h.branch}<span class="muted small mono">{h.branch}</span>{/if}
+                {#if h.wt_stat}<span class="muted small mono">{h.wt_stat}</span>{/if}
+                {#if h.wt_dirty}<span class="st needs_input">{h.wt_dirty} dirty</span>{/if}
+                <span class="what">{h.text}</span>
+                {#if h.tokens}<span class="muted small mono">{shortTok(h.tokens)} tok</span>{/if}
+                <span class="muted small">{ago(h.done_at ?? h.at)}</span>
+              </button>
+              {#if h.files?.length && onopenfile}
+                <div class="fchips">
+                  {#each h.files.slice(0, 5) as fp (fp)}
+                    <button class="fchip mono" title="Open {fp}" onclick={() => onopenfile(fp)}>
+                      <Icon name="file" size={10} /> {fp}
+                    </button>
+                  {/each}
+                  {#if h.files.length > 5}
+                    <span class="muted small">+{h.files.length - 5} more</span>
+                  {/if}
+                </div>
+              {/if}
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+  {/if}
+
+  {#if floating && open}
+    <div class="fresize" role="presentation" title="Drag corner to resize" onpointerdown={startFloatResize}></div>
   {/if}
 </div>
 
@@ -661,25 +779,82 @@
 <style>
   .team {
     flex: none;
+    display: flex;
+    flex-direction: column;
     border-bottom: 1px solid var(--line);
     font-size: 12.5px;
     color: var(--fg-soft);
+    background: var(--bg);
+    min-height: 0;
+  }
+  .team.open:not(.side):not(.floating) {
+    max-height: 46vh;
+  }
+  .team.side {
+    width: 380px;
+    height: 100%;
+    border-bottom: 0;
+  }
+  .team.side:not(.open) {
+    width: 220px;
+  }
+  .team.side-left {
+    border-right: 1px solid var(--line);
+  }
+  .team.side-right {
+    border-left: 1px solid var(--line);
+  }
+  .team.floating {
+    position: fixed;
+    z-index: 28;
+    border: var(--stroke) solid var(--line);
+    border-radius: 16px;
+    box-shadow: 0 12px 32px #00000028;
+    overflow: hidden;
+  }
+  .team.floating.dragging,
+  .team.floating.resizing {
+    user-select: none;
+  }
+  .tcontent {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
   }
   .head-row {
+    flex: none;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 6px;
-    padding: 2px 10px 2px 0;
+    padding: 3px 10px 3px 4px;
+    border-bottom: 1px solid transparent;
+  }
+  .team.open .head-row,
+  .team.paused .head-row {
+    border-bottom-color: var(--line);
+  }
+  .team.floating .head-row {
+    background: var(--bg-raise);
+    cursor: grab;
+    touch-action: none;
+  }
+  .team.floating.dragging .head-row {
+    cursor: grabbing;
+  }
+  .fgrip {
+    display: inline-flex;
+    color: var(--muted);
+    margin-left: 4px;
   }
   .head {
     flex: 1;
-    min-width: 180px;
+    min-width: 140px;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     gap: 5px 7px;
-    padding: 5px 12px;
+    padding: 4px 8px;
     border: 0;
     background: none;
     color: inherit;
@@ -718,9 +893,93 @@
     border-color: var(--ink);
     color: var(--fg);
   }
+  .edit-btn.pause-on {
+    border-color: var(--amber);
+    background: var(--amber);
+    color: #fff;
+  }
   .edit-btn.danger-pill:hover {
     border-color: var(--red);
     color: var(--red);
+  }
+  .dock-seg {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    padding: 2px;
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    background: var(--bg-raise);
+  }
+  .dock-seg button {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted);
+  }
+  .dock-seg button:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .dock-seg button.on {
+    background: var(--ink);
+    color: var(--bg);
+  }
+  .pause-pill {
+    padding: 1px 7px;
+    border-radius: 999px;
+    background: var(--amber);
+    color: #fff;
+    font-size: 10.5px;
+    font-weight: 800;
+  }
+  .pause-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    background: color-mix(in srgb, var(--amber) 14%, var(--bg-raise));
+    border-bottom: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line));
+    color: var(--fg);
+    font-size: 12px;
+  }
+  .pause-bar span {
+    flex: 1;
+    min-width: 0;
+  }
+  .small-resume {
+    flex: none;
+    height: 26px;
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+  .fresize {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    width: 16px;
+    height: 16px;
+    cursor: nwse-resize;
+    touch-action: none;
+  }
+  .fresize::after {
+    content: '';
+    position: absolute;
+    right: 4px;
+    bottom: 4px;
+    width: 7px;
+    height: 7px;
+    border-right: 2px solid var(--muted);
+    border-bottom: 2px solid var(--muted);
+    border-radius: 0 0 2px 0;
+    opacity: 0.65;
   }
   .temp-pill {
     padding: 1px 6px;
@@ -732,7 +991,7 @@
     font-weight: 700;
   }
   .board {
-    margin: 0 12px 8px;
+    margin: 6px 12px 8px;
     padding: 8px 10px;
     border: var(--stroke) solid var(--line);
     border-radius: 12px;
@@ -923,8 +1182,11 @@
     font-size: 11.5px;
     white-space: nowrap;
   }
-  .ask.next {
-    margin-left: 4px;
+  .btn-pill {
+    margin-left: 0;
+    border: 0;
+    font-weight: 700;
+    cursor: pointer;
   }
   .ask.remote-pill {
     background: var(--blue);
@@ -947,14 +1209,11 @@
     font-weight: 700;
   }
   .graph {
-    padding: 2px 12px 8px;
-  }
-  .graph :global(.scroll) {
-    max-height: 260px;
+    padding: 6px 12px 8px;
   }
   .list {
     margin: 0;
-    padding: 2px 12px 8px;
+    padding: 6px 12px 8px;
     list-style: none;
     display: flex;
     flex-direction: column;
@@ -995,28 +1254,8 @@
   }
   .subs {
     margin: 0;
-    padding: 0 6px 4px;
+    padding: 4px 6px 4px;
     list-style: none;
-  }
-  .linkish {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 0;
-    border: 0;
-    background: none;
-    color: var(--fg-soft);
-    font-size: 12px;
-  }
-  .rbrief {
-    margin: 4px 0;
-    padding: 6px 8px;
-    max-height: 160px;
-    overflow: auto;
-    white-space: pre-wrap;
-    font-size: 11px;
-    border-radius: 8px;
-    background: var(--bg-hover);
   }
   .nname {
     display: flex;
@@ -1054,80 +1293,13 @@
   .dot:hover {
     background: var(--bg-hover);
   }
-  .approve {
-    margin: 0 12px 8px;
-    padding: 10px 12px;
-    border: var(--stroke) solid var(--amber);
-    border-radius: 14px;
-    background: var(--bg-raise);
-  }
-  .remote-card {
-    margin: 0 12px 8px;
-    padding: 10px 12px;
-    border: var(--stroke) solid var(--blue);
-    border-radius: 14px;
-    background: var(--bg-raise);
-  }
-  .rroute {
-    padding: 1px 7px;
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--bg);
-    color: var(--fg-soft);
-    font-size: 11px;
-    font-weight: 650;
-  }
-  .rroute.offline {
-    border-color: color-mix(in srgb, var(--red) 50%, var(--line));
-    color: var(--red);
-  }
-  .rwarn {
-    display: flex;
-    align-items: center;
-    gap: 5px;
-    margin: 6px 0 0;
-    color: var(--red);
-    font-size: 11.5px;
-    font-weight: 650;
-  }
-  .ahead {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    color: var(--fg);
-  }
-  .ahead .small {
-    margin-left: auto;
-  }
-  .text {
-    margin: 6px 0;
-    max-height: 140px;
-    overflow: auto;
-    white-space: pre-wrap;
-    color: var(--fg);
-  }
-  textarea {
-    width: 100%;
-    margin: 6px 0;
-    padding: 8px 10px;
-    resize: vertical;
-  }
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .actions .btn {
-    height: 30px;
-    padding: 0 14px;
-  }
   .error {
-    margin: 0 12px 8px;
+    margin: 4px 12px 8px;
     color: var(--red);
   }
   .tasks {
     margin: 0;
-    padding: 0 6px 6px;
+    padding: 4px 6px 6px;
     list-style: none;
   }
   .task {
@@ -1160,7 +1332,8 @@
   .st.done {
     color: var(--green, var(--fg-soft));
   }
-  .st.needs_input {
+  .st.needs_input,
+  .st.paused {
     color: var(--amber);
   }
   .who {

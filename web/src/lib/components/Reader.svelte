@@ -16,7 +16,6 @@
     isSupportedAttachment,
     isSupportedImage,
     MAX_ATTACHMENT_BYTES,
-    shouldInterceptAttachmentPaste,
   } from '../images'
   import { activeMention, insertMention } from '../mentions'
   import type { Mood } from '../mood'
@@ -408,7 +407,7 @@
     if (target && target !== box && target.matches('input, textarea')) return
     const files = extractAttachments(e.clipboardData)
     if (!files.length) return
-    if (shouldInterceptAttachmentPaste(e.clipboardData)) e.preventDefault()
+    if (!(e.clipboardData?.getData('text/plain') ?? '').trim()) e.preventDefault()
     addAttachments(files)
   }
   function onpickfiles(e: Event) {

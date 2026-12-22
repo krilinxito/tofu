@@ -186,3 +186,49 @@ func TestIsTofu(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultTofuSkill(t *testing.T) {
+	g := setup(t)
+	for _, kind := range []string{"claude", "agy"} {
+		path := g.SkillPath(kind)
+		if path == "" {
+			t.Fatalf("%s: empty skill path", kind)
+		}
+		ch, err := g.EnsureSkill(kind, false)
+		if err != nil || !ch.Changed {
+			t.Fatalf("%s install: %+v %v", kind, ch, err)
+		}
+		if got := read(t, path); got != string(DefaultSkill) {
+			t.Fatalf("%s content mismatch", kind)
+		}
+		// Idempotent on second call.
+		if ch, err := g.EnsureSkill(kind, false); err != nil || ch.Changed {
+			t.Fatalf("%s idempotent: %+v %v", kind, ch, err)
+		}
+		// Updates an older bundled version and keeps a backup.
+		oldBundled := "---\nname: tofu\n---\nold\n<!-- tofu-bundled-skill: v0 -->\n"
+		write(t, path, oldBundled)
+		if ch, err := g.EnsureSkill(kind, false); err != nil || !ch.Changed {
+			t.Fatalf("%s upgrade: %+v %v", kind, ch, err)
+		}
+		if read(t, path) != string(DefaultSkill) || read(t, path+BackupSuffix) != oldBundled {
+			t.Fatalf("%s upgrade backup mismatch", kind)
+		}
+		// Remove removes Tofu's bundled skill cleanly.
+		if ch, err := g.EnsureSkill(kind, true); err != nil || !ch.Changed {
+			t.Fatalf("%s remove: %+v %v", kind, ch, err)
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("%s still exists after remove", kind)
+		}
+		// User-authored custom tofu skill (no marker) is never overwritten or removed.
+		custom := "---\nname: tofu\n---\nmy custom instructions\n"
+		write(t, path, custom)
+		if ch, err := g.EnsureSkill(kind, false); err != nil || ch.Changed || read(t, path) != custom {
+			t.Fatalf("%s overwrote custom skill: %+v %v", kind, ch, err)
+		}
+		if ch, err := g.EnsureSkill(kind, true); err != nil || ch.Changed || read(t, path) != custom {
+			t.Fatalf("%s removed custom skill: %+v %v", kind, ch, err)
+		}
+	}
+}

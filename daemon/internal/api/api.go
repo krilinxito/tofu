@@ -140,6 +140,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST "+v1+"/sessions/{s}/notes", s.addSessionNote)
 	api.HandleFunc("DELETE "+v1+"/sessions/{s}/notes/{id}", s.deleteSessionNote)
 	api.HandleFunc("PATCH "+v1+"/sessions/{s}/team", s.updateTeam)
+	api.HandleFunc("POST "+v1+"/sessions/{s}/team/pause", s.pauseTeam)
 	api.HandleFunc("POST "+v1+"/sessions/{s}/team/approve", s.approveTeamStart)
 	api.HandleFunc("POST "+v1+"/sessions/{s}/team/disband", s.disbandSessionTeam)
 	api.HandleFunc("DELETE "+v1+"/projects/{p}", s.removeProject)
