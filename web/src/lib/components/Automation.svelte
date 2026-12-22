@@ -430,7 +430,7 @@
         <Loading />
       {:else if !crons.length}
         <div class="none">
-          <Cat mood="sleepy" size={64} />
+          <Cat mood="night" size={64} />
           <span class="muted">No scheduled crons yet</span>
           <button class="btn outline" onclick={() => openNewCron()}>
             <Icon name="plus" size={15} />

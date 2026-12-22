@@ -1004,10 +1004,7 @@ taking tasks from another agent with no person looking is a gray area, so those 
 ### Rules for Tofu (MUST)
 1. Run only the official, unmodified `claude` / `agy` binaries, interactively.
 2. Never read, copy, store or proxy agent credentials or tokens.
-3. Never inject system prompts or tool definitions, and never drive an agent by itself: Tofu types into an agent only what a person, or the
-   orchestrator or a lead a person put in the team's chart (§9.7), wrote, through the agent's own interactive input. Handoffs to Claude agents wait for the user's
-   approval unless the team allows otherwise. Never use an agent as a model proxy. Integration only via hooks (observe-only), statusline,
-   transcripts, MCP and `tofu team` (ADR 0024, ADR 0025).
+3. Never inject hidden system prompts or tool definitions, and never drive an agent without explicit user opt-in: Tofu types into an agent only what a person wrote (including queued user messages), what the orchestrator or a lead put in the team's chart (§9.7) wrote, or what an explicit user-started Factory workflow dispatches under quota caps (ADR 0031), always through the agent's own interactive input. Handoffs to Claude agents wait for the user's approval unless the team allows otherwise. Never use an agent as a model proxy. Integration only via hooks (observe-only by default; opt-in Factory guardrails), statusline, transcripts, skills, MCP and `tofu team` (ADR 0024, ADR 0025, ADR 0031).
 4. One account per agent per person. No rotation, no sharing.
 5. Re-read both policies when upgrading agents or adding integrations.
 
@@ -1162,6 +1159,12 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 ---
 
 ## 27. Changelog
+
+- **v0.27:** Complete Tofu vNext roadmap — Fluidity, Real Orchestration, Overnight Factory, and Vanilla PWA Mobile (ADR 0031):
+  - **Phase 1 (Fluidity & \$20+\$20 token diet):** Claude `--permission-mode` support (`accept-edits`, `auto`, `plan`, `bypass`), `CreateOpts.Worktree`, trimmed team briefs (delegating CLI reference to the bundled `tofu` skill) and 2,500-char default `tofu team wait` clip, prompt-first Home composer with 1-click Quick Squads (`Design (Claude) + Code (Neon)`), reusable built-in & custom **Role Presets** in `TeamEditor`, **Quick prompt** direct `SKILL.md` creator in `CreateSkillDialog`, per-agent composer **Message Queue** + `Alt+Up` + 1-click Plan button, **Turn Diff** clickable file chips in chat, and desktop **Split View** with 1-click handoff between live agents.
+  - **Phase 2 (Shared Memory, Async Mailbox, Task Graph & Local MCP):** Persistent SQLite FTS5 project memory (`tofu mem`, `/projects/{p}/memories`, `/internal/mem`), non-blocking async mailbox (`tofu team msg`/`inbox`, `/sessions/{s}/messages`, `/internal/team/msg`/`inbox`), executable Task Graph over `.tofu/cards` (`tofu tasks ready|add|claim|done|block`, `depends_on`, `role`, `owner`, `verify_cmd`, deterministic Verification Gate with compact 40-line failure tail and attempt counter), zero-dep stdio **`tofu mcp`** server (6 compact tools), bundled `tofu` skill v2, and `MemoryPanel` (Memory + Mailbox + "Save & `/clear`") in `SessionView`.
+  - **Phase 3 (Factory Mode):** Explicit `Co-Pilot` ↔ `Factory (Night)` switch persisted on sessions (`sessions.factory`), automatic Sleep Safe per-provider 5h quota caps (`Claude ≤ 65%`, `Neon ≤ 80%`), Quiet Night notification filtering in `notify.Watcher` (suppressing intermediate alerts until completion/cap/error), and Morning Report banner in `SessionView`.
+  - **Phase 4 (Vanilla Mobile PWA):** RFC 8292 VAPID P-256 JWT signing in pure Go stdlib (`notify/vapid.go`), `GET /api/v1/push/vapid`, installable PWA (`manifest.json`, `sw.js`, `BrowserPush.svelte` — works on Android Chrome & iOS Safari without `ntfy` or an APK), plus `scripts/install-phone.ps1` for optional signed USB APK installs.
 
 - **v0.26:** Customizable Orchestra layout, floating approvals, soft pause, default `tofu` skill, and duplicate-paste fix (ADR 0030): `TeamBar` supports docking top/left/right or as a draggable/resizable floating window with vertical/horizontal resizers and an independent Graph toggle; pending Claude handoff approvals, remote dispatches, and temporary team requests render in a draggable, viewport-clamped floating card (`TeamAlertsFloat`) always reachable even when the graph is collapsed; added Team Soft Pause (`POST /sessions/{s}/team/pause`, `Team.paused`, `HandPaused`) holding waiters and queuing new delegations while letting running turns finish calmly so the user can guide a worker without interruption; embedded a default English `tofu` skill (`SKILL.md`) installed automatically for `claude` and `agy` via `tofu integrate` and daemon startup (preserving custom user edits and refusing symlinks); fixed duplicate pasted images on Windows WebView2/Chromium by preferring `dt.items` over `dt.files` and deduplicating without `lastModified`.
 

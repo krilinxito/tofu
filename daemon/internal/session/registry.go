@@ -92,6 +92,9 @@ type Registry struct {
 	// teamReqs holds pending temporary-team activation requests (ADR 0029),
 	// keyed by session id; guarded by mu.
 	teamReqs map[string]*teamReqEntry
+	// failoverNotified tracks "<sessionID>:<kind>" already broadcast for
+	// Factory provider failover during the current 5h window (ADR 0031); guarded by mu.
+	failoverNotified map[string]bool
 	// Goals and steps of the conversations being read.
 	progress transcript.Progress
 
@@ -128,7 +131,7 @@ func New(d Deps) *Registry {
 		d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{},
 		outside: map[string]*usage.File{}, tasks: map[string]string{}, clearing: map[string]string{},
 		ended: map[string]time.Time{}, waits: map[string][]string{}, sessionSnaps: map[string]files.Snapshot{},
-		teamReqs: map[string]*teamReqEntry{}, hnotify: make(chan struct{}),
+		teamReqs: map[string]*teamReqEntry{}, failoverNotified: map[string]bool{}, hnotify: make(chan struct{}),
 	}
 }
 
@@ -141,13 +144,15 @@ func WindowName(kind, agentID string) string { return kind + "-" + Short(agentID
 // --- sessions ---
 
 type CreateOpts struct {
-	Project string `json:"project"`
-	Title   string `json:"title,omitempty"`
-	Agent   string `json:"agent,omitempty"` // optional first agent
-	Model   string `json:"model,omitempty"`
-	Effort  string `json:"effort,omitempty"`
-	Mode    string `json:"mode,omitempty"`
-	Task    string `json:"task,omitempty"` // typed in once the first agent is ready
+	Project  string               `json:"project"`
+	Title    string               `json:"title,omitempty"`
+	Agent    string               `json:"agent,omitempty"` // optional first agent
+	Model    string               `json:"model,omitempty"`
+	Effort   string               `json:"effort,omitempty"`
+	Mode     string               `json:"mode,omitempty"`
+	Worktree string               `json:"worktree,omitempty"` // optional git worktree for solo first agent
+	Task     string               `json:"task,omitempty"`     // typed in once the first agent is ready
+	Factory  *store.FactoryConfig `json:"factory,omitempty"`  // overnight/autonomous Factory mode config (ADR 0031)
 	// Team makes it an orchestra (DESIGN §9.7): the first agent is the
 	// orchestrator, started as its member says (Agent, Model… are ignored).
 	Team *store.Team `json:"team,omitempty"`
@@ -162,7 +167,7 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 	} else if err != nil {
 		return View{}, err
 	}
-	first := AddOpts{Kind: o.Agent, Model: o.Model, Effort: o.Effort, Mode: o.Mode, Task: o.Task}
+	first := AddOpts{Kind: o.Agent, Model: o.Model, Effort: o.Effort, Mode: o.Mode, Worktree: o.Worktree, Task: o.Task}
 	if o.Team != nil {
 		if err := r.checkTeam(o.Team); err != nil {
 			return View{}, err
@@ -191,7 +196,38 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 		}
 	}
 	now := r.d.Now()
-	x := store.Session{ID: NewULID(now), ProjectID: proj.ID, Title: o.Title, CreatedAt: now.Unix(), UpdatedAt: now.Unix(), Team: o.Team}
+	var fc *store.FactoryConfig
+	if o.Factory != nil && o.Factory.Enabled {
+		c := *o.Factory
+		if c.MaxAttempts <= 0 {
+			c.MaxAttempts = 3
+		}
+		fc = &c
+		// Apply Sleep Safe quota caps if stricter/unset (ADR 0031).
+		applyCap := func(kind string, cur *float64) *float64 {
+			capPct := 0.0
+			if kind == "claude" {
+				capPct = c.ClaudeCapPct
+			} else if kind == "agy" {
+				capPct = c.AgyCapPct
+			}
+			if capPct <= 0 {
+				return cur
+			}
+			if cur == nil || *cur == 0 || capPct < *cur {
+				v := capPct
+				return &v
+			}
+			return cur
+		}
+		first.StopPct = applyCap(first.Kind, first.StopPct)
+		if o.Team != nil {
+			for i := range o.Team.Members {
+				o.Team.Members[i].StopPct = applyCap(o.Team.Members[i].Kind, o.Team.Members[i].StopPct)
+			}
+		}
+	}
+	x := store.Session{ID: NewULID(now), ProjectID: proj.ID, Title: o.Title, CreatedAt: now.Unix(), UpdatedAt: now.Unix(), Team: o.Team, Factory: fc}
 	if err := r.d.Store.InsertSession(ctx, x); err != nil {
 		return View{}, err
 	}

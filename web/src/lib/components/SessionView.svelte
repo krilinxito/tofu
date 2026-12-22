@@ -6,12 +6,13 @@
   import { app } from '../state.svelte'
   import { ROW } from '../keys'
   import { agentStateText, ago, hasReader, kindLabel, sessionTitle, since, waitingLabel } from '../sessions'
-  import type { Agent } from '../types'
+  import type { Agent, Card, QuotaWindow, TeamMessage } from '../types'
   import { modelText } from '../usage'
   import { pct } from '../usage'
   import { pick, recall, remember, target } from '../tabs'
   import { canClear, clearAsk, clearCommand } from '../clear'
   import { downloadMarkdown, exportFilename, transcriptToMarkdown } from '../exportChat'
+  import { messageQueue } from '../queue'
   import AddAgent from './AddAgent.svelte'
   import AgentIcon from './AgentIcon.svelte'
   import BudgetMeter from './BudgetMeter.svelte'
@@ -22,6 +23,7 @@
   import Dot from './Dot.svelte'
   import Files from './Files.svelte'
   import Icon from './Icon.svelte'
+  import MemoryPanel from './MemoryPanel.svelte'
   import Reader from './Reader.svelte'
   import Subagents from './Subagents.svelte'
   import TerminalPane from './TerminalPane.svelte'
@@ -61,7 +63,13 @@
   const resumable = $derived(ended ? [] : (s?.agents ?? []).filter((a) => a.resumable))
 
   let tab = $state('')
+  let splitTab = $state('')
   let showFiles = $state(false)
+  let showMemory = $state(false)
+  let factoryCards = $state<Card[]>([])
+  let factoryMessages = $state<TeamMessage[]>([])
+  let factoryWindows = $state<QuotaWindow[]>([])
+  let resumingId = $state('')
   let openFileTarget = $state<{ path: string; nonce: number } | null>(null)
   let addOpen = $state(false)
   let adding = $state('') // the kind in the Add agent dialog
@@ -90,6 +98,10 @@
     if (t !== tab) tab = t
   })
   $effect(() => {
+    if (splitTab && (!ids.includes(splitTab) || splitTab === tab || app.narrow)) splitTab = ''
+  })
+  const splitting = $derived(!app.narrow && !!splitTab && splitTab !== tab && ids.includes(splitTab))
+  $effect(() => {
     if (tab) remember(device, id, tab)
   })
   // Two agents of a kind are told apart by a number.
@@ -106,10 +118,53 @@
     return out
   })
 
-  function select(to: string, focus = false) {
+  function select(to: string, focus = false, asSplit = false) {
+    if (asSplit && !app.narrow && to !== tab) {
+      splitTab = splitTab === to ? '' : to
+      return
+    }
+    if (to === splitTab) splitTab = tab
     tab = to
     const a = agents.find((x) => x.id === to)
     if (focus && a && view(a) === 'terminal') requestAnimationFrame(() => panes[to]?.focus())
+  }
+
+  function toggleSplit() {
+    if (splitting) {
+      splitTab = ''
+      return
+    }
+    const other = agents.find((a) => a.id !== tab)
+    if (other) splitTab = other.id
+  }
+
+  function peersOf(agentId: string) {
+    return agents
+      .filter((x) => x.id !== agentId && x.kind !== 'shell' && x.state !== 'ended' && !x.stopped)
+      .map((x) => ({ id: x.id, label: names[x.id] ?? kindLabel[x.kind] ?? x.kind, kind: x.kind }))
+  }
+
+  async function handoffTo(from: Agent, targetId: string, body: string) {
+    if (!dev || !s) return
+    const target = agents.find((x) => x.id === targetId)
+    if (!target || target.state === 'ended' || target.stopped) return
+    const fromName = names[from.id] ?? kindLabel[from.kind] ?? from.kind
+    const toName = names[target.id] ?? kindLabel[target.kind] ?? target.kind
+    const msg = `From ${fromName}:\n\n${body.trim()}`
+    if (!app.narrow && target.id !== tab && target.id !== splitTab) {
+      splitTab = target.id
+    }
+    if (target.state === 'working' || target.state === 'starting') {
+      messageQueue.enqueue(target.id, msg)
+      app.notify(`Queued for ${toName} (sends when idle)`, 'happy')
+      return
+    }
+    try {
+      await dev.api.send(s.id, target.id, msg)
+      app.notify(`Sent to ${toName}`, 'happy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
   }
   // Alt+1…9 and Ctrl+Tab switch tabs, also from inside a terminal.
   $effect(() => {
@@ -183,6 +238,128 @@
       tab = a.id
     })
   }
+  // Refresh board card counts, failover mailbox notices, and quota windows for Factory / Morning Report.
+  $effect(() => {
+    const d = dev
+    const sess = s
+    if (!d || !sess?.factory?.enabled || d.online === false) {
+      factoryCards = []
+      factoryMessages = []
+      factoryWindows = []
+      return
+    }
+    let alive = true
+    const load = () => {
+      d.api
+        .cards(sess.project)
+        .then((cs) => {
+          if (alive) factoryCards = cs
+        })
+        .catch(() => {})
+      d.api
+        .sessionMessages(sess.id)
+        .then((ms) => {
+          if (alive) factoryMessages = ms
+        })
+        .catch(() => {})
+      d.api
+        .usage()
+        .then((u) => {
+          if (alive) factoryWindows = u.windows ?? []
+        })
+        .catch(() => {})
+    }
+    load()
+    const timer = window.setInterval(load, 8000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  })
+
+  function resetClockFor(kind: string): string {
+    const nowSec = Math.floor(Date.now() / 1000)
+    const w = factoryWindows.find(
+      (q) =>
+        q.Window === '5h' &&
+        q.Resets > nowSec &&
+        ((kind === 'claude' && q.Pool === 'claude') || (kind === 'agy' && q.Pool.startsWith('agy'))),
+    )
+    if (!w) return ''
+    return new Date(w.Resets * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  }
+
+  const factoryFailover = $derived.by(() => {
+    const paused = agents
+      .filter((a) => a.stopped && a.state !== 'ended')
+      .map((a) => ({ agent: a, label: names[a.id] ?? a.role ?? a.kind, resets: resetClockFor(a.kind) }))
+    const otherActive =
+      paused.length > 0 &&
+      agents.some((a) => !a.stopped && a.state !== 'ended' && a.kind !== 'shell' && paused.every((p) => p.agent.kind !== a.kind))
+    const resetMsgs = factoryMessages.filter((m) => m.from === 'tofu' && m.body.startsWith('Quota reset:'))
+    const readyToResume: { agent: Agent; label: string }[] = []
+    if (resetMsgs.length > 0) {
+      for (const a of agents) {
+        if (a.stopped || a.state === 'ended' || a.state === 'working' || a.state === 'starting' || a.kind === 'shell') continue
+        const roleTag = `${a.role || a.kind} (${a.kind})`
+        if (resetMsgs.some((m) => m.body.includes(roleTag))) {
+          readyToResume.push({ agent: a, label: names[a.id] ?? a.role ?? a.kind })
+        }
+      }
+    }
+    return { paused, otherActive, readyToResume }
+  })
+
+  async function resumeAfterReset(a: Agent) {
+    if (!dev || !s || resumingId) return
+    resumingId = a.id
+    error = ''
+    try {
+      const prompt =
+        'My 5h quota reset. Check `tofu team inbox`, `tofu mem list`, and `tofu tasks list` to review everything the other agents completed while you were paused, then summarize what is ready to merge.'
+      await dev.api.send(s.id, a.id, prompt)
+      tab = a.id
+      app.notify(`Resumed ${names[a.id] ?? a.role ?? a.kind} for review`, 'happy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      resumingId = ''
+    }
+  }
+
+  const factoryStats = $derived.by(() => {
+    let done = 0,
+      doing = 0,
+      blocked = 0,
+      todo = 0
+    for (const c of factoryCards) {
+      if (c.status === 'done') done++
+      else if (c.status === 'doing') doing++
+      else if (c.status === 'blocked') blocked++
+      else if (c.status === 'todo') todo++
+    }
+    const share5h = agents.reduce((sum, a) => sum + (a.usage?.share_5h ?? 0), 0)
+    const working = agents.some((a) => a.state === 'working' || a.state === 'starting')
+    return { done, doing, blocked, todo, total: factoryCards.length, share5h, working }
+  })
+
+  async function saveMemoryAndClear() {
+    if (!dev || !s || !current || current.state === 'ended' || current.stopped) return
+    const prompt =
+      'Before I clear context, save the 2-4 most important decisions, specs, file paths, or contracts from this conversation using `tofu mem add --topic <design|arch|contract|asset> "<title>" "<concise body>"`. Keep each entry under 200 words, then reply "Saved to memory — ready for /clear".'
+    if (current.state === 'working') {
+      messageQueue.enqueue(current.id, prompt)
+      app.notify('Queued memory save before /clear', 'happy')
+      return
+    }
+    try {
+      await dev.api.send(s.id, current.id, prompt)
+      app.notify('Asked agent to save decisions to memory', 'happy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+
   // Types the agent's own /clear, once the user says so (clear.ts).
   async function clearContext(a: Agent) {
     const cmd = clearCommand(a.kind)
@@ -336,7 +513,10 @@
       <button class="btn icon" title="Start fresh session with same setup" disabled={dev.online === false} onclick={() => app.cloneSession(device, s)}>
         <Icon name="refresh-cw" size={15} />
       </button>
-      <button class="btn icon" class:on={showFiles} title="Files" onclick={() => (showFiles = !showFiles)}>
+      <button class="btn icon" class:on={showMemory} title="Project Memory & Mailbox" onclick={() => ((showMemory = !showMemory), showMemory && (showFiles = false))}>
+        <Icon name="map" size={16} />
+      </button>
+      <button class="btn icon" class:on={showFiles} title="Files" onclick={() => ((showFiles = !showFiles), showFiles && (showMemory = false))}>
         <Icon name="folder" />
       </button>
       {#if !ended}
@@ -372,6 +552,39 @@
     {/if}
 
     {#if error}<p class="error">{error}</p>{/if}
+
+    {#if s.factory?.enabled}
+      <div class="factory-banner" role="status">
+        <span class="fb-badge"><Icon name="moon" size={13} />{factoryStats.working ? 'Factory running' : 'Morning Report'}</span>
+        {#if factoryStats.total > 0}
+          <span class="fb-stat">Tasks: <strong>{factoryStats.done}</strong> done · {factoryStats.doing} doing · {factoryStats.todo} todo{#if factoryStats.blocked > 0} · <span class="fb-blk">{factoryStats.blocked} blocked</span>{/if}</span>
+        {/if}
+        {#if s.factory.verify_cmd}
+          <span class="fb-stat mono small">Gate: {s.factory.verify_cmd}</span>
+        {/if}
+        <span class="fb-stat small muted">5h spend ≈ {pct(factoryStats.share5h)}</span>
+        {#if s.factory.quiet_night}<span class="fb-stat small muted">Quiet night</span>{/if}
+        {#each factoryFailover.paused as p (p.agent.id)}
+          <span class="fb-pill paused" title="Paused at 5h Sleep Safe cap; other providers keep advancing independent tasks">
+            Paused: {p.label}{p.resets ? ` · resets ${p.resets}` : ''}{factoryFailover.otherActive ? ' · others continuing' : ''}
+          </span>
+        {/each}
+        {#each factoryFailover.readyToResume as r (r.agent.id)}
+          <button
+            class="btn fb-resume"
+            disabled={resumingId === r.agent.id || dev.online === false}
+            onclick={() => resumeAfterReset(r.agent)}
+            title="5h quota reset — send a single user-initiated review prompt"
+          >
+            <Icon name="play" size={12} />Resume {r.label}
+          </button>
+        {/each}
+        <span class="grow"></span>
+        <button class="btn small-btn outline" onclick={() => ((showFiles = true), (showMemory = false))}>
+          <Icon name="git-merge" size={13} />Review &amp; Merge
+        </button>
+      </div>
+    {/if}
 
     <div class="body">
       {#if s.team && effectiveDock === 'left' && agents.length > 0}
@@ -439,15 +652,16 @@
             <div class="tabs" role="tablist" aria-label="Agents" tabindex="-1" onkeydown={arrows}>
               {#each agents as a, i (a.id)}
                 {@const on = tab === a.id}
-                <div class="tab" class:active={on} class:role={!!a.role} class:needs={a.state === 'needs_input'}>
+                {@const inSplit = splitting && splitTab === a.id}
+                <div class="tab" class:active={on} class:split={inSplit} class:role={!!a.role} class:needs={a.state === 'needs_input'}>
                   <button
                     id={`tab-${a.id}`}
                     role="tab"
-                    aria-selected={on}
+                    aria-selected={on || inSplit}
                     aria-controls={`agent-${a.id}`}
                     tabindex={on ? 0 : -1}
-                    title={`${names[a.id]} · ${agentStateText(a)}${modelText(a) ? ` · ${modelText(a)}` : ''}${a.task ? `\n${a.task}` : ''}${i < 9 && agents.length > 1 ? `\nAlt+${i + 1}` : ''}`}
-                    onclick={() => select(a.id, true)}
+                    title={`${names[a.id]} · ${agentStateText(a)}${modelText(a) ? ` · ${modelText(a)}` : ''}${a.task ? `\n${a.task}` : ''}${!app.narrow && agents.length > 1 ? '\nShift+click to open side-by-side' : ''}${i < 9 && agents.length > 1 ? `\nAlt+${i + 1}` : ''}`}
+                    onclick={(e) => select(a.id, true, e.shiftKey)}
                   >
                     <Dot state={a.state} attention={a.attention} waiting={waitingLabel(a)} {away} />
                     <span class="kind"><AgentIcon kind={a.kind} size={14} /></span>
@@ -497,15 +711,53 @@
                     <BudgetMeter api={dev.api} session={s.id} agent={current} />
                   {/if}
                 {/if}
+                {#if agents.length >= 2}
+                  <button
+                    class="btn icon small-btn"
+                    class:on={splitting}
+                    title={splitting ? 'Close split view' : 'Split view (2 agents side by side)'}
+                    onclick={toggleSplit}
+                  >
+                    <Icon name="panel-left" size={14} />
+                  </button>
+                {/if}
                 {@render switcher(current, true)}
               </div>
             {/if}
           </div>
-          <div class="panes">
+          <div class="panes" class:splitting>
             {#each agents as a (a.id)}
-              {@const visible = tab === a.id}
+              {@const isPrimary = tab === a.id}
+              {@const isRight = splitting && splitTab === a.id}
+              {@const visible = isPrimary || isRight}
               {@const sub = a.subagents?.find((x) => x.id === reading[a.id])}
-              <div class="agent" class:hidden={!visible} id={`agent-${a.id}`} role="tabpanel" aria-labelledby={`tab-${a.id}`}>
+              <div
+                class="agent"
+                class:hidden={!visible}
+                class:left-pane={splitting && isPrimary}
+                class:right-pane={isRight}
+                id={`agent-${a.id}`}
+                role="tabpanel"
+                aria-labelledby={`tab-${a.id}`}
+              >
+                {#if splitting && visible}
+                  <div class="pane-head">
+                    <Dot state={a.state} attention={a.attention} waiting={waitingLabel(a)} {away} />
+                    <AgentIcon kind={a.kind} size={13} />
+                    <strong class="pane-name">{names[a.id]}</strong>
+                    {#if modelText(a)}<span class="model small">{modelText(a)}</span>{/if}
+                    <span class="grow"></span>
+                    {#if hasReader(a.kind) && a.state !== 'ended'}
+                      <ContextMeter c={a.context} compact onclear={() => clearContext(a)} clearable={canClear(a)} />
+                    {/if}
+                    {@render switcher(a, true)}
+                    {#if isRight}
+                      <button class="btn icon small-btn" title="Close split" onclick={() => (splitTab = '')}>
+                        <Icon name="x" size={13} />
+                      </button>
+                    {/if}
+                  </div>
+                {/if}
                 {#if a.stopped && a.state !== 'ended'}
                   <div class="stopped">
                     <span
@@ -534,6 +786,12 @@
                     agent={a}
                     visible={visible && !sub}
                     away={away ? dev.name : ''}
+                    peers={peersOf(a.id)}
+                    onhandoff={(targetId, text) => handoffTo(a, targetId, text)}
+                    onopenfile={(path) => {
+                      showFiles = true
+                      openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
+                    }}
                     onterminal={() => (app.views[a.id] = 'terminal')}
                     onresume={() => resume(a)}
                   />
@@ -585,6 +843,19 @@
       {/if}
       {#if adding}
         <AddAgent {dev} session={s.id} project={s.project} bind:kind={adding} onclose={() => (adding = '')} ondone={added} />
+      {/if}
+      {#if showMemory}
+        {#if !app.narrow}<Resizer name="files" panel="after" min={260} max={760} />{/if}
+        <aside class="files" class:full={app.narrow} style:width={app.narrow ? undefined : widths.css('files')}>
+          <MemoryPanel
+            api={dev.api}
+            project={s.project}
+            session={s.id}
+            roles={agents.map((a) => a.role || a.kind).filter((r, i, arr) => r !== 'shell' && arr.indexOf(r) === i)}
+            onSaveAndClear={current && hasReader(current.kind) && !ended ? saveMemoryAndClear : undefined}
+            onclose={() => (showMemory = false)}
+          />
+        </aside>
       {/if}
       {#if showFiles}
         {#if !app.narrow}<Resizer name="files" panel="after" min={260} max={900} />{/if}
@@ -726,6 +997,78 @@
   }
   .agent.hidden {
     display: none;
+  }
+  .agent.left-pane {
+    order: 0;
+  }
+  .agent.right-pane {
+    order: 2;
+    border-left: var(--stroke) solid var(--line);
+  }
+  .pane-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 8px 0 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg-side);
+    flex: none;
+  }
+  .pane-name {
+    font-size: 12.5px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .tab.split {
+    background: var(--bg);
+    color: var(--fg);
+    box-shadow: inset 0 0 0 1.5px var(--blue);
+  }
+  .factory-banner {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    padding: 6px 14px;
+    border-bottom: 1px solid var(--line);
+    background: color-mix(in srgb, var(--amber) 10%, var(--bg));
+    font-size: 12.5px;
+    flex: none;
+  }
+  .fb-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 800;
+    color: var(--fg);
+  }
+  .fb-pill.paused {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--amber) 22%, var(--bg));
+    color: var(--fg);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .fb-resume {
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 650;
+    background: var(--green);
+    color: #fff;
+    border-color: var(--green);
+  }
+  .fb-stat {
+    color: var(--fg-soft);
+  }
+  .fb-blk {
+    color: var(--red);
+    font-weight: 700;
   }
   .small {
     font-size: 12px;

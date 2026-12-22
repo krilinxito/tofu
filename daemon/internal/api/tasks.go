@@ -1,0 +1,139 @@
+package api
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/krilinxito/tofu/daemon/internal/board"
+	"github.com/krilinxito/tofu/daemon/internal/session"
+)
+
+// Internal Task Graph API for `tofu tasks` & `tofu mcp` (ADR 0031).
+
+func (s *Server) internalTasksList(w http.ResponseWriter, r *http.Request) {
+	id, key := caller(r)
+	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	q := r.URL.Query()
+	readyOnly := q.Get("ready") == "1" || strings.EqualFold(q.Get("ready"), "true")
+	role := q.Get("role")
+	var cards []board.Card
+	if readyOnly {
+		cards, err = board.Ready(ci.Project.Root, role)
+	} else {
+		cards, err = board.List(ci.Project.Root)
+	}
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": cards})
+}
+
+func (s *Server) internalTasksAdd(w http.ResponseWriter, r *http.Request) {
+	id, key := caller(r)
+	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	var body struct {
+		Title       string   `json:"title"`
+		Body        string   `json:"body"`
+		Role        string   `json:"role"`
+		DependsOn   []string `json:"depends_on"`
+		VerifyCmd   string   `json:"verify_cmd"`
+		MaxAttempts int      `json:"max_attempts"`
+		Milestone   string   `json:"milestone"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	now := time.Now()
+	c, err := board.Create(ci.Project.Root, session.NewULID(now), board.Card{
+		Title:       body.Title,
+		Body:        body.Body,
+		Role:        body.Role,
+		DependsOn:   body.DependsOn,
+		VerifyCmd:   body.VerifyCmd,
+		MaxAttempts: body.MaxAttempts,
+		Milestone:   body.Milestone,
+		Created:     now.Format("2006-01-02"),
+		Status:      board.Todo,
+	})
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, c)
+}
+
+func (s *Server) internalTasksClaim(w http.ResponseWriter, r *http.Request) {
+	id, key := caller(r)
+	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	c, err := board.Claim(ci.Project.Root, r.PathValue("id"), ci.Role, ci.Session.ID, ci.Agent.Branch)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}
+
+func (s *Server) internalTasksDone(w http.ResponseWriter, r *http.Request) {
+	id, key := caller(r)
+	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	var body struct {
+		Note string `json:"note"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body)
+	}
+	fallbackCmd := ""
+	fallbackMax := 3
+	if ci.Session.Factory != nil {
+		fallbackCmd = ci.Session.Factory.VerifyCmd
+		if ci.Session.Factory.MaxAttempts > 0 {
+			fallbackMax = ci.Session.Factory.MaxAttempts
+		}
+	}
+	res, err := board.Complete(r.Context(), ci.Project.Root, ci.Agent.Cwd, r.PathValue("id"), fallbackCmd, fallbackMax, body.Note)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) internalTasksBlock(w http.ResponseWriter, r *http.Request) {
+	id, key := caller(r)
+	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	c, err := board.Block(ci.Project.Root, r.PathValue("id"), body.Reason)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
+}

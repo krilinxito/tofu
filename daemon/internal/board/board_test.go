@@ -22,6 +22,7 @@ device: pc
 branch: tofu/pdf-viewer
 created: 2026-12-13
 owner: someone
+custom_tag: keeps-me
 ---
 Free-form notes.
 
@@ -34,7 +35,10 @@ func TestParseSpecCard(t *testing.T) {
 		c.Branch != "tofu/pdf-viewer" || c.Created != "2026-12-13" || c.Body != "Free-form notes.\n\n- [ ] pages" {
 		t.Fatalf("%+v", c)
 	}
-	if len(c.Extra) != 1 || c.Extra[0] != [2]string{"owner", "someone"} {
+	if c.Owner != "someone" {
+		t.Fatalf("owner: %q", c.Owner)
+	}
+	if len(c.Extra) != 1 || c.Extra[0] != [2]string{"custom_tag", "keeps-me"} {
 		t.Fatalf("extra: %v", c.Extra)
 	}
 	// Written back and read again: the same card, unknown keys kept.
@@ -49,7 +53,8 @@ func TestParseLoosely(t *testing.T) {
 	for name, tc := range map[string]struct{ in, title, status, body string }{
 		"no front matter":  {"# Fix login\nsteps", "Fix login", Todo, "# Fix login\nsteps"},
 		"unclosed":         {"---\ntitle: x\n", "---", Todo, "---\ntitle: x"},
-		"odd status":       {"---\ntitle: A\nstatus: blocked\n---\n", "A", Todo, ""},
+		"odd status":       {"---\ntitle: A\nstatus: archived\n---\n", "A", Todo, ""},
+		"blocked status":   {"---\ntitle: B\nstatus: blocked\n---\n", "B", Blocked, ""},
 		"quoted title":     {"---\ntitle: \"Fix: a \\\"bug\\\"\"\n---\nb", `Fix: a "bug"`, Todo, "b"},
 		"single quoted":    {"---\ntitle: 'it''s'\n---\n", "it's", Todo, ""},
 		"no title, body":   {"---\nstatus: done\n---\nWrite docs\nmore", "Write docs", Done, "Write docs\nmore"},

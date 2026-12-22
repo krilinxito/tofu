@@ -202,6 +202,7 @@ func (r *Registry) resetWindow(ctx context.Context, l *ledger, pool, window stri
 			}
 		}
 		if window == agent.Window5h && (a.Stopped || a.Alert != "") {
+			wasStopped := a.Stopped
 			old := a
 			a.Stopped, a.Alert = false, ""
 			t, err := r.trackOf(ctx, a)
@@ -210,6 +211,9 @@ func (r *Registry) resetWindow(ctx context.Context, l *ledger, pool, window stri
 			}
 			if err := r.saveObserved(ctx, old, a, t, false, true); err != nil {
 				return err
+			}
+			if wasStopped {
+				r.onProviderResetLocked(ctx, a)
 			}
 		}
 	}
@@ -346,8 +350,10 @@ func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 		lead = &store.Usage{AgentID: agentID}
 	}
 	old := a
+	justStopped := false
 	if b.StopPct > 0 && total >= b.StopPct && !a.Stopped {
 		a.Stopped = true
+		justStopped = true
 		if a.State == StateWorking || a.State == StateNeedsInput {
 			if err := r.d.Mux.SendKeys(ctx, a.MuxSession, "Escape"); err != nil {
 				slog.Warn("stopping an agent at its budget", "agent", a.ID, "err", err)
@@ -376,7 +382,13 @@ func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 	if err != nil {
 		return err
 	}
-	return r.saveObserved(ctx, old, a, t, false, true)
+	if err := r.saveObserved(ctx, old, a, t, false, true); err != nil {
+		return err
+	}
+	if justStopped {
+		r.onProviderPausedLocked(ctx, a, fmt.Sprintf("5h budget %.0f%% reached", b.StopPct))
+	}
+	return nil
 }
 
 // BudgetPatch changes an agent's task or budget; nil fields stay.

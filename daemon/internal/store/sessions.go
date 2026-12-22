@@ -7,15 +7,28 @@ import (
 	"errors"
 )
 
+// FactoryConfig holds explicit overnight/autonomous mode settings for a session
+// (ADR 0031): quiet notifications, verification command, and Sleep Safe caps.
+type FactoryConfig struct {
+	Enabled      bool    `json:"enabled"`
+	VerifyCmd    string  `json:"verify_cmd,omitempty"`
+	MaxAttempts  int     `json:"max_attempts,omitempty"`
+	QuietNight   bool    `json:"quiet_night,omitempty"`
+	ClaudeCapPct float64 `json:"claude_cap_pct,omitempty"`
+	AgyCapPct    float64 `json:"agy_cap_pct,omitempty"`
+	Branch       string  `json:"branch,omitempty"`
+}
+
 // Session is one piece of work (a "chat") holding one or more agents.
 type Session struct {
-	ID        string `json:"id"`
-	ProjectID string `json:"project"`
-	Title     string `json:"title"`
-	CreatedAt int64  `json:"created_at"`
-	UpdatedAt int64  `json:"updated_at"`
-	EndedAt   int64  `json:"ended_at,omitempty"`
-	Team      *Team  `json:"team,omitempty"` // nil: no team (DESIGN §9.7)
+	ID        string         `json:"id"`
+	ProjectID string         `json:"project"`
+	Title     string         `json:"title"`
+	CreatedAt int64          `json:"created_at"`
+	UpdatedAt int64          `json:"updated_at"`
+	EndedAt   int64          `json:"ended_at,omitempty"`
+	Team      *Team          `json:"team,omitempty"`    // nil: no team (DESIGN §9.7)
+	Factory   *FactoryConfig `json:"factory,omitempty"` // nil: normal Co-Pilot mode (ADR 0031)
 }
 
 // Team is a session in "orchestra" mode (DESIGN §9.7): an org chart of
@@ -116,16 +129,22 @@ func (t *Team) Member(role string) (Member, bool) {
 	return Member{}, false
 }
 
-const sessionCols = `id, project_id, COALESCE(title,''), COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0), team`
+const sessionCols = `id, project_id, COALESCE(title,''), COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0), team, factory`
 
 func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	var x Session
-	var team string
-	err := sc.Scan(&x.ID, &x.ProjectID, &x.Title, &x.CreatedAt, &x.UpdatedAt, &x.EndedAt, &team)
+	var team, factory string
+	err := sc.Scan(&x.ID, &x.ProjectID, &x.Title, &x.CreatedAt, &x.UpdatedAt, &x.EndedAt, &team, &factory)
 	if err == nil && team != "" {
 		var t Team
 		if json.Unmarshal([]byte(team), &t) == nil {
 			x.Team = &t
+		}
+	}
+	if err == nil && factory != "" {
+		var f FactoryConfig
+		if json.Unmarshal([]byte(factory), &f) == nil && f.Enabled {
+			x.Factory = &f
 		}
 	}
 	return x, err
@@ -133,14 +152,14 @@ func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 
 func (s *Store) InsertSession(ctx context.Context, x Session) error {
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO sessions (id, project_id, title, created_at, updated_at, ended_at, team) VALUES (?, ?, ?, ?, ?, NULLIF(?, 0), ?)`,
-		x.ID, x.ProjectID, x.Title, x.CreatedAt, x.UpdatedAt, x.EndedAt, teamJSON(x.Team))
+INSERT INTO sessions (id, project_id, title, created_at, updated_at, ended_at, team, factory) VALUES (?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?)`,
+		x.ID, x.ProjectID, x.Title, x.CreatedAt, x.UpdatedAt, x.EndedAt, teamJSON(x.Team), factoryJSON(x.Factory))
 	return err
 }
 
 func (s *Store) UpdateSession(ctx context.Context, x Session) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET title = ?, updated_at = ?, ended_at = NULLIF(?, 0), team = ? WHERE id = ?`,
-		x.Title, x.UpdatedAt, x.EndedAt, teamJSON(x.Team), x.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET title = ?, updated_at = ?, ended_at = NULLIF(?, 0), team = ?, factory = ? WHERE id = ?`,
+		x.Title, x.UpdatedAt, x.EndedAt, teamJSON(x.Team), factoryJSON(x.Factory), x.ID)
 	if err != nil {
 		return err
 	}
@@ -230,5 +249,13 @@ func teamJSON(t *Team) string {
 		return ""
 	}
 	b, _ := json.Marshal(t)
+	return string(b)
+}
+
+func factoryJSON(f *FactoryConfig) string {
+	if f == nil || !f.Enabled {
+		return ""
+	}
+	b, _ := json.Marshal(f)
 	return string(b)
 }

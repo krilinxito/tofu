@@ -11,9 +11,9 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
-// How an agent is started: its model, effort and, for agy, its mode. They
-// become the agents' own flags (--model, --effort, --mode), so they are
-// checked strictly before reaching a command line.
+// How an agent is started: its model, effort and permission mode. They
+// become the agents' own flags (--model, --effort, --mode / --permission-mode),
+// so they are checked strictly before reaching a command line (ADR 0031).
 var (
 	modelName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,79}$`)
 	roleName   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,23}$`)
@@ -22,7 +22,16 @@ var (
 		"claude": {"low", "medium", "high", "xhigh", "max"},
 		"agy":    {"none", "low", "medium", "high", "xhigh", "max"},
 	}
-	modes = []string{"accept-edits", "auto", "plan"}
+	modesByKind = map[string][]string{
+		"agy":    {"accept-edits", "auto", "plan"},
+		"claude": {"accept-edits", "auto", "plan", "bypass"},
+	}
+	claudeModeFlag = map[string]string{
+		"accept-edits": "acceptEdits",
+		"auto":         "auto",
+		"plan":         "plan",
+		"bypass":       "bypassPermissions",
+	}
 )
 
 const (
@@ -61,8 +70,14 @@ func checkSpec(kind, model, effort, mode string) error {
 		}
 		return fmt.Errorf("%w: %s takes effort %s", errs.BadRequest, kind, strings.Join(efforts[kind], ", "))
 	}
-	if mode != "" && (kind != "agy" || !slices.Contains(modes, mode)) {
-		return fmt.Errorf("%w: only agy has a mode (%s)", errs.BadRequest, strings.Join(modes, ", "))
+	if mode != "" {
+		allowed := modesByKind[kind]
+		if len(allowed) == 0 {
+			return fmt.Errorf("%w: %s does not take a permission mode", errs.BadRequest, kind)
+		}
+		if !slices.Contains(allowed, mode) {
+			return fmt.Errorf("%w: %s takes mode %s", errs.BadRequest, kind, strings.Join(allowed, ", "))
+		}
 	}
 	return nil
 }
@@ -90,14 +105,23 @@ func specEffort(kind, model, effort string) string {
 	return effort
 }
 
-// flags are the command-line flags for a model, effort and mode, quoted
-// for the shell the command runs in. An effort the model fixes isn't sent.
+// flags are the command-line flags for a model, effort and permission mode,
+// quoted for the shell the command runs in. An effort the model fixes isn't sent.
 func flags(kind, model, effort, mode string) string {
 	effort = specEffort(kind, model, effort)
 	var b strings.Builder
-	for _, f := range [][2]string{{"--model", model}, {"--effort", effort}, {"--mode", mode}} {
+	for _, f := range [][2]string{{"--model", model}, {"--effort", effort}} {
 		if f[1] != "" {
 			fmt.Fprintf(&b, " %s '%s'", f[0], f[1]) // checked: no quotes in them
+		}
+	}
+	if mode != "" {
+		if kind == "claude" {
+			if mapped := claudeModeFlag[mode]; mapped != "" {
+				fmt.Fprintf(&b, " --permission-mode '%s'", mapped)
+			}
+		} else {
+			fmt.Fprintf(&b, " --mode '%s'", mode)
 		}
 	}
 	return b.String()

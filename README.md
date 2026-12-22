@@ -29,9 +29,10 @@ Instead of juggling ten terminal windows or giving up your official CLIs for a w
 
 ### Core principles
 - **A window, not a harness:** Agents always run as their official, unmodified CLIs inside real multiplexer panes. You can attach from any terminal at any time.
-- **Zero credential touching:** Tofu never reads, copies, or proxies agent auth files or model APIs. Agent hooks are strictly observe-only.
+- **Zero credential touching:** Tofu never reads, copies, or proxies agent auth files or model APIs. Agent hooks are observe-only by default (opt-in guardrails only for Factory verification).
 - **Sessions survive everything:** Closing the app, restarting the daemon, updating Tofu, or losing Wi-Fi never kills a running agent.
 - **Private by default:** The daemon binds `127.0.0.1` only, requires per-device bearer tokens, and enforces Tailscale owner identity on remote access.
+- **Tuned for \$20 subscriptions:** Compact briefs, SQLite FTS5 shared project memory (`tofu mem`), per-provider Sleep Safe 5-hour quota caps, and local deterministic verification gates keep token usage lean.
 
 ---
 
@@ -41,10 +42,15 @@ Tofu keeps your workflow simple with **four building blocks** that work together
 
 | Building block | What it is for | Example |
 |---|---|---|
-| **Solo session** | Fast 1-on-1 work with one or more agents side by side in tabs. | Fix a bug with Claude Code while keeping a Git Bash shell tab open next to it. |
-| **Orchestra & Blueprints** | Multi-agent org charts (up to 16 roles, 4 levels deep) where an orchestrator delegates parallel work to specialized roles. Save any team — before or mid-session — as a reusable **Blueprint** (on your device or inside `.tofu/blueprints/` in git). | Opus leads and reviews; two Gemini Neon workers build frontend & backend in isolated git worktrees; a remote GPU PC runs heavy builds/renders. |
-| **Native Skills** | Reusable instructions & workflows saved as real `SKILL.md` files (with natural-language triggers + manual `/skill` commands in chat). Create them interactively with **`+ Create skill`** and optionally wire a skill to spin up a **temporary Blueprint orchestra** on demand. | Say *"prepare the PR"* (or type `/pr-review`): your solo agent asks your OK (or auto-starts), spins up your PR Review blueprint temporarily, delegates checks, and disbands the workers when done. |
-| **Crons** | Scheduled Solo or Blueprint runs on a specific project and clock — only while the computer is powered on, never auto-retrying behind your back. | Weekday 09:00 repo health check in a fresh worktree capped at 10% of your 5-hour quota. |
+| **Solo & Quick Start** | Prompt-first Home composer with 1-click worktree toggle, Claude & Antigravity permission modes, message queue while working, `Alt+↑` edit, and desktop Split View. | Fix a bug with Claude Code while keeping a Git Bash shell or second agent side by side. |
+| **Squads, Role Presets & Blueprints** | Multi-agent teams (from 1-click **Design + Code** Quick Squads up to 16-role org charts) with built-in & custom reusable **Role Presets**, live **Split View**, 1-click **"Send to `<role>`"** handoffs, async **Mailbox** (`tofu team msg/inbox`), and **SQLite FTS5 Project Memory** (`tofu mem`). | Claude Sonnet designs & reviews on the left while Gemini Neon Medium codes in parallel on the right — sharing decisions via `tofu mem` without copy-paste. |
+| **Factory Mode (Overnight)** | Toggle **Factory (Night)** on Solo or Squad sessions: isolated git worktrees, executable **Task Graph** over `.tofu/cards` (`tofu tasks`) with local **Verification Gates** (tests/build), **Quiet Night** (0 spam, 1 morning summary), **Sleep Safe** 5-hour quota caps (`Claude ≤ 65%`, `Neon ≤ 80%`), automatic **Provider Failover** (if one provider hits its 5h cap, active roles on other providers keep advancing independent tasks while the paused role waits cleanly), and a **Morning Report** banner with 1-click **Resume** once the 5h window resets. | Queue 5 cards before bed with `pnpm test` as the verification gate, cap 5h spend, let Neon keep shipping if Claude hits its cap, and wake up to reviewed diffs ready to merge. |
+| **Native Skills & Quick Prompts** | Create reusable `/prompts` in 5 seconds via **Quick prompt** (or design full `SKILL.md` workflows interactively with **`+ Create skill`**), optionally wired to spin up a **temporary Blueprint orchestra** on demand. | Save `/review-diff` directly to Claude & Antigravity, or say *"prepare the PR"* to spin up your PR Review blueprint temporarily and disband when done. |
+| **Crons & Local MCP** | Scheduled Solo or Blueprint runs while the PC is on, plus a zero-dep stdio **`tofu mcp`** server exposing memory, tasks, and mailbox natively to any agent. | Weekday 09:00 repo health check in a fresh worktree, or `claude mcp add tofu -- tofu mcp` for frictionless tool calls without Bash quoting. |
+
+<p align="center">
+  <img src="docs/screenshots/home-quick.png" alt="Tofu prompt-first Home composer with 1-click Design + Code Quick Squad and Co-Pilot / Factory mode switch" width="100%" />
+</p>
 
 ---
 
@@ -85,8 +91,9 @@ Inspect live changes (`git status` or non-git snapshots), review colorized unifi
   <img src="docs/screenshots/diff-viewer.png" alt="Tofu dark mode Git Diff and Worktree merge viewer" width="100%" />
 </p>
 
-### 6. Control from Desktop & Android with Hardware & Quota Awareness
-Built for phones from day one: touch-friendly chat reader, swipeable tabs, on-screen terminal keys, biometric vault lock on Android, live CPU / RAM / GPU / VRAM badges with Wake-on-LAN, 5-hour & weekly subscription quota meters, per-agent context bars with `/clear`, and hard stop budgets that keep runaway turns in check.
+### 6. Control from Desktop & Phone (Vanilla PWA — No ntfy or APK Required)
+Built for phones from day one: open your pairing link in **Chrome (Android)** or **Safari (iOS)** and Tofu automatically prompts you to **Install as a full-screen PWA** and enable **native encrypted Web Push (VAPID)** in one tap — no `ntfy`, no sideloading, and always up to date with your PC. (The optional native Android APK with biometric vault lock is also included in releases.)
+Includes touch-friendly chat reader, swipeable tabs, desktop Split View, on-screen terminal keys, live CPU / RAM / GPU / VRAM badges with Wake-on-LAN, 5-hour & weekly subscription quota meters, per-agent context bars with **Save & `/clear`**, and Sleep Safe stop budgets.
 
 <div align="center">
   <table>
@@ -109,7 +116,7 @@ Built for phones from day one: touch-friendly chat reader, swipeable tabs, on-sc
 
 | Agent | Default View | Features |
 |---|---|---|
-| **Claude Code** (`claude`) | Chat + Terminal | Structured transcript, interactive dialogs, subagents, context & quota budgets, hooks, skills (`/` & `+ Create skill`), MCP, plugins, temporary & permanent Orchestras |
+| **Claude Code** (`claude`) | Chat + Terminal | Structured transcript, interactive dialogs, model/effort/`--permission-mode` pickers, subagents, context & quota budgets, hooks, skills (`/` & `+ Create skill`), MCP (`tofu mcp`), plugins, temporary & permanent Orchestras |
 | **Antigravity CLI** (`agy`) | Chat + Terminal | Structured transcript, interactive dialogs, model/effort/mode pickers, subagents, budgets, skills (`/` & `+ Create skill`), MCP, temporary & permanent Orchestras |
 | **OpenCode** (`opencode`) | Terminal | Auto-discovers CLI & OpenCode Desktop binary, worktrees, Orchestra roles, `/` command palette |
 | **Codex** (`codex`) | Terminal | Optional `--model`, worktrees, Orchestra roles, `/` command palette |
@@ -132,7 +139,11 @@ Built for phones from day one: touch-friendly chat reader, swipeable tabs, on-sc
    ```powershell
    tailscale serve --bg 47800
    ```
-   Then open **Settings → Pair another device** in Tofu and scan the QR code from the Android app (or paste the one-time link on another computer).
+   Then open **Settings → Pair another device** in Tofu and scan the QR code with your phone's camera to open Tofu in **Chrome / Safari** — Tofu automatically offers to **Install the PWA** and turn on **encrypted Web Push notifications** (no `ntfy` or APK needed). On another computer, paste the one-time link in Settings.
+5. **Optional local MCP (memory, tasks & mailbox without Bash):**
+   ```powershell
+   claude mcp add tofu -- "$env:LOCALAPPDATA\Programs\Tofu\tofu.exe" mcp
+   ```
 
 See [docs/INSTALL.md](docs/INSTALL.md) and [docs/MANUAL.md](docs/MANUAL.md) for the full guide.
 

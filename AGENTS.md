@@ -10,13 +10,9 @@ Tofu is a personal workspace for running coding agents in parallel on Windows an
    - reads, copies, stores or proxies agent credentials/tokens (`~/.claude/.credentials*`, `~/.gemini/**` auth files),
    - calls Anthropic or Google model APIs directly,
    - injects system prompts or tool definitions into agents,
-   - drives an agent by itself: Tofu types into an agent only what the user, or a team's orchestrator or a lead the user put
-     in the team's chart (`tofu team`, ADR 0024, ADR 0025), wrote. Handoffs to Claude agents wait for the user's approval unless the team allows otherwise; Tofu never retries,
-     loops or starts work on its own, and never uses an agent as a model proxy,
+   - drives an agent on its own without user opt-in: Tofu types into an agent only what the user wrote (including queued user messages), what a team's orchestrator/lead wrote (`tofu team`, ADR 0024, ADR 0025), or what an explicit user-started Factory workflow dispatches under strict quota caps (ADR 0031). Tofu never uses an agent as a model proxy,
    - uses `claude -p`, the Claude Agent SDK, or `agy -p` in core flows.
-2. Agent hooks are **observe-only**. For agy, only `SessionStart` (its output is optional). Never register hooks whose output can change agent decisions.
-   For Claude Code that means every hook is registered with `"async": true`, which makes Claude ignore its output; the only exceptions are
-   `Interrupt` and `SessionEnd`, which have no decision output. `tofu hook` never prints anything (ADR 0007).
+2. Agent hooks are **observe-only by default**. For agy, `SessionStart` is observe-only; for Claude Code, observation hooks are registered with `"async": true` (except `Interrupt` and `SessionEnd`, which have no decision output) and `tofu hook` prints nothing (ADR 0007). Explicit opt-in guardrail hooks (e.g. Factory verification gates or budget stops, ADR 0031) are permitted only when enabled by the user.
 3. The multiplexer owns agent processes. Daemon code MUST NOT kill agents on shutdown or restart.
 4. Daemon binds `127.0.0.1` only. Every non-internal endpoint requires the bearer token (DESIGN §12).
 5. File API paths must stay inside registered project roots. Add a test for every path-handling change.

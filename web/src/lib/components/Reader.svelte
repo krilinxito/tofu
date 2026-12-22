@@ -6,7 +6,7 @@
   import { ApiError, type Daemon } from '../api'
   import { clearAsk } from '../clear'
   import { commandsFor, copyToClipboard, GROUP_LABELS, matchSlashCommands, skillCommands, type AgentCommand } from '../commands'
-  import { blocks, shots, stepTitle } from '../conversation'
+  import { blocks, editedFiles, shots, stepTitle } from '../conversation'
   import { dialog } from '../dialog.svelte'
   import {
     ACCEPT_ATTACHMENTS,
@@ -18,6 +18,7 @@
     MAX_ATTACHMENT_BYTES,
   } from '../images'
   import { activeMention, insertMention } from '../mentions'
+  import { messageQueue, type QueuedMessage } from '../queue'
   import type { Mood } from '../mood'
   import { Conversation, drafts } from '../reader.svelte'
   import { kindLabel, since, waitingCommand, waitingText, waitsFor } from '../sessions'
@@ -36,7 +37,7 @@
   // An agent's conversation as a chat (DESIGN §9.6). Mount it again for
   // another agent or subagent: these props pick what it follows once.
   let {
-    api, session, project = '', agent, sub, visible = true, away = '', onterminal, onresume, onclose,
+    api, session, project = '', agent, sub, visible = true, away = '', peers = [], onterminal, onresume, onclose, onhandoff, onopenfile,
   }: {
     api: Daemon
     session: string
@@ -45,9 +46,12 @@
     sub?: Subagent
     visible?: boolean
     away?: string // the name of its computer, when that doesn't answer
+    peers?: { id: string; label: string; kind: string }[]
     onterminal?: () => void
     onresume?: () => void
     onclose?: () => void
+    onhandoff?: (targetId: string, text: string) => void
+    onopenfile?: (path: string) => void
   } = $props()
 
   const ended = $derived(agent.state === 'ended')
@@ -459,6 +463,64 @@
     for (let i = 0; i < 24 && agent.state === 'starting'; i++) await new Promise((r) => setTimeout(r, 250))
   }
 
+  let queueTick = $state(0)
+  let draining = $state(false)
+  const queued = $derived.by((): QueuedMessage[] => {
+    void queueTick
+    return sub ? [] : messageQueue.list(agent.id)
+  })
+  $effect(() => messageQueue.subscribe(() => queueTick++))
+
+  // Deliver the next queued user message as soon as the agent returns to idle (ADR 0031).
+  $effect(() => {
+    if (!talks || agent.stopped || prompt || draining || agent.state !== 'idle' || !queued.length) return
+    const next = messageQueue.shift(agent.id)
+    if (!next) return
+    draining = true
+    error = ''
+    toEnd()
+    conv
+      .send(next.text, started)
+      .then((id) => {
+        if (next.text.startsWith('/')) look++
+        forget(id)
+      })
+      .catch((e) => {
+        error = message(e)
+        messageQueue.enqueue(agent.id, next.text)
+        if (e instanceof ApiError && e.status === 409) look++
+      })
+      .finally(() => {
+        draining = false
+      })
+  })
+
+  async function sendQueuedNow(item: QueuedMessage) {
+    if (!talks || agent.stopped) return
+    messageQueue.remove(agent.id, item.id)
+    error = ''
+    toEnd()
+    try {
+      const id = await conv.send(item.text, started)
+      if (item.text.startsWith('/')) look++
+      forget(id)
+    } catch (e) {
+      error = message(e)
+      messageQueue.enqueue(agent.id, item.text)
+      if (e instanceof ApiError && e.status === 409) look++
+    }
+  }
+
+  async function editQueued(item: QueuedMessage) {
+    messageQueue.remove(agent.id, item.id)
+    text = text.trim() ? `${item.text}\n${text}` : item.text
+    await tick()
+    if (box) {
+      box.focus()
+      box.selectionStart = box.selectionEnd = box.value.length
+    }
+  }
+
   async function send() {
     const t = text.trim()
     const items = [...attached]
@@ -479,6 +541,11 @@
     const body = composeWithImages(t, mentions)
     text = ''
     clearAttachments()
+    // While working, queue regular user messages instead of interrupting or losing thought.
+    if (agent.state === 'working' && !t.startsWith('/')) {
+      messageQueue.enqueue(agent.id, body)
+      return
+    }
     toEnd()
     try {
       const id = await conv.send(body, started)
@@ -563,6 +630,12 @@
       cmdOpen = false
       return
     }
+    // Alt+Up in an empty composer pulls the last sent prompt back for quick editing (ADR 0031).
+    if (e.altKey && e.key === 'ArrowUp' && !text.trim() && lastUserText && talks && !agent.stopped) {
+      e.preventDefault()
+      editMessage(lastUserText, false)
+      return
+    }
     if (e.key === 'Escape' && !step && agent.state === 'working' && !stopping) stop()
     // On a phone, Enter starts a new line: there's a button to send.
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) {
@@ -598,11 +671,11 @@
     if (away && phase !== 'ended') return { mood: 'grumpy', text: `Can’t reach ${away}` }
     // In `tofu team wait` it only waits for its team (DESIGN §9.7).
     const waits = sub ? [] : waitsFor(agent)
-    if (phase === 'working' && waits.length) return { mood: 'loaf', text: `${waitingText(waits)}…` }
+    if (phase === 'working' && waits.length) return { mood: 'thinking', text: `${waitingText(waits)}…` }
     // Running a shell command without generating tokens: wait like in orchestra mode.
     const waitCmd = sub ? '' : waitingCommand(agent) || openRun
     if (phase === 'working' && waitCmd) {
-      return { mood: 'loaf', text: waitCmd === 'command' ? 'Waiting for command…' : `Waiting: ${waitCmd}…` }
+      return { mood: 'thinking', text: waitCmd === 'command' ? 'Waiting for command…' : `Waiting: ${waitCmd}…` }
     }
     // Between an answer and the agent's next move it's working too.
     if (phase === 'working' || (asking && !prompt && misses <= 3)) return { mood: 'walking', text: 'Working…' }
@@ -646,12 +719,13 @@
         {:else if conv.status === 'loading'}
           <div class="blank wait"><Cat mood="stretch" size={96} /></div>
         {:else if empty && !line && !prompt}
-          <div class="blank"><Cat mood={ended ? 'sleepy' : 'loaf'} size={96} /><p>{ended || sub ? 'Nothing here' : 'Ready when you are'}</p></div>
+          <div class="blank"><Cat mood={ended ? 'sleepy' : 'coding'} size={96} /><p>{ended || sub ? 'Nothing here' : 'Ready when you are'}</p></div>
         {/if}
         {#if conv.more && list.length}<div class="older wait"><Loading size={32} text="Loading earlier messages…" /></div>{/if}
 
         {#each list as b, i (b.key)}
           {#if b.type === 'work'}
+            {@const touched = editedFiles(b.steps)}
             <Work
               {conv}
               steps={b.steps}
@@ -660,6 +734,19 @@
               {picked}
               onpick={wide ? (id) => (picked = picked === id ? '' : id) : undefined}
             />
+            {#if touched.length && onopenfile}
+              <div class="turn-files">
+                <Icon name="file-text" size={12} />
+                {#each touched.slice(0, 4) as fp (fp)}
+                  <button type="button" class="tf-chip mono" title={fp} onclick={() => onopenfile(fp)}>
+                    {fp.split('/').pop() || fp}
+                  </button>
+                {/each}
+                {#if touched.length > 4}
+                  <span class="muted small">+{touched.length - 4} more</span>
+                {/if}
+              </div>
+            {/if}
           {:else if b.type === 'user'}
             {@const msgText = (b.item.text ?? '').trim()}
             {@const isLastUser = b.key === lastUserKey}
@@ -704,6 +791,18 @@
                     <Icon name={copiedKey === b.key ? 'check' : 'copy'} size={13} />
                     {#if copiedKey === b.key}<span>Copied</span>{/if}
                   </button>
+                  {#if !sub && onhandoff && peers.length}
+                    {#each peers.slice(0, 3) as peer (peer.id)}
+                      <button
+                        class="act handoff"
+                        title={`Send this response to ${peer.label} (queues if busy)`}
+                        onclick={() => onhandoff(peer.id, ansText)}
+                      >
+                        <Icon name="send" size={12} />
+                        <span>Send to {peer.label}</span>
+                      </button>
+                    {/each}
+                  {/if}
                 </div>
               {/if}
             </div>
@@ -817,6 +916,30 @@
             {/each}
           </div>
         {/if}
+        {#if queued.length}
+          <div class="queue-tray" aria-label="Queued messages">
+            <div class="queue-head">
+              <span class="label">Queued ({queued.length}) · sends when idle</span>
+              {#if queued.length > 1}
+                <button type="button" class="q-clear" onclick={() => messageQueue.clear(agent.id)}>Clear all</button>
+              {/if}
+            </div>
+            {#each queued as q (q.id)}
+              <div class="q-item">
+                <span class="q-text" title={q.text}>{q.text}</span>
+                <button type="button" class="q-btn" title="Send now" onclick={() => sendQueuedNow(q)}>
+                  <Icon name="arrow-up" size={12} />
+                </button>
+                <button type="button" class="q-btn" title="Edit" onclick={() => editQueued(q)}>
+                  <Icon name="pencil" size={12} />
+                </button>
+                <button type="button" class="q-btn" title="Remove" onclick={() => messageQueue.remove(agent.id, q.id)}>
+                  <Icon name="x" size={12} />
+                </button>
+              </div>
+            {/each}
+          </div>
+        {/if}
         <form class="composer" class:has-imgs={attached.length > 0} onsubmit={(e) => (e.preventDefault(), send())}>
           {#if attached.length}
             <div class="thumbs">
@@ -868,11 +991,24 @@
               aria-expanded={cmdOpen}
               onclick={() => (cmdOpen = !cmdOpen)}
             >/</button>
+            <button
+              type="button"
+              class="attach plan-btn"
+              title="Toggle Plan mode (/plan)"
+              disabled={agent.stopped || uploading || agent.state === 'working'}
+              onclick={() => runCommand({ id: 'plan', label: '/plan', description: 'Plan mode', group: 'mode', send: '/plan' })}
+            >
+              <Icon name="list-checks" size={15} />
+            </button>
             <textarea
               bind:this={box}
               bind:value={text}
               rows="1"
-              placeholder={agent.stopped ? 'Raise its budget to send it more' : `Message ${name} (/ commands, @ files)`}
+              placeholder={agent.stopped
+                ? 'Raise its budget to send it more'
+                : agent.state === 'working'
+                  ? `Queue next message for ${name}…`
+                  : `Message ${name} (/ commands, @ files, Alt+↑ edit)`}
               disabled={agent.stopped || uploading}
               oninput={syncCursor}
               onclick={syncCursor}
@@ -895,7 +1031,15 @@
               <button type="button" class="round" title="Stop" disabled={stopping} onclick={stop}><Icon name="square" size={13} stroke={2.4} /></button>
             {:else}
               <!-- Keeps the keyboard open on a phone. -->
-              <button class="round" title="Send" disabled={(!text.trim() && !attached.length) || uploading} onpointerdown={(e) => e.preventDefault()}><Icon name="arrow-up" size={17} stroke={2.2} /></button>
+              <button
+                class="round"
+                class:queue-go={agent.state === 'working' && !text.trim().startsWith('/')}
+                title={agent.state === 'working' && !text.trim().startsWith('/') ? 'Queue message (sends when idle)' : 'Send'}
+                disabled={(!text.trim() && !attached.length) || uploading}
+                onpointerdown={(e) => e.preventDefault()}
+              >
+                <Icon name={agent.state === 'working' && !text.trim().startsWith('/') ? 'clock' : 'arrow-up'} size={16} stroke={2.2} />
+              </button>
             {/if}
           </div>
         </form>
@@ -1415,5 +1559,102 @@
   }
   .grow {
     flex: 1;
+  }
+  .queue-tray {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin-bottom: 6px;
+    padding: 7px 10px;
+    border-radius: 14px;
+    border: 1px dashed var(--line);
+    background: var(--bg-side);
+  }
+  .queue-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .queue-head .label {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .q-clear {
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    padding: 0 4px;
+    cursor: pointer;
+  }
+  .q-clear:hover {
+    color: var(--red);
+  }
+  .q-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 6px 4px 8px;
+    border-radius: 8px;
+    background: var(--bg-raise);
+    border: 1px solid var(--line);
+  }
+  .q-text {
+    flex: 1;
+    min-width: 0;
+    font-size: 12.5px;
+    color: var(--fg);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .q-btn {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .q-btn:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .round.queue-go {
+    background: var(--amber);
+    color: var(--bg);
+  }
+  .act.handoff {
+    color: var(--fg-soft);
+  }
+  .turn-files {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin-top: -6px;
+    padding-left: 4px;
+    color: var(--muted);
+  }
+  .tf-chip {
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-side);
+    color: var(--fg-soft);
+    font-size: 11.5px;
+    cursor: pointer;
+  }
+  .tf-chip:hover {
+    border-color: var(--ink);
+    color: var(--fg);
   }
 </style>

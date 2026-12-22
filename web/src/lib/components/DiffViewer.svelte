@@ -375,7 +375,7 @@
       </div>
     {:else if notGit}
       <div class="empty">
-        <Cat mood="loaf" size={56} />
+        <Cat mood="thinking" size={56} />
         <strong>Not a git repository</strong>
         <p class="muted">Initialize git in this project to inspect diffs and worktree branches.</p>
       </div>
@@ -403,7 +403,7 @@
       </div>
     {:else if !loading && !error}
       <div class="empty">
-        <Cat mood="loaf" size={56} />
+        <Cat mood="thinking" size={56} />
         <strong>{selectedWorktree ? 'No branch differences' : 'Working tree is clean'}</strong>
         <p class="muted">
           {#if selectedPath}

@@ -206,6 +206,40 @@ CREATE TABLE team_notes (
   at INTEGER NOT NULL
 );
 CREATE INDEX team_notes_session ON team_notes(session_id, at);
+`, `
+ALTER TABLE sessions ADD COLUMN factory TEXT NOT NULL DEFAULT '';
+CREATE TABLE memories (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  topic TEXT NOT NULL DEFAULT 'general',
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  author TEXT NOT NULL DEFAULT 'user',
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX memories_project ON memories(project_id, updated_at DESC);
+CREATE VIRTUAL TABLE memories_fts USING fts5(title, body, topic, content='memories', content_rowid='rowid');
+CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
+  INSERT INTO memories_fts(rowid, title, body, topic) VALUES (new.rowid, new.title, new.body, new.topic);
+END;
+CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
+  INSERT INTO memories_fts(memories_fts, rowid, title, body, topic) VALUES ('delete', old.rowid, old.title, old.body, old.topic);
+END;
+CREATE TRIGGER memories_au AFTER UPDATE ON memories BEGIN
+  INSERT INTO memories_fts(memories_fts, rowid, title, body, topic) VALUES ('delete', old.rowid, old.title, old.body, old.topic);
+  INSERT INTO memories_fts(rowid, title, body, topic) VALUES (new.rowid, new.title, new.body, new.topic);
+END;
+CREATE TABLE team_messages (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  from_role TEXT NOT NULL,
+  to_role TEXT NOT NULL,
+  body TEXT NOT NULL,
+  read_at INTEGER NOT NULL DEFAULT 0,
+  at INTEGER NOT NULL
+);
+CREATE INDEX team_messages_session ON team_messages(session_id, to_role, read_at, at);
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

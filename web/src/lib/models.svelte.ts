@@ -8,13 +8,24 @@ export const efforts: Record<string, string[]> = {
   agy: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
 }
 
-/** agy's --mode: how much it may do without asking. */
+/** Permission modes supported by agy and claude (ADR 0031). */
 export const modes: { id: string; name: string }[] = [
   { id: '', name: 'Asks first' },
   { id: 'accept-edits', name: 'Accepts edits' },
   { id: 'auto', name: 'Auto' },
   { id: 'plan', name: 'Plans only' },
 ]
+
+export const claudeModes: { id: string; name: string }[] = [
+  ...modes,
+  { id: 'bypass', name: 'Bypass (worktree)' },
+]
+
+export function modesFor(kind: string): { id: string; name: string }[] {
+  if (kind === 'claude') return claudeModes
+  if (kind === 'agy') return modes
+  return []
+}
 
 const cache = $state<Record<string, Model[]>>({})
 const asked = new Set<string>()

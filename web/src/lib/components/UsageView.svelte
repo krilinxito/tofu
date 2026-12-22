@@ -116,7 +116,7 @@
               <span class="muted small tokens">{tokenCount(a.usage.tokens)}</span>
             </button>
           {:else}
-            <div class="none"><Cat mood="sleepy" size={56} /><span class="muted small">No agents working</span></div>
+            <div class="none"><Cat mood="thinking" size={56} /><span class="muted small">No agents working</span></div>
           {/each}
         </section>
 

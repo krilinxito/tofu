@@ -96,7 +96,7 @@ export interface AddAgentOpts {
   kind: string
   model?: string
   effort?: string
-  mode?: string // agy only
+  mode?: string // agy & claude permission mode (ADR 0031)
   task?: string
   worktree?: string
   warn_pct?: number
@@ -379,6 +379,37 @@ export interface ImportProjectResult {
   restored_git: boolean
 }
 
+export interface FactoryConfig {
+  enabled: boolean
+  verify_cmd?: string
+  max_attempts?: number
+  quiet_night?: boolean
+  claude_cap_pct?: number
+  agy_cap_pct?: number
+  branch?: string
+}
+
+export interface Memory {
+  id: string
+  project: string
+  topic: string
+  title: string
+  body: string
+  author: string
+  created_at: number
+  updated_at: number
+}
+
+export interface TeamMessage {
+  id: string
+  session: string
+  from: string
+  to: string
+  body: string
+  read_at?: number
+  at: number
+}
+
 export interface CreateSessionOpts {
   project: string
   title?: string
@@ -386,8 +417,10 @@ export interface CreateSessionOpts {
   model?: string
   effort?: string
   mode?: string
+  worktree?: string
   task?: string
   team?: Team
+  factory?: FactoryConfig
 }
 
 /** One entry of a conversation (daemon/internal/agent/transcript.go). */
@@ -476,6 +509,7 @@ export interface Session {
   handoffs?: Handoff[]
   notes?: TeamNote[]
   team_request?: TeamRequest
+  factory?: FactoryConfig
 }
 
 /** One page of the folder picker (ADR 0006): folder names only. */
@@ -559,7 +593,7 @@ export interface SecretLine {
 export type SecretChange = { line: number; value: string } | { line: number; remove: true } | { key: string; value: string }
 
 /** A card of a project's board: a file in .tofu/cards (DESIGN §17). */
-export type CardStatus = 'todo' | 'doing' | 'review' | 'done'
+export type CardStatus = 'todo' | 'doing' | 'review' | 'blocked' | 'done'
 export interface Card {
   id: string
   title: string
@@ -569,6 +603,13 @@ export interface Card {
   device?: string
   branch?: string
   created?: string
+  depends_on?: string[]
+  role?: string
+  owner?: string
+  verify_cmd?: string
+  attempts?: number
+  max_attempts?: number
+  blocked_reason?: string
   body: string
   etag: string
 }

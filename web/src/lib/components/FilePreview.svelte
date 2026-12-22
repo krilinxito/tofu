@@ -67,7 +67,7 @@
 {:else if kind === 'text'}
   <TextView {api} {project} {entry} {rev} {onopen} />
 {:else if kind === 'large'}
-  <div class="center"><Cat mood="loaf" size={96} /><span>Too large to show here ({humanSize(entry.size)}). You can download it.</span></div>
+  <div class="center"><Cat mood="reading" size={96} /><span>Too large to show here ({humanSize(entry.size)}). You can download it.</span></div>
 {:else if kind === 'pdf'}
   {#key rev}<PdfView {api} {project} {path} size={entry.size} onfail={fail} />{/key}
 {:else if kind === 'audio'}

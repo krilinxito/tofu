@@ -343,7 +343,7 @@
         </div>
       {:else}
         <div class="pick muted">
-          <Cat mood="loaf" size={96} />
+          <Cat mood="reading" size={96} />
           <span>Pick a file</span>
         </div>
       {/if}

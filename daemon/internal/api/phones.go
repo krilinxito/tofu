@@ -58,6 +58,14 @@ func (s *Server) addPhone(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) vapidKey(w http.ResponseWriter, _ *http.Request) {
+	if s.VAPIDPublic == "" {
+		writeErr(w, http.StatusNotImplemented, "unsupported", "VAPID web push is not configured on this daemon")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"public_key": s.VAPIDPublic})
+}
+
 func (s *Server) removePhone(w http.ResponseWriter, r *http.Request) {
 	if s.Phones == nil {
 		w.WriteHeader(http.StatusNoContent)

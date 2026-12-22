@@ -24,6 +24,7 @@ import type {
   GitInitResult,
   Handoff,
   ImportProjectResult,
+  Memory,
   MergeResult,
   Model,
   Peer,
@@ -38,6 +39,7 @@ import type {
   SettingsPatch,
   StartCard,
   Team,
+  TeamMessage,
   TeamNote,
   TranscriptPage,
   UsageReport,
@@ -275,6 +277,36 @@ export class Daemon {
   /** Removes a note from a team session's shared board (ADR 0028). */
   deleteSessionNote(session: string, id: string) {
     return this.json<void>('DELETE', `/sessions/${enc(session)}/notes/${enc(id)}`)
+  }
+  /** Lists or searches persistent project memories backed by SQLite FTS5 (ADR 0031). */
+  async memories(project: string, opts?: { q?: string; topic?: string; limit?: number }) {
+    const p = new URLSearchParams()
+    if (opts?.q) p.set('q', opts.q)
+    if (opts?.topic) p.set('topic', opts.topic)
+    if (opts?.limit) p.set('limit', String(opts.limit))
+    const qs = p.toString()
+    return (await this.json<{ memories: Memory[] }>('GET', `/projects/${enc(project)}/memories${qs ? `?${qs}` : ''}`)).memories
+  }
+  addMemory(project: string, body: { topic?: string; title: string; body: string }) {
+    return this.json<Memory>('POST', `/projects/${enc(project)}/memories`, body)
+  }
+  deleteMemory(project: string, id: string) {
+    return this.json<void>('DELETE', `/projects/${enc(project)}/memories/${enc(id)}`)
+  }
+  /** Lists async mailbox messages for a session (ADR 0031). */
+  async sessionMessages(session: string, opts?: { to?: string; unread?: boolean }) {
+    const p = new URLSearchParams()
+    if (opts?.to) p.set('to', opts.to)
+    if (opts?.unread) p.set('unread', '1')
+    const qs = p.toString()
+    return (await this.json<{ messages: TeamMessage[] }>('GET', `/sessions/${enc(session)}/messages${qs ? `?${qs}` : ''}`)).messages
+  }
+  sendSessionMessage(session: string, to: string, body: string) {
+    return this.json<TeamMessage>('POST', `/sessions/${enc(session)}/messages`, { to, body })
+  }
+  /** Returns the daemon's VAPID public key for standard browser PWA Web Push (ADR 0031). */
+  vapidKey() {
+    return this.json<{ public_key: string }>('GET', '/push/vapid')
   }
   /** Updates a cross-device remote handoff (ADR 0027). */
   relayHandoff(session: string, id: string, update: RelayUpdate) {

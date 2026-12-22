@@ -13,6 +13,7 @@
   import Settings from './lib/components/Settings.svelte'
   import Sidebar from './lib/components/Sidebar.svelte'
   import Resizer from './lib/components/Resizer.svelte'
+  import PwaPrompt from './lib/components/PwaPrompt.svelte'
   import Toast from './lib/components/Toast.svelte'
   import Dialog from './lib/components/Dialog.svelte'
   import UsageView from './lib/components/UsageView.svelte'
@@ -97,6 +98,7 @@
     <QuickSwitcher onclose={() => (app.switcher = false)} />
   {/if}
 {/if}
+<PwaPrompt />
 <Toast />
 <Dialog />
 

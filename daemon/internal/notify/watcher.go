@@ -171,6 +171,34 @@ func (w *Watcher) Look(ctx context.Context, live []session.View) {
 				ds = append(ds, due{a.Kind, m})
 			}
 		}
+		// Factory Quiet Night (ADR 0031): suppress intermediate warnings/turns while
+		// any agent is still working; only notify on terminal states (all idle/ended,
+		// budget cap hit, auth required, or error).
+		if v.Factory != nil && v.Factory.Enabled && v.Factory.QuietNight && len(ds) > 0 {
+			anyWorking := false
+			for _, a := range v.Agents {
+				if a.EndedAt == 0 && (a.State == session.StateWorking || a.State == session.StateStarting) {
+					anyWorking = true
+					break
+				}
+			}
+			filtered := ds[:0]
+			for _, d := range ds {
+				switch d.m.event.kind {
+				case evBudget:
+					d.m.told = true // suppress soft budget warnings at night
+				case evLimit, evError, evAuth:
+					filtered = append(filtered, d)
+				case evDone, evNeeds:
+					if !anyWorking {
+						filtered = append(filtered, d)
+					} else {
+						d.m.told = true
+					}
+				}
+			}
+			ds = filtered
+		}
 		var to *Target
 		if topic {
 			to = &Target{set.URL, set.Topic}

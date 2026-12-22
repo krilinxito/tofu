@@ -46,7 +46,9 @@ type Server struct {
 	Notifier   *notify.Watcher
 	// Phones get notifications by push (ADR 0014); nil = none.
 	Phones *notify.Book
-	Power  *power.Keeper
+	// VAPIDPublic is the daemon's base64url P-256 public key for PWA Web Push (ADR 0031).
+	VAPIDPublic string
+	Power       *power.Keeper
 	// Peers lists the owner's other machines; nil = none.
 	Peers func(context.Context) []tailnet.Peer
 	// Stop ends the daemon; nil = it can't be asked to.
@@ -114,6 +116,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET "+v1+"/phones", s.listPhones)
 	api.HandleFunc("POST "+v1+"/phones", s.addPhone)
 	api.HandleFunc("DELETE "+v1+"/phones/{id}", s.removePhone)
+	api.HandleFunc("GET "+v1+"/push/vapid", s.vapidKey)
 
 	api.HandleFunc("GET "+v1+"/projects", s.listProjects)
 	api.HandleFunc("POST "+v1+"/projects", s.addProject)
@@ -139,6 +142,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST "+v1+"/sessions/{s}/handoffs/{h}/relay", s.relayHandoff)
 	api.HandleFunc("POST "+v1+"/sessions/{s}/notes", s.addSessionNote)
 	api.HandleFunc("DELETE "+v1+"/sessions/{s}/notes/{id}", s.deleteSessionNote)
+	api.HandleFunc("GET "+v1+"/sessions/{s}/messages", s.listSessionMessages)
+	api.HandleFunc("POST "+v1+"/sessions/{s}/messages", s.addSessionMessage)
+	api.HandleFunc("GET "+v1+"/projects/{p}/memories", s.listMemories)
+	api.HandleFunc("POST "+v1+"/projects/{p}/memories", s.addMemory)
+	api.HandleFunc("DELETE "+v1+"/projects/{p}/memories/{id}", s.deleteMemory)
 	api.HandleFunc("PATCH "+v1+"/sessions/{s}/team", s.updateTeam)
 	api.HandleFunc("POST "+v1+"/sessions/{s}/team/pause", s.pauseTeam)
 	api.HandleFunc("POST "+v1+"/sessions/{s}/team/approve", s.approveTeamStart)
@@ -222,6 +230,16 @@ func (s *Server) Handler() http.Handler {
 	internal.HandleFunc("POST /internal/team/stop", s.teamStop)
 	internal.HandleFunc("POST /internal/team/start", s.teamStart)
 	internal.HandleFunc("POST /internal/team/disband", s.teamDisband)
+	internal.HandleFunc("POST /internal/team/msg", s.teamSendMsg)
+	internal.HandleFunc("GET /internal/team/inbox", s.teamInbox)
+	internal.HandleFunc("GET /internal/mem", s.internalMemList)
+	internal.HandleFunc("POST /internal/mem", s.internalMemAdd)
+	internal.HandleFunc("DELETE /internal/mem/{id}", s.internalMemDelete)
+	internal.HandleFunc("GET /internal/tasks", s.internalTasksList)
+	internal.HandleFunc("POST /internal/tasks", s.internalTasksAdd)
+	internal.HandleFunc("POST /internal/tasks/{id}/claim", s.internalTasksClaim)
+	internal.HandleFunc("POST /internal/tasks/{id}/done", s.internalTasksDone)
+	internal.HandleFunc("POST /internal/tasks/{id}/block", s.internalTasksBlock)
 
 	root := http.NewServeMux()
 	root.Handle("/internal/", loopbackOnly(internal))

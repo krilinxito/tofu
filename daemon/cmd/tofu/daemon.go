@@ -177,7 +177,15 @@ func runDaemon(args []string) error {
 	if err != nil {
 		return err
 	}
-	notifier := notify.New(notify.Deps{Settings: set.Get, Sender: notify.Ntfy{}, Device: e.cfg.Device.Name, URL: self.URL(),
+	vapidSub := self.URL()
+	if vapidSub == "" {
+		vapidSub = "mailto:tofu@localhost"
+	}
+	vapid, err := notify.LoadOrCreateVAPID(ctx, st, vapidSub)
+	if err != nil {
+		slog.Warn("vapid key init failed; PWA web push disabled", "err", err)
+	}
+	notifier := notify.New(notify.Deps{Settings: set.Get, Sender: notify.Ntfy{VAPID: vapid}, Device: e.cfg.Device.Name, URL: self.URL(),
 		Phones: phones.List, Forget: phones.Forget})
 	devices, err := paired.New(ctx, st)
 	if err != nil {
@@ -193,8 +201,12 @@ func runDaemon(args []string) error {
 	defer keeper.Stop()
 	go watchSessions(ctx, reg, notifier, keeper)
 
+	vapidPub := ""
+	if vapid != nil {
+		vapidPub = vapid.PublicKey
+	}
 	srv := &api.Server{
-		Settings: set, Notifier: notifier, Phones: phones, Power: keeper,
+		Settings: set, Notifier: notifier, Phones: phones, VAPIDPublic: vapidPub, Power: keeper,
 		Registry: reg, Projects: projects, Auth: e.auth, Paired: devices, OwnerLogin: owner, Ctx: ctx,
 		Origins: api.OriginPolicy{Extra: e.cfg.CORSOrigins},
 		Home:      userHome(),

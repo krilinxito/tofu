@@ -42,10 +42,15 @@ type Sender interface {
 	Push(ctx context.Context, p Phone, n PushNote) error
 }
 
-// Ntfy talks to an ntfy server, and to phones' push endpoints.
-type Ntfy struct{}
+// Ntfy talks to an ntfy server, and to phones' push endpoints (UnifiedPush or
+// standard VAPID browser Web Push, ADR 0031).
+type Ntfy struct {
+	VAPID *VAPID
+}
 
-func (Ntfy) Push(ctx context.Context, p Phone, n PushNote) error { return sendPush(ctx, p, n) }
+func (n Ntfy) Push(ctx context.Context, p Phone, note PushNote) error {
+	return sendPushWithVAPID(ctx, p, note, n.VAPID)
+}
 
 var client = &http.Client{
 	Timeout: 10 * time.Second,

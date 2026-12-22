@@ -33,7 +33,7 @@
         (await dialog.confirm({ title: 'Forget every paired device on this phone?', body: 'You pair them again afterwards.', ok: 'Forget', danger: true })) &&
         app.startOver()}>Forget devices and pair again</button>
   {:else}
-    <Cat mood="loaf" size={110} />
+    <Cat mood="secret" size={110} />
     <h2>Tofu is locked</h2>
     <p class="muted">Unlock with your fingerprint or your phone's PIN.</p>
     <button class="btn primary" onclick={() => app.unlock()} disabled={app.unlocking}>Unlock</button>

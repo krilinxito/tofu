@@ -3,7 +3,22 @@ import type { AgentState } from './types'
 
 // The cat's expressions (docs/brand/expressions, the user's artwork) and
 // what each one means in the UI (DESIGN §13.0).
-export type Mood = 'happy' | 'sleepy' | 'surprised' | 'grumpy' | 'wink' | 'walking' | 'running' | 'stretch' | 'loaf'
+export type Mood =
+  | 'happy'
+  | 'sleepy'
+  | 'surprised'
+  | 'grumpy'
+  | 'wink'
+  | 'walking'
+  | 'running'
+  | 'stretch'
+  | 'loaf'
+  | 'coding'
+  | 'thinking'
+  | 'reading'
+  | 'conductor'
+  | 'night'
+  | 'secret'
 
 export interface MoodInput {
   devices: { name: string; online: boolean | null }[]
@@ -54,6 +69,6 @@ export function homeMood(s: MoodInput): HomeMood {
   const working = agents.filter((a) => a.state === 'working' && !isWaiting(a)).length
   if (working) return { mood: 'walking', line: working > 1 ? `${working} agents working` : '1 agent working' }
   if (s.live.length) return { mood: 'loaf', line: s.live.length > 1 ? `${s.live.length} sessions active` : '1 session active' }
-  if (s.viewing) return { mood: 'loaf', line: 'Viewing history' }
+  if (s.viewing) return { mood: 'reading', line: 'Viewing history' }
   return { mood: 'sleepy', line: 'Nothing running' }
 }

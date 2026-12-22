@@ -25,9 +25,13 @@ Usage:
   tofu end <session>                       stop all of a session's agents
   tofu usage [--json]                      what agents used of the subscriptions; run by an
                                            agent, also its own task's budget and what's left
-  tofu team [ask|wait|note|clear|cancel|diff|merge|stop] ...
-                                           run by an agent of a team: hand tasks to the
-                                           others, pin shared notes, inspect/merge worktrees
+  tofu team [ask|wait|msg|inbox|note|clear|cancel|diff|merge|stop] ...
+                                           run by an agent of a team: hand tasks, async mailbox,
+                                           shared notes, inspect/merge worktrees
+  tofu mem [search|list|add|rm] ...        persistent project memory (SQLite FTS5)
+  tofu tasks [ready|list|add|claim|done|block] ...
+                                           executable Task Graph on .tofu/cards with Verification Gates
+  tofu mcp                                 local stdio MCP server for agents (memory, tasks, mailbox)
   tofu rm <session>                        delete an ended session from history
 
   tofu project ls
@@ -78,6 +82,12 @@ func main() {
 		err = runUsage(os.Args[2:])
 	case "team":
 		err = runTeam(os.Args[2:])
+	case "mem":
+		err = runMem(os.Args[2:])
+	case "tasks":
+		err = runTasks(os.Args[2:])
+	case "mcp":
+		err = runMCP(os.Args[2:])
 	case "add":
 		err = runAdd(args)
 	case "ls":

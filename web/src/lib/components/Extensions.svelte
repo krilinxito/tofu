@@ -84,7 +84,7 @@
     {#if loading && !table.length}
       <Loading />
     {:else if !table.length}
-      <div class="none"><Cat mood="sleepy" size={64} /><span class="muted">No extensions yet</span></div>
+      <div class="none"><Cat mood="conductor" size={64} /><span class="muted">No extensions yet</span></div>
     {:else}
       {#each typeOrder as t (t)}
         {@const rs = table.filter((r) => r.type === t)}

@@ -25,6 +25,7 @@
     tidy,
     withoutRole,
   } from '../team'
+  import { allRolePresets, deleteCustomRole, saveCustomRole, type RolePreset } from '../roles'
   import type { Blueprint, Member } from '../types'
   import AgentIcon from './AgentIcon.svelte'
   import AgentSpec from './AgentSpec.svelte'
@@ -71,6 +72,7 @@
   let error = $state('')
   let showBrief = $state(false)
   let graph = $state<TeamGraph>()
+  let rolePresets = $state<RolePreset[]>(allRolePresets())
 
   // Undo / redo history for structural edits.
   const MAX_HIST = 30
@@ -171,20 +173,48 @@
     members = members.map((m) => (m.role === role ? { ...m, ...change } : m))
   }
 
-  function addRole(targetLead?: string, at?: { x: number; y: number }) {
+  function addRole(targetLead?: string, at?: { x: number; y: number }, preset?: RolePreset) {
     if (members.length >= MAX_MEMBERS) return
-    const role = nextRoleName(members, 'role')
+    const baseName = preset?.member.role ?? 'role'
+    const role = nextRoleName(members, baseName)
     const wanted = targetLead ?? sel?.role ?? ORCHESTRATOR
-    const lead = canReport([...members, { role, kind: 'agy' }], wanted, role) ? wanted : ORCHESTRATOR
+    const kind = preset && kinds.includes(preset.member.kind) ? preset.member.kind : kinds.includes('agy') ? 'agy' : kinds[0] ?? 'claude'
+    const lead = canReport([...members, { role, kind }], wanted, role) ? wanted : ORCHESTRATOR
     const l = members.find((m) => m.role === lead)
     const below = reportsOf(members, lead)
     const x = at ? at.x : below.length ? Math.max(...below.map((m) => m.x ?? 0)) + 196 : (l?.x ?? 12)
     const y = at ? at.y : (l?.y ?? 12) + 104
-    commit([
-      ...members,
-      { role, kind: kinds.includes('agy') ? 'agy' : kinds[0] ?? 'claude', max: 1, reports_to: lead === ORCHESTRATOR ? '' : lead, x, y },
-    ])
+    const base: Member = preset
+      ? {
+          ...preset.member,
+          role,
+          kind,
+          worktree: isGit ? preset.member.worktree : undefined,
+          reports_to: lead === ORCHESTRATOR ? '' : lead,
+          x,
+          y,
+        }
+      : { role, kind, max: 1, reports_to: lead === ORCHESTRATOR ? '' : lead, x, y }
+    commit([...members, base])
     selected = role
+  }
+
+  async function saveRoleAsPreset(m: Member) {
+    const name = await dialog.text({
+      title: 'Save as reusable role preset',
+      body: 'Reuse this role’s agent, model, permissions and instructions in any team.',
+      input: m.role === ORCHESTRATOR ? 'Lead' : m.role,
+      ok: 'Save role',
+    })
+    if (!name?.trim()) return
+    saveCustomRole(name.trim(), m)
+    rolePresets = allRolePresets()
+    app.notify(`Saved role preset “${name.trim()}”`, 'happy')
+  }
+
+  function removeCustomPreset(p: RolePreset) {
+    deleteCustomRole(p.id)
+    rolePresets = allRolePresets()
   }
 
   function duplicate(role: string) {
@@ -438,6 +468,28 @@
         <p class="muted small hint">
           Drag cards to move · Drag top/bottom dots to link · Double-click canvas to add · Ctrl+wheel to zoom · Drag background to pan.
         </p>
+        {#if members.length < MAX_MEMBERS}
+          <div class="role-presets">
+            <span class="label">Quick add role:</span>
+            {#each rolePresets as rp (rp.id)}
+              <span class="rp-chip">
+                <button
+                  type="button"
+                  class="rp-add"
+                  title={rp.member.note || rp.name}
+                  onclick={() => addRole(undefined, undefined, rp)}
+                >
+                  <AgentIcon kind={rp.member.kind} size={12} />+{rp.name}
+                </button>
+                {#if !rp.builtin}
+                  <button type="button" class="rp-del" title="Delete custom preset" onclick={() => removeCustomPreset(rp)}>
+                    <Icon name="x" size={11} />
+                  </button>
+                {/if}
+              </span>
+            {/each}
+          </div>
+        {/if}
       {/if}
     </div>
 
@@ -456,6 +508,7 @@
             {#if members.length < MAX_MEMBERS}
               <button class="btn icon" title="Duplicate this role" aria-label="Duplicate this role" onclick={() => duplicate(sel.role)}><Icon name="copy" size={14} /></button>
             {/if}
+            <button class="btn icon" title="Save as reusable role preset" aria-label="Save as reusable role preset" onclick={() => saveRoleAsPreset(sel)}><Icon name="download" size={14} /></button>
             <button class="btn icon" title="Remove this role" aria-label="Remove this role" onclick={() => remove(sel.role)}><Icon name="x" size={14} /></button>
           {/if}
         </div>
@@ -1001,5 +1054,51 @@
   .error {
     margin: 0;
     color: var(--red, #c33);
+  }
+  .role-presets {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin-top: 6px;
+  }
+  .rp-chip {
+    display: inline-flex;
+    align-items: center;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--bg-raise);
+    overflow: hidden;
+  }
+  .rp-add {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 9px;
+    border: 0;
+    background: none;
+    color: var(--fg-soft);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .rp-add:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .rp-del {
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 26px;
+    padding: 0;
+    border: 0;
+    border-left: 1px solid var(--line);
+    background: none;
+    color: var(--muted);
+  }
+  .rp-del:hover {
+    color: var(--red);
+    background: var(--bg-hover);
   }
 </style>

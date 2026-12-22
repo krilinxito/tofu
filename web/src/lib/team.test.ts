@@ -56,21 +56,23 @@ describe('team', () => {
     expect(b).toContain('- designer: Claude Code, opus, effort high. Visual design, UI and UX decisions, reviews screens.')
     expect(b).toContain('- worker: Antigravity, gemini-4-neon-medium, up to 3 at once. Writes and runs the code.')
     expect(b).toContain('tofu team ask <role>')
-    expect(b).toContain('tofu team wait <id> [<id>...] [--any]')
-    expect(b).toContain('tofu team note "<contract or path>"')
-    expect(b).toContain('tofu team diff [id|agent|wt]')
-    expect(b).toContain('tofu team merge <id|agent|wt>')
-    expect(b).toContain('tofu team clear <agent>')
-    expect(b).toContain('tofu team cancel <id>')
+    expect(b).toContain('tofu team wait <id...> [--any]')
+    expect(b).toContain('`note`')
+    expect(b).toContain('`diff`')
+    expect(b).toContain('`merge`')
+    expect(b).toContain('`clear`')
+    expect(b).toContain('`cancel`')
     expect(b).toContain('wait until I approve')
     expect(brief('x', { ...team, claude_auto: true })).not.toContain('approve')
     expect(b).not.toContain('orchestrator:')
+    // Compact brief stays lean (ADR 0031, down from ~2.1k chars).
+    expect(b.length).toBeLessThan(1150)
 
     // Non-git brief omits merge and instructs parallel workers to use distinct folders.
     const noGit = brief('Build game', team, false)
-    expect(noGit).toContain('not a git repository')
+    expect(noGit).toContain('Not a git repository')
     expect(noGit).toContain('distinct folders')
-    expect(noGit).not.toContain('tofu team merge')
+    expect(noGit).not.toContain('`merge`')
   })
 
   it('checks the hierarchy', () => {

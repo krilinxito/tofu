@@ -20,7 +20,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/session"
 )
 
-const defaultWaitReply = 8_000
+const defaultWaitReply = 2_500
 
 const teamHelp = `tofu team: work with the other agents of this session's team (DESIGN §9.7)
 
@@ -40,6 +40,8 @@ const teamHelp = `tofu team: work with the other agents of this session's team (
                                     merge a worker's committed worktree branch into main checkout
   tofu team note "<text>"           pin a shared contract, asset path, or decision on the team board
   tofu team note rm <id>            remove a note from the team board
+  tofu team msg <role|all> "<text>" send a non-blocking mailbox message to another role (no wait)
+  tofu team inbox [--all]           read unread (or --all) mailbox messages addressed to your role
   tofu team clear <agent>           clear an idle agent's context (/clear) without restarting it
   tofu team cancel <id>             cancel an open handoff (e.g. pending approval or stuck)
   tofu team stop <agent>            stop an agent the team no longer needs
@@ -242,6 +244,50 @@ func runTeam(args []string) error {
 			return err
 		}
 		fmt.Println("Temporary team disbanded; session returned to solo mode.")
+		return nil
+	case args[0] == "msg" && len(args) >= 3:
+		var msg struct {
+			ID   string `json:"id"`
+			From string `json:"from"`
+			To   string `json:"to"`
+		}
+		if err := t.do("POST", "/internal/team/msg", map[string]string{
+			"to": args[1], "body": strings.Join(args[2:], " "),
+		}, &msg); err != nil {
+			return err
+		}
+		fmt.Printf("%s: sent to %s (async)\n", msg.ID, msg.To)
+		return nil
+	case args[0] == "inbox":
+		all := len(args) > 1 && args[1] == "--all"
+		var res struct {
+			Role     string `json:"role"`
+			Messages []struct {
+				ID     string `json:"id"`
+				From   string `json:"from"`
+				To     string `json:"to"`
+				Body   string `json:"body"`
+				ReadAt int64  `json:"read_at"`
+			} `json:"messages"`
+		}
+		path := "/internal/team/inbox"
+		if all {
+			path += "?all=1"
+		}
+		if err := t.do("GET", path, nil, &res); err != nil {
+			return err
+		}
+		if len(res.Messages) == 0 {
+			fmt.Printf("No messages for %s.\n", res.Role)
+			return nil
+		}
+		for _, m := range res.Messages {
+			tag := "NEW"
+			if m.ReadAt > 0 {
+				tag = "read"
+			}
+			fmt.Printf("[%s · %s] %s -> %s: %s\n", m.ID, tag, m.From, m.To, m.Body)
+		}
 		return nil
 	}
 	return errors.New(teamHelp)

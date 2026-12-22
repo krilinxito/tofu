@@ -101,7 +101,7 @@ func TestTeamStartsTheOrchestrator(t *testing.T) {
 		{Members: []store.Member{{Role: "orchestrator", Kind: "claude"}, {Role: "orchestrator", Kind: "agy"}}},
 		{Members: []store.Member{{Role: "orchestrator", Kind: "claude"}, {Role: "x", Kind: "shell"}}},
 		{Members: []store.Member{{Role: "orchestrator", Kind: "claude", Model: "opus'; rm -rf /"}, {Role: "x", Kind: "agy"}}},
-		{Members: []store.Member{{Role: "orchestrator", Kind: "claude", Mode: "auto"}, {Role: "x", Kind: "agy"}}},
+		{Members: []store.Member{{Role: "orchestrator", Kind: "claude", Mode: "bogus"}, {Role: "x", Kind: "agy"}}},
 		{Members: []store.Member{{Role: "orchestrator", Kind: "claude"}, {Role: "x", Kind: "agy", Max: 9}}},
 		{Members: []store.Member{{Role: "orchestrator", Kind: "claude"}, {Role: "Bad Role", Kind: "agy"}}},
 	} {
@@ -119,7 +119,7 @@ func TestModelAndEffort(t *testing.T) {
 	}
 	// The model id fixes the effort: no --effort that says otherwise.
 	p, _ := f.Get(v.Agents[0].MuxSession)
-	if p.Opts.Command != "agy --model 'gemini-4-neon-high' --mode 'auto'" || p.Opts.Env["TOFU_TEAM_KEY"] != "" || v.Agents[0].Effort != "" {
+	if p.Opts.Command != "agy --model 'gemini-4-neon-high' --mode 'auto'" || len(p.Opts.Env["TOFU_TEAM_KEY"]) != 64 || v.Agents[0].Effort != "" {
 		t.Fatalf("%q %v %q", p.Opts.Command, p.Opts.Env, v.Agents[0].Effort)
 	}
 	// A model that fixes none takes it.
@@ -130,9 +130,25 @@ func TestModelAndEffort(t *testing.T) {
 	if p, _ := f.Get(v2.Agents[0].MuxSession); p.Opts.Command != "agy --model 'gemini-pro-orchestrator-neon' --effort 'high'" {
 		t.Fatalf("%q", p.Opts.Command)
 	}
+	// Claude supports official --permission-mode values (ADR 0031).
+	v3, err := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude", Model: "sonnet", Effort: "medium", Mode: "accept-edits"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := f.Get(v3.Agents[0].MuxSession); p.Opts.Command != "claude --model 'sonnet' --effort 'medium' --permission-mode 'acceptEdits'" {
+		t.Fatalf("%q", p.Opts.Command)
+	}
+	v4, err := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude", Mode: "bypass"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := f.Get(v4.Agents[0].MuxSession); p.Opts.Command != "claude --permission-mode 'bypassPermissions'" {
+		t.Fatalf("%q", p.Opts.Command)
+	}
 	for _, o := range []CreateOpts{
 		{Project: "proj", Agent: "claude", Effort: "none"},
-		{Project: "proj", Agent: "claude", Mode: "auto"},
+		{Project: "proj", Agent: "claude", Mode: "bogus"},
+		{Project: "proj", Agent: "agy", Mode: "bypass"},
 		{Project: "proj", Agent: "shell", Model: "opus"},
 		{Project: "proj", Agent: "claude", Model: "$(whoami)"},
 		{Project: "proj", Task: "no agent"},

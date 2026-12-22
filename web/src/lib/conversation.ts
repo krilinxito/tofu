@@ -116,6 +116,21 @@ export function summary(steps: Step[]): string {
   return text[0].toUpperCase() + text.slice(1)
 }
 
+/** Unique file paths edited or written in a work block (for turn-diff pills). */
+export function editedFiles(steps: Step[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const s of steps) {
+    const t = s.item.tool
+    if (!t || (t.kind !== 'edit' && t.kind !== 'write') || !t.title) continue
+    const clean = t.title.replace(/\\/g, '/').trim()
+    if (!clean || seen.has(clean)) continue
+    seen.add(clean)
+    out.push(clean)
+  }
+  return out
+}
+
 /** One line for a call. */
 export function stepTitle(s: Step): string {
   const t = s.item.tool

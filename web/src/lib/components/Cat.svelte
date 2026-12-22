@@ -167,6 +167,26 @@
   .stretch .body {
     animation: stretch 2.6s ease-in-out infinite;
   }
+  .coding .body {
+    animation: type-bob 1.5s ease-in-out infinite;
+  }
+  .thinking .body {
+    animation: ponder 3.4s ease-in-out infinite;
+  }
+  .reading .body,
+  .night .body {
+    animation-duration: 5.2s;
+  }
+  .conductor .pop {
+    animation:
+      pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1),
+      conduct 2.2s ease-in-out 0.5s infinite;
+  }
+  .secret .pop {
+    animation:
+      pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1),
+      cool-lean 4.2s ease-in-out 0.6s infinite;
+  }
 
   /* Walking and running: the user's six frames side by side. */
   .cycle {
@@ -280,6 +300,52 @@
     45%,
     60% {
       transform: scale(1.06, 0.93);
+    }
+  }
+  @keyframes type-bob {
+    0%,
+    100% {
+      transform: translateY(0) scale(1, 1);
+    }
+    25% {
+      transform: translateY(2px) scale(1.012, 0.988);
+    }
+    50% {
+      transform: translateY(0) scale(1, 1);
+    }
+    75% {
+      transform: translateY(2px) scale(1.01, 0.99);
+    }
+  }
+  @keyframes ponder {
+    0%,
+    100% {
+      transform: rotate(0deg) translateY(0);
+    }
+    45% {
+      transform: rotate(-2.2deg) translateY(-3px);
+    }
+  }
+  @keyframes conduct {
+    0%,
+    100% {
+      transform: rotate(0deg) translateY(0);
+    }
+    30% {
+      transform: rotate(-2.5deg) translateY(-6px);
+    }
+    70% {
+      transform: rotate(2deg) translateY(-3px);
+    }
+  }
+  @keyframes cool-lean {
+    0%,
+    75%,
+    100% {
+      transform: rotate(0deg);
+    }
+    85% {
+      transform: rotate(-2deg) translateY(-2px);
     }
   }
   @media (prefers-reduced-motion: reduce) {

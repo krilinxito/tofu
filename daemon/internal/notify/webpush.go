@@ -22,6 +22,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // ErrGone is a push endpoint that no longer exists: the phone unregistered or
@@ -156,6 +157,10 @@ func seal(k phoneKeys, as *ecdh.PrivateKey, salt, plain []byte) ([]byte, error) 
 
 // sendPush encrypts a note for a phone and posts it to its endpoint.
 func sendPush(ctx context.Context, p Phone, n PushNote) error {
+	return sendPushWithVAPID(ctx, p, n, nil)
+}
+
+func sendPushWithVAPID(ctx context.Context, p Phone, n PushNote, v *VAPID) error {
 	k, err := p.keys()
 	if err != nil {
 		return err
@@ -183,6 +188,11 @@ func sendPush(ctx context.Context, p Phone, n PushNote) error {
 	req.Header.Set("TTL", "86400")
 	if n.Urgent {
 		req.Header.Set("Urgency", "high")
+	}
+	if v != nil {
+		if authHdr, err := v.Header(p.Endpoint, time.Now()); err == nil {
+			req.Header.Set("Authorization", authHdr)
+		}
 	}
 	res, err := client.Do(req)
 	if err != nil {

@@ -2,6 +2,7 @@
   import { untrack } from 'svelte'
   import { app, type Dev } from '../state.svelte'
   import { kindLabel } from '../sessions'
+  import { roleSlug } from '../team'
   import type { Blueprint } from '../types'
   import AgentIcon from './AgentIcon.svelte'
   import AgentSpec from './AgentSpec.svelte'
@@ -17,6 +18,11 @@
   const dev = $derived<Dev | undefined>(app.dev(deviceURL) ?? online[0])
   const skillAgents = $derived((dev?.info?.agents ?? []).filter((k): k is 'claude' | 'agy' => k === 'claude' || k === 'agy'))
 
+  let createMode = $state<'quick' | 'chat'>('quick')
+  let quickName = $state('')
+  let quickDesc = $state('')
+  let quickBody = $state('')
+  let quickTargets = $state<('claude' | 'agy')[]>([])
   let kind = $state<'claude' | 'agy'>('claude')
   let model = $state('')
   let effort = $state('')
@@ -36,7 +42,58 @@
       effort = ''
       mode = ''
     }
+    if (avail.length && !untrack(() => quickTargets.length)) {
+      quickTargets = [...avail]
+    }
   })
+
+  function toggleQuickTarget(k: 'claude' | 'agy') {
+    quickTargets = quickTargets.includes(k) ? quickTargets.filter((x) => x !== k) : [...quickTargets, k]
+  }
+
+  function encodeUTF8Base64(s: string): string {
+    const bytes = new TextEncoder().encode(s)
+    let bin = ''
+    for (const b of bytes) bin += String.fromCharCode(b)
+    return btoa(bin)
+  }
+
+  async function saveQuick() {
+    if (!dev || busy) return
+    const slug = roleSlug(quickName)
+    if (!slug) {
+      error = 'Give the prompt a short name (letters, digits or -).'
+      return
+    }
+    if (!quickBody.trim()) {
+      error = 'Write the prompt instructions first.'
+      return
+    }
+    if (!quickTargets.length) {
+      error = 'Pick at least one agent.'
+      return
+    }
+    busy = true
+    error = ''
+    const desc = (quickDesc.trim() || `Manual /${slug} prompt`).replace(/\r?\n/g, ' ').replace(/"/g, '\\"')
+    const md = `---\nname: ${slug}\ndescription: "${desc}"\n---\n\n${quickBody.trim()}\n`
+    const data = encodeUTF8Base64(md)
+    try {
+      for (const target of quickTargets) {
+        await dev.api.installExtension(target, 'skill', slug, {
+          type: 'skill',
+          files: [{ path: 'SKILL.md', data }],
+          replace: true,
+        })
+      }
+      app.notify(`Saved /${slug} skill`, 'happy')
+      onclose()
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      busy = false
+    }
+  }
 
   $effect(() => {
     const d = dev
@@ -131,12 +188,22 @@
   <header>
     <div>
       <h3 class="title">Create a skill</h3>
-      <p class="muted small sub">Chat with your agent to design and save a native SKILL.md</p>
+      <p class="muted small sub">Save a quick /prompt in seconds, or design a full SKILL.md with an agent</p>
     </div>
     <button class="btn icon" title="Close" onclick={onclose}><Icon name="x" /></button>
   </header>
 
   <div class="body scroll">
+    <div class="field-group">
+      <div class="seg">
+        <button type="button" class:sel={createMode === 'quick'} onclick={() => (createMode = 'quick')}>
+          <Icon name="zap" size={14} />Quick prompt
+        </button>
+        <button type="button" class:sel={createMode === 'chat'} onclick={() => (createMode = 'chat')}>
+          <Icon name="message-circle" size={14} />Design with agent
+        </button>
+      </div>
+    </div>
     {#if online.length > 1}
       <div class="field-group">
         <span class="label">Device</span>
@@ -150,6 +217,34 @@
 
     {#if !skillAgents.length}
       <p class="error">This device needs Claude Code or Antigravity enabled to create skills.</p>
+    {:else if dev && createMode === 'quick'}
+      <div class="field-group">
+        <span class="label">Install for</span>
+        <div class="seg">
+          {#each skillAgents as k (k)}
+            <button type="button" class:sel={quickTargets.includes(k)} onclick={() => toggleQuickTarget(k)}>
+              <AgentIcon kind={k} size={14} />{kindLabel[k] ?? k}
+            </button>
+          {/each}
+        </div>
+      </div>
+      <label class="field-group">
+        <span class="label">Slash command name <span class="muted small">(saved as /{roleSlug(quickName) || 'name'})</span></span>
+        <input class="field mono" placeholder="e.g. review-diff, fix-tests, game-balance" bind:value={quickName} />
+      </label>
+      <label class="field-group">
+        <span class="label">When to trigger <span class="muted small">(optional)</span></span>
+        <input class="field" placeholder="e.g. Review uncommitted changes for bugs and regressions" bind:value={quickDesc} />
+      </label>
+      <label class="field-group">
+        <span class="label">Prompt instructions</span>
+        <textarea
+          class="field"
+          rows="5"
+          placeholder="Inspect git diff, list only real bugs or edge cases with file + line, and suggest the minimal fix."
+          bind:value={quickBody}
+        ></textarea>
+      </label>
     {:else if dev}
       <div class="field-group">
         <span class="label">Agent to build it with</span>
@@ -208,9 +303,15 @@
 
   <footer>
     <button type="button" class="btn" onclick={onclose}>Cancel</button>
-    <button type="button" class="btn primary" disabled={busy || !dev || !skillAgents.length} onclick={start}>
-      <Icon name="message-circle" size={14} /> {busy ? 'Opening chat…' : 'Start skill chat'}
-    </button>
+    {#if createMode === 'quick'}
+      <button type="button" class="btn primary" disabled={busy || !dev || !skillAgents.length || !quickName.trim() || !quickBody.trim()} onclick={saveQuick}>
+        <Icon name="zap" size={14} /> {busy ? 'Saving…' : 'Save quick prompt'}
+      </button>
+    {:else}
+      <button type="button" class="btn primary" disabled={busy || !dev || !skillAgents.length} onclick={start}>
+        <Icon name="message-circle" size={14} /> {busy ? 'Opening chat…' : 'Start skill chat'}
+      </button>
+    {/if}
   </footer>
 </div>
 

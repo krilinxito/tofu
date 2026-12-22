@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Dev } from '../state.svelte'
   import { choiceOf, groupModels, idFor } from '../efforts'
-  import { efforts, modelsOf, modes } from '../models.svelte'
+  import { efforts, modelsOf, modesFor } from '../models.svelte'
 
   // How an agent starts: its model, effort and, for agy, how much it may do
   // without asking (DESIGN §13.1). Empty = the agent's own default; it is
@@ -23,6 +23,7 @@
   const known = $derived(!model || !!at.choice)
   // The efforts on offer: the model's own, or the agent's --effort levels.
   const levels = $derived(at.choice?.efforts.length ? at.choice.efforts : (efforts[kind] ?? []))
+  const modeList = $derived(modesFor(kind))
 
   function pickModel(e: Event & { currentTarget: HTMLSelectElement }) {
     const c = choices.find((x) => x.key === e.currentTarget.value)
@@ -38,7 +39,7 @@
   $effect(() => {
     if (model && kind === 'opencode') model = undefined
     if (effort && (at.fixed || !(efforts[kind] ?? []).includes(effort))) effort = undefined
-    if (mode && kind !== 'agy') mode = undefined
+    if (mode && !modeList.some((m) => m.id === mode)) mode = undefined
   })
 </script>
 
@@ -75,11 +76,11 @@
         </select>
       </label>
     {/if}
-    {#if kind === 'agy'}
+    {#if modeList.length}
       <label>
         <span class="label">Permissions</span>
         <select class="field" value={mode ?? ''} onchange={(e) => (mode = pick(e))}>
-          {#each modes as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
+          {#each modeList as m (m.id)}<option value={m.id}>{m.name}</option>{/each}
         </select>
       </label>
     {/if}

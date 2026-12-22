@@ -3,6 +3,7 @@
   import { app, type Theme } from '../state.svelte'
   import { pairError, parseLink } from '../pairing'
   import Alerts from './Alerts.svelte'
+  import BrowserPush from './BrowserPush.svelte'
   import Icon from './Icon.svelte'
   import PairAnother from './PairAnother.svelte'
   import Peers from './Peers.svelte'
@@ -86,6 +87,7 @@
     <PairAnother />
 
     {#if onPhone}<ThisPhone />{/if}
+    {#if !onPhone && !inApp}<BrowserPush />{/if}
     <Alerts />
     {#if inApp}<ThisApp />{/if}
 

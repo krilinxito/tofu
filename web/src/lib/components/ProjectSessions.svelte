@@ -24,7 +24,7 @@
 
   {#if !parts.live.length && !parts.history.length}
     <div class="none">
-      <Cat mood="sleepy" size={96} />
+      <Cat mood="coding" size={96} />
       <p class="muted">No sessions in {project.name} yet</p>
     </div>
   {/if}

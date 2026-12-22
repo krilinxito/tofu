@@ -116,7 +116,7 @@
   {#if !f}
     {#if !error}<Loading />{/if}
   {:else if f.binary}
-    <div class="note"><Cat mood="grumpy" size={96} /><span>A secret file that can’t be shown as text.</span></div>
+    <div class="note"><Cat mood="secret" size={96} /><span>A secret file that can’t be shown as text.</span></div>
   {:else}
     {#each f.lines as l (l.id)}
       {#if l.kind === 'text'}

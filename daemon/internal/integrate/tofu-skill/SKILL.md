@@ -30,11 +30,33 @@ tofu usage
 
 Shows subscription 5-hour and weekly window usage plus your own task's budget share and limits.
 
-### Orchestra Mode (Team Sessions)
+### Persistent Project Memory (`tofu mem`)
 
-When your session is an **Orchestra** (or a temporary team), use `tofu team` in your shell:
+Save tokens across turns, `/clear`, and multiple agents by storing crisp decisions, specs, contracts, and asset paths in SQLite FTS5 instead of re-reading the repo:
+
+- `tofu mem search "<query>"` — full-text search project memories before scanning files.
+- `tofu mem list [--topic design|arch|contract|asset|bug]` — list recent decisions.
+- `tofu mem add [--topic <t>] "<title>" "<concise body>"` — record a shared decision (~100–300 tokens).
+- `tofu mem rm <id>` — remove an obsolete entry.
+
+### Executable Task Graph & Verification Gates (`tofu tasks`)
+
+Coordinate parallel work over `.tofu/cards/` with dependency locking and deterministic local test verification:
+
+- `tofu tasks ready [--role <r>]` — list `todo` tasks whose dependencies are all `done`.
+- `tofu tasks add "<title>" [--role <r>] [--depends id1,id2] [--verify "<cmd>"] [--body "<spec>"]` — add a task card.
+- `tofu tasks claim <id>` — atomically lock a ready task (`todo` → `doing`).
+- `tofu tasks done <id> [--note "..."]` — runs the card/factory `verify_cmd` locally; marks `done` only when it passes, or prints the last ~40 error lines + attempt counter (`attempts/max`).
+- `tofu tasks block <id> "<reason>"` — mark blocked after hitting max attempts so workers move on instead of looping.
+- **Factory Provider Failover:** If a sibling provider hits its 5h Sleep Safe cap (`[Tofu Failover]` / Mailbox notice), active roles on other providers keep claiming independent `tofu tasks ready` items and save decisions to `tofu mem`, leaving paused-role reviews for the user's Morning Report.
+
+### Orchestra Mode & Async Mailbox (`tofu team`)
+
+When your session is an **Orchestra** (or a temporary team), use `tofu team` in your shell (or `tofu mcp` if configured):
 
 - `tofu team` — read-only overview of roles, live agents (context %, tokens, worktree/branch), shared board notes, and handoffs with files changed. Available to **all** roles.
+- `tofu team msg <role|all> "<text>"` — send a non-blocking async mailbox message to another role without freezing in `wait`.
+- `tofu team inbox [--all]` — read unread (or all) mailbox messages addressed to your role.
 - `tofu team note "<text>"` — pin a short shared contract, interface, asset path, or decision on the session board so every role and the user can see it.
 - `tofu team note rm <id>` — remove a note you (or your report) pinned.
 - `tofu team diff [id|agent|wt] [path]` — inspect a worktree git diff, or observe-only snapshot changes in non-git folders.
@@ -78,4 +100,4 @@ Only invoke `tofu team start` when the user asks for it or when a skill/workflow
 - **Do not** kill `psmux`/`tmux` sessions or run `tofu stop` / `tofu end` unless the user explicitly asks you to.
 - Respect role ownership (`owns`) and git worktrees in team sessions; commit your worktree changes cleanly before finishing a worktree handoff.
 
-<!-- tofu-bundled-skill: v1 -->
+<!-- tofu-bundled-skill: v2 -->

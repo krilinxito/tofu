@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/krilinxito/tofu/daemon/internal/errs"
@@ -23,10 +24,11 @@ import (
 )
 
 const (
-	Todo   = "todo"
-	Doing  = "doing"
-	Review = "review"
-	Done   = "done"
+	Todo    = "todo"
+	Doing   = "doing"
+	Review  = "review"
+	Blocked = "blocked"
+	Done    = "done"
 
 	maxBody  = 64 << 10
 	maxTitle = 200
@@ -34,24 +36,31 @@ const (
 )
 
 var (
-	Statuses = []string{Todo, Doing, Review, Done}
+	Statuses = []string{Todo, Doing, Review, Blocked, Done}
 	validID  = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z_-]{0,63}$`)
 )
 
 // Card is one file in .tofu/cards. Extra keeps front matter keys Tofu
 // doesn't use, in their order, so a save doesn't drop them.
 type Card struct {
-	ID        string      `json:"id"`
-	Title     string      `json:"title"`
-	Status    string      `json:"status"`
-	Milestone string      `json:"milestone,omitempty"`
-	Session   string      `json:"session,omitempty"`
-	Device    string      `json:"device,omitempty"`
-	Branch    string      `json:"branch,omitempty"`
-	Created   string      `json:"created,omitempty"`
-	Body      string      `json:"body"`
-	ETag      string      `json:"etag"`
-	Extra     [][2]string `json:"-"`
+	ID            string      `json:"id"`
+	Title         string      `json:"title"`
+	Status        string      `json:"status"`
+	Milestone     string      `json:"milestone,omitempty"`
+	Session       string      `json:"session,omitempty"`
+	Device        string      `json:"device,omitempty"`
+	Branch        string      `json:"branch,omitempty"`
+	Created       string      `json:"created,omitempty"`
+	DependsOn     []string    `json:"depends_on,omitempty"`
+	Role          string      `json:"role,omitempty"`
+	Owner         string      `json:"owner,omitempty"`
+	VerifyCmd     string      `json:"verify_cmd,omitempty"`
+	Attempts      int         `json:"attempts,omitempty"`
+	MaxAttempts   int         `json:"max_attempts,omitempty"`
+	BlockedReason string      `json:"blocked_reason,omitempty"`
+	Body          string      `json:"body"`
+	ETag          string      `json:"etag"`
+	Extra         [][2]string `json:"-"`
 }
 
 // Parse reads a card file. Anything it can't make sense of is kept as
@@ -94,6 +103,24 @@ func Parse(id string, b []byte) Card {
 			c.Branch = v
 		case "created":
 			c.Created = v
+		case "depends_on":
+			c.DependsOn = parseList(v)
+		case "role":
+			c.Role = v
+		case "owner":
+			c.Owner = v
+		case "verify_cmd":
+			c.VerifyCmd = v
+		case "attempts":
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+				c.Attempts = n
+			}
+		case "max_attempts":
+			if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+				c.MaxAttempts = n
+			}
+		case "blocked_reason":
+			c.BlockedReason = v
 		default:
 			c.Extra = append(c.Extra, [2]string{k, v})
 		}
@@ -153,6 +180,19 @@ func (c Card) Bytes() []byte {
 	line("device", c.Device)
 	line("branch", c.Branch)
 	line("created", c.Created)
+	if len(c.DependsOn) > 0 {
+		line("depends_on", strings.Join(c.DependsOn, ", "))
+	}
+	line("role", c.Role)
+	line("owner", c.Owner)
+	line("verify_cmd", c.VerifyCmd)
+	if c.Attempts > 0 {
+		line("attempts", strconv.Itoa(c.Attempts))
+	}
+	if c.MaxAttempts > 0 {
+		line("max_attempts", strconv.Itoa(c.MaxAttempts))
+	}
+	line("blocked_reason", c.BlockedReason)
 	for _, kv := range c.Extra {
 		line(kv[0], kv[1])
 	}

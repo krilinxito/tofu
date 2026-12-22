@@ -48,7 +48,7 @@ describe('homeMood', () => {
       mood: 'loaf',
       line: '2 sessions active',
     })
-    expect(mood({ devices: [dev(true)], live: [], viewing: true })).toEqual({ mood: 'loaf', line: 'Viewing history' })
+    expect(mood({ devices: [dev(true)], live: [], viewing: true })).toEqual({ mood: 'reading', line: 'Viewing history' })
     expect(mood({ devices: [dev(true)], live: [] })).toEqual({ mood: 'sleepy', line: 'Nothing running' })
   })
 })

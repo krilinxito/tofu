@@ -42,6 +42,15 @@ export const templates: Template[] = [
       { role: 'worker', kind: 'agy', model: 'gemini-4-neon-medium', mode: 'accept-edits', max: 2, note: 'Writes and runs the code' },
     ],
   },
+  {
+    id: 'design-code',
+    name: 'Design (Claude) + Code (Neon)',
+    hint: 'Tuned for $20+$20 plans: Sonnet designs & reviews; Neon Medium codes.',
+    members: [
+      { role: ORCHESTRATOR, kind: 'claude', model: 'sonnet', effort: 'medium', note: 'Design, specs and review' },
+      { role: 'coder', kind: 'agy', model: 'gemini-4-neon-medium', mode: 'accept-edits', max: 2, note: 'Implements, builds and runs tests' },
+    ],
+  },
 ]
 
 /** A copy of a template's members, safe to edit. */
@@ -181,14 +190,14 @@ const describe = (m: Member) =>
 
 const sentence = (s: string) => s.trim().replace(/\.?$/, '.')
 
-/** The lines naming a lead's reports and how to reach them. */
+/** The lines naming a lead's reports and how to reach them (compact, ADR 0031: full CLI syntax lives in the bundled `tofu` skill). */
 function teamLines(team: Team, lead: string, hasGit = true): string[] {
   const mine = reportsOf(team.members, lead)
-  const askFlags = hasGit
-    ? '(flags: --fresh to clear an idle worker first, --worktree <name>, --file <path>)'
-    : '(flags: --fresh to clear an idle worker first, --file <path>)'
+  const parallel = mine.length > 1 || mine.some((m) => (m.max ?? 1) > 1)
+  const askFlags = hasGit ? '`--fresh`, `--worktree <name>`, `--file <path>`' : '`--fresh`, `--file <path>`'
+  const extraCmds = hasGit ? '`note`, `diff`, `merge`, `clear`, `cancel`, `stop`' : '`note`, `diff`, `clear`, `cancel`, `stop`'
   const lines = [
-    'Your team. Keep each task short and specific: name the exact files to read/edit, the goal, and the test or check to run. Avoid pasting large blocks of code or history—for multi-part work, write a short shared plan file in the repo and point workers to it.',
+    'Your team (keep tasks short & file-targeted; put multi-part specs in a repo file or `tofu team note`):',
     ...mine.map((m) => {
       const under = reportsOf(team.members, m.role).map((r) => r.role)
       const extras = [
@@ -204,29 +213,15 @@ function teamLines(team: Team, lead: string, hasGit = true): string[] {
       )
     }),
     '',
-    'Run these in your shell:',
-    `- tofu team ask <role> "<task>"            hand out a task; prints its id ${askFlags}`,
-    '- tofu team wait <id> [<id>...] [--any]    wait for all (or --any) to finish; prints files changed and answer (--full for untruncated)',
-    '- tofu team                                the team, shared board notes, context %, tokens, and files changed per task',
-    '- tofu team note "<contract or path>"      pin a short shared note on the team board so every role sees it',
-    hasGit
-      ? '- tofu team diff [id|agent|wt] [path]      review the git diff of a worktree or checkout'
-      : '- tofu team diff [id] [path]               see disk snapshot changes (no git in this folder)',
-    ...(hasGit ? ['- tofu team merge <id|agent|wt> [--remove] merge a worker’s committed worktree branch into main'] : []),
-    '- tofu team clear <agent>                  clear an idle agent’s context before an unrelated task',
-    '- tofu team cancel <id>                    cancel an open handoff (e.g. pending approval or stuck)',
-    '- tofu team stop <agent>                   stop an agent you no longer need',
-    '',
-    mine.length > 1 || mine.some((m) => (m.max ?? 1) > 1)
-      ? 'Hand out independent tasks together, then wait with `tofu team wait <id1> <id2> ...` (or `--any`). Use `--fresh` or `clear` before giving an idle worker an unrelated task or when its context gets full. Verify changes before calling it done.'
-      : 'Use `--fresh` or `clear` before giving an idle worker an unrelated task or when its context gets full. Verify changes before calling it done.',
+    `Delegate via \`tofu team ask <role> "<task>"\` (${askFlags}) and \`tofu team wait <id...> [--any]\`. Other commands (${extraCmds}) are in the \`tofu\` skill / \`tofu team --help\`.`,
+    parallel
+      ? 'Dispatch independent tasks together, wait with `--any` or all IDs, use `--fresh` for unrelated tasks, and verify before finishing.'
+      : 'Use `--fresh` before unrelated tasks or when context gets full, and verify before finishing.',
   ]
   if (!hasGit) {
-    lines.push(
-      'This project is not a git repository (no worktrees). Assign distinct folders or files to parallel workers so they do not overwrite each other.',
-    )
-  } else if (mine.some((m) => !m.worktree) && (mine.length > 1 || mine.some((m) => (m.max ?? 1) > 1))) {
-    lines.push('For parallel workers sharing the main folder, assign non-overlapping files/folders (or pass `--worktree <name>`).')
+    lines.push('Not a git repository (no worktrees): assign distinct folders/files to parallel workers.')
+  } else if (mine.some((m) => !m.worktree) && parallel) {
+    lines.push('For parallel workers sharing the main folder, assign non-overlapping paths (or `--worktree`).')
   }
   if (mine.some((m) => m.kind === 'claude') && !team.claude_auto) lines.push('Tasks for Claude agents wait until I approve them.')
   return lines

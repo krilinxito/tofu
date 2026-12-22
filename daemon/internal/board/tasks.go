@@ -1,0 +1,227 @@
+package board
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"os/exec"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/krilinxito/tofu/daemon/internal/errs"
+)
+
+var taskMu sync.Mutex
+
+// VerifyResult is returned by Complete (tofu tasks done, ADR 0031).
+type VerifyResult struct {
+	Passed      bool   `json:"passed"`
+	Card        Card   `json:"card"`
+	Command     string `json:"command,omitempty"`
+	Attempts    int    `json:"attempts,omitempty"`
+	MaxAttempts int    `json:"max_attempts,omitempty"`
+	Tail        string `json:"tail,omitempty"`
+}
+
+func parseList(v string) []string {
+	v = strings.Trim(strings.TrimSpace(v), "[]")
+	if v == "" {
+		return nil
+	}
+	var out []string
+	for _, p := range strings.Split(v, ",") {
+		p = strings.Trim(strings.TrimSpace(p), `"'`)
+		if p != "" && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Ready lists todo cards whose depends_on prerequisites are all done.
+func Ready(root, role string) ([]Card, error) {
+	cards, err := List(root)
+	if err != nil {
+		return nil, err
+	}
+	statusByID := make(map[string]string, len(cards))
+	for _, c := range cards {
+		statusByID[c.ID] = c.Status
+	}
+	role = strings.ToLower(strings.TrimSpace(role))
+	out := []Card{}
+	for _, c := range cards {
+		if c.Status != Todo {
+			continue
+		}
+		if role != "" && c.Role != "" && !strings.EqualFold(c.Role, role) {
+			continue
+		}
+		ready := true
+		for _, dep := range c.DependsOn {
+			if statusByID[dep] != Done {
+				ready = false
+				break
+			}
+		}
+		if ready {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
+// Claim atomically locks a ready todo card for an agent/role, transitioning it to doing.
+func Claim(root, id, owner, sessionID, branch string) (Card, error) {
+	taskMu.Lock()
+	defer taskMu.Unlock()
+
+	cards, err := List(root)
+	if err != nil {
+		return Card{}, err
+	}
+	statusByID := make(map[string]string, len(cards))
+	var target *Card
+	for i := range cards {
+		statusByID[cards[i].ID] = cards[i].Status
+		if cards[i].ID == id {
+			target = &cards[i]
+		}
+	}
+	if target == nil {
+		return Card{}, fmt.Errorf("%w: no task %s", errs.NotFound, id)
+	}
+	if target.Status != Todo {
+		return Card{}, fmt.Errorf("%w: task %s is %s (owned by %q), not todo", errs.Conflict, id, target.Status, target.Owner)
+	}
+	for _, dep := range target.DependsOn {
+		if statusByID[dep] != Done {
+			return Card{}, fmt.Errorf("%w: task %s waits on %s (%s)", errs.Conflict, id, dep, statusByID[dep])
+		}
+	}
+	return Update(root, id, target.ETag, func(c *Card) {
+		c.Status = Doing
+		c.Owner = strings.TrimSpace(owner)
+		if sessionID != "" {
+			c.Session = sessionID
+		}
+		if branch != "" {
+			c.Branch = branch
+		}
+		c.BlockedReason = ""
+	})
+}
+
+// Block marks a task as blocked with a concise reason so workers move on instead of looping.
+func Block(root, id, reason string) (Card, error) {
+	taskMu.Lock()
+	defer taskMu.Unlock()
+
+	r := strings.TrimSpace(reason)
+	if r == "" {
+		r = "blocked"
+	}
+	return Update(root, id, "", func(c *Card) {
+		c.Status = Blocked
+		c.BlockedReason = r
+	})
+}
+
+// Complete runs the optional Verification Gate (card.VerifyCmd or fallbackVerifyCmd)
+// inside cwd before marking the task done. On failure it increments Attempts
+// and returns the compact last ~40 lines of command output.
+func Complete(ctx context.Context, root, cwd, id, fallbackVerifyCmd string, fallbackMaxAttempts int, note string) (VerifyResult, error) {
+	c, err := Get(root, id)
+	if err != nil {
+		return VerifyResult{}, err
+	}
+	cmdStr := strings.TrimSpace(c.VerifyCmd)
+	if cmdStr == "" {
+		cmdStr = strings.TrimSpace(fallbackVerifyCmd)
+	}
+	maxAtt := c.MaxAttempts
+	if maxAtt <= 0 {
+		maxAtt = fallbackMaxAttempts
+	}
+	if maxAtt <= 0 {
+		maxAtt = 3
+	}
+	if cmdStr != "" {
+		if cwd == "" {
+			cwd = root
+		}
+		ok, tail := runVerify(ctx, cwd, cmdStr)
+		if !ok {
+			taskMu.Lock()
+			defer taskMu.Unlock()
+			saved, err := Update(root, id, "", func(fresh *Card) {
+				fresh.Attempts++
+				fresh.MaxAttempts = maxAtt
+			})
+			if err != nil {
+				return VerifyResult{}, err
+			}
+			return VerifyResult{
+				Passed:      false,
+				Card:        saved,
+				Command:     cmdStr,
+				Attempts:    saved.Attempts,
+				MaxAttempts: maxAtt,
+				Tail:        tail,
+			}, nil
+		}
+	}
+
+	taskMu.Lock()
+	defer taskMu.Unlock()
+	saved, err := Update(root, id, "", func(fresh *Card) {
+		fresh.Status = Done
+		fresh.BlockedReason = ""
+		if n := strings.TrimSpace(note); n != "" {
+			if fresh.Body != "" {
+				fresh.Body += "\n\n"
+			}
+			fresh.Body += "Done note: " + n
+		}
+	})
+	if err != nil {
+		return VerifyResult{}, err
+	}
+	return VerifyResult{Passed: true, Card: saved, Command: cmdStr, Attempts: saved.Attempts, MaxAttempts: maxAtt}, nil
+}
+
+func runVerify(ctx context.Context, cwd, cmdStr string) (bool, string) {
+	tctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.CommandContext(tctx, "cmd", "/C", cmdStr)
+	} else {
+		cmd = exec.CommandContext(tctx, "sh", "-c", cmdStr)
+	}
+	cmd.Dir = cwd
+	var buf bytes.Buffer
+	cmd.Stdout = &buf
+	cmd.Stderr = &buf
+	err := cmd.Run()
+	return err == nil, tailLines(buf.String(), 40, 3500)
+}
+
+func tailLines(s string, maxLines, maxChars int) string {
+	s = strings.TrimSpace(strings.ReplaceAll(s, "\r\n", "\n"))
+	if s == "" {
+		return ""
+	}
+	lines := strings.Split(s, "\n")
+	if len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	out := strings.Join(lines, "\n")
+	if len(out) > maxChars {
+		out = out[len(out)-maxChars:]
+	}
+	return out
+}
