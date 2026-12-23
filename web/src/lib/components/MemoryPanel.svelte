@@ -291,8 +291,8 @@
   }
   .tchip {
     height: 22px;
-    padding: 0 8px;
-    border-radius: 999px;
+    padding: 0 7px;
+    border-radius: 4px;
     border: 1px solid var(--line);
     background: var(--bg-raise);
     color: var(--fg-soft);
@@ -363,11 +363,13 @@
   }
   .tag {
     font-size: 10.5px;
-    font-weight: 800;
+    font-weight: 750;
     text-transform: uppercase;
     padding: 1px 6px;
-    border-radius: 6px;
-    background: var(--bg-hover);
+    border-radius: 2px 4px 4px 2px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--blue);
+    background: var(--bg-raise);
     color: var(--fg-soft);
   }
   .ctitle {

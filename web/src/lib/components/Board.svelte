@@ -397,20 +397,22 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 1px 8px;
-    border-radius: 999px;
-    background: var(--bg-active);
+    padding: 1px 7px;
+    border-radius: 2px 5px 5px 2px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--muted);
+    background: var(--bg-raise);
     font-size: 11.5px;
     font-weight: 650;
   }
+  .tag.live {
+    border-left-color: var(--blue);
+  }
   .tag.live .dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    background: var(--blue);
+    display: none;
   }
   .tag.blocked {
-    background: color-mix(in srgb, var(--red) 15%, transparent);
+    border-left-color: var(--red);
     color: var(--red);
   }
   .empty {

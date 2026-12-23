@@ -70,8 +70,9 @@ type Server struct {
 	// TokenRecheck is how often open WebSockets check their token; 0 = 2 s.
 	TokenRecheck time.Duration
 
-	links   links
-	changes files.ChangeTracker
+	links    links
+	previews previewStore
+	changes  files.ChangeTracker
 }
 
 type DeviceInfo struct {
@@ -183,6 +184,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PATCH "+v1+"/projects/{p}/secrets", s.changeSecret)
 	api.HandleFunc("POST "+v1+"/projects/{p}/secrets/reveal", s.revealSecret)
 	api.HandleFunc("GET "+v1+"/fs/dirs", s.dirs)
+	api.HandleFunc("GET "+v1+"/preview/targets", s.previewTargets)
+	api.HandleFunc("POST "+v1+"/preview/sessions", s.createPreviewSession)
 
 	api.HandleFunc("GET "+v1+"/sessions", s.listSessions)
 	api.HandleFunc("POST "+v1+"/sessions", s.createSession)
@@ -244,6 +247,7 @@ func (s *Server) Handler() http.Handler {
 	root := http.NewServeMux()
 	root.Handle("/internal/", loopbackOnly(internal))
 	root.Handle("GET "+linkPath+"{link}/{name}", auth.OwnerOnly(s.OwnerLogin, http.HandlerFunc(s.linkedFile)))
+	root.Handle(previewFramePath+"{id}/{rest...}", auth.OwnerOnly(s.OwnerLogin, http.HandlerFunc(s.servePreview)))
 	// The pairing code is the credential here, so no token (ADR 0019).
 	root.Handle("POST "+v1+"/pair/redeem", s.Origins.cors(auth.OwnerOnly(s.OwnerLogin, http.HandlerFunc(s.redeem))))
 	root.Handle("/api/", s.Origins.cors(auth.Middleware(s.gate(), s.OwnerLogin, api)))

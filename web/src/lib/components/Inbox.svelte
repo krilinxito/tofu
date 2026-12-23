@@ -401,10 +401,10 @@
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 30px;
-    padding: 0 12px;
-    border: var(--stroke) solid var(--line);
-    border-radius: 999px;
+    height: 29px;
+    padding: 0 11px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
     background: var(--bg-raise);
     color: var(--fg-soft);
     font-size: 13px;
@@ -499,22 +499,23 @@
     align-items: center;
     gap: 4px;
     padding: 2px 8px;
-    border-radius: 999px;
+    border-radius: 2px 5px 5px 2px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--muted);
+    background: var(--bg-raise);
+    color: var(--fg);
     font-size: 11.5px;
-    font-weight: 750;
+    font-weight: 700;
   }
   .tag-approval,
   .tag-ask {
-    background: color-mix(in srgb, var(--amber) 16%, transparent);
-    color: var(--amber);
+    border-left-color: var(--amber);
   }
   .tag-remote {
-    background: var(--bg-hover);
-    color: var(--fg);
+    border-left-color: var(--blue);
   }
   .tag-done {
-    background: color-mix(in srgb, var(--green) 16%, transparent);
-    color: var(--green);
+    border-left-color: var(--green);
   }
   .who {
     color: var(--fg);
@@ -525,10 +526,10 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 1px 8px;
+    padding: 1px 7px;
     border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--bg);
+    border-radius: 4px;
+    background: var(--bg-side);
     color: var(--fg-soft);
     font-size: 11.5px;
     font-weight: 650;

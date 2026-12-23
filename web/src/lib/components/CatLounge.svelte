@@ -258,19 +258,19 @@
     </div>
   {/if}
 
-  <!-- Hierarchical communication threads (lead <-> report) with live animated message dots -->
+  <!-- Hierarchical graphite lines (Hobonichi pen style) with quiet matte ink markers -->
   {#if edges.length > 0}
     <svg class="threads" viewBox="0 0 {boxW} {boxH}" aria-hidden="true">
       {#each edges as e (e.id)}
         {@const g = edgePath(e)}
         <path class="edge {e.state}" d={g.d} />
         {#if e.state === 'working'}
-          <circle class="packet work" r="4">
-            <animateMotion dur="1.7s" repeatCount="indefinite" path={g.d} />
+          <circle class="packet work" r="2.8">
+            <animateMotion dur="2.1s" repeatCount="indefinite" path={g.d} />
           </circle>
         {:else if e.state === 'returning'}
-          <circle class="packet ret" r="4">
-            <animateMotion dur="1.5s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear" path={g.d} />
+          <circle class="packet ret" r="2.8">
+            <animateMotion dur="1.9s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear" path={g.d} />
           </circle>
         {/if}
       {/each}
@@ -368,7 +368,7 @@
     position: relative;
     width: 100%;
     height: 276px;
-    border-radius: 18px;
+    border-radius: 10px;
     overflow: hidden;
     border: 1px solid var(--line);
     background: var(--bg-side);
@@ -383,7 +383,7 @@
   }
   .lounge.compact {
     height: 224px;
-    border-radius: 14px;
+    border-radius: 8px;
   }
   .lounge.compact.has-tree {
     height: 268px;
@@ -392,7 +392,7 @@
     height: 312px;
   }
   .lounge.night {
-    border-color: color-mix(in srgb, var(--amber) 32%, var(--line));
+    border-color: color-mix(in srgb, var(--blue) 38%, var(--line));
   }
   .scene {
     position: absolute;
@@ -448,6 +448,7 @@
     flex-wrap: wrap;
     min-width: 0;
   }
+  /* Hobonichi Fusen bookmark tabs */
   .status-stamp,
   .scene-btn {
     pointer-events: auto;
@@ -456,38 +457,44 @@
     gap: 6px;
     height: 26px;
     padding: 0 9px;
-    border-radius: 7px;
+    border-radius: 2px 5px 5px 2px;
     font-size: 12px;
-    font-weight: 750;
+    font-weight: 700;
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
-    background: rgba(251, 248, 242, 0.9);
+    background: rgba(255, 253, 250, 0.92);
     color: #262322;
     border: 1px solid rgba(38, 35, 34, 0.16);
+    border-left: 3px solid #8c8378;
+    box-shadow: 0 1px 0 rgba(38, 35, 34, 0.06);
   }
-  .lounge.night .status-stamp,
-  .lounge.night .scene-btn {
-    background: rgba(28, 26, 24, 0.84);
-    color: #f3ede3;
-    border-color: rgba(243, 237, 227, 0.18);
+  .status-stamp.live {
+    border-left-color: #557e58;
   }
-  .stamp-mark {
-    width: 6px;
-    height: 6px;
-    border-radius: 1.5px;
-    background: #8b8278;
-    flex: none;
-  }
-  .status-stamp.live .stamp-mark {
-    background: #5f9e66;
-  }
-  .status-stamp.ask .stamp-mark {
-    background: #cf8d1c;
+  .status-stamp.ask {
+    border-left-color: #b84a39;
   }
   .scene-btn {
+    border-radius: 5px;
+    border-left-width: 1px;
     cursor: pointer;
     flex: none;
     transition: transform 0.12s ease;
+  }
+  .lounge.night .status-stamp,
+  .lounge.night .scene-btn {
+    background: rgba(24, 30, 44, 0.88);
+    color: #ece8e0;
+    border-color: rgba(236, 232, 224, 0.16);
+  }
+  .lounge.night .status-stamp.live {
+    border-left-color: #82b086;
+  }
+  .lounge.night .status-stamp.ask {
+    border-left-color: #da7868;
+  }
+  .stamp-mark {
+    display: none;
   }
   .scene-btn:hover {
     transform: translateY(-1px);
@@ -498,42 +505,42 @@
     align-items: center;
     gap: 2px;
     padding: 2px;
-    border-radius: 7px;
-    background: rgba(251, 248, 242, 0.84);
+    border-radius: 5px;
+    background: rgba(255, 253, 250, 0.88);
     border: 1px solid rgba(38, 35, 34, 0.14);
     backdrop-filter: blur(8px);
   }
   .lounge.night .sess-filters {
-    background: rgba(28, 26, 24, 0.78);
-    border-color: rgba(243, 237, 227, 0.16);
+    background: rgba(24, 30, 44, 0.84);
+    border-color: rgba(236, 232, 224, 0.16);
   }
   .sf {
     height: 20px;
     padding: 0 8px;
     border: 0;
-    border-radius: 5px;
+    border-radius: 3px;
     background: transparent;
-    color: #5d564e;
+    color: #5c554d;
     font-size: 11px;
-    font-weight: 750;
+    font-weight: 700;
     max-width: 112px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .lounge.night .sf {
-    color: #c2bdb6;
+    color: #b8b5ae;
   }
   .sf.on {
     background: #262322;
     color: #fbf8f2;
   }
   .lounge.night .sf.on {
-    background: #eeeae4;
-    color: #201f1e;
+    background: #ece8e0;
+    color: #1a1e27;
   }
 
-  /* Multi-session zone dividers & footer pills */
+  /* Multi-session zone dividers & Hobonichi index tags */
   .zones-layer {
     position: absolute;
     inset: 0;
@@ -542,13 +549,13 @@
   }
   .zone-divider {
     position: absolute;
-    top: 32%;
+    top: 30%;
     bottom: 14px;
     width: 0;
-    border-left: 1.5px dashed rgba(38, 35, 34, 0.16);
+    border-left: 1px solid rgba(38, 35, 34, 0.12);
   }
   .lounge.night .zone-divider {
-    border-left-color: rgba(243, 237, 227, 0.16);
+    border-left-color: rgba(236, 232, 224, 0.14);
   }
   .zone-pill {
     pointer-events: auto;
@@ -558,37 +565,41 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 20px;
+    height: 21px;
     padding: 0 8px;
-    border-radius: 6px;
+    border-radius: 2px 5px 5px 2px;
     border: 1px solid rgba(38, 35, 34, 0.16);
-    background: rgba(251, 248, 242, 0.88);
-    color: #5d564e;
+    border-left: 3px solid #8c8378;
+    background: rgba(255, 253, 250, 0.92);
+    color: #5c554d;
     font-size: 10.5px;
-    font-weight: 750;
+    font-weight: 700;
     white-space: nowrap;
-    max-width: 160px;
+    max-width: 164px;
     overflow: hidden;
     text-overflow: ellipsis;
+    box-shadow: 0 1px 0 rgba(38, 35, 34, 0.05);
   }
   .zone-pill:hover {
     color: #262322;
     border-color: #262322;
   }
   .lounge.night .zone-pill {
-    background: rgba(28, 26, 24, 0.8);
-    color: #c2bdb6;
-    border-color: rgba(243, 237, 227, 0.16);
+    background: rgba(24, 30, 44, 0.88);
+    color: #b8b5ae;
+    border-color: rgba(236, 232, 224, 0.16);
+    border-left-color: #7fa6cb;
   }
   .zone-pill.urgent {
-    border-color: #cf8d1c;
-    color: #a66c0a;
+    border-left-color: #b84a39;
+    color: #262322;
   }
   .lounge.night .zone-pill.urgent {
-    color: #e2ab48;
+    border-left-color: #da7868;
+    color: #ece8e0;
   }
 
-  /* SVG Hierarchy communication threads */
+  /* Subtle continuous Hobonichi graphite lines — zero dashed arrows, zero neon glow */
   .threads {
     position: absolute;
     inset: 0;
@@ -599,39 +610,34 @@
   }
   .edge {
     fill: none;
-    stroke: rgba(38, 35, 34, 0.24);
-    stroke-width: 1.75;
+    stroke: rgba(38, 35, 34, 0.22);
+    stroke-width: 1.15;
     stroke-linecap: round;
-    stroke-dasharray: 4 5;
   }
   .lounge.night .edge {
-    stroke: rgba(243, 237, 227, 0.28);
+    stroke: rgba(220, 230, 245, 0.24);
   }
   .edge.working {
     stroke: var(--blue);
-    stroke-width: 2.25;
-    stroke-dasharray: 6 5;
-    animation: flow-down 0.9s linear infinite;
+    stroke-width: 1.5;
+    opacity: 0.78;
   }
   .edge.returning {
     stroke: var(--green);
-    stroke-width: 2.25;
-    stroke-dasharray: 6 5;
-    animation: flow-up 0.85s linear infinite;
+    stroke-width: 1.5;
+    opacity: 0.8;
   }
   .edge.approval,
   .edge.needs_input {
-    stroke: var(--amber);
-    stroke-width: 2.25;
-    stroke-dasharray: 5 4;
+    stroke: var(--red);
+    stroke-width: 1.45;
+    opacity: 0.75;
   }
   .packet.work {
     fill: var(--blue);
-    filter: drop-shadow(0 0 3px var(--blue));
   }
   .packet.ret {
     fill: var(--green);
-    filter: drop-shadow(0 0 3px var(--green));
   }
 
   .edge-labels {
@@ -640,40 +646,38 @@
     z-index: 88;
     pointer-events: none;
   }
+  /* Fusen paper strip labels along graphite lines */
   .elabel {
     position: absolute;
     transform: translate(-50%, -50%);
     padding: 2px 7px;
-    border-radius: 6px;
-    font-size: 10px;
-    font-weight: 800;
+    border-radius: 2px 5px 5px 2px;
+    font-size: 10.5px;
+    font-weight: 750;
     white-space: nowrap;
-    max-width: 132px;
+    max-width: 136px;
     overflow: hidden;
     text-overflow: ellipsis;
-    background: rgba(255, 254, 251, 0.94);
+    background: rgba(255, 253, 250, 0.96);
     border: 1px solid rgba(38, 35, 34, 0.16);
+    border-left: 3px solid #8c8378;
     color: #262322;
-    box-shadow: 0 2px 5px rgba(38, 35, 34, 0.08);
+    box-shadow: 0 1px 0 rgba(38, 35, 34, 0.06);
   }
   .lounge.night .elabel {
-    background: rgba(28, 26, 24, 0.9);
-    border-color: rgba(243, 237, 227, 0.18);
-    color: #f3ede3;
+    background: rgba(24, 30, 44, 0.94);
+    border-color: rgba(236, 232, 224, 0.18);
+    color: #ece8e0;
   }
   .elabel.working {
-    border-color: var(--blue);
-    color: var(--blue);
+    border-left-color: var(--blue);
   }
   .elabel.returning {
-    border-color: var(--green);
-    color: var(--green);
+    border-left-color: var(--green);
   }
   .elabel.approval,
   .elabel.needs_input {
-    border-color: var(--amber);
-    background: #cf8d1c;
-    color: #fff;
+    border-left-color: var(--red);
   }
 
   /* Cats */
@@ -724,46 +728,44 @@
     transform: scaleX(-1);
   }
 
+  /* Fusen speech tabs on cats */
   .bubble {
     font-size: 10.5px;
     font-weight: 750;
-    line-height: 1.2;
+    line-height: 1.25;
     padding: 2px 7px;
-    border-radius: 6px;
+    border-radius: 2px 5px 5px 2px;
     white-space: nowrap;
-    max-width: 136px;
+    max-width: 138px;
     overflow: hidden;
     text-overflow: ellipsis;
-    background: rgba(255, 254, 251, 0.94);
+    background: rgba(255, 253, 250, 0.96);
     color: #262322;
     border: 1px solid rgba(38, 35, 34, 0.16);
-    box-shadow: 0 2px 6px rgba(38, 35, 34, 0.08);
+    border-left: 3px solid #8c8378;
+    box-shadow: 0 1px 0 rgba(38, 35, 34, 0.06);
     margin-bottom: -4px;
     z-index: 2;
   }
   .lounge.night .bubble {
-    background: rgba(34, 32, 30, 0.9);
-    color: #f3ede3;
-    border-color: rgba(243, 237, 227, 0.18);
+    background: rgba(24, 30, 44, 0.94);
+    color: #ece8e0;
+    border-color: rgba(236, 232, 224, 0.18);
+  }
+  .bubble.work {
+    border-left-color: var(--blue);
   }
   .bubble.ask {
-    background: #cf8d1c;
-    color: #fff;
-    border-color: #b47812;
-    animation: nudge 2.2s ease-in-out infinite;
+    border-left-color: var(--amber);
   }
   .bubble.err {
-    background: #c9564a;
-    color: #fff;
-    border-color: #a74338;
+    border-left-color: var(--red);
   }
   .bubble.done {
-    background: #5f9e66;
-    color: #fff;
-    border-color: #4d8553;
+    border-left-color: var(--green);
   }
   .bubble.rest {
-    opacity: 0.85;
+    opacity: 0.88;
   }
 
   .tag {
@@ -771,10 +773,10 @@
     align-items: center;
     gap: 4px;
     padding: 2px 7px;
-    border-radius: 6px;
+    border-radius: 4px;
     font-size: 11px;
     font-weight: 750;
-    background: rgba(251, 248, 242, 0.94);
+    background: rgba(255, 253, 250, 0.95);
     color: #262322;
     border: 1px solid rgba(38, 35, 34, 0.15);
     margin-top: -5px;
@@ -784,9 +786,9 @@
     text-overflow: ellipsis;
   }
   .lounge.night .tag {
-    background: rgba(28, 26, 24, 0.88);
-    color: #f3ede3;
-    border-color: rgba(243, 237, 227, 0.16);
+    background: rgba(24, 30, 44, 0.92);
+    color: #ece8e0;
+    border-color: rgba(236, 232, 224, 0.16);
   }
   .tsub {
     font-weight: 600;

@@ -634,6 +634,11 @@
     justify-content: center;
     gap: 12px;
     padding: 20px 24px 28px;
+    /* Subtle 3.7mm Hobonichi Tomoe River graph-grid paper texture */
+    background-image:
+      linear-gradient(to right, var(--grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+    background-size: 22px 22px;
   }
   .stage {
     width: min(740px, 100%);
@@ -659,7 +664,7 @@
     margin-top: 6px;
   }
 
-  /* Axis 1: Clean 2-segment Co-Pilot vs Factory switch */
+  /* Axis 1: Hobonichi index-tab Co-Pilot vs Factory switch */
   .mode-row {
     display: flex;
     align-items: center;
@@ -669,24 +674,25 @@
   }
   .seg {
     display: inline-flex;
-    padding: 3px;
-    border-radius: 999px;
+    padding: 2px;
+    border-radius: 7px;
     background: var(--bg-side);
     border: 1px solid var(--line);
     gap: 2px;
+    margin-bottom: 0;
   }
   .seg button {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 28px;
-    padding: 0 13px;
+    height: 27px;
+    padding: 0 12px;
     border: 0;
-    border-radius: 999px;
+    border-radius: 5px;
     background: transparent;
     color: var(--fg-soft);
     font-size: 12.5px;
-    font-weight: 750;
+    font-weight: 700;
     transition: background 0.15s ease, color 0.15s ease;
   }
   .seg button:hover:not(.on) {
@@ -695,7 +701,7 @@
   .seg button.on {
     background: var(--bg-raise);
     color: var(--fg);
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    box-shadow: 0 1px 0 var(--line);
   }
   .seg button.night-tab.on {
     background: var(--ink);
@@ -706,21 +712,21 @@
     font-weight: 600;
   }
 
-  /* Axis 2: Single flat-surface composer */
+  /* Axis 2: Single flat-surface Hobonichi cardstock composer */
   .composer {
     display: flex;
     flex-direction: column;
-    border-radius: 18px;
+    border-radius: 10px;
     background: var(--bg-raise);
     border: 1px solid var(--line);
-    box-shadow: 0 6px 24px rgba(38, 35, 34, 0.06);
+    box-shadow: 0 2px 0 var(--line);
     transition: border-color 0.18s ease, box-shadow 0.18s ease;
   }
   .composer:focus-within {
     border-color: var(--ink);
   }
   .composer.factory {
-    border-color: color-mix(in srgb, var(--amber) 45%, var(--line));
+    border-color: color-mix(in srgb, var(--blue) 45%, var(--line));
   }
   .composer textarea {
     width: 100%;
@@ -736,14 +742,14 @@
     padding: 14px 16px 10px;
   }
 
-  /* Inline hairline Factory strip (zero nested boxes) */
+  /* Inline hairline Factory strip (cool aizome indigo tint) */
   .factory-strip {
     display: flex;
     align-items: center;
     gap: 8px;
     padding: 7px 14px;
     border-top: 1px solid var(--line);
-    background: color-mix(in srgb, var(--amber) 5%, transparent);
+    background: color-mix(in srgb, var(--blue) 6%, transparent);
     color: var(--fg-soft);
     font-size: 12px;
   }
@@ -880,9 +886,9 @@
   }
   .go {
     flex: none;
-    width: 34px;
-    height: 34px;
-    border-radius: 999px;
+    width: 32px;
+    height: 32px;
+    border-radius: 7px;
     border: 0;
     background: var(--ink);
     color: var(--bg);

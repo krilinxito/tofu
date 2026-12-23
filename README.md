@@ -45,6 +45,8 @@ Tofu keeps your workflow simple with **four building blocks** that work together
 |---|---|---|
 | **Tofu Cat Lounge & Quick Start** | Cozy living studio on Home (and inside any Squad via **Lounge \| Graph**) where every live agent appears as a real animated Tofu cat coding, directing, resting, or calling for you — click any cat to jump straight in. Below it, one clean two-axis composer separates **Co-Pilot (Day)** vs **Factory (Night)** from **Solo / Squad / Blueprint**. | Watch Claude and Gemini Neon work side by side in the sunlit studio, or flip to **Factory** to watch the room shift into a moonlit night studio with Sleep Safe caps. |
 | **Squads, Role Presets & Blueprints** | Multi-agent teams (from 1-click **Design + Code** Quick Squads up to 16-role org charts) with built-in & custom reusable **Role Presets**, live **Split View**, 1-click **"Send to `<role>`"** handoffs, async **Mailbox** (`tofu team msg/inbox`), and **SQLite FTS5 Project Memory** (`tofu mem`). | Claude Sonnet designs & reviews on the left while Gemini Neon Medium codes in parallel on the right — sharing decisions via `tofu mem` without copy-paste. |
+| **Tofu Design Canvas (Visual Web Editor)** | Built-in Figma-style live web preview right inside any **Solo** or **Squad** session (locally or over Tailscale). Proxies any local dev server (`localhost:5173`, `:3000`, etc. with HMR) or static project `.html` file with zero project dependencies: tweak typography, spacing, colors, radius, and inline text live (0 tokens spent), drop numbered *hanko* design notes, and send exact CSS diffs + component `file:line` hints straight to your active agent in 1 click. | Open your Vite/Next app next to a solo Claude Code chat, visually refine the hero layout and button fill, and click **Apply with Claude Code**. |
+| **Live Co-Pilot ⇄ Factory Switching** | Start interactively in **Co-Pilot** mode (designing architecture, refining UI in Design Canvas, queuing cards) and hand off that exact running session to overnight **Factory** mode right from the header — applying Sleep Safe 5h caps, Verify Gates, Quiet Night, and Provider Failover without losing context — then flip back to **Co-Pilot** in 1 click the next morning. | Pair with Claude + Gemini Neon in the evening, then click **Co-Pilot → Hand off to Factory** before bed without restarting a single agent. |
 | **Factory Mode (Overnight)** | Toggle **Factory (Night)** on Solo or Squad sessions: isolated git worktrees, executable **Task Graph** over `.tofu/cards` (`tofu tasks`) with local **Verification Gates** (tests/build), **Quiet Night** (0 spam, 1 morning summary), **Sleep Safe** 5-hour quota caps (`Claude ≤ 65%`, `Neon ≤ 80%`), automatic **Provider Failover** (if one provider hits its 5h cap, active roles on other providers keep advancing independent tasks while the paused role waits cleanly), and a **Morning Report** banner with 1-click **Resume** once the 5h window resets. | Queue 5 cards before bed with `pnpm test` as the verification gate, cap 5h spend, let Neon keep shipping if Claude hits its cap, and wake up to reviewed diffs ready to merge. |
 | **Native Skills & Quick Prompts** | Create reusable `/prompts` in 5 seconds via **Quick prompt** (or design full `SKILL.md` workflows interactively with **`+ Create skill`**), optionally wired to spin up a **temporary Blueprint orchestra** on demand. | Save `/review-diff` directly to Claude & Antigravity, or say *"prepare the PR"* to spin up your PR Review blueprint temporarily and disband when done. |
 | **Crons & Local MCP** | Scheduled Solo or Blueprint runs while the PC is on, plus a zero-dep stdio **`tofu mcp`** server exposing memory, tasks, and mailbox natively to any agent. | Weekday 09:00 repo health check in a fresh worktree, or `claude mcp add tofu -- tofu mcp` for frictionless tool calls without Bash quoting. |
@@ -76,34 +78,44 @@ Design an org chart with a visual drag-and-drop node editor (zoom, pan, top/bott
 - **Live task-flow visibility:** watch animated task packets flow down to workers and answers return up, see live turn tokens, per-role 5-hour quota budgets, clickable changed-file chips, and **Save blueprint** from any running or past orchestra session.
 - **Cross-device delegation:** route any role to another paired machine or tag (for example `gpu` or `studio-pc`) over Tailscale while keeping daemons completely isolated and user approvals intact.
 
-### 2. Turn repeatable workflows into Native Skills (+ Temporary Orchestras)
+### 2. Design & tweak live web apps like Figma (Design Canvas — Solo & Squad)
+Open **Design Canvas** from any session header to render your running local dev server (Vite, Next.js, Svelte, Vue, Astro, Tailwind — with WebSocket HMR) or static project `.html` files inside a strictly sandboxed preview pane, even remotely over Tailscale:
+- **Zero project setup, zero tokens while exploring:** tweak font sizes, weights, colors, fills, border radius, opacity, padding/margin/flex layout, and double-click inline text live on the canvas before asking the agent to touch a line of code.
+- **Responsive artboards + component hints:** switch between Fill, Desktop (`1280px`), Tablet (`768px`), and Phone (`390px`) with automatic Figma-style zoom-to-fit, clickable DOM ancestry breadcrumbs, and dev-mode `file:line` extraction (Svelte, React, Vue, Astro).
+- **1-click surgical handoff:** drop numbered *hanko* notes on multiple elements and click **Apply with `<Agent>`** to send only the exact CSS/text diff and source hints directly to your active agent.
+
+<p align="center">
+  <img src="docs/screenshots/design-canvas.png" alt="Tofu Design Canvas showing live web preview, Figma-style property inspector, numbered hanko pins, and Apply with Claude Code next to a Solo chat" width="100%" />
+</p>
+
+### 3. Turn repeatable workflows into Native Skills (+ Temporary Orchestras)
 - **Create skills by chatting:** open **Extensions → `+ Create skill`**, pick Claude Code or Antigravity (and optionally attach a saved Blueprint), and describe your workflow in plain language. Your agent interviews you and writes the official `SKILL.md`.
 - **Call skills manually or automatically:** invoke any installed skill from the chat `/` command palette, or let the agent trigger it automatically from its natural-language description.
 - **On-demand temporary orchestras:** a skill can run `tofu team start "<blueprint>"` inside a normal solo session to temporarily turn your agent into an orchestrator with that blueprint's roles, and `tofu team disband` when finished — stopping temporary workers and returning cleanly to solo mode. By default Tofu asks for confirmation (**Approve / Always allow / Decline**), with an optional auto-start toggle in **Settings → Teams**.
 - **Sync across agents and devices:** copy skills, MCP servers (secret-free, with transport/OAuth compatibility checks), and plugins between Claude Code, Antigravity, and your paired machines in one click.
 
-### 3. Supervise everything from one Unified Inbox (Desktop & Phone)
+### 4. Supervise everything from one Unified Inbox (Desktop & Phone)
 Monitor all your paired computers from a single screen: approve, edit, or refuse Claude handoffs and temporary team requests, dispatch/sync remote cross-device tasks, jump straight to agents waiting for input, and clear finished alerts — with native Windows notifications and encrypted Android push notifications via ntfy/UnifiedPush.
 
 <p align="center">
   <img src="docs/screenshots/inbox.png" alt="Tofu Unified Inbox across paired devices" width="100%" />
 </p>
 
-### 4. Schedule recurring flows with Crons
+### 5. Schedule recurring flows with Crons
 Run Solo or Blueprint sessions on a schedule (hourly, daily, weekdays, or custom cron) with automatic fresh git worktrees, per-run 5-hour quota caps, and full run history — strictly while the machine is on, with zero silent retries.
 
 <p align="center">
   <img src="docs/screenshots/automation.png" alt="Tofu Automation view with scheduled Crons" width="100%" />
 </p>
 
-### 5. Review diffs, merge worktrees, browse files & transfer projects
+### 6. Review diffs, merge worktrees, browse files & transfer projects
 Inspect live changes (`git status` or non-git snapshots), review colorized unified diffs per worktree, merge `tofu/*` branches cleanly back to main, preview images/PDFs/audio/video/Markdown, edit `.env` secrets with masked values, and transfer whole projects between paired devices over Tailscale (secrets and build caches automatically excluded).
 
 <p align="center">
   <img src="docs/screenshots/diff-viewer.png" alt="Tofu dark mode Git Diff and Worktree merge viewer" width="100%" />
 </p>
 
-### 6. Control from Desktop & Phone (Vanilla PWA — No ntfy or APK Required)
+### 7. Control from Desktop & Phone (Vanilla PWA — No ntfy or APK Required)
 Built for phones from day one: open your pairing link in **Chrome (Android)** or **Safari (iOS)** and Tofu automatically prompts you to **Install as a full-screen PWA** and enable **native encrypted Web Push (VAPID)** in one tap — no `ntfy`, no sideloading, and always up to date with your PC. (The optional native Android APK with biometric vault lock is also included in releases.)
 Includes touch-friendly chat reader, swipeable tabs, desktop Split View, on-screen terminal keys, live CPU / RAM / GPU / VRAM badges with Wake-on-LAN, 5-hour & weekly subscription quota meters, per-agent context bars with **Save & `/clear`**, and Sleep Safe stop budgets.
 

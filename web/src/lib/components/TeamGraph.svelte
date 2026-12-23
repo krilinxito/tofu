@@ -516,11 +516,13 @@
     overflow: hidden;
     max-width: 100%;
     height: 100%;
-    border: var(--stroke) solid var(--line);
-    border-radius: 14px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
     background:
-      radial-gradient(circle, var(--line) 1px, transparent 1.2px) 0 0 / 16px 16px,
+      linear-gradient(to right, var(--grid) 1px, transparent 1px),
+      linear-gradient(to bottom, var(--grid) 1px, transparent 1px),
       var(--bg);
+    background-size: 20px 20px;
     cursor: grab;
     touch-action: none;
   }
@@ -540,57 +542,49 @@
     overflow: visible;
     pointer-events: none;
   }
+  /* Hobonichi fine graphite & muted Japanese ink curves — zero neon glow */
   .edge {
     fill: none;
-    stroke: var(--line-strong, var(--muted));
-    stroke-width: 1.75;
+    stroke: color-mix(in srgb, var(--ink) 24%, transparent);
+    stroke-width: 1.25;
     transition: stroke 0.2s;
   }
   .edge.new {
     stroke: var(--ink);
-    stroke-dasharray: 5 4;
+    stroke-dasharray: 4 4;
   }
   .edge.working {
     stroke: var(--blue);
-    stroke-width: 2.3;
-    stroke-dasharray: 6 4;
-    animation: flow 0.7s linear infinite;
+    stroke-width: 1.65;
   }
   .edge.returning {
-    stroke: var(--green, #2f855a);
-    stroke-width: 2.3;
-    stroke-dasharray: 6 4;
-    animation: flow-rev 0.7s linear infinite;
+    stroke: var(--green);
+    stroke-width: 1.65;
   }
   .edge.approval {
-    stroke: var(--amber);
-    stroke-width: 2.2;
-    stroke-dasharray: 4 4;
-    animation: flow 1.1s linear infinite;
+    stroke: var(--red);
+    stroke-width: 1.6;
   }
   .arrow {
-    fill: var(--line-strong, var(--muted));
+    fill: color-mix(in srgb, var(--ink) 32%, transparent);
   }
   .arrow.working {
     fill: var(--blue);
   }
   .arrow.returning {
-    fill: var(--green, #2f855a);
+    fill: var(--green);
   }
   .arrow.approval {
-    fill: var(--amber);
+    fill: var(--red);
   }
   .packet.working {
     fill: var(--blue);
-    filter: drop-shadow(0 0 3px var(--blue));
   }
   .packet.returning {
-    fill: var(--green, #2f855a);
-    filter: drop-shadow(0 0 3px var(--green, #2f855a));
+    fill: var(--green);
   }
   .packet.approval {
-    fill: var(--amber);
-    filter: drop-shadow(0 0 3px var(--amber));
+    fill: var(--red);
   }
   @keyframes flow {
     from {
@@ -616,8 +610,9 @@
     align-items: center;
     gap: 4px;
     max-width: 158px;
-    padding: 1px 7px;
-    border-radius: 999px;
+    padding: 2px 7px;
+    border-radius: 2px 5px 5px 2px;
+    border-left: 3px solid var(--muted);
     border: 1px solid var(--line);
     background: var(--bg-raise);
     font-size: 10px;

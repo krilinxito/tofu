@@ -1,82 +1,85 @@
-/* Tofu: the logo's world. Cream paper, white tofu, warm grey shade, ink
-   outlines; Nunito for a soft, rounded voice. Dividers over boxes; outlined
-   ink only where something deserves attention. DESIGN §13.0 */
+/* Tofu: Hobonichi Techo / Japanese stationery aesthetic. Tomoe River cream
+   paper (day) & cool midnight slate paper (night), sumi ink outlines, muted
+   aizome/matcha/ochre/hanko pigments, fusen index tabs, dividers over boxes. */
 
 @import '@fontsource-variable/nunito';
 
 :root {
-  --bg: #fbf8f2; /* the logo's paper */
-  --bg-side: #f5f0e7;
-  --bg-raise: #ffffff; /* the cube's face */
-  --bg-hover: #f2ece6; /* the cube's shaded side */
-  --bg-active: #ebe3d8;
-  --fg: #262322; /* the outline ink */
-  --fg-soft: #5d564e;
-  --muted: #9b9288;
-  --line: #ece5da;
+  --bg: #fbf8f2; /* Tomoe River cream paper */
+  --bg-side: #f4efe6;
+  --bg-raise: #fffdfa; /* crisp cardstock */
+  --bg-hover: #efe9de;
+  --bg-active: #e6dfd2;
+  --fg: #262322; /* sumi ink */
+  --fg-soft: #5c554d;
+  --muted: #8c8378;
+  --line: #e4dccf; /* ruled notebook line */
   --ink: #262322;
   --accent: var(--ink);
   --accent-soft: #2623220d;
-  --blue: #4a8ad4;
-  --amber: #cf8d1c;
-  --red: #c9564a;
-  --green: #5f9e66;
-  --shadow: 0 14px 40px #4a3a2618, 0 2px 6px #4a3a2610;
-  --term-bg: #fffefb;
+  --blue: #456888; /* aizome indigo */
+  --amber: #b38236; /* kitsune ochre */
+  --red: #b84a39; /* hanko vermillion */
+  --green: #557e58; /* matcha ink */
+  --grid: rgba(38, 35, 34, 0.036);
+  --shadow: 0 10px 28px #4a3a2614, 0 2px 4px #4a3a260c;
+  --term-bg: #fffdfa;
   --term-fg: #262322;
 
   --font-ui: 'Nunito Variable', 'Nunito', ui-rounded, 'SF Pro Rounded', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'Cascadia Code', 'JetBrains Mono', 'SF Mono', ui-monospace, Consolas, monospace;
 
-  --r: 10px;
-  --r-lg: 20px;
-  --stroke: 1.75px;
+  --r: 6px;
+  --r-lg: 12px;
+  --stroke: 1.5px;
   --side-w: 260px;
   color-scheme: light;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg: #242424;
-    --bg-side: #1d1d1d;
-    --bg-raise: #2c2c2c;
-    --bg-hover: #303030;
-    --bg-active: #383838;
-    --fg: #eeeae4;
-    --fg-soft: #c2bdb6;
-    --muted: #8f8b86;
-    --line: #333333;
-    --ink: #eeeae4;
-    --accent-soft: #eeeae412;
-    --blue: #6fa8ea;
-    --amber: #e2ab48;
-    --red: #e47e70;
-    --green: #8cc190;
-    --shadow: 0 14px 40px #0008, 0 2px 6px #0006;
-    --term-bg: #1f1f1f;
-    --term-fg: #e6e2dc;
+    --bg: #1a1e27; /* cool midnight slate paper */
+    --bg-side: #141820;
+    --bg-raise: #212632;
+    --bg-hover: #282e3c;
+    --bg-active: #313849;
+    --fg: #ece8e0;
+    --fg-soft: #b8b5ae;
+    --muted: #818694;
+    --line: #2d3342;
+    --ink: #ece8e0;
+    --accent-soft: #ece8e012;
+    --blue: #7fa6cb;
+    --amber: #d4a65e;
+    --red: #da7868;
+    --green: #82b086;
+    --grid: rgba(236, 232, 224, 0.036);
+    --shadow: 0 14px 36px #0008, 0 2px 6px #0006;
+    --term-bg: #161a22;
+    --term-fg: #e6e3dc;
     color-scheme: dark;
   }
 }
 :root[data-theme='dark'] {
-  --bg: #242424;
-  --bg-side: #1d1d1d;
-  --bg-raise: #2c2c2c;
-  --bg-hover: #303030;
-  --bg-active: #383838;
-  --fg: #eeeae4;
-  --fg-soft: #c2bdb6;
-  --muted: #8f8b86;
-  --line: #333333;
-  --ink: #eeeae4;
-  --accent-soft: #eeeae412;
-  --blue: #6fa8ea;
-  --amber: #e2ab48;
-  --red: #e47e70;
-  --green: #8cc190;
-  --shadow: 0 14px 40px #0008, 0 2px 6px #0006;
-  --term-bg: #1f1f1f;
-  --term-fg: #e6e2dc;
+  --bg: #1a1e27;
+  --bg-side: #141820;
+  --bg-raise: #212632;
+  --bg-hover: #282e3c;
+  --bg-active: #313849;
+  --fg: #ece8e0;
+  --fg-soft: #b8b5ae;
+  --muted: #818694;
+  --line: #2d3342;
+  --ink: #ece8e0;
+  --accent-soft: #ece8e012;
+  --blue: #7fa6cb;
+  --amber: #d4a65e;
+  --red: #da7868;
+  --green: #82b086;
+  --grid: rgba(236, 232, 224, 0.036);
+  --shadow: 0 14px 36px #0008, 0 2px 6px #0006;
+  --term-bg: #161a22;
+  --term-fg: #e6e3dc;
   color-scheme: dark;
 }
 
@@ -115,7 +118,7 @@ button {
   outline-offset: 2px;
 }
 
-/* Quiet pill button used across the app. */
+/* Tactile Hobonichi stationery button used across the app. */
 .btn {
   display: inline-flex;
   align-items: center;
@@ -123,12 +126,12 @@ button {
   height: 32px;
   padding: 0 12px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 7px;
   background: transparent;
   color: var(--fg-soft);
-  font-weight: 600;
+  font-weight: 650;
   white-space: nowrap;
-  transition: background 0.12s, color 0.12s;
+  transition: background 0.12s, color 0.12s, transform 0.1s;
 }
 .btn:hover {
   background: var(--bg-hover);
@@ -142,7 +145,7 @@ button {
 .btn.primary {
   background: var(--ink);
   color: var(--bg);
-  padding: 0 18px;
+  padding: 0 16px;
 }
 .btn.primary:hover {
   background: var(--ink);
@@ -155,20 +158,21 @@ button {
   transform: none;
 }
 .btn.outline {
-  box-shadow: inset 0 0 0 var(--stroke) var(--ink);
+  box-shadow: inset 0 0 0 1.25px var(--ink);
   color: var(--fg);
 }
 .btn.danger:hover {
   color: var(--red);
 }
 
-/* A choice between a few things. */
+/* Notebook index-tab segmented control. */
 .seg {
   display: inline-flex;
   gap: 2px;
-  padding: 3px;
+  padding: 2px;
   margin-bottom: 12px;
-  border-radius: 10px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
   background: var(--bg-side);
 }
 .seg button {
@@ -177,22 +181,22 @@ button {
   gap: 6px;
   padding: 5px 12px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 5px;
   background: none;
   color: var(--fg-soft);
 }
 .seg button.sel {
   background: var(--bg-raise);
   color: var(--fg);
-  box-shadow: 0 1px 2px #0001;
+  box-shadow: 0 1px 0 var(--line);
 }
 
 .field {
   width: 100%;
-  height: 40px;
-  padding: 0 14px;
-  border: var(--stroke) solid var(--line);
-  border-radius: 12px;
+  height: 38px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
   background: var(--bg-raise);
   outline: none;
   transition: border-color 0.12s;
@@ -204,10 +208,10 @@ button {
   color: var(--muted);
 }
 
-/* A floating surface (sheets, menus): white tofu with an ink outline. */
+/* A floating cardstock surface (sheets, menus). */
 .surface {
   background: var(--bg-raise);
-  border: 2px solid var(--ink);
+  border: 1.5px solid var(--ink);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow);
 }

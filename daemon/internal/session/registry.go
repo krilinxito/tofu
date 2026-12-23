@@ -198,32 +198,13 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 	now := r.d.Now()
 	var fc *store.FactoryConfig
 	if o.Factory != nil && o.Factory.Enabled {
-		c := *o.Factory
-		if c.MaxAttempts <= 0 {
-			c.MaxAttempts = 3
-		}
+		c := normalizeFactory(*o.Factory)
 		fc = &c
 		// Apply Sleep Safe quota caps if stricter/unset (ADR 0031).
-		applyCap := func(kind string, cur *float64) *float64 {
-			capPct := 0.0
-			if kind == "claude" {
-				capPct = c.ClaudeCapPct
-			} else if kind == "agy" {
-				capPct = c.AgyCapPct
-			}
-			if capPct <= 0 {
-				return cur
-			}
-			if cur == nil || *cur == 0 || capPct < *cur {
-				v := capPct
-				return &v
-			}
-			return cur
-		}
-		first.StopPct = applyCap(first.Kind, first.StopPct)
+		first.StopPct = applyFactoryCap(c, first.Kind, first.StopPct)
 		if o.Team != nil {
 			for i := range o.Team.Members {
-				o.Team.Members[i].StopPct = applyCap(o.Team.Members[i].Kind, o.Team.Members[i].StopPct)
+				o.Team.Members[i].StopPct = applyFactoryCap(c, o.Team.Members[i].Kind, o.Team.Members[i].StopPct)
 			}
 		}
 	}
@@ -381,6 +362,136 @@ func (r *Registry) SetTitle(ctx context.Context, ref, title string) (View, error
 		return View{}, err
 	}
 	x.Title, x.UpdatedAt = title, r.d.Now().Unix()
+	if err := r.d.Store.UpdateSession(ctx, x); err != nil {
+		return View{}, err
+	}
+	r.publish(ctx, EventUpdated, x.ID)
+	return r.viewOf(ctx, x)
+}
+
+func normalizeFactory(c store.FactoryConfig) store.FactoryConfig {
+	if c.MaxAttempts <= 0 {
+		c.MaxAttempts = 3
+	}
+	if c.ClaudeCapPct < 0 {
+		c.ClaudeCapPct = 0
+	} else if c.ClaudeCapPct > 100 {
+		c.ClaudeCapPct = 100
+	}
+	if c.AgyCapPct < 0 {
+		c.AgyCapPct = 0
+	} else if c.AgyCapPct > 100 {
+		c.AgyCapPct = 100
+	}
+	c.VerifyCmd = strings.TrimSpace(c.VerifyCmd)
+	return c
+}
+
+func applyFactoryCap(c store.FactoryConfig, kind string, cur *float64) *float64 {
+	capPct := 0.0
+	if kind == "claude" {
+		capPct = c.ClaudeCapPct
+	} else if kind == "agy" {
+		capPct = c.AgyCapPct
+	}
+	if capPct <= 0 {
+		return cur
+	}
+	if cur == nil || *cur == 0 || capPct < *cur {
+		v := capPct
+		return &v
+	}
+	return cur
+}
+
+// SetFactory toggles a live session between Co-Pilot and Factory mode in place,
+// preserving all running agents, worktrees, and conversation history.
+func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.FactoryConfig) (View, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, err := r.resolveSession(ctx, ref)
+	if err != nil {
+		return View{}, err
+	}
+	if x.EndedAt != 0 {
+		return View{}, fmt.Errorf("%w: cannot change mode of an ended session", errs.BadRequest)
+	}
+	now := r.d.Now()
+	wasFactory := x.Factory != nil && x.Factory.Enabled
+	// Reset failover dedupe for this session on mode transition.
+	prefix := x.ID + ":"
+	for k := range r.failoverNotified {
+		if strings.HasPrefix(k, prefix) {
+			delete(r.failoverNotified, k)
+		}
+	}
+
+	if fc != nil && fc.Enabled {
+		c := normalizeFactory(*fc)
+		x.Factory = &c
+		// Tighten Sleep Safe caps on team blueprints and all live non-shell agents.
+		if x.Team != nil {
+			for i := range x.Team.Members {
+				x.Team.Members[i].StopPct = applyFactoryCap(c, x.Team.Members[i].Kind, x.Team.Members[i].StopPct)
+			}
+		}
+		if agents, err := r.d.Store.ListAgents(ctx, x.ID); err == nil {
+			for _, a := range agents {
+				if a.EndedAt != 0 || a.Kind == "shell" {
+					continue
+				}
+				next := applyFactoryCap(c, a.Kind, a.StopPct)
+				if next != a.StopPct && (a.StopPct == nil || next == nil || *a.StopPct != *next) {
+					a.StopPct = next
+					a.UpdatedAt = now.Unix()
+					if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
+						slog.Warn("apply factory cap to live agent", "agent", a.ID, "err", err)
+					}
+				}
+			}
+		}
+		if !wasFactory {
+			var parts []string
+			if c.VerifyCmd != "" {
+				parts = append(parts, "gate="+c.VerifyCmd)
+			}
+			if c.ClaudeCapPct > 0 {
+				parts = append(parts, fmt.Sprintf("claude<=%.0f%%", c.ClaudeCapPct))
+			}
+			if c.AgyCapPct > 0 {
+				parts = append(parts, fmt.Sprintf("agy<=%.0f%%", c.AgyCapPct))
+			}
+			if c.QuietNight {
+				parts = append(parts, "quiet night")
+			}
+			suffix := ""
+			if len(parts) > 0 {
+				suffix = " (" + strings.Join(parts, ", ") + ")"
+			}
+			_ = r.d.Store.AddTeamMessage(ctx, store.TeamMessage{
+				ID:      "msg-" + Short(NewULID(now)),
+				Session: x.ID,
+				From:    "tofu",
+				To:      "all",
+				Body:    "Mode switched: Co-Pilot → Factory" + suffix,
+				At:      now.Unix(),
+			})
+		}
+	} else {
+		x.Factory = nil
+		if wasFactory {
+			_ = r.d.Store.AddTeamMessage(ctx, store.TeamMessage{
+				ID:      "msg-" + Short(NewULID(now)),
+				Session: x.ID,
+				From:    "tofu",
+				To:      "all",
+				Body:    "Mode switched: Factory → Co-Pilot (interactive control restored).",
+				At:      now.Unix(),
+			})
+		}
+	}
+
+	x.UpdatedAt = now.Unix()
 	if err := r.d.Store.UpdateSession(ctx, x); err != nil {
 		return View{}, err
 	}

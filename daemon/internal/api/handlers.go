@@ -168,7 +168,8 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) patchSession(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Title *string `json:"title"`
+		Title   *string              `json:"title"`
+		Factory *store.FactoryConfig `json:"factory"`
 	}
 	if !readJSON(w, r, &body) {
 		return
@@ -177,10 +178,15 @@ func (s *Server) patchSession(w http.ResponseWriter, r *http.Request) {
 		v   session.View
 		err error
 	)
+	ref := r.PathValue("s")
 	if body.Title != nil {
-		v, err = s.Registry.SetTitle(r.Context(), r.PathValue("s"), *body.Title)
-	} else {
-		v, err = s.Registry.Get(r.Context(), r.PathValue("s"))
+		v, err = s.Registry.SetTitle(r.Context(), ref, *body.Title)
+	}
+	if err == nil && body.Factory != nil {
+		v, err = s.Registry.SetFactory(r.Context(), ref, body.Factory)
+	}
+	if err == nil && body.Title == nil && body.Factory == nil {
+		v, err = s.Registry.Get(r.Context(), ref)
 	}
 	if err != nil {
 		writeFail(w, err)

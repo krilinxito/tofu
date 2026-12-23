@@ -1,40 +1,43 @@
-/* Tofu Website — Warm Japanese stationery, cream paper, charcoal ink, hairline dividers.
-   Matches Tofu app tokens (web/src/app.css) seamlessly in Light and Dark mode. */
+/* Tofu Website — Hobonichi Techo / Japanese stationery aesthetic.
+   Tomoe River cream paper (day) & cool midnight slate paper (night),
+   sumi ink outlines, muted aizome/ochre/hanko/matcha pigments, fusen bookmark tabs. */
 
 :root {
   --bg: #fbf8f2;
-  --bg-side: #f5f0e7;
-  --bg-raise: #ffffff;
-  --bg-hover: #f2ece6;
+  --bg-side: #f4efe6;
+  --bg-raise: #fffdfa;
+  --bg-hover: #efe9de;
   --fg: #262322;
-  --fg-soft: #5d564e;
-  --muted: #8b8278;
-  --line: #e9e1d5;
+  --fg-soft: #5c554d;
+  --muted: #8c8378;
+  --line: #e4dccf;
   --ink: #262322;
-  --blue: #4a8ad4;
-  --amber: #cf8d1c;
-  --green: #5f9e66;
-  --red: #c9564a;
-  --shadow: 0 14px 40px rgba(74, 58, 38, 0.08), 0 2px 6px rgba(74, 58, 38, 0.05);
+  --blue: #456888;
+  --amber: #b38236;
+  --green: #557e58;
+  --red: #b84a39;
+  --grid: rgba(38, 35, 34, 0.036);
+  --shadow: 0 10px 28px rgba(74, 58, 38, 0.07), 0 2px 4px rgba(74, 58, 38, 0.04);
   --font-ui: 'Nunito', ui-rounded, 'SF Pro Rounded', 'Segoe UI', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', 'Cascadia Code', ui-monospace, Consolas, monospace;
 }
 
 :root[data-theme='dark'] {
-  --bg: #201f1e;
-  --bg-side: #191817;
-  --bg-raise: #2a2826;
-  --bg-hover: #32302d;
-  --fg: #eeeae4;
-  --fg-soft: #c4bfb7;
-  --muted: #938e87;
-  --line: #343230;
-  --ink: #eeeae4;
-  --blue: #6fa8ea;
-  --amber: #e2ab48;
-  --green: #8cc190;
-  --red: #e47e70;
-  --shadow: 0 18px 46px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.28);
+  --bg: #1a1e27;
+  --bg-side: #141820;
+  --bg-raise: #212632;
+  --bg-hover: #282e3c;
+  --fg: #ece8e0;
+  --fg-soft: #b8b5ae;
+  --muted: #818694;
+  --line: #2d3342;
+  --ink: #ece8e0;
+  --blue: #7fa6cb;
+  --amber: #d4a65e;
+  --green: #82b086;
+  --red: #da7868;
+  --grid: rgba(236, 232, 224, 0.036);
+  --shadow: 0 14px 36px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.25);
 }
 
 * {
@@ -131,7 +134,7 @@ code {
   font-weight: 600;
   color: var(--muted);
   padding: 2px 7px;
-  border-radius: 999px;
+  border-radius: 4px;
   border: 1px solid var(--line);
   background: var(--bg-side);
 }
@@ -160,13 +163,13 @@ code {
   align-items: center;
   justify-content: center;
   height: 32px;
-  padding: 0 11px;
-  border-radius: 999px;
+  padding: 0 10px;
+  border-radius: 6px;
   border: 1px solid var(--line);
   background: transparent;
   color: var(--fg-soft);
   font-size: 13px;
-  font-weight: 750;
+  font-weight: 700;
   transition: background 0.14s, color 0.14s, border-color 0.14s;
 }
 
@@ -188,16 +191,16 @@ code {
   display: none;
 }
 
-/* --- Buttons --- */
+/* --- Hobonichi cardstock buttons --- */
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
   height: 34px;
-  padding: 0 15px;
-  border-radius: 999px;
-  border: 1.5px solid transparent;
+  padding: 0 14px;
+  border-radius: 7px;
+  border: 1.25px solid transparent;
   font-size: 13.5px;
   font-weight: 800;
   transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
@@ -209,7 +212,7 @@ code {
 
 .btn.big {
   height: 44px;
-  padding: 0 20px;
+  padding: 0 18px;
   font-size: 14.5px;
 }
 
@@ -248,9 +251,13 @@ code {
   font-weight: 600;
 }
 
-/* --- Hero --- */
+/* --- Hero on subtle Hobonichi 3.7mm graph-grid paper --- */
 .hero {
-  padding: 54px 0 44px;
+  padding: 54px 0 46px;
+  background-image:
+    linear-gradient(to right, var(--grid) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--grid) 1px, transparent 1px);
+  background-size: 22px 22px;
 }
 
 .hero-inner {
@@ -344,16 +351,16 @@ h1 {
   position: relative;
   width: 100%;
   height: 380px;
-  border-radius: 20px;
+  border-radius: 12px;
   overflow: hidden;
-  border: 1.5px solid var(--line);
+  border: 1px solid var(--line);
   box-shadow: var(--shadow);
   background: var(--bg-side);
   user-select: none;
 }
 
 .lounge-card[data-mode='night'] {
-  border-color: color-mix(in srgb, var(--amber) 38%, var(--line));
+  border-color: color-mix(in srgb, var(--blue) 42%, var(--line));
 }
 
 .lounge-scene {
@@ -399,39 +406,34 @@ h1 {
   flex-wrap: wrap;
 }
 
+/* Fusen bookmark stamp in hero lounge */
 .lounge-stamp {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-height: 28px;
   padding: 4px 10px;
-  border-radius: 7px;
+  border-radius: 2px 5px 5px 2px;
   font-size: 12.5px;
   line-height: 1.3;
-  font-weight: 750;
+  font-weight: 700;
   text-align: left;
-  background: rgba(251, 248, 242, 0.9);
+  background: rgba(255, 253, 250, 0.94);
   color: #262322;
   border: 1px solid rgba(38, 35, 34, 0.16);
+  border-left: 3px solid #557e58;
   backdrop-filter: blur(8px);
 }
 
 .lounge-card[data-mode='night'] .lounge-stamp {
-  background: rgba(28, 26, 24, 0.84);
-  color: #f3ede3;
-  border-color: rgba(243, 237, 227, 0.18);
+  background: rgba(24, 30, 44, 0.9);
+  color: #ece8e0;
+  border-color: rgba(236, 232, 224, 0.16);
+  border-left-color: #7fa6cb;
 }
 
 .stamp-sq {
-  width: 6px;
-  height: 6px;
-  border-radius: 1.5px;
-  background: #5f9e66;
-  flex: none;
-}
-
-.lounge-card[data-mode='night'] .stamp-sq {
-  background: #e2ab48;
+  display: none;
 }
 
 .hero-threads {
@@ -443,21 +445,20 @@ h1 {
   pointer-events: none;
 }
 
+/* Continuous fine Hobonichi graphite lines — zero dashed arrows */
 .ht-edge {
   fill: none;
-  stroke-width: 2.2;
+  stroke-width: 1.5;
   stroke-linecap: round;
-  stroke-dasharray: 6 5;
+  opacity: 0.78;
 }
 
 .ht-edge.work {
   stroke: var(--blue);
-  animation: ht-down 0.95s linear infinite;
 }
 
 .ht-edge.ret {
   stroke: var(--green);
-  animation: ht-up 0.9s linear infinite;
 }
 
 .ht-dot.work {
@@ -468,49 +469,37 @@ h1 {
   fill: var(--green);
 }
 
-@keyframes ht-down {
-  to {
-    stroke-dashoffset: -22;
-  }
-}
-
-@keyframes ht-up {
-  to {
-    stroke-dashoffset: 22;
-  }
-}
-
 .lounge-seg {
   display: inline-flex;
-  padding: 3px;
-  border-radius: 999px;
-  background: rgba(251, 248, 242, 0.86);
-  border: 1px solid rgba(38, 35, 34, 0.12);
+  padding: 2px;
+  border-radius: 6px;
+  background: rgba(255, 253, 250, 0.9);
+  border: 1px solid rgba(38, 35, 34, 0.15);
   backdrop-filter: blur(8px);
   gap: 2px;
 }
 
 .lounge-card[data-mode='night'] .lounge-seg {
-  background: rgba(28, 26, 24, 0.82);
-  border-color: rgba(243, 237, 227, 0.16);
+  background: rgba(24, 30, 44, 0.88);
+  border-color: rgba(236, 232, 224, 0.16);
 }
 
 .lounge-seg button {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 26px;
-  padding: 0 11px;
+  height: 25px;
+  padding: 0 10px;
   border: 0;
-  border-radius: 999px;
+  border-radius: 4px;
   background: transparent;
-  color: #5d564e;
+  color: #5c554d;
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 750;
 }
 
 .lounge-card[data-mode='night'] .lounge-seg button {
-  color: #c2bdb6;
+  color: #b8b5ae;
 }
 
 .lounge-seg button.on {
@@ -519,8 +508,8 @@ h1 {
 }
 
 .lounge-card[data-mode='night'] .lounge-seg button.on {
-  background: #eeeae4;
-  color: #201f1e;
+  background: #ece8e0;
+  color: #1a1e27;
 }
 
 .lounge-floor {
@@ -560,35 +549,34 @@ h1 {
   filter: drop-shadow(0 5px 10px rgba(0, 0, 0, 0.55));
 }
 
+/* Fusen speech tabs on hero cats */
 .cat-bubble {
   font-size: 11.5px;
-  font-weight: 800;
-  padding: 3px 9px;
-  border-radius: 7px;
-  background: rgba(255, 254, 251, 0.94);
+  font-weight: 750;
+  padding: 2px 8px;
+  border-radius: 2px 5px 5px 2px;
+  background: rgba(255, 253, 250, 0.96);
   color: #262322;
   border: 1px solid rgba(38, 35, 34, 0.16);
-  box-shadow: 0 2px 8px rgba(38, 35, 34, 0.08);
+  border-left: 3px solid #8c8378;
+  box-shadow: 0 1px 0 rgba(38, 35, 34, 0.06);
   margin-bottom: -4px;
   white-space: nowrap;
   z-index: 2;
 }
 
 .cat-bubble.work {
-  border-color: var(--blue);
-  color: var(--blue);
-}
-
-.lounge-card[data-mode='night'] .cat-bubble {
-  background: rgba(34, 32, 30, 0.92);
-  color: #f3ede3;
-  border-color: rgba(243, 237, 227, 0.18);
+  border-left-color: var(--blue);
 }
 
 .cat-bubble.ask {
-  background: #5f9e66;
-  color: #fff;
-  border-color: #4a8250;
+  border-left-color: var(--green);
+}
+
+.lounge-card[data-mode='night'] .cat-bubble {
+  background: rgba(24, 30, 44, 0.94);
+  color: #ece8e0;
+  border-color: rgba(236, 232, 224, 0.18);
 }
 
 .cat-tag {
@@ -596,10 +584,10 @@ h1 {
   align-items: center;
   gap: 5px;
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: 4px;
   font-size: 11.5px;
   font-weight: 750;
-  background: rgba(251, 248, 242, 0.94);
+  background: rgba(255, 253, 250, 0.95);
   color: #262322;
   border: 1px solid rgba(38, 35, 34, 0.14);
   margin-top: -5px;
@@ -607,9 +595,9 @@ h1 {
 }
 
 .lounge-card[data-mode='night'] .cat-tag {
-  background: rgba(28, 26, 24, 0.88);
-  color: #f3ede3;
-  border-color: rgba(243, 237, 227, 0.16);
+  background: rgba(24, 30, 44, 0.92);
+  color: #ece8e0;
+  border-color: rgba(236, 232, 224, 0.16);
 }
 
 .pdot {
@@ -710,14 +698,14 @@ h2 {
 }
 
 .shot-tab {
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 999px;
+  height: 32px;
+  padding: 0 13px;
+  border-radius: 6px;
   border: 1px solid var(--line);
-  background: transparent;
+  background: var(--bg-raise);
   color: var(--fg-soft);
   font-size: 13.5px;
-  font-weight: 750;
+  font-weight: 700;
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 
@@ -795,23 +783,25 @@ h2 {
 
 .mode-tag {
   display: inline-block;
-  font-size: 12px;
-  font-weight: 850;
+  font-size: 11.5px;
+  font-weight: 800;
   text-transform: uppercase;
   letter-spacing: 0.05em;
-  padding: 2px 10px;
-  border-radius: 999px;
+  padding: 2px 9px;
+  border-radius: 2px 5px 5px 2px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--amber);
+  background: var(--bg-raise);
+  color: var(--fg);
   margin-bottom: 10px;
 }
 
 .day-tag {
-  background: color-mix(in srgb, var(--amber) 16%, transparent);
-  color: var(--amber);
+  border-left-color: var(--amber);
 }
 
 .night-tag {
-  background: color-mix(in srgb, var(--blue) 16%, transparent);
-  color: var(--blue);
+  border-left-color: var(--blue);
 }
 
 .mode-col h3 {

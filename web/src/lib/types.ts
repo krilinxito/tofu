@@ -677,3 +677,29 @@ export interface ExtInstall extends ExtExport {
   values?: Record<string, string>
   replace?: boolean
 }
+
+// Visual Design Canvas preview proxy (ADR 0032)
+export interface PreviewTargetPort {
+  port: number
+  label: string
+  url: string
+}
+
+export interface PreviewTargetFile {
+  entry: string
+  label: string
+}
+
+export interface PreviewTargets {
+  ports: PreviewTargetPort[]
+  files: PreviewTargetFile[]
+}
+
+export interface PreviewSession {
+  id: string
+  nonce: string
+  mode: 'port' | 'project'
+  base: string
+  url: string
+  target: string
+}

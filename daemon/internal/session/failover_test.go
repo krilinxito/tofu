@@ -155,3 +155,99 @@ func TestFactoryProviderFailoverAndSafeReset(t *testing.T) {
 		t.Fatalf("expected Quota reset mailbox notice, got %+v", msgs)
 	}
 }
+
+func TestSwitchSessionCoPilotToFactoryAndBack(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(t.TempDir() + "/tofu.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+
+	if err := st.UpsertProject(ctx, store.Project{ID: "proj", Name: "proj", Root: t.TempDir(), Source: "api", CreatedAt: 1}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Date(2026, 6, 1, 22, 0, 0, 0, time.UTC)
+	reg := New(Deps{
+		Store:    st,
+		Mux:      mux.NewFake(),
+		Commands: map[string]string{"claude": "claude", "agy": "agy"},
+		Now:      func() time.Time { return now },
+	})
+
+	sess := store.Session{
+		ID:        NewULID(now),
+		ProjectID: "proj",
+		Title:     "Interactive Setup",
+		CreatedAt: now.Unix(),
+		UpdatedAt: now.Unix(),
+		Team: &store.Team{
+			Members: []store.Member{
+				{Role: "orchestrator", Kind: "claude"},
+				{Role: "coder", Kind: "agy", ReportsTo: "orchestrator"},
+			},
+		},
+	}
+	if err := st.InsertSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertAgent(ctx, store.Agent{
+		ID: "ag-c", SessionID: sess.ID, Kind: "claude", Role: "orchestrator",
+		State: StateIdle, CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.InsertAgent(ctx, store.Agent{
+		ID: "ag-a", SessionID: sess.ID, Kind: "agy", Role: "coder",
+		State: StateIdle, CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Co-Pilot -> Factory mid-session applies Sleep Safe caps to running agents & team members.
+	v, err := reg.SetFactory(ctx, sess.ID, &store.FactoryConfig{
+		Enabled:      true,
+		VerifyCmd:    "pnpm test",
+		QuietNight:   true,
+		ClaudeCapPct: 65,
+		AgyCapPct:    80,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Factory == nil || !v.Factory.Enabled || v.Factory.VerifyCmd != "pnpm test" || !v.Factory.QuietNight {
+		t.Fatalf("expected active Factory config, got %+v", v.Factory)
+	}
+	agC, _ := st.GetAgent(ctx, "ag-c")
+	agA, _ := st.GetAgent(ctx, "ag-a")
+	if agC.StopPct == nil || *agC.StopPct != 65 {
+		t.Fatalf("expected claude cap 65, got %v", agC.StopPct)
+	}
+	if agA.StopPct == nil || *agA.StopPct != 80 {
+		t.Fatalf("expected agy cap 80, got %v", agA.StopPct)
+	}
+	if v.Team == nil || v.Team.Members[0].StopPct == nil || *v.Team.Members[0].StopPct != 65 || v.Team.Members[1].StopPct == nil || *v.Team.Members[1].StopPct != 80 {
+		t.Fatalf("expected team member caps updated, got %+v", v.Team)
+	}
+
+	// 2. Factory -> Co-Pilot mid-session clears Factory cleanly while preserving running agents.
+	v2, err := reg.SetFactory(ctx, sess.ID, &store.FactoryConfig{Enabled: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v2.Factory != nil {
+		t.Fatalf("expected Factory cleared on switch to Co-Pilot, got %+v", v2.Factory)
+	}
+	if len(v2.Agents) != 2 {
+		t.Fatalf("expected both agents preserved, got %d", len(v2.Agents))
+	}
+
+	// 3. Ended session refuses mode switch.
+	gotSess, _ := st.GetSession(ctx, sess.ID)
+	gotSess.EndedAt = now.Unix()
+	_ = st.UpdateSession(ctx, gotSess)
+	if _, err := reg.SetFactory(ctx, sess.ID, &store.FactoryConfig{Enabled: true}); err == nil {
+		t.Fatalf("expected error switching ended session")
+	}
+}

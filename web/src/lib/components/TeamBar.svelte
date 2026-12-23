@@ -901,7 +901,7 @@
   .view-seg {
     display: inline-flex;
     padding: 2px;
-    border-radius: 999px;
+    border-radius: 6px;
     background: var(--bg-side);
     border: 1px solid var(--line);
     gap: 2px;
@@ -910,16 +910,16 @@
     height: 22px;
     padding: 0 9px;
     border: 0;
-    border-radius: 999px;
+    border-radius: 4px;
     background: transparent;
     color: var(--fg-soft);
     font-size: 11.5px;
-    font-weight: 750;
+    font-weight: 700;
   }
   .view-seg button.on {
     background: var(--bg-raise);
     color: var(--fg);
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+    box-shadow: 0 1px 0 var(--line);
   }
   .ghost-btn {
     display: inline-flex;
@@ -928,7 +928,7 @@
     height: 26px;
     padding: 0 8px;
     border: 1px solid transparent;
-    border-radius: 8px;
+    border-radius: 6px;
     background: transparent;
     color: var(--fg-soft);
     font-size: 12px;
@@ -1040,8 +1040,8 @@
   .spend {
     padding: 1px 7px;
     border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--bg-raise);
+    border-radius: 4px;
+    background: var(--bg-side);
     color: var(--fg-soft);
     font-size: 10.5px;
     font-weight: 650;
@@ -1265,7 +1265,7 @@
     gap: 4px;
     padding: 1px 7px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: 4px;
     background: var(--bg-raise);
     color: var(--fg-soft);
     font-size: 10.5px;
@@ -1349,20 +1349,21 @@
   .ask {
     margin-left: auto;
     padding: 1px 8px;
-    border-radius: 999px;
-    background: var(--amber);
-    color: #fff;
+    border-radius: 2px 5px 5px 2px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--amber);
+    background: var(--bg-raise);
+    color: var(--fg);
     font-size: 11.5px;
     white-space: nowrap;
   }
   .btn-pill {
     margin-left: 0;
-    border: 0;
     font-weight: 700;
     cursor: pointer;
   }
   .ask.remote-pill {
-    background: var(--blue);
+    border-left-color: var(--blue);
   }
   .dev-pill {
     display: inline-flex;
@@ -1374,10 +1375,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     padding: 0 5px;
-    border: 1px solid color-mix(in srgb, var(--blue) 40%, var(--line));
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--blue) 10%, transparent);
-    color: var(--blue);
+    border: 1px solid var(--line);
+    border-left: 2.5px solid var(--blue);
+    border-radius: 2px 4px 4px 2px;
+    background: var(--bg-side);
+    color: var(--fg-soft);
     font-size: 10px;
     font-weight: 700;
   }

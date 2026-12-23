@@ -818,8 +818,8 @@
   }
   .badge {
     font-size: 11.5px;
-    padding: 1px 8px;
-    border-radius: 999px;
+    padding: 1px 7px;
+    border-radius: 4px;
     border: 1px solid var(--line);
     background: var(--bg-side);
     color: var(--fg);
@@ -831,9 +831,9 @@
     font-size: 11px;
     font-weight: 650;
     padding: 1px 7px;
-    border-radius: 999px;
+    border-radius: 4px;
     border: 1px solid var(--line);
-    background: var(--bg-hover);
+    background: var(--bg-raise);
     color: var(--fg-soft);
   }
   .meta {

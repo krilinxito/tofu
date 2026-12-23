@@ -1,6 +1,6 @@
 (() => {
   const REPO = 'krilinxito/tofu'
-  const FALLBACK_VERSION = '0.25.1'
+  const FALLBACK_VERSION = '0.26.0'
 
   // Bilingual copy (English + Spanish) so both global users and Spanish speakers feel at home.
   const ES = {
@@ -46,12 +46,15 @@
     'show.title': 'Mira Tofu en acción',
     'show.sub': 'Diseño japonés limpio y cálido sin ruido de tarjetas anidadas — pensado para foco de día y autonomía de noche.',
     'show.tDay': 'Co-Pilot (Día)',
+    'show.tCanvas': 'Design Canvas',
     'show.tNight': 'Factory (Noche)',
     'show.tOrch': 'Orquesta y Memoria',
     'show.tDiff': 'Diff Oscuro y Worktrees',
     'show.tMobile': 'Celular PWA',
     'show.cDay':
       'Tofu Cat Lounge en vivo desde Home con un compositor claro en dos ejes: elige Co-Pilot o Factory, y luego Solo, Squad Design + Code o tus Blueprints.',
+    'show.cCanvas':
+      'Editor visual tipo Figma integrado en sesiones Solo y Squad: previsualiza cualquier dev server local o HTML del proyecto, ajusta estilos y texto en vivo (0 tokens), deja pines numerados y envía diffs exactos con archivo:línea en 1 click.',
     'show.cNight':
       'Pasa a Factory para correr lotes de noche: worktrees de git aislados, comando de verificación local (ej. pnpm test), Quiet Night y topes Sleep Safe de 5h.',
     'show.cOrch':
@@ -64,13 +67,13 @@
     'feat.sub': 'Trabaja mano a mano con un squad pequeño de día, o deja tareas verificadas corriendo mientras duermes.',
     'feat.cpTitle': 'Acompañamiento interactivo con squads pequeños',
     'feat.cp1':
-      '<strong>Split View y handoff en 1 click:</strong> mira a Claude diseñar a la izquierda mientras Gemini Neon programa a la derecha y pásale respuestas con un botón.',
+      '<strong>Design Canvas (editor web tipo Figma):</strong> inspecciona cualquier dev server local o HTML en Solo o Squad, edita tipografía/espaciado/colores en vivo (0 tokens) y manda diffs quirúrgicos a tu agente.',
     'feat.cp2':
-      '<strong>Cola de mensajes y Alt+↑:</strong> encola tus siguientes ideas mientras el agente trabaja; Tofu las envía apenas quede libre.',
+      '<strong>Split View, Cola de mensajes y handoff:</strong> mira a Claude diseñar a la izquierda mientras Gemini Neon programa a la derecha, encola ideas con <code>Alt+↑</code> y pásale respuestas en 1 click.',
     'feat.cp3':
       '<strong>Memoria FTS5 + Save &amp; /clear:</strong> guarda decisiones clave en <code>tofu mem</code> y limpia historiales inflados sin perder la arquitectura.',
     'feat.cp4':
-      '<strong>Role Presets y Quick Prompts:</strong> reutiliza tus roles favoritos y crea <code>/skills</code> nativos en 5 segundos.',
+      '<strong>Cambio en vivo Co-Pilot ⇄ Factory:</strong> configura todo en Co-Pilot y pasa esa misma sesión viva a modo Factory (y de vuelta a Co-Pilot en la mañana) sin perder agentes ni contexto.',
     'feat.faTitle': 'Tandas nocturnas autónomas con barandillas',
     'feat.fa1':
       '<strong>Grafo de Tareas ejecutable (<code>tofu tasks</code>):</strong> cards en <code>.tofu/cards</code> con dependencias <code>depends_on</code> y bloqueo atómico.',
@@ -88,7 +91,7 @@
     'tut.s1d':
       'Asegúrate de tener <a href="https://git-scm.com/download/win" target="_blank" rel="noopener">Git for Windows</a> y al menos un CLI de agente logueado (Claude Code, Antigravity <code>agy</code>, OpenCode o Codex). Luego instala <strong>psmux</strong> (el multiplexor que mantiene vivas tus sesiones) y ejecuta el instalador de Tofu:',
     'tut.s1tip':
-      'Luego ejecuta <code class="win-exe-name">Tofu_0.25.1_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
+      'Luego ejecuta <code class="win-exe-name">Tofu_0.26.0_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
     'tut.s2t': 'Conecta los hooks solo-lectura y el skill integrado',
     'tut.s2d':
       'Ejecuta <code>tofu integrate</code> una sola vez para que Claude Code y Antigravity reporten su estado en vivo, medidores de cuota y reciban el skill oficial <code>tofu</code>. Tus configs previos se respaldan en <code>*.tofu.bak</code>.',

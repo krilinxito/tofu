@@ -58,11 +58,14 @@ func (o OriginPolicy) CSP() string {
 		"https://*.ts.net", "wss://*.ts.net"}
 	// Players play file links (S15), which may be on another daemon.
 	media := []string{"'self'", "blob:", "http://127.0.0.1:*", "http://localhost:*", "https://*.ts.net"}
+	// Design Canvas iframes load local/tailnet daemon preview proxies (ADR 0032).
+	frame := []string{"'self'", "http://127.0.0.1:*", "http://localhost:*", "https://*.ts.net"}
 	for _, e := range o.Extra {
 		origin, ws, ok := cspOrigin(e)
 		if ok {
 			connect = append(connect, origin, ws)
 			media = append(media, origin)
+			frame = append(frame, origin)
 		}
 	}
 	return strings.Join([]string{
@@ -75,11 +78,23 @@ func (o OriginPolicy) CSP() string {
 		"worker-src 'self' blob:",
 		"connect-src " + strings.Join(connect, " "),
 		"object-src 'none'",
-		"frame-src 'none'",
+		"frame-src " + strings.Join(frame, " "),
 		"base-uri 'none'",
 		"form-action 'self'",
 		"frame-ancestors 'none'",
 	}, "; ")
+}
+
+// PreviewFrameAncestors is the CSP frame-ancestors policy applied to Design Canvas
+// preview proxy responses so only Tofu itself may frame them (ADR 0032).
+func (o OriginPolicy) PreviewFrameAncestors() string {
+	anc := []string{"'self'", "http://127.0.0.1:*", "http://localhost:*", AppOrigin, "https://*.ts.net"}
+	for _, e := range o.Extra {
+		if origin, _, ok := cspOrigin(e); ok {
+			anc = append(anc, origin)
+		}
+	}
+	return "frame-ancestors " + strings.Join(anc, " ")
 }
 
 // cspOrigin turns a configured origin into CSP sources for it and its

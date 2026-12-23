@@ -6,7 +6,7 @@
   import { app } from '../state.svelte'
   import { ROW } from '../keys'
   import { agentStateText, ago, hasReader, kindLabel, sessionTitle, since, waitingLabel } from '../sessions'
-  import type { Agent, Card, QuotaWindow, TeamMessage } from '../types'
+  import type { Agent, Card, FactoryConfig, QuotaWindow, TeamMessage } from '../types'
   import { modelText } from '../usage'
   import { pct } from '../usage'
   import { pick, recall, remember, target } from '../tabs'
@@ -21,6 +21,7 @@
   import TeamAlertsFloat from './TeamAlertsFloat.svelte'
   import TeamBar from './TeamBar.svelte'
   import Dot from './Dot.svelte'
+  import DesignCanvas from './DesignCanvas.svelte'
   import Files from './Files.svelte'
   import Icon from './Icon.svelte'
   import MemoryPanel from './MemoryPanel.svelte'
@@ -66,6 +67,17 @@
   let splitTab = $state('')
   let showFiles = $state(false)
   let showMemory = $state(false)
+  let showCanvas = $state(false)
+  let canvasExpanded = $state(false)
+  let modeOpen = $state(false)
+  let modeBusy = $state(false)
+  let modeVerify = $state('')
+  let modeQuiet = $state(true)
+  let modeClaudeCap = $state(65)
+  let modeAgyCap = $state(80)
+  let modeAutoClaude = $state(true)
+  let modeSendHandoff = $state(true)
+  let modeHandoffText = $state('')
   let factoryCards = $state<Card[]>([])
   let factoryMessages = $state<TeamMessage[]>([])
   let factoryWindows = $state<QuotaWindow[]>([])
@@ -343,6 +355,97 @@
     return { done, doing, blocked, todo, total: factoryCards.length, share5h, working }
   })
 
+  const designTarget = $derived(
+    current && current.kind !== 'shell' && current.state !== 'ended' && !current.stopped
+      ? current
+      : agents.find((a) => a.kind !== 'shell' && a.state !== 'ended' && !a.stopped) ?? null,
+  )
+
+  async function applyDesignBrief(brief: string) {
+    if (!dev || !s || !designTarget) return
+    const label = names[designTarget.id] ?? kindLabel[designTarget.kind] ?? designTarget.kind
+    if (designTarget.id !== tab) tab = designTarget.id
+    if (app.narrow) showCanvas = false
+    if (designTarget.state === 'working' || designTarget.state === 'starting') {
+      messageQueue.enqueue(designTarget.id, brief)
+      app.notify(`Queued design edits for ${label} (sends when idle)`, 'happy')
+      return
+    }
+    try {
+      await dev.api.send(s.id, designTarget.id, brief)
+      app.notify(`Sent design edits to ${label}`, 'happy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  function openModeDialog() {
+    if (!s || ended) return
+    const cur = s.factory
+    const isFactory = !!cur?.enabled
+    modeVerify = cur?.verify_cmd ?? ''
+    modeQuiet = cur ? !!cur.quiet_night : true
+    modeClaudeCap = cur?.claude_cap_pct || 65
+    modeAgyCap = cur?.agy_cap_pct || 80
+    modeAutoClaude = s.team ? !s.team.claude_auto : false
+    modeSendHandoff = !isFactory
+    modeHandoffText = s.team
+      ? 'Switching to Factory mode. Work through the remaining plan / open tasks (`tofu tasks ready`), verify each change before marking done, save key decisions with `tofu mem add`, and stop cleanly for the Morning Report.'
+      : 'Switching to Factory mode. Finish the remaining agreed steps autonomously, verify your changes (tests/build), summarize what changed, and stop cleanly when done.'
+    modeOpen = true
+  }
+
+  async function enableFactoryMode() {
+    if (!dev || !s || modeBusy) return
+    modeBusy = true
+    error = ''
+    try {
+      const wasFactory = !!s.factory?.enabled
+      const fc: FactoryConfig = {
+        enabled: true,
+        verify_cmd: modeVerify.trim() || undefined,
+        quiet_night: modeQuiet,
+        claude_cap_pct: Math.max(0, Math.min(100, Number(modeClaudeCap) || 0)) || undefined,
+        agy_cap_pct: Math.max(0, Math.min(100, Number(modeAgyCap) || 0)) || undefined,
+      }
+      await dev.api.setSessionFactory(s.id, fc)
+      if (s.team && modeAutoClaude && !s.team.claude_auto) {
+        await dev.api.updateTeam(s.id, { ...s.team, claude_auto: true })
+      }
+      await app.refreshDev(dev)
+      modeOpen = false
+      const msg = modeHandoffText.trim()
+      if (!wasFactory && modeSendHandoff && msg && designTarget) {
+        if (designTarget.state === 'working' || designTarget.state === 'starting') {
+          messageQueue.enqueue(designTarget.id, msg)
+        } else {
+          await dev.api.send(s.id, designTarget.id, msg)
+        }
+      }
+      app.notify(wasFactory ? 'Updated Factory settings' : 'Handed off to Factory mode — sleep safe', 'sleepy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      modeBusy = false
+    }
+  }
+
+  async function switchToCoPilot() {
+    if (!dev || !s || modeBusy) return
+    modeBusy = true
+    error = ''
+    try {
+      await dev.api.setSessionFactory(s.id, { enabled: false })
+      await app.refreshDev(dev)
+      modeOpen = false
+      app.notify('Switched back to Co-Pilot mode', 'happy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      modeBusy = false
+    }
+  }
+
   async function saveMemoryAndClear() {
     if (!dev || !s || !current || current.state === 'ended' || current.stopped) return
     const prompt =
@@ -498,6 +601,20 @@
         >
       </div>
       <span class="grow"></span>
+      {#if !ended}
+        <button
+          class="mode-tab"
+          class:factory={!!s.factory?.enabled}
+          disabled={dev.online === false || modeBusy}
+          title={s.factory?.enabled
+            ? 'Running in Factory mode — click to adjust caps or switch back to Co-Pilot'
+            : 'In Co-Pilot mode — click to hand off this running session to Factory mode'}
+          onclick={openModeDialog}
+        >
+          <Icon name={s.factory?.enabled ? 'moon' : 'sun'} size={13} />
+          {#if !app.narrow}<span>{s.factory?.enabled ? 'Factory' : 'Co-Pilot'}</span>{/if}
+        </button>
+      {/if}
       {#if app.narrow && current && !ended}
         {#if hasReader(current.kind)}
           <ContextMeter c={current.context} compact onclear={() => clearContext(current)} clearable={canClear(current)} />
@@ -513,10 +630,51 @@
       <button class="btn icon" title="Start fresh session with same setup" disabled={dev.online === false} onclick={() => app.cloneSession(device, s)}>
         <Icon name="refresh-cw" size={15} />
       </button>
-      <button class="btn icon" class:on={showMemory} title="Project Memory & Mailbox" onclick={() => ((showMemory = !showMemory), showMemory && (showFiles = false))}>
+      <button
+        class="btn icon"
+        class:on={showCanvas}
+        title="Design Canvas (visual web preview & Figma-style editor)"
+        disabled={dev.online === false}
+        onclick={() => {
+          showCanvas = !showCanvas
+          if (showCanvas) {
+            showMemory = false
+            showFiles = false
+          } else {
+            canvasExpanded = false
+          }
+        }}
+      >
+        <Icon name="layout-template" size={16} />
+      </button>
+      <button
+        class="btn icon"
+        class:on={showMemory}
+        title="Project Memory & Mailbox"
+        onclick={() => {
+          showMemory = !showMemory
+          if (showMemory) {
+            showFiles = false
+            showCanvas = false
+            canvasExpanded = false
+          }
+        }}
+      >
         <Icon name="map" size={16} />
       </button>
-      <button class="btn icon" class:on={showFiles} title="Files" onclick={() => ((showFiles = !showFiles), showFiles && (showMemory = false))}>
+      <button
+        class="btn icon"
+        class:on={showFiles}
+        title="Files"
+        onclick={() => {
+          showFiles = !showFiles
+          if (showFiles) {
+            showMemory = false
+            showCanvas = false
+            canvasExpanded = false
+          }
+        }}
+      >
         <Icon name="folder" />
       </button>
       {#if !ended}
@@ -580,7 +738,10 @@
           </button>
         {/each}
         <span class="grow"></span>
-        <button class="btn small-btn outline" onclick={() => ((showFiles = true), (showMemory = false))}>
+        <button class="btn small-btn outline" disabled={modeBusy || dev.online === false} title="Switch this session back to interactive Co-Pilot mode" onclick={switchToCoPilot}>
+          <Icon name="sun" size={13} />Co-Pilot
+        </button>
+        <button class="btn small-btn outline" onclick={() => ((showFiles = true), (showMemory = false), (showCanvas = false))}>
           <Icon name="git-merge" size={13} />Review &amp; Merge
         </button>
       </div>
@@ -599,6 +760,9 @@
           onclear={clearContext}
           onopenfile={(path) => {
             showFiles = true
+            showMemory = false
+            showCanvas = false
+            canvasExpanded = false
             openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
           }}
         />
@@ -837,12 +1001,37 @@
           onclear={clearContext}
           onopenfile={(path) => {
             showFiles = true
+            showMemory = false
+            showCanvas = false
+            canvasExpanded = false
             openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
           }}
         />
       {/if}
       {#if adding}
         <AddAgent {dev} session={s.id} project={s.project} bind:kind={adding} onclose={() => (adding = '')} ondone={added} />
+      {/if}
+      {#if showCanvas}
+        {#if !app.narrow && !canvasExpanded}<Resizer name="canvas" panel="after" min={360} max={1200} />{/if}
+        <aside
+          class="files canvas-aside"
+          class:full={app.narrow || canvasExpanded}
+          style:width={app.narrow || canvasExpanded ? undefined : (widths.css('canvas') ?? '560px')}
+        >
+          <DesignCanvas
+            api={dev.api}
+            project={s.project}
+            agentName={designTarget ? (names[designTarget.id] ?? kindLabel[designTarget.kind] ?? designTarget.kind) : 'Agent'}
+            canSend={!!designTarget && !ended && dev.online !== false}
+            expanded={canvasExpanded}
+            onexpand={!app.narrow ? () => (canvasExpanded = !canvasExpanded) : undefined}
+            onapply={applyDesignBrief}
+            onclose={() => {
+              showCanvas = false
+              canvasExpanded = false
+            }}
+          />
+        </aside>
       {/if}
       {#if showMemory}
         {#if !app.narrow}<Resizer name="files" panel="after" min={260} max={760} />{/if}
@@ -866,6 +1055,85 @@
     </div>
     {#if s.team || s.team_request}
       <TeamAlertsFloat {dev} {s} />
+    {/if}
+    {#if modeOpen}
+      {@const inFactory = !!s.factory?.enabled}
+      <div class="mode-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && (modeOpen = false)}>
+        <div class="mode-sheet surface" role="dialog" aria-modal="true" aria-label="Switch session mode">
+          <div class="mode-head">
+            <span class="mode-stamp" class:factory={!inFactory}>
+              <Icon name={inFactory ? 'moon' : 'sun'} size={14} />
+            </span>
+            <div>
+              <h3 class="title">{inFactory ? 'Factory mode active' : 'Hand off to Factory mode'}</h3>
+              <p class="muted small">
+                {inFactory
+                  ? 'Keep all running agents and switch back to interactive Co-Pilot anytime, or tune overnight settings.'
+                  : 'Keep this exact conversation & team running while Tofu takes over Sleep Safe caps, quiet night, and verify gates.'}
+              </p>
+            </div>
+            <button class="btn icon" title="Close" onclick={() => (modeOpen = false)}><Icon name="x" size={15} /></button>
+          </div>
+
+          <div class="mode-fields">
+            <label class="mf">
+              <span class="mf-lbl">Verify command gate <span class="muted">(optional)</span></span>
+              <input class="field mono" bind:value={modeVerify} placeholder="pnpm test  or  go test ./..." />
+            </label>
+
+            <div class="mf-row">
+              <label class="mf">
+                <span class="mf-lbl">Claude 5h cap (%)</span>
+                <input class="field mono" type="number" min="10" max="100" bind:value={modeClaudeCap} />
+              </label>
+              <label class="mf">
+                <span class="mf-lbl">Antigravity 5h cap (%)</span>
+                <input class="field mono" type="number" min="10" max="100" bind:value={modeAgyCap} />
+              </label>
+            </div>
+
+            <label class="mf-check">
+              <input type="checkbox" bind:checked={modeQuiet} />
+              <span><strong>Quiet night</strong> — silence intermediate phone pushes until Morning Report</span>
+            </label>
+
+            {#if s.team && !s.team.claude_auto}
+              <label class="mf-check">
+                <input type="checkbox" bind:checked={modeAutoClaude} />
+                <span><strong>Auto-approve Claude handoffs</strong> — so the squad won’t pause waiting for manual approval</span>
+              </label>
+            {/if}
+
+            {#if !inFactory && designTarget}
+              <label class="mf-check">
+                <input type="checkbox" bind:checked={modeSendHandoff} />
+                <span>Send handoff kickoff to <strong>{names[designTarget.id] ?? kindLabel[designTarget.kind] ?? designTarget.kind}</strong></span>
+              </label>
+              {#if modeSendHandoff}
+                <textarea class="mf-ta" rows="3" bind:value={modeHandoffText}></textarea>
+              {/if}
+            {/if}
+          </div>
+
+          <div class="mode-foot">
+            {#if inFactory}
+              <button class="btn outline" disabled={modeBusy} onclick={switchToCoPilot}>
+                <Icon name="sun" size={13} />Switch back to Co-Pilot
+              </button>
+              <span class="grow"></span>
+              <button class="btn primary" disabled={modeBusy} onclick={enableFactoryMode}>
+                Save Factory settings
+              </button>
+            {:else}
+              <button class="btn" disabled={modeBusy} onclick={() => (modeOpen = false)}>Cancel</button>
+              <span class="grow"></span>
+              <button class="btn primary" disabled={modeBusy} onclick={enableFactoryMode}>
+                <Icon name="moon" size={13} />Hand off to Factory
+              </button>
+            {/if}
+          </div>
+        </div>
+      </div>
     {/if}
   </section>
 {/if}
@@ -983,6 +1251,7 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
+    overflow: hidden;
   }
   .panes {
     flex: 1;
@@ -1048,11 +1317,13 @@
     display: inline-flex;
     align-items: center;
     padding: 2px 8px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--amber) 22%, var(--bg));
+    border-radius: 2px 5px 5px 2px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--amber);
+    background: var(--bg-raise);
     color: var(--fg);
     font-size: 12px;
-    font-weight: 600;
+    font-weight: 650;
   }
   .fb-resume {
     height: 26px;
@@ -1078,9 +1349,10 @@
     height: 24px;
   }
   .model {
-    padding: 2px 8px;
-    border-radius: 999px;
-    background: var(--bg-hover);
+    padding: 2px 7px;
+    border-radius: 5px;
+    border: 1px solid var(--line);
+    background: var(--bg-side);
     color: var(--fg-soft);
     font-weight: 650;
     white-space: nowrap;
@@ -1116,6 +1388,9 @@
     border-bottom: 1px solid var(--line);
     background: var(--term-bg);
     flex: none;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
   .tabs {
     display: flex;
@@ -1132,7 +1407,7 @@
     flex: none;
     max-width: 240px;
     height: 30px;
-    border-radius: 10px;
+    border-radius: 6px;
     color: var(--fg-soft);
   }
   .tab:hover {
@@ -1268,6 +1543,136 @@
     width: auto;
     z-index: 5;
     border: 0;
+  }
+  .canvas-aside {
+    width: 560px;
+  }
+  .canvas-aside.full {
+    z-index: 6;
+  }
+  .mode-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 2px 6px 6px 2px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--amber);
+    background: var(--bg-raise);
+    color: var(--fg);
+    font-size: 12px;
+    font-weight: 650;
+    cursor: pointer;
+    flex: none;
+    transition: background 120ms ease, border-color 120ms ease;
+  }
+  .mode-tab:hover {
+    background: var(--bg-hover);
+    border-color: var(--ink);
+  }
+  .mode-tab.factory {
+    border-left-color: var(--blue);
+    background: color-mix(in srgb, var(--blue) 12%, var(--bg-raise));
+    color: var(--fg);
+  }
+  .mode-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    background: rgba(20, 24, 32, 0.42);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+  }
+  .mode-sheet {
+    width: 100%;
+    max-width: 480px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .mode-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .mode-head h3 {
+    margin: 0 0 3px;
+    font-size: 16px;
+  }
+  .mode-head p {
+    margin: 0;
+    line-height: 1.4;
+  }
+  .mode-stamp {
+    width: 30px;
+    height: 30px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--blue);
+    background: var(--bg-side);
+    color: var(--blue);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .mode-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .mf {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    flex: 1;
+  }
+  .mf-lbl {
+    font-size: 11.5px;
+    font-weight: 650;
+    color: var(--fg-soft);
+  }
+  .mf-row {
+    display: flex;
+    gap: 10px;
+  }
+  .mf-check {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    font-size: 12.5px;
+    line-height: 1.4;
+    cursor: pointer;
+  }
+  .mf-check input {
+    margin-top: 2px;
+    accent-color: var(--blue);
+  }
+  .mf-ta {
+    width: 100%;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg);
+    color: var(--fg);
+    padding: 8px 10px;
+    font: inherit;
+    font-size: 12.5px;
+    resize: vertical;
+    outline: none;
+  }
+  .mf-ta:focus {
+    border-color: var(--blue);
+  }
+  .mode-foot {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
   }
   .away {
     display: flex;

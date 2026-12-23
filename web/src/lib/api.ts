@@ -16,6 +16,7 @@ import type {
   ExtItem,
   ExtList,
   ExtType,
+  FactoryConfig,
   Blueprint,
   Cron,
   CronRun,
@@ -28,6 +29,8 @@ import type {
   MergeResult,
   Model,
   Peer,
+  PreviewSession,
+  PreviewTargets,
   Project,
   Prompt,
   Recipe,
@@ -399,6 +402,10 @@ export class Daemon {
   renameSession(id: string, title: string) {
     return this.json<Session>('PATCH', `/sessions/${enc(id)}`, { title })
   }
+  /** Switches a live session between Co-Pilot and Factory mode in place (ADR 0031). */
+  setSessionFactory(id: string, factory: FactoryConfig) {
+    return this.json<Session>('PATCH', `/sessions/${enc(id)}`, { factory })
+  }
   endSession(id: string) {
     return this.json<Session>('POST', `/sessions/${enc(id)}/end`)
   }
@@ -505,6 +512,18 @@ export class Daemon {
   }
   ptyPath(session: string, agent: string) {
     return agentPath(session, agent) + '/pty'
+  }
+  /** Discovers active local dev servers and static HTML entries for Design Canvas (ADR 0032). */
+  previewTargets(project?: string) {
+    const q = project ? `?${new URLSearchParams({ project })}` : ''
+    return this.json<PreviewTargets>('GET', `/preview/targets${q}`)
+  }
+  /** Creates a short-lived local preview proxy session for Design Canvas (ADR 0032). */
+  async createPreviewSession(
+    opts: { mode: 'port'; port: number; path?: string } | { mode: 'project'; project: string; entry: string },
+  ): Promise<PreviewSession & { fullUrl: string }> {
+    const res = await this.json<PreviewSession>('POST', '/preview/sessions', opts)
+    return { ...res, fullUrl: this.dev.url + res.url }
   }
 }
 
