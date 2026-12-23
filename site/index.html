@@ -29,7 +29,7 @@
         <a class="brand" href="#top" aria-label="Tofu home">
           <img src="assets/logo.png" alt="" width="30" height="30" />
           <span class="wordmark">tofu</span>
-          <span class="ver mono" id="nav-version">v0.27.0</span>
+          <span class="ver mono" id="nav-version">v0.27.1</span>
         </a>
 
         <nav class="nav-links" aria-label="Primary">
@@ -66,19 +66,15 @@
             </p>
 
             <div class="dl-row">
-              <a class="btn primary big" id="dl-win" href="https://github.com/krilinxito/tofu/releases/download/v0.27.0/Tofu_0.27.0_x64-setup.exe">
+              <a class="btn primary big" id="dl-win" href="https://github.com/krilinxito/tofu/releases/download/v0.27.1/Tofu_0.27.1_x64-setup.exe">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
                 <span data-i18n="hero.dlWin">Download for Windows</span>
-                <span class="btn-sub mono" id="dl-win-ver">v0.27.0</span>
+                <span class="btn-sub mono" id="dl-win-ver">v0.27.1</span>
               </a>
-              <a class="btn outline big" id="dl-apk" href="https://github.com/krilinxito/tofu/releases/download/v0.27.0/Tofu_0.27.0_android.apk">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></svg>
-                <span data-i18n="hero.dlApk">Android APK</span>
-              </a>
-              <a class="btn ghost big" href="#tutorial" data-i18n="hero.readGuide">5-min setup guide →</a>
+              <a class="btn outline big" href="#tutorial" data-i18n="hero.readGuide">5-min setup guide →</a>
             </div>
             <p class="dl-note muted">
-              <span data-i18n="hero.dlNote">Signed Windows x64 installer (daemon + auto-updater included). On phones, you can also open your Tailscale link in Chrome or Safari to install the automatic PWA with push notifications — no APK or ntfy needed.</span>
+              <span data-i18n="hero.dlNote">Signed Windows x64 installer (daemon + auto-updater included). On Android &amp; iOS, just scan your pairing QR code in Chrome or Safari to install the full-screen PWA — with encrypted VAPID Web Push and AES-256 App PIN lock, no APK or ntfy needed.</span>
               <a href="https://github.com/krilinxito/tofu/releases/latest" target="_blank" rel="noopener" data-i18n="hero.allReleases">Release notes ↗</a>
             </p>
           </div>
@@ -321,7 +317,7 @@
                   <button type="button" class="copy-btn" data-copy="cmd-1" data-i18n="tut.copy">Copy</button>
                 </div>
                 <p class="step-tip muted" data-i18n="tut.s1tip">
-                  Then run <code class="win-exe-name">Tofu_0.27.0_x64-setup.exe</code> from the Download button above. Opening Tofu starts the local daemon automatically.
+                  Then run <code class="win-exe-name">Tofu_0.27.1_x64-setup.exe</code> from the Download button above. Opening Tofu starts the local daemon automatically.
                 </p>
               </div>
             </li>
@@ -388,7 +384,7 @@
                   <img src="assets/cats/happy.webp" alt="" width="36" height="36" />
                 </div>
                 <p data-i18n="tut.s5d">
-                  Expose Tofu privately on your own Tailscale network, then open <strong>Settings → Pair another device</strong> in Tofu and scan the QR code with Chrome (Android) or Safari (iOS). Tofu will prompt you to install the full-screen <strong>PWA</strong> and turn on native encrypted <strong>Web Push notifications</strong> automatically — no <code>ntfy</code> required!
+                  Expose Tofu privately on your own Tailscale network, then open <strong>Settings → Pair another device</strong> in Tofu and scan the QR code with Chrome (Android) or Safari (iOS). Tofu prompts you to install the full-screen <strong>PWA</strong>, turn on encrypted <strong>Web Push notifications</strong>, and optionally set an <strong>AES-256 App PIN</strong> that encrypts your device keys and auto-locks after 2 minutes away — zero APK or <code>ntfy</code>!
                 </p>
                 <div class="code-box">
                   <pre><code id="cmd-5">tailscale serve --bg 47800</code></pre>
@@ -428,8 +424,8 @@
               <p data-i18n="faq.a2">Yes. Factory Mode runs strictly when you explicitly start it, enforces Sleep Safe 5-hour caps (default 65% Claude / 80% Neon), caps verification retries to prevent infinite loops, and never runs unattended 24/7 quota-reset loops — resuming after a 5h reset is always a manual 1-click button in your Morning Report.</p>
             </details>
             <details>
-              <summary data-i18n="faq.q3">Do I need ntfy or the Android APK to use Tofu on my phone?</summary>
-              <p data-i18n="faq.a3">No! Starting in v0.24, opening your pairing link in Chrome (Android) or Safari (iOS) automatically prompts you to install Tofu as a full-screen PWA with native RFC 8292 encrypted VAPID Web Push straight from your PC's daemon. The signed Android APK (with biometric vault lock) is still included in releases if you prefer a native app.</p>
+              <summary data-i18n="faq.q3">How do I install Tofu on my phone — do I need an APK or ntfy?</summary>
+              <p data-i18n="faq.a3">No APK, no app store, and no ntfy needed! Tofu on mobile is 100% Full PWA: open your pairing link in Chrome (Android) or Safari (iOS) and Tofu automatically prompts you to install to your Home Screen, enable RFC 8292 encrypted VAPID Web Push straight from your PC, and protect your keys with an optional AES-256-GCM App PIN (auto-locks after 2 minutes in the background).</p>
             </details>
             <details>
               <summary data-i18n="faq.q4">Does Tofu work on Linux or macOS?</summary>

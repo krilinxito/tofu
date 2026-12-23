@@ -115,8 +115,8 @@ Inspect live changes (`git status` or non-git snapshots), review colorized unifi
   <img src="docs/screenshots/diff-viewer.png" alt="Tofu dark mode Git Diff and Worktree merge viewer" width="100%" />
 </p>
 
-### 7. Control from Desktop & Phone (Vanilla PWA — No ntfy or APK Required)
-Built for phones from day one: open your pairing link in **Chrome (Android)** or **Safari (iOS)** and Tofu automatically prompts you to **Install as a full-screen PWA** and enable **native encrypted Web Push (VAPID)** in one tap — no `ntfy`, no sideloading, and always up to date with your PC. (The optional native Android APK with biometric vault lock is also included in releases.)
+### 7. Control from Desktop & Phone (Full Vanilla PWA + AES-256 PIN Lock — No APK or ntfy)
+Built for phones from day one: open your pairing link in **Chrome (Android)** or **Safari (iOS)** and Tofu automatically prompts you to **Install as a full-screen PWA**, enable **native encrypted Web Push (VAPID)** in one tap, and optionally protect your paired device keys with an **AES-256-GCM App PIN** (PBKDF2-SHA256 encrypted vault, zero plaintext tokens on disk, auto-locks after 2 minutes in the background) — no `ntfy`, no APK sideloading, and always up to date with your PC.
 Includes touch-friendly chat reader, swipeable tabs, desktop Split View, on-screen terminal keys, live CPU / RAM / GPU / VRAM badges with Wake-on-LAN, 5-hour & weekly subscription quota meters, per-agent context bars with **Save & `/clear`**, and Sleep Safe stop budgets.
 
 <div align="center">

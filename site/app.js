@@ -1,6 +1,6 @@
 (() => {
   const REPO = 'krilinxito/tofu'
-  const FALLBACK_VERSION = '0.27.0'
+  const FALLBACK_VERSION = '0.27.1'
 
   // Bilingual copy (English + Spanish) so both global users and Spanish speakers feel at home.
   const ES = {
@@ -14,10 +14,9 @@
     'hero.lead':
       'Corre <strong>Claude Code</strong>, <strong>Antigravity (agy)</strong>, <strong>OpenCode</strong> y <strong>Codex</strong> en paralelo dentro de terminales reales. Míralos trabajar en tu <strong>Tofu Cat Lounge</strong>, exprime dos planes de $20 y contrólalo todo desde tu PC o celular.',
     'hero.dlWin': 'Descargar para Windows',
-    'hero.dlApk': 'APK de Android',
     'hero.readGuide': 'Guía rápida (5 min) →',
     'hero.dlNote':
-      'Instalador firmado de Windows x64 (incluye daemon y auto-actualizador). En tu celular también puedes abrir tu enlace de Tailscale en Chrome o Safari para instalar la PWA automática con notificaciones push — sin APK ni ntfy.',
+      'Instalador firmado de Windows x64 (incluye daemon y auto-actualizador). En Android e iOS solo escanea tu QR desde Chrome o Safari para instalar la PWA a pantalla completa — con Web Push VAPID cifrado y bloqueo por PIN AES-256, sin APK ni ntfy.',
     'hero.allReleases': 'Notas de versión ↗',
     'lounge.dayHud': 'Árbol de 3 gatos · Haz click para saludar',
     'lounge.nightHud': 'Factory nocturno · Sleep Safe activo',
@@ -91,7 +90,7 @@
     'tut.s1d':
       'Asegúrate de tener <a href="https://git-scm.com/download/win" target="_blank" rel="noopener">Git for Windows</a> y al menos un CLI de agente logueado (Claude Code, Antigravity <code>agy</code>, OpenCode o Codex). Luego instala <strong>psmux</strong> (el multiplexor que mantiene vivas tus sesiones) y ejecuta el instalador de Tofu:',
     'tut.s1tip':
-      'Luego ejecuta <code class="win-exe-name">Tofu_0.27.0_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
+      'Luego ejecuta <code class="win-exe-name">Tofu_0.27.1_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
     'tut.s2t': 'Conecta los hooks solo-lectura y el skill integrado',
     'tut.s2d':
       'Ejecuta <code>tofu integrate</code> una sola vez para que Claude Code y Antigravity reporten su estado en vivo, medidores de cuota y reciban el skill oficial <code>tofu</code>. Tus configs previos se respaldan en <code>*.tofu.bak</code>.',
@@ -109,7 +108,7 @@
       'Si Claude alcanza su tope de 5h durante la noche, Tofu avisa automáticamente a tus otros proveedores (ej. Neon) para que sigan con tareas independientes y te muestra un botón <strong>Resume</strong> en el Morning Report al volver tu cuota.',
     'tut.s5t': 'Contrólalo desde el celular + MCP local opcional',
     'tut.s5d':
-      'Expón Tofu en privado dentro de tu red Tailscale, abre <strong>Settings → Pair another device</strong> en Tofu y escanea el QR con Chrome (Android) o Safari (iOS). Tofu te ofrecerá instalar la <strong>PWA</strong> a pantalla completa y activar <strong>notificaciones push cifradas</strong> automáticamente — ¡sin <code>ntfy</code>!',
+      'Expón Tofu en privado dentro de tu red Tailscale, abre <strong>Settings → Pair another device</strong> en Tofu y escanea el QR con Chrome (Android) o Safari (iOS). Tofu te ofrece instalar la <strong>PWA</strong> a pantalla completa, activar <strong>notificaciones push cifradas</strong> y proteger tus llaves con un <strong>PIN AES-256</strong> que se bloquea tras 2 minutos — ¡cero APK y cero <code>ntfy</code>!',
     'tut.s5mcp':
       '<strong>Extra (opcional):</strong> registra el servidor MCP local de Tofu (cero dependencias) para que Claude use memoria, tareas y mailbox sin peleas con comillas en Bash:',
     'faq.title': 'Preguntas frecuentes',
@@ -120,9 +119,9 @@
     'faq.q2': '¿Es seguro usar Factory Mode con mis planes de $20/mes?',
     'faq.a2':
       'Sí. Factory Mode solo corre cuando tú lo activas explícitamente, aplica topes Sleep Safe de 5 horas (65% Claude / 80% Neon por defecto), corta los reintentos tras 3 fallos y jamás hace loops automáticos 24/7 al resetear las 5h — reanudar tras el reset es siempre un click tuyo en el Morning Report.',
-    'faq.q3': '¿Necesito instalar ntfy o el APK de Android en mi celular?',
+    'faq.q3': '¿Cómo instalo Tofu en el celular? ¿Necesito un APK o ntfy?',
     'faq.a3':
-      '¡No! Desde v0.24, al abrir tu enlace de vinculación en Chrome (Android) o Safari (iOS), Tofu muestra automáticamente la tarjeta para instalar la PWA a pantalla completa con Web Push VAPID cifrado directo desde tu PC. El APK firmado (con bóveda biométrica) igual sigue incluido en las releases si lo prefieres.',
+      '¡Cero APK, cero tiendas y cero ntfy! Tofu en celular es 100% Full PWA: abre tu enlace de vinculación en Chrome (Android) o Safari (iOS) y Tofu te ofrece instalar la app en tu pantalla de inicio, activar Web Push VAPID cifrado directo desde tu PC y proteger tus llaves con un PIN opcional cifrado con AES-256-GCM (se bloquea automáticamente tras 2 minutos en segundo plano).',
     'faq.q4': '¿Funciona Tofu en Linux o macOS?',
     'faq.a4':
       'Windows 10/11 (con Git Bash + psmux) es la plataforma principal con instaladores firmados, y el daemon en Go + UI en Svelte también funcionan en Linux y macOS usando <code>tmux</code> compilando desde el repo.',
@@ -283,14 +282,12 @@
       const tag = rel.tag_name || `v${FALLBACK_VERSION}`
       const assets = Array.isArray(rel.assets) ? rel.assets : []
       const win = assets.find((a) => /_x64-setup\.exe$/i.test(a.name))
-      const apk = assets.find((a) => /_android\.apk$/i.test(a.name))
       document.getElementById('nav-version').textContent = tag
       document.getElementById('dl-win-ver').textContent = tag
       if (win?.browser_download_url) {
         document.getElementById('dl-win').href = win.browser_download_url
         document.querySelectorAll('.win-exe-name').forEach((el) => (el.textContent = win.name))
       }
-      if (apk?.browser_download_url) document.getElementById('dl-apk').href = apk.browser_download_url
     } catch {
       /* offline / rate limited — fallback v0.25.0 links still work */
     }

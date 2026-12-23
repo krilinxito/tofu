@@ -163,6 +163,15 @@
     >
       <Icon name="puzzle" />
     </button>
+    {#if app.pinEnabled}
+      <button
+        class="btn icon"
+        title="Lock Tofu"
+        onclick={() => app.lock()}
+      >
+        <Icon name="lock" />
+      </button>
+    {/if}
     <button
       class="btn icon"
       title="Settings"

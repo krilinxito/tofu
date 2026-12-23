@@ -8,9 +8,9 @@ import { KEY, loadPaired, parsePaired } from './pairing'
 
 /** Why the app is locked. */
 export interface Locked {
-  /** locked: waiting for the user (or they cancelled); no_lock: the phone has
-   * no screen lock; invalidated: the key is gone, pair again; failed: see message. */
-  reason: 'locked' | 'no_lock' | 'invalidated' | 'failed'
+  /** locked: waiting for Android biometric/PIN; pin: waiting for browser/PWA PIN;
+   * no_lock: the phone has no screen lock; invalidated: the key is gone, pair again; failed: see message. */
+  reason: 'locked' | 'pin' | 'no_lock' | 'invalidated' | 'failed'
   message: string
 }
 

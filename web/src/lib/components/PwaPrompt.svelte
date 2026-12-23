@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { isPinVaultSupported } from '../pinVault'
   import { app } from '../state.svelte'
   import { inApp, onPhone } from '../native'
   import Cat from './Cat.svelte'
@@ -15,6 +16,7 @@
 
   const DISMISS_INSTALL = 'tofu.pwa.install.dismissed'
   const DISMISS_PUSH = 'tofu.pwa.push.dismissed'
+  const DISMISS_PIN = 'tofu.pwa.pin.dismissed'
   const PUSH_KEY = 'tofu.webpushed'
 
   const isBrowser = typeof window !== 'undefined' && !inApp && !onPhone
@@ -27,6 +29,7 @@
   let deferred = $state<BeforeInstallPromptEvent | null>(null)
   let installDismissed = $state(readFlag(DISMISS_INSTALL))
   let pushDismissed = $state(readFlag(DISMISS_PUSH))
+  let pinDismissed = $state(readFlag(DISMISS_PIN))
   let pushEnabled = $state(readFlag(PUSH_KEY))
   let busy = $state(false)
   let note = $state('')
@@ -69,18 +72,31 @@
     }
   })
 
-  const showInstall = $derived(isBrowser && isMobile && !standalone && !installDismissed)
+  const showInstall = $derived(isBrowser && isMobile && !app.locked && !standalone && !installDismissed)
   const pushSupported =
     isBrowser && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
   const showPush = $derived(
     isBrowser &&
       isMobile &&
+      !app.locked &&
       !showInstall &&
       pushSupported &&
       !pushEnabled &&
       !pushDismissed &&
       app.devices.some((d) => d.online !== false) &&
       Notification.permission !== 'denied',
+  )
+  const showPin = $derived(
+    isBrowser &&
+      isMobile &&
+      !app.locked &&
+      !showInstall &&
+      !showPush &&
+      isPinVaultSupported() &&
+      !app.pinEnabled &&
+      !pinDismissed &&
+      app.devices.length > 0 &&
+      app.route.name !== 'settings',
   )
 
   async function installNow() {
@@ -210,6 +226,34 @@
       onclick={() => {
         pushDismissed = true
         setFlag(DISMISS_PUSH)
+      }}
+    >
+      <Icon name="x" size={15} />
+    </button>
+  </aside>
+{:else if showPin}
+  <aside class="pwa-banner surface" role="region" aria-label="Protect phone with PIN">
+    <Cat mood="secret" size={44} />
+    <div class="copy">
+      <strong>Protect this phone with a PIN</strong>
+      <span class="muted small">Encrypts paired tokens (AES-256) and auto-locks after 2 min away.</span>
+    </div>
+    <button
+      class="btn primary small-btn"
+      onclick={() => {
+        pinDismissed = true
+        setFlag(DISMISS_PIN)
+        app.route = { name: 'settings' }
+      }}
+    >
+      <Icon name="lock" size={13} />Set PIN
+    </button>
+    <button
+      class="btn icon small-btn"
+      title="Dismiss"
+      onclick={() => {
+        pinDismissed = true
+        setFlag(DISMISS_PIN)
       }}
     >
       <Icon name="x" size={15} />

@@ -7,6 +7,7 @@
   import Icon from './Icon.svelte'
   import PairAnother from './PairAnother.svelte'
   import Peers from './Peers.svelte'
+  import PinLockSettings from './PinLockSettings.svelte'
   import ThisApp from './ThisApp.svelte'
   import ThisPhone from './ThisPhone.svelte'
   import ScanButton from './ScanButton.svelte'
@@ -87,7 +88,10 @@
     <PairAnother />
 
     {#if onPhone}<ThisPhone />{/if}
-    {#if !onPhone && !inApp}<BrowserPush />{/if}
+    {#if !onPhone && !inApp}
+      <PinLockSettings />
+      <BrowserPush />
+    {/if}
     <Alerts />
     {#if inApp}<ThisApp />{/if}
 

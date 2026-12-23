@@ -3,6 +3,15 @@ import { dueEnds, isPending, loadPending, savePending, type PendingEnd } from '.
 import { ApiError, Daemon, redeem, type Paired } from './api'
 import { applyEvent, EventStream, type Watch } from './events'
 import { openVault, Relock, RELOCK_MS, type Locked } from './lock'
+import {
+  clearPinVault,
+  disablePinVault,
+  hasPinVault,
+  saveToPinVault,
+  setupPinVault,
+  unlockPinVault,
+  type UnlockedPinVault,
+} from './pinVault'
 import { deviceLabel, KEY as PAIRED_KEY, loadPaired, parseFragment, savePaired, upsert, type Invite } from './pairing'
 import type { Mood } from './mood'
 import { inApp, native, onPhone, phone, vault, type Opened, type Update } from './native'
@@ -127,12 +136,20 @@ class App {
   /** Notifications by push, in the Android app. */
   push = onPhone ? new Push(() => this.devices.map((d) => d.api)) : null
 
-  /** The Android app is locked (ADR 0017): no devices, nothing shown. null = open. */
-  locked = $state<Locked | null>(onPhone ? { reason: 'locked', message: '' } : null)
+  /** Browser / PWA PIN encryption vault is active on this device (ADR 0034). */
+  pinEnabled = $state(!onPhone && !inApp && hasPinVault())
+  /** App is locked (Android biometric vault or Browser/PWA PIN vault): no devices, nothing shown. null = open. */
+  locked = $state<Locked | null>(
+    onPhone ? { reason: 'locked', message: '' } : !inApp && hasPinVault() ? { reason: 'pin', message: '' } : null,
+  )
   /** The fingerprint or PIN prompt is up. */
   unlocking = $state(false)
   #relock = new Relock()
   #relockTimer = 0
+  /** Unlocked in-memory AES key for browser/PWA PIN vault saves; wiped on lock(). */
+  #pinVault: Pick<UnlockedPinVault, 'key' | 'salt' | 'iter'> | null = null
+  /** A pairing link opened while PIN-locked: redeemed right after unlocking. */
+  #pendingInvite: Invite | null = null
   /** A notification tapped while locked: opened after unlocking. */
   #pendingOpen: Opened | null = null
   #saving: Promise<unknown> = Promise.resolve()
@@ -145,13 +162,18 @@ class App {
   #onfile = new Map<string, (path: string) => void>()
 
   start() {
-    // On the phone the devices stay in the vault until the user unlocks.
-    let paired = onPhone ? [] : loadPaired()
+    // On the phone (or a PIN-locked browser/PWA) the devices stay encrypted until unlocked.
+    const pinLocked = !onPhone && !inApp && hasPinVault()
+    this.pinEnabled = pinLocked
+    if (pinLocked) this.locked = { reason: 'pin', message: '' }
+    let paired = onPhone || pinLocked ? [] : loadPaired()
     const f = onPhone ? null : parseFragment(location.hash)
     if (f) {
       // The daemon that served this page: its origin is its API address.
       history.replaceState(null, '', location.pathname + location.search)
-      if (f.token) {
+      if (pinLocked) {
+        this.#pendingInvite = { url: location.origin, code: f.code, token: f.token, name: f.name || location.hostname }
+      } else if (f.token) {
         paired = upsert(paired, { url: location.origin, token: f.token, name: f.name })
         savePaired(paired)
         this.notify(`Paired with ${f.name || location.hostname}`, 'wink')
@@ -163,19 +185,21 @@ class App {
     this.applyTheme()
     if (inApp) this.#startApp()
     if (onPhone) this.#startPhone()
-    this.refresh()
-    this.devices.forEach((d) => this.#listen(d))
-    this.#timer = window.setInterval(() => !document.hidden && this.refresh(true), POLL_MS)
+    if (!this.locked) {
+      this.refresh()
+      this.devices.forEach((d) => this.#listen(d))
+    }
+    this.#timer = window.setInterval(() => !document.hidden && !this.locked && this.refresh(true), POLL_MS)
     document.addEventListener('visibilitychange', () => {
       this.hidden = document.hidden
-      if (onPhone) this.#phoneVisibility()
-      if (!document.hidden) this.wakeUp()
+      if (onPhone || this.pinEnabled) this.#phoneVisibility()
+      if (!document.hidden && !this.locked) this.wakeUp()
     })
-    window.addEventListener('online', () => this.wakeUp())
+    window.addEventListener('online', () => !this.locked && this.wakeUp())
     watchActivity(window, () => this.#streams.forEach((s) => s.active()))
     const mq = matchMedia('(max-width: 760px)')
     mq.addEventListener('change', () => (this.narrow = mq.matches))
-    if (f?.code) {
+    if (!pinLocked && f?.code) {
       const name = f.name || location.hostname
       this.pair({ url: location.origin, code: f.code, name }).catch((e) =>
         this.notify(`Couldn't pair with ${name}: ${e instanceof Error ? e.message : e}`, 'grumpy'),
@@ -267,16 +291,89 @@ class App {
     if (o) this.#open(o)
   }
 
+  /** Unlocks the browser/PWA AES-256 PIN vault and connects to paired devices (ADR 0034). */
+  async unlockPin(pin: string): Promise<boolean> {
+    if (onPhone || inApp || this.locked?.reason !== 'pin' || this.unlocking) return false
+    this.unlocking = true
+    try {
+      const opened = await unlockPinVault(pin, localStorage)
+      this.#pinVault = { key: opened.key, salt: opened.salt, iter: opened.iter }
+      this.pinEnabled = true
+      this.locked = null
+      this.#relock.reset()
+      this.devices = opened.devices.map(makeDev)
+      this.devices.forEach((d) => this.#listen(d))
+      this.refresh()
+      const inv = this.#pendingInvite
+      this.#pendingInvite = null
+      if (inv) {
+        this.pair(inv).catch((e) =>
+          this.notify(`Couldn't pair with ${inv.name || inv.url}: ${e instanceof Error ? e.message : e}`, 'grumpy'),
+        )
+      }
+      return true
+    } catch (e) {
+      if (e instanceof Error && e.message === 'wrong_pin') return false
+      throw e
+    } finally {
+      this.unlocking = false
+    }
+  }
+
+  /** Encrypts paired devices with a new PIN and removes plaintext storage. */
+  async enablePin(pin: string) {
+    if (onPhone || inApp) return
+    const opened = await setupPinVault(pin, this.paired(), localStorage)
+    this.#pinVault = { key: opened.key, salt: opened.salt, iter: opened.iter }
+    this.pinEnabled = true
+    this.#relock.reset()
+    this.notify('App PIN enabled — keys encrypted on this device', 'happy')
+  }
+
+  /** Verifies current PIN and re-encrypts paired devices under a new PIN. */
+  async changePin(currentPin: string, newPin: string) {
+    if (onPhone || inApp) return
+    await unlockPinVault(currentPin, localStorage)
+    const opened = await setupPinVault(newPin, this.paired(), localStorage)
+    this.#pinVault = { key: opened.key, salt: opened.salt, iter: opened.iter }
+    this.pinEnabled = true
+    this.notify('App PIN updated', 'happy')
+  }
+
+  /** Verifies current PIN, restores plaintext localStorage, and turns off PIN lock. */
+  async removePin(currentPin: string) {
+    if (onPhone || inApp) return
+    await disablePinVault(currentPin, localStorage)
+    this.#pinVault = null
+    this.pinEnabled = false
+    this.#relock.reset()
+    this.notify('App PIN removed', 'loaf')
+  }
+
+  /** Wipes the PIN vault and opens Settings so the user can pair again. */
+  resetPinVault() {
+    clearPinVault(localStorage)
+    localStorage.removeItem(PAIRED_KEY)
+    this.#pinVault = null
+    this.#pendingInvite = null
+    this.pinEnabled = false
+    this.locked = null
+    this.devices = []
+    this.route = { name: 'settings' }
+  }
+
   /** Locks: forgets the tokens, closes every connection and hides everything.
-   * Agents keep running; only this phone's view of them goes. */
+   * Agents keep running; only this device's view of them goes. */
   lock() {
-    if (!onPhone || this.locked) return
+    if ((!onPhone && !(this.pinEnabled && !inApp)) || this.locked) return
     this.#streams.forEach((s) => s.stop())
     this.#streams.clear()
     this.#onfile.clear()
+    this.#pinVault = null
     this.devices = []
     this.sheet = null
-    this.locked = { reason: 'locked', message: '' }
+    this.switcher = false
+    this.locked = { reason: onPhone ? 'locked' : 'pin', message: '' }
   }
 
   /** "Pair again" after the key was lost: an empty, open app. */
@@ -302,22 +399,34 @@ class App {
     // asked again by itself (the prompt may hide the page); they tap Unlock.
     if (this.#relock.show(now)) {
       this.lock()
-      this.unlock()
-    } else if (this.locked?.reason === 'no_lock') this.unlock() // maybe they set one now
+      if (onPhone) this.unlock()
+    } else if (onPhone && this.locked?.reason === 'no_lock') this.unlock() // maybe they set one now
   }
 
-  /** Saves the paired devices: in the vault on the phone (never while
-   * locked, when the list is empty), in localStorage elsewhere. */
+  /** Saves the paired devices: in the Android vault on phone app, in the
+   * AES-256 PIN vault when PIN lock is enabled, or in localStorage elsewhere. */
   #store(list: Paired[]) {
-    if (!onPhone) return savePaired(list)
-    if (this.locked) return
-    const data = JSON.stringify(list)
-    this.#saving = this.#saving
-      .then(() => vault.save(data))
-      .then(
-        (r) => r.status !== 'ok' && this.notify(r.status === 'no_lock' ? 'Turn on a screen lock to keep devices' : `Couldn't save the devices: ${r.message}`, 'grumpy'),
-        (e) => this.notify(`Couldn't save the devices: ${e}`, 'grumpy'),
-      )
+    if (onPhone) {
+      if (this.locked) return
+      const data = JSON.stringify(list)
+      this.#saving = this.#saving
+        .then(() => vault.save(data))
+        .then(
+          (r) => r.status !== 'ok' && this.notify(r.status === 'no_lock' ? 'Turn on a screen lock to keep devices' : `Couldn't save the devices: ${r.message}`, 'grumpy'),
+          (e) => this.notify(`Couldn't save the devices: ${e}`, 'grumpy'),
+        )
+      return
+    }
+    if (this.pinEnabled && !inApp) {
+      if (this.locked || !this.#pinVault) return
+      const key = this.#pinVault
+      const copy = list.slice()
+      this.#saving = this.#saving
+        .then(() => saveToPinVault(copy, key, localStorage))
+        .catch((e) => this.notify(`Couldn't save encrypted devices: ${e}`, 'grumpy'))
+      return
+    }
+    savePaired(list)
   }
 
   /** Pairs the desktop app with this device's daemon, starting it if needed. */
