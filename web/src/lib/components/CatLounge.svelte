@@ -1,13 +1,14 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { buildLoungeCats, nextRoamSpot, type LoungeCat, type SessionSource } from '../lounge'
+  import { buildLoungeScene, nextRoamSpot, type LoungeCat, type LoungeEdge, type SessionSource } from '../lounge'
   import type { Mood } from '../mood'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
 
-  // Tofu Cat Lounge — cozy Herdr-inspired living room where every live agent is
-  // a real Tofu cat resting, coding, directing, or calling for your attention.
+  // Tofu Cat Lounge — cozy Herdr-inspired living studio with REAL agent
+  // hierarchy trees, animated lead→worker communication threads, and clean
+  // multi-session zones on Home.
   let {
     sources = [],
     night = false,
@@ -17,6 +18,7 @@
     emptyLine = 'All quiet in the studio',
     previewKinds = [],
     onselect,
+    onapprove,
     ontogglenight,
   }: {
     sources?: SessionSource[]
@@ -28,56 +30,150 @@
     /** Optional preview roles (e.g. from Home squad picker) shown when no cats are live yet. */
     previewKinds?: { kind: string; role: string }[]
     onselect?: (device: string, sessionId: string, agentId?: string) => void
+    onapprove?: () => void
     ontogglenight?: () => void
   } = $props()
 
-  const cats = $derived(buildLoungeCats(sources, { night, singleSession }))
-  const liveCount = $derived(cats.length)
-  const workingCount = $derived(cats.filter((c) => c.tone === 'work').length)
-  const askCount = $derived(cats.filter((c) => c.urgent).length)
+  // Optional session filter when 2+ live sessions are open on Home.
+  let filterSession = $state('')
+  let nowSec = $state(Math.floor(Date.now() / 1000))
+  let boxEl: HTMLElement | undefined = $state()
+  let boxW = $state(740)
+  let boxH = $state(296)
 
-  // Lightweight gentle patrolling for active coding cats (Herdr-style wandering).
+  const liveSessions = $derived(
+    sources.filter((src) => !src.session.ended_at && (src.session.team?.members?.length || src.session.agents.some((a) => a.state !== 'ended'))),
+  )
+
+  // Reset filter if the selected session ended.
+  $effect(() => {
+    if (filterSession && !liveSessions.some((src) => `${src.device}:${src.session.id}` === filterSession)) {
+      filterSession = ''
+    }
+  })
+
+  const scene = $derived(
+    buildLoungeScene(sources, {
+      night,
+      singleSession,
+      filterSessionId: singleSession ? '' : filterSession,
+      nowSec,
+    }),
+  )
+  const cats = $derived(scene.cats)
+  const edges = $derived(scene.edges)
+  const zones = $derived(scene.zones)
+  const liveCount = $derived(cats.filter((c) => !c.standby).length)
+  const workingCount = $derived(cats.filter((c) => !c.standby && c.tone === 'work').length)
+  const askCount = $derived(cats.filter((c) => c.urgent).length)
+  const deepTree = $derived(scene.maxDepth >= 2)
+  const hasTree = $derived(edges.length > 0)
+  // Avoid duplicate overlapping labels: if a child role already has an active
+  // incoming communication edge label, let the edge carry the message cleanly.
+  const labeledRoles = $derived(
+    new Set(
+      edges
+        .filter((e) => Boolean(e.label))
+        .map((e) => {
+          const i = e.id.lastIndexOf('>')
+          return i >= 0 ? `${e.id.slice(0, e.id.lastIndexOf(':'))}:role:${e.id.slice(i + 1)}` : ''
+        }),
+    ),
+  )
+
+  // Gentle patrolling for standalone solo cats only (tree cats stay pinned to their edges).
   let tick = $state(0)
   let positions = $state<Record<string, { x: number; y: number; walking: boolean; flip: boolean }>>({})
 
   onMount(() => {
-    const prefersReduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (prefersReduced) return
-    const timer = window.setInterval(() => {
-      tick += 1
-      const next: Record<string, { x: number; y: number; walking: boolean; flip: boolean }> = { ...positions }
-      for (const c of cats) {
-        if (!c.roam) {
-          delete next[c.id]
-          continue
-        }
-        // Only move a subset on each beat so the room stays calm and natural.
-        if ((tick + c.id.length) % 2 !== 0) continue
-        const prev = next[c.id] ?? { x: c.x, y: c.y, walking: false, flip: false }
-        const dest = nextRoamSpot(c, tick)
-        const dx = dest.x - prev.x
-        next[c.id] = { x: dest.x, y: dest.y, walking: Math.abs(dx) > 1.5, flip: dx > 0 }
-        // Settle back into coding/working pose once the 2.4s walk lands.
-        const id = c.id
-        window.setTimeout(() => {
-          const cur = positions[id]
-          if (cur?.walking) positions = { ...positions, [id]: { ...cur, walking: false } }
-        }, 2300)
+    let ro: ResizeObserver | undefined
+    if (boxEl && typeof ResizeObserver !== 'undefined') {
+      const updateSize = () => {
+        if (!boxEl) return
+        boxW = Math.max(200, Math.round(boxEl.clientWidth))
+        boxH = Math.max(160, Math.round(boxEl.clientHeight))
       }
-      positions = next
-    }, 5200)
-    return () => clearInterval(timer)
+      updateSize()
+      ro = new ResizeObserver(updateSize)
+      ro.observe(boxEl)
+    }
+
+    const secTimer = window.setInterval(() => {
+      nowSec = Math.floor(Date.now() / 1000)
+    }, 3000)
+
+    const prefersReduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+    let roamTimer = 0
+    if (!prefersReduced) {
+      roamTimer = window.setInterval(() => {
+        tick += 1
+        const next: Record<string, { x: number; y: number; walking: boolean; flip: boolean }> = { ...positions }
+        for (const c of cats) {
+          if (!c.roam) {
+            delete next[c.id]
+            continue
+          }
+          if ((tick + c.id.length) % 2 !== 0) continue
+          const prev = next[c.id] ?? { x: c.x, y: c.y, walking: false, flip: false }
+          const dest = nextRoamSpot(c, tick)
+          const dx = dest.x - prev.x
+          next[c.id] = { x: dest.x, y: dest.y, walking: Math.abs(dx) > 1.5, flip: dx > 0 }
+          const id = c.id
+          window.setTimeout(() => {
+            const cur = positions[id]
+            if (cur?.walking) positions = { ...positions, [id]: { ...cur, walking: false } }
+          }, 2300)
+        }
+        positions = next
+      }, 5200)
+    }
+
+    return () => {
+      ro?.disconnect()
+      clearInterval(secTimer)
+      if (roamTimer) clearInterval(roamTimer)
+    }
   })
 
   function posOf(c: LoungeCat) {
     return positions[c.id] ?? { x: c.x, y: c.y, walking: false, flip: false }
   }
+
+  // Pixel-space smooth cubic Bezier curve between parent cat's paws and child cat's head.
+  function edgePath(e: LoungeEdge) {
+    const x1 = (e.fromX / 100) * boxW
+    const y1 = (e.fromY / 100) * boxH + (deepTree ? 20 : 24)
+    const x2 = (e.toX / 100) * boxW
+    const y2 = (e.toY / 100) * boxH - (deepTree ? 24 : 28)
+    const dy = Math.max(20, Math.abs(y2 - y1) * 0.52)
+    const d = `M${x1.toFixed(1)},${y1.toFixed(1)} C${x1.toFixed(1)},${(y1 + dy).toFixed(1)} ${x2.toFixed(1)},${(y2 - dy).toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`
+    const mx = (x1 + x2) / 2
+    const my = y1 + (y2 - y1) * 0.46
+    return { d, mx, my }
+  }
+
+  function clickCat(c: LoungeCat) {
+    if (c.standby && c.needsApproval && onapprove) {
+      onapprove()
+      return
+    }
+    onselect?.(c.device, c.sessionId, c.agentId)
+  }
+
+  const catSizeFor = (c: LoungeCat) => {
+    if (deepTree) return compact ? 44 : 50
+    if (hasTree) return compact ? 50 : cats.length > 5 ? 52 : 58
+    return compact ? 54 : cats.length > 5 ? 56 : 68
+  }
 </script>
 
 <section
+  bind:this={boxEl}
   class="lounge"
   class:night
   class:compact
+  class:has-tree={hasTree}
+  class:deep-tree={deepTree}
   aria-label="Tofu Cat Lounge"
 >
   <div class="scene" aria-hidden="true">
@@ -86,19 +182,47 @@
     <div class="vignette"></div>
   </div>
 
+  <!-- Top HUD: live status + multi-session filter pills + Day/Night toggle -->
   <div class="hud">
-    <span class="status-pill">
-      <span class="dot" class:live={workingCount > 0} class:ask={askCount > 0}></span>
-      {#if liveCount === 0}
-        {emptyLine}
-      {:else if askCount > 0}
-        {askCount} {askCount === 1 ? 'cat needs' : 'cats need'} you · {liveCount} in studio
-      {:else if workingCount > 0}
-        {workingCount} working · {liveCount} {liveCount === 1 ? 'cat' : 'cats'} in studio
-      {:else}
-        {liveCount} {liveCount === 1 ? 'cat resting' : 'cats resting'}
+    <div class="hud-left">
+      <span class="status-stamp" class:ask={askCount > 0} class:live={workingCount > 0 && askCount === 0}>
+        <span class="stamp-mark" aria-hidden="true"></span>
+        {#if cats.length === 0}
+          {emptyLine}
+        {:else if askCount > 0}
+          {askCount} {askCount === 1 ? 'needs' : 'need'} you · {liveCount} active
+        {:else if workingCount > 0}
+          {workingCount} working · {cats.length} {hasTree ? 'roles' : cats.length === 1 ? 'cat' : 'cats'}
+        {:else}
+          {cats.length} {cats.length === 1 ? 'cat resting' : 'cats resting'}
+        {/if}
+      </span>
+
+      {#if !singleSession && liveSessions.length > 1}
+        <div class="sess-filters" role="tablist" aria-label="Filter studio by session">
+          <button
+            type="button"
+            class="sf"
+            class:on={!filterSession}
+            onclick={() => (filterSession = '')}
+          >
+            All ({liveSessions.length})
+          </button>
+          {#each liveSessions.slice(0, 4) as src (src.device + ':' + src.session.id)}
+            {@const key = `${src.device}:${src.session.id}`}
+            <button
+              type="button"
+              class="sf"
+              class:on={filterSession === key}
+              onclick={() => (filterSession = filterSession === key ? '' : key)}
+            >
+              {src.session.title || src.session.project}
+            </button>
+          {/each}
+        </div>
       {/if}
-    </span>
+    </div>
+
     {#if ontogglenight}
       <button
         type="button"
@@ -112,39 +236,116 @@
     {/if}
   </div>
 
+  <!-- Multi-session floor dividers & clickable zone tags when 2+ sessions share the room -->
+  {#if zones.length > 1}
+    <div class="zones-layer" aria-hidden="true">
+      {#each zones as z, i (z.id)}
+        {#if i > 0}
+          <span class="zone-divider" style:left="{(zones[i - 1].x2 + z.x1) / 2}%"></span>
+        {/if}
+        <button
+          type="button"
+          class="zone-pill"
+          class:urgent={z.urgent}
+          style:left="{z.cx}%"
+          title="Open {z.title}"
+          onclick={() => onselect?.(z.device, z.sessionId)}
+        >
+          {#if z.isTeam}<Icon name="network" size={10} />{/if}
+          <span>{z.title}</span>
+        </button>
+      {/each}
+    </div>
+  {/if}
+
+  <!-- Hierarchical communication threads (lead <-> report) with live animated message dots -->
+  {#if edges.length > 0}
+    <svg class="threads" viewBox="0 0 {boxW} {boxH}" aria-hidden="true">
+      {#each edges as e (e.id)}
+        {@const g = edgePath(e)}
+        <path class="edge {e.state}" d={g.d} />
+        {#if e.state === 'working'}
+          <circle class="packet work" r="4">
+            <animateMotion dur="1.7s" repeatCount="indefinite" path={g.d} />
+          </circle>
+        {:else if e.state === 'returning'}
+          <circle class="packet ret" r="4">
+            <animateMotion dur="1.5s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear" path={g.d} />
+          </circle>
+        {/if}
+      {/each}
+    </svg>
+
+    <!-- Crisp HTML midpoint labels along active communication threads -->
+    <div class="edge-labels" aria-hidden="true">
+      {#each edges as e (e.id)}
+        {#if e.label}
+          {@const g = edgePath(e)}
+          <span
+            class="elabel {e.state}"
+            style:left="{g.mx}px"
+            style:top="{g.my}px"
+            title={e.title}
+          >
+            {e.state === 'working' ? `→ ${e.label}` : e.label}
+          </span>
+        {/if}
+      {/each}
+    </div>
+  {/if}
+
+  <!-- Resident Tofu cats -->
   <div class="floor">
     {#if cats.length > 0}
       {#each cats as c (c.id)}
         {@const p = posOf(c)}
-        {@const catSize = compact ? 54 : cats.length > 5 ? 56 : 68}
+        {@const catSize = catSizeFor(c)}
         <button
           type="button"
           class="resident {c.tone}"
           class:urgent={c.urgent}
+          class:standby={c.standby && !c.urgent}
           class:walking={p.walking}
           style:left="{p.x}%"
           style:top="{p.y}%"
           style:z-index={Math.round(p.y)}
           title="{c.label}{c.sublabel ? ` · ${c.sublabel}` : ''} — {c.bubble}"
-          onclick={() => onselect?.(c.device, c.sessionId, c.agentId)}
+          onclick={() => clickCat(c)}
         >
-          <span class="bubble {c.tone}">{c.bubble}</span>
+          {#if c.bubble && !labeledRoles.has(c.id) && (!c.standby || c.urgent || c.remoteDevice)}
+            <span class="bubble {c.tone}">{c.bubble}</span>
+          {/if}
           <span class="sprite" class:flip={p.flip}>
             <Cat mood={p.walking ? 'walking' : c.mood} size={catSize} />
           </span>
           <span class="tag">
             <AgentIcon kind={c.kind} size={11} />
             <span class="tname">{c.label}</span>
-            {#if c.sublabel && !compact}<span class="tsub">{c.sublabel}</span>{/if}
+            {#if c.sublabel && !compact && zones.length <= 1}<span class="tsub">{c.sublabel}</span>{/if}
           </span>
         </button>
       {/each}
     {:else if previewKinds.length > 1}
+      <!-- Preview hierarchy when no sessions are running yet -->
+      <svg class="threads" viewBox="0 0 {boxW} {boxH}" aria-hidden="true">
+        {#each previewKinds.slice(1, 4) as _, idx (idx)}
+          {@const n = Math.min(3, previewKinds.length - 1)}
+          {@const cx = n === 1 ? 50 : n === 2 ? (idx === 0 ? 34 : 66) : 26 + idx * 24}
+          {@const x1 = 0.5 * boxW}
+          {@const y1 = 0.44 * boxH + 22}
+          {@const x2 = (cx / 100) * boxW}
+          {@const y2 = 0.78 * boxH - 26}
+          {@const dy = Math.max(16, (y2 - y1) * 0.5)}
+          <path class="edge idle" d="M{x1},{y1} C{x1},{y1 + dy} {x2},{y2 - dy} {x2},{y2}" />
+        {/each}
+      </svg>
       {#each previewKinds.slice(0, 4) as pk, i (pk.role + i)}
-        {@const xs = previewKinds.length === 2 ? [39, 61] : previewKinds.length === 3 ? [30, 50, 70] : [24, 41, 59, 76]}
-        <div class="resident preview" style:left="{xs[i] ?? 50}%" style:top={i === 0 ? '70%' : '76%'}>
+        {@const n = Math.min(3, previewKinds.length - 1)}
+        {@const px = i === 0 ? 50 : n === 1 ? 50 : n === 2 ? (i === 1 ? 34 : 66) : 26 + (i - 1) * 24}
+        {@const py = i === 0 ? 44 : 78}
+        <div class="resident preview" style:left="{px}%" style:top="{py}%">
           <span class="sprite">
-            <Cat mood={night ? 'night' : i === 0 ? 'conductor' : 'coding'} size={compact ? 54 : 68} />
+            <Cat mood={night ? 'night' : i === 0 ? 'conductor' : 'coding'} size={compact ? 50 : 58} />
           </span>
           <span class="tag">
             <AgentIcon kind={pk.kind} size={11} />
@@ -153,7 +354,7 @@
         </div>
       {/each}
     {:else}
-      <div class="resident preview solo-hero" style:left="50%" style:top="73%">
+      <div class="resident preview solo-hero" style:left="50%" style:top="72%">
         <span class="sprite">
           <Cat mood={emptyMood} size={compact ? 64 : 84} />
         </span>
@@ -172,11 +373,23 @@
     border: 1px solid var(--line);
     background: var(--bg-side);
     user-select: none;
-    transition: border-color 0.35s ease;
+    transition: border-color 0.35s ease, height 0.25s ease;
+  }
+  .lounge.has-tree {
+    height: 326px;
+  }
+  .lounge.deep-tree {
+    height: 368px;
   }
   .lounge.compact {
-    height: 204px;
+    height: 224px;
     border-radius: 14px;
+  }
+  .lounge.compact.has-tree {
+    height: 268px;
+  }
+  .lounge.compact.deep-tree {
+    height: 312px;
   }
   .lounge.night {
     border-color: color-mix(in srgb, var(--amber) 32%, var(--line));
@@ -201,7 +414,6 @@
   .lounge.night .bg.night-img {
     opacity: 1;
   }
-  /* Auto-match dark UI theme with a cozy warm dusk tint when in Day mode. */
   :global(:root[data-theme='dark']) .lounge:not(.night) .bg.day {
     filter: brightness(0.76) saturate(0.88) contrast(1.04);
   }
@@ -213,9 +425,10 @@
   .vignette {
     position: absolute;
     inset: 0;
-    background: linear-gradient(180deg, rgba(0, 0, 0, 0.05) 0%, transparent 28%, transparent 78%, rgba(0, 0, 0, 0.07) 100%);
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0.05) 0%, transparent 28%, transparent 78%, rgba(0, 0, 0, 0.08) 100%);
   }
 
+  /* HUD */
   .hud {
     position: absolute;
     top: 10px;
@@ -228,51 +441,242 @@
     gap: 8px;
     pointer-events: none;
   }
-  .status-pill,
+  .hud-left {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .status-stamp,
   .scene-btn {
     pointer-events: auto;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     height: 26px;
-    padding: 0 10px;
-    border-radius: 999px;
+    padding: 0 9px;
+    border-radius: 7px;
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 750;
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
-    background: rgba(251, 248, 242, 0.84);
+    background: rgba(251, 248, 242, 0.9);
     color: #262322;
-    border: 1px solid rgba(38, 35, 34, 0.12);
+    border: 1px solid rgba(38, 35, 34, 0.16);
   }
-  .lounge.night .status-pill,
+  .lounge.night .status-stamp,
   .lounge.night .scene-btn {
-    background: rgba(28, 26, 24, 0.78);
+    background: rgba(28, 26, 24, 0.84);
     color: #f3ede3;
-    border-color: rgba(243, 237, 227, 0.16);
+    border-color: rgba(243, 237, 227, 0.18);
+  }
+  .stamp-mark {
+    width: 6px;
+    height: 6px;
+    border-radius: 1.5px;
+    background: #8b8278;
+    flex: none;
+  }
+  .status-stamp.live .stamp-mark {
+    background: #5f9e66;
+  }
+  .status-stamp.ask .stamp-mark {
+    background: #cf8d1c;
   }
   .scene-btn {
     cursor: pointer;
-    transition: transform 0.12s ease, background 0.15s ease;
+    flex: none;
+    transition: transform 0.12s ease;
   }
   .scene-btn:hover {
     transform: translateY(-1px);
   }
-  .dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #9b9288;
+  .sess-filters {
+    pointer-events: auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: 7px;
+    background: rgba(251, 248, 242, 0.84);
+    border: 1px solid rgba(38, 35, 34, 0.14);
+    backdrop-filter: blur(8px);
   }
-  .dot.live {
-    background: #5f9e66;
-    box-shadow: 0 0 0 3px rgba(95, 158, 102, 0.26);
+  .lounge.night .sess-filters {
+    background: rgba(28, 26, 24, 0.78);
+    border-color: rgba(243, 237, 227, 0.16);
   }
-  .dot.ask {
-    background: #cf8d1c;
-    box-shadow: 0 0 0 3px rgba(207, 141, 28, 0.3);
+  .sf {
+    height: 20px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 5px;
+    background: transparent;
+    color: #5d564e;
+    font-size: 11px;
+    font-weight: 750;
+    max-width: 112px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .lounge.night .sf {
+    color: #c2bdb6;
+  }
+  .sf.on {
+    background: #262322;
+    color: #fbf8f2;
+  }
+  .lounge.night .sf.on {
+    background: #eeeae4;
+    color: #201f1e;
   }
 
+  /* Multi-session zone dividers & footer pills */
+  .zones-layer {
+    position: absolute;
+    inset: 0;
+    z-index: 6;
+    pointer-events: none;
+  }
+  .zone-divider {
+    position: absolute;
+    top: 32%;
+    bottom: 14px;
+    width: 0;
+    border-left: 1.5px dashed rgba(38, 35, 34, 0.16);
+  }
+  .lounge.night .zone-divider {
+    border-left-color: rgba(243, 237, 227, 0.16);
+  }
+  .zone-pill {
+    pointer-events: auto;
+    position: absolute;
+    bottom: 7px;
+    transform: translateX(-50%);
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid rgba(38, 35, 34, 0.16);
+    background: rgba(251, 248, 242, 0.88);
+    color: #5d564e;
+    font-size: 10.5px;
+    font-weight: 750;
+    white-space: nowrap;
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .zone-pill:hover {
+    color: #262322;
+    border-color: #262322;
+  }
+  .lounge.night .zone-pill {
+    background: rgba(28, 26, 24, 0.8);
+    color: #c2bdb6;
+    border-color: rgba(243, 237, 227, 0.16);
+  }
+  .zone-pill.urgent {
+    border-color: #cf8d1c;
+    color: #a66c0a;
+  }
+  .lounge.night .zone-pill.urgent {
+    color: #e2ab48;
+  }
+
+  /* SVG Hierarchy communication threads */
+  .threads {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 12;
+    pointer-events: none;
+  }
+  .edge {
+    fill: none;
+    stroke: rgba(38, 35, 34, 0.24);
+    stroke-width: 1.75;
+    stroke-linecap: round;
+    stroke-dasharray: 4 5;
+  }
+  .lounge.night .edge {
+    stroke: rgba(243, 237, 227, 0.28);
+  }
+  .edge.working {
+    stroke: var(--blue);
+    stroke-width: 2.25;
+    stroke-dasharray: 6 5;
+    animation: flow-down 0.9s linear infinite;
+  }
+  .edge.returning {
+    stroke: var(--green);
+    stroke-width: 2.25;
+    stroke-dasharray: 6 5;
+    animation: flow-up 0.85s linear infinite;
+  }
+  .edge.approval,
+  .edge.needs_input {
+    stroke: var(--amber);
+    stroke-width: 2.25;
+    stroke-dasharray: 5 4;
+  }
+  .packet.work {
+    fill: var(--blue);
+    filter: drop-shadow(0 0 3px var(--blue));
+  }
+  .packet.ret {
+    fill: var(--green);
+    filter: drop-shadow(0 0 3px var(--green));
+  }
+
+  .edge-labels {
+    position: absolute;
+    inset: 0;
+    z-index: 88;
+    pointer-events: none;
+  }
+  .elabel {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 2px 7px;
+    border-radius: 6px;
+    font-size: 10px;
+    font-weight: 800;
+    white-space: nowrap;
+    max-width: 132px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    background: rgba(255, 254, 251, 0.94);
+    border: 1px solid rgba(38, 35, 34, 0.16);
+    color: #262322;
+    box-shadow: 0 2px 5px rgba(38, 35, 34, 0.08);
+  }
+  .lounge.night .elabel {
+    background: rgba(28, 26, 24, 0.9);
+    border-color: rgba(243, 237, 227, 0.18);
+    color: #f3ede3;
+  }
+  .elabel.working {
+    border-color: var(--blue);
+    color: var(--blue);
+  }
+  .elabel.returning {
+    border-color: var(--green);
+    color: var(--green);
+  }
+  .elabel.approval,
+  .elabel.needs_input {
+    border-color: var(--amber);
+    background: #cf8d1c;
+    color: #fff;
+  }
+
+  /* Cats */
   .floor {
     position: absolute;
     inset: 0;
@@ -291,10 +695,17 @@
     transition:
       left 2.3s ease-in-out,
       top 2.3s ease-in-out,
-      transform 0.16s ease;
+      transform 0.16s ease,
+      opacity 0.2s ease;
+  }
+  .resident.standby {
+    opacity: 0.78;
+  }
+  .resident.standby:hover {
+    opacity: 1;
   }
   .resident:hover {
-    transform: translate(-50%, -66%) scale(1.04);
+    transform: translate(-50%, -66%) scale(1.05);
     z-index: 98 !important;
   }
   .resident.preview {
@@ -314,18 +725,18 @@
   }
 
   .bubble {
-    font-size: 11px;
+    font-size: 10.5px;
     font-weight: 750;
     line-height: 1.2;
-    padding: 2px 8px;
-    border-radius: 999px;
+    padding: 2px 7px;
+    border-radius: 6px;
     white-space: nowrap;
-    max-width: 148px;
+    max-width: 136px;
     overflow: hidden;
     text-overflow: ellipsis;
-    background: rgba(255, 254, 251, 0.92);
+    background: rgba(255, 254, 251, 0.94);
     color: #262322;
-    border: 1px solid rgba(38, 35, 34, 0.14);
+    border: 1px solid rgba(38, 35, 34, 0.16);
     box-shadow: 0 2px 6px rgba(38, 35, 34, 0.08);
     margin-bottom: -4px;
     z-index: 2;
@@ -360,20 +771,20 @@
     align-items: center;
     gap: 4px;
     padding: 2px 7px;
-    border-radius: 999px;
+    border-radius: 6px;
     font-size: 11px;
     font-weight: 750;
-    background: rgba(251, 248, 242, 0.9);
+    background: rgba(251, 248, 242, 0.94);
     color: #262322;
-    border: 1px solid rgba(38, 35, 34, 0.12);
+    border: 1px solid rgba(38, 35, 34, 0.15);
     margin-top: -5px;
-    max-width: 165px;
+    max-width: 150px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
   .lounge.night .tag {
-    background: rgba(28, 26, 24, 0.86);
+    background: rgba(28, 26, 24, 0.88);
     color: #f3ede3;
     border-color: rgba(243, 237, 227, 0.16);
   }
@@ -382,6 +793,17 @@
     opacity: 0.65;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  @keyframes flow-down {
+    to {
+      stroke-dashoffset: -22;
+    }
+  }
+  @keyframes flow-up {
+    to {
+      stroke-dashoffset: 22;
+    }
   }
   @keyframes nudge {
     0%,
@@ -394,13 +816,20 @@
   }
   @media (max-width: 760px) {
     .lounge {
-      height: 196px;
+      height: 228px;
       border-radius: 14px;
+    }
+    .lounge.has-tree {
+      height: 268px;
+    }
+    .sess-filters {
+      display: none;
     }
   }
   @media (prefers-reduced-motion: reduce) {
     .resident,
-    .bubble.ask {
+    .bubble.ask,
+    .edge {
       transition: none;
       animation: none;
     }

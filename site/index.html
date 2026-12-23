@@ -29,7 +29,7 @@
         <a class="brand" href="#top" aria-label="Tofu home">
           <img src="assets/logo.png" alt="" width="30" height="30" />
           <span class="wordmark">tofu</span>
-          <span class="ver mono" id="nav-version">v0.25.0</span>
+          <span class="ver mono" id="nav-version">v0.25.1</span>
         </a>
 
         <nav class="nav-links" aria-label="Primary">
@@ -56,8 +56,8 @@
       <section class="hero" id="download">
         <div class="wrap hero-inner">
           <div class="hero-copy">
-            <div class="eyebrow">
-              <span class="dot-live"></span>
+            <div class="kicker">
+              <span class="hanko" aria-hidden="true">豆腐</span>
               <span data-i18n="hero.eyebrow">Open source · Windows, Laptop &amp; Phone over Tailscale</span>
             </div>
             <h1 data-i18n="hero.title">A window onto your coding agents — never a harness.</h1>
@@ -66,12 +66,12 @@
             </p>
 
             <div class="dl-row">
-              <a class="btn primary big" id="dl-win" href="https://github.com/krilinxito/tofu/releases/download/v0.25.0/Tofu_0.25.0_x64-setup.exe">
+              <a class="btn primary big" id="dl-win" href="https://github.com/krilinxito/tofu/releases/download/v0.25.1/Tofu_0.25.1_x64-setup.exe">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
                 <span data-i18n="hero.dlWin">Download for Windows</span>
-                <span class="btn-sub mono" id="dl-win-ver">v0.25.0</span>
+                <span class="btn-sub mono" id="dl-win-ver">v0.25.1</span>
               </a>
-              <a class="btn outline big" id="dl-apk" href="https://github.com/krilinxito/tofu/releases/download/v0.25.0/Tofu_0.25.0_android.apk">
+              <a class="btn outline big" id="dl-apk" href="https://github.com/krilinxito/tofu/releases/download/v0.25.1/Tofu_0.25.1_android.apk">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></svg>
                 <span data-i18n="hero.dlApk">Android APK</span>
               </a>
@@ -93,9 +93,9 @@
               </div>
 
               <div class="lounge-hud">
-                <span class="lounge-pill">
-                  <span class="hud-dot" id="hud-dot"></span>
-                  <span id="hud-text" data-i18n="lounge.dayHud">3 cats active · Click a cat to say hi</span>
+                <span class="lounge-stamp">
+                  <span class="stamp-sq" aria-hidden="true"></span>
+                  <span id="hud-text" data-i18n="lounge.dayHud">3 cats in hierarchy · Click a cat to say hi</span>
                 </span>
                 <div class="lounge-seg" role="tablist" aria-label="Studio mode preview">
                   <button type="button" class="on" id="lounge-day-btn" role="tab" aria-selected="true">
@@ -109,22 +109,34 @@
                 </div>
               </div>
 
+              <!-- Live hierarchical tree threads connecting Orchestrator -> Coder & Verifier -->
+              <svg class="hero-threads" viewBox="0 0 880 380" preserveAspectRatio="none" aria-hidden="true">
+                <path class="ht-edge work" d="M440,172 C440,224 246,216 246,264" />
+                <path class="ht-edge ret" d="M440,172 C440,224 634,216 634,264" />
+                <circle class="ht-dot work" r="4.5">
+                  <animateMotion dur="1.7s" repeatCount="indefinite" path="M440,172 C440,224 246,216 246,264" />
+                </circle>
+                <circle class="ht-dot ret" r="4.5">
+                  <animateMotion dur="1.55s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear" path="M440,172 C440,224 634,216 634,264" />
+                </circle>
+              </svg>
+
               <div class="lounge-floor">
-                <button class="cat-actor" type="button" style="left: 24%; top: 72%;" data-cat="lead">
+                <button class="cat-actor" type="button" style="left: 50%; top: 37%;" data-cat="lead">
                   <span class="cat-bubble" id="bub-lead" data-i18n="lounge.catLead">Directing squad…</span>
-                  <img class="cat-sprite" id="img-lead" src="assets/cats/conductor.webp" alt="Orchestrator Tofu cat" width="82" height="82" />
+                  <img class="cat-sprite" id="img-lead" src="assets/cats/conductor.webp" alt="Orchestrator Tofu cat" width="76" height="76" />
                   <span class="cat-tag"><span class="pdot claude"></span>Orchestrator · Claude</span>
                 </button>
 
-                <button class="cat-actor" type="button" style="left: 51%; top: 75%;" data-cat="coder">
-                  <span class="cat-bubble" id="bub-coder" data-i18n="lounge.catCoder">Coding shaders…</span>
-                  <img class="cat-sprite" id="img-coder" src="assets/cats/coding.webp" alt="Coder Tofu cat" width="84" height="84" />
+                <button class="cat-actor" type="button" style="left: 28%; top: 78%;" data-cat="coder">
+                  <span class="cat-bubble work" id="bub-coder" data-i18n="lounge.catCoder">→ Coding shaders…</span>
+                  <img class="cat-sprite" id="img-coder" src="assets/cats/coding.webp" alt="Coder Tofu cat" width="76" height="76" />
                   <span class="cat-tag"><span class="pdot agy"></span>Coder · Gemini Neon</span>
                 </button>
 
-                <button class="cat-actor" type="button" style="left: 77%; top: 71%;" data-cat="reviewer">
-                  <span class="cat-bubble ask" id="bub-rev" data-i18n="lounge.catRev">Tests pass! Ready?</span>
-                  <img class="cat-sprite" id="img-rev" src="assets/cats/happy.webp" alt="Reviewer Tofu cat" width="80" height="80" />
+                <button class="cat-actor" type="button" style="left: 72%; top: 78%;" data-cat="reviewer">
+                  <span class="cat-bubble ask" id="bub-rev" data-i18n="lounge.catRev">✓ Tests pass!</span>
+                  <img class="cat-sprite" id="img-rev" src="assets/cats/happy.webp" alt="Reviewer Tofu cat" width="74" height="74" />
                   <span class="cat-tag"><span class="pdot oc"></span>Verifier · pnpm test</span>
                 </button>
               </div>
@@ -288,7 +300,7 @@
                   <button type="button" class="copy-btn" data-copy="cmd-1" data-i18n="tut.copy">Copy</button>
                 </div>
                 <p class="step-tip muted" data-i18n="tut.s1tip">
-                  Then run <code class="win-exe-name">Tofu_0.25.0_x64-setup.exe</code> from the Download button above. Opening Tofu starts the local daemon automatically.
+                  Then run <code class="win-exe-name">Tofu_0.25.1_x64-setup.exe</code> from the Download button above. Opening Tofu starts the local daemon automatically.
                 </p>
               </div>
             </li>

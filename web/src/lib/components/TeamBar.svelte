@@ -652,6 +652,7 @@
             emptyMood="conductor"
             emptyLine="Squad standing by"
             onselect={(_d, _s, agentId) => agentId && onselect(agentId)}
+            onapprove={focusAlerts}
           />
         </div>
       {:else if app.narrow}

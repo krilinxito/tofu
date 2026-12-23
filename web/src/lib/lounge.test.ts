@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildLoungeCats, catStateForAgent, nextRoamSpot } from './lounge'
+import { buildLoungeScene, catStateForAgent, nextRoamSpot } from './lounge'
 import type { Agent, Session } from './types'
 
 function mkAgent(p: Partial<Agent> = {}): Agent {
@@ -21,8 +21,8 @@ function mkAgent(p: Partial<Agent> = {}): Agent {
   }
 }
 
-describe('CatLounge state mapping', () => {
-  it('prioritizes needs_input, approvals, stopped cap, and orchestrator roles', () => {
+describe('CatLounge hierarchy, communication edges & multi-session zones', () => {
+  it('maps individual agent states cleanly', () => {
     expect(catStateForAgent(mkAgent({ state: 'needs_input' }))).toMatchObject({ mood: 'surprised', tone: 'ask', urgent: true })
     expect(catStateForAgent(mkAgent({ state: 'working', approvals: 2 }))).toMatchObject({ mood: 'surprised', bubble: '2 to approve', urgent: true })
     expect(catStateForAgent(mkAgent({ state: 'idle', stopped: true }))).toMatchObject({ mood: 'sleepy', bubble: '5h cap · resting' })
@@ -31,28 +31,108 @@ describe('CatLounge state mapping', () => {
     expect(catStateForAgent(mkAgent({ state: 'idle' }), { night: true })).toMatchObject({ mood: 'night', tone: 'rest' })
   })
 
-  it('places urgent cats first and keeps roam spots inside floor bounds', () => {
-    const s: Session = {
+  it('builds multi-level orchestra trees with live communication edges and standby/approval roles', () => {
+    const now = 1_700_000_000
+    const teamSession: Session = {
+      id: 's-team',
+      project: 'pixel-engine',
+      title: 'Shader pipeline',
+      created_at: now - 600,
+      updated_at: now - 5,
+      state: 'working',
+      team: {
+        members: [
+          { role: 'orchestrator', kind: 'claude' },
+          { role: 'tech-lead', kind: 'claude', reports_to: 'orchestrator' },
+          { role: 'frontend', kind: 'agy', reports_to: 'tech-lead' },
+          { role: 'backend', kind: 'opencode', reports_to: 'orchestrator' },
+        ],
+      },
+      agents: [
+        mkAgent({ id: 'a-orch', role: 'orchestrator', kind: 'claude', state: 'working', waiting: ['tech-lead'] }),
+        mkAgent({ id: 'a-lead', role: 'tech-lead', kind: 'claude', state: 'working' }),
+        mkAgent({ id: 'a-fe', role: 'frontend', kind: 'agy', state: 'working', task: 'Build sliders' }),
+      ],
+      handoffs: [
+        { id: 'h1', session: 's-team', from: 'a-orch', by: 'orchestrator', to: 'a-lead', role: 'tech-lead', kind: 'claude', text: 'Coordinate UI', state: 'working', at: now - 60 },
+        { id: 'h2', session: 's-team', from: 'a-lead', by: 'tech-lead', to: 'a-fe', role: 'frontend', kind: 'agy', text: 'Add sliders', state: 'done', at: now - 40, done_at: now - 3, files: ['a.ts'] },
+        { id: 'h3', session: 's-team', from: 'a-orch', by: 'orchestrator', role: 'backend', kind: 'opencode', text: 'Stream tar.gz', state: 'approval', at: now - 10 },
+      ],
+    }
+
+    const scene = buildLoungeScene([{ device: 'http://127.0.0.1:47800', session: teamSession }], { singleSession: true, nowSec: now })
+    expect(scene.maxDepth).toBe(2)
+    expect(scene.cats).toHaveLength(4)
+    expect(scene.edges).toHaveLength(3)
+
+    const orch = scene.cats.find((c) => c.role === 'orchestrator')!
+    const lead = scene.cats.find((c) => c.role === 'tech-lead')!
+    const fe = scene.cats.find((c) => c.role === 'frontend')!
+    const be = scene.cats.find((c) => c.role === 'backend')!
+
+    // Levels stack cleanly from top (depth 0) to bottom (depth 2)
+    expect(orch.y).toBeLessThan(lead.y)
+    expect(lead.y).toBeLessThan(fe.y)
+    expect(be.standby).toBe(true)
+    expect(be.needsApproval).toBe(true)
+    expect(be.urgent).toBe(true)
+
+    // Edges capture working (downward), returning (upward), and approval states
+    expect(scene.edges.find((e) => e.id.endsWith('orchestrator>tech-lead'))?.state).toBe('working')
+    expect(scene.edges.find((e) => e.id.endsWith('tech-lead>frontend'))?.state).toBe('returning')
+    expect(scene.edges.find((e) => e.id.endsWith('orchestrator>backend'))?.state).toBe('approval')
+  })
+
+  it('partitions multiple sessions into non-overlapping studio zones and supports filtering', () => {
+    const teamS: Session = {
       id: 's1',
       project: 'pixel-engine',
       title: 'Shader work',
       created_at: 1,
-      updated_at: 1,
+      updated_at: 20,
       state: 'working',
+      team: {
+        members: [
+          { role: 'orchestrator', kind: 'claude' },
+          { role: 'coder', kind: 'agy', reports_to: 'orchestrator' },
+        ],
+      },
       agents: [
-        mkAgent({ id: 'a-idle', kind: 'agy', role: 'coder', state: 'idle' }),
-        mkAgent({ id: 'a-ask', kind: 'claude', role: 'orchestrator', state: 'needs_input' }),
-        mkAgent({ id: 'a-ended', kind: 'claude', state: 'ended' }),
+        mkAgent({ id: 'a1', kind: 'claude', role: 'orchestrator', state: 'working' }),
+        mkAgent({ id: 'a2', kind: 'agy', role: 'coder', state: 'working' }),
       ],
     }
-    const cats = buildLoungeCats([{ device: 'http://127.0.0.1:47800', session: s }])
-    expect(cats).toHaveLength(2)
-    expect(cats[0].agentId).toBe('a-ask')
-    expect(cats[0].urgent).toBe(true)
-    const pt = nextRoamSpot(cats[0], 3)
+    const soloS: Session = {
+      id: 's2',
+      project: 'mobile-app',
+      title: 'Offline queue',
+      created_at: 1,
+      updated_at: 10,
+      state: 'idle',
+      agents: [mkAgent({ id: 'a3', kind: 'claude', state: 'idle' })],
+    }
+
+    const both = buildLoungeScene([
+      { device: 'd1', session: teamS },
+      { device: 'd1', session: soloS },
+    ])
+    expect(both.zones).toHaveLength(2)
+    expect(both.zones[0].x2).toBeLessThan(both.zones[1].x1) // zero overlap between zones!
+    expect(both.edges).toHaveLength(1) // team hierarchy edge preserved inside Home!
+
+    const filtered = buildLoungeScene(
+      [
+        { device: 'd1', session: teamS },
+        { device: 'd1', session: soloS },
+      ],
+      { filterSessionId: 'd1:s2' },
+    )
+    expect(filtered.zones).toHaveLength(1)
+    expect(filtered.cats).toHaveLength(1)
+    expect(filtered.cats[0].sessionId).toBe('s2')
+
+    const pt = nextRoamSpot(filtered.cats[0], 3)
     expect(pt.x).toBeGreaterThanOrEqual(14)
     expect(pt.x).toBeLessThanOrEqual(86)
-    expect(pt.y).toBeGreaterThanOrEqual(58)
-    expect(pt.y).toBeLessThanOrEqual(86)
   })
 })

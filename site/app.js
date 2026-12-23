@@ -1,6 +1,6 @@
 (() => {
   const REPO = 'krilinxito/tofu'
-  const FALLBACK_VERSION = '0.25.0'
+  const FALLBACK_VERSION = '0.25.1'
 
   // Bilingual copy (English + Spanish) so both global users and Spanish speakers feel at home.
   const ES = {
@@ -19,11 +19,11 @@
     'hero.dlNote':
       'Instalador firmado de Windows x64 (incluye daemon y auto-actualizador). En tu celular también puedes abrir tu enlace de Tailscale en Chrome o Safari para instalar la PWA automática con notificaciones push — sin APK ni ntfy.',
     'hero.allReleases': 'Notas de versión ↗',
-    'lounge.dayHud': '3 gatos activos · Haz click para saludar',
+    'lounge.dayHud': 'Árbol de 3 gatos · Haz click para saludar',
     'lounge.nightHud': 'Factory nocturno · Sleep Safe activo',
     'lounge.catLead': 'Dirigiendo equipo…',
-    'lounge.catCoder': 'Programando shaders…',
-    'lounge.catRev': '¡Tests verdes! ¿Listo?',
+    'lounge.catCoder': '→ Programando shaders…',
+    'lounge.catRev': '✓ ¡Tests verdes!',
     'lounge.nightLead': 'Guardia nocturna · ≤65%',
     'lounge.nightCoder': 'Avanzando cards · ≤80%',
     'lounge.nightRev': 'Gate: pnpm test ✓',
@@ -88,7 +88,7 @@
     'tut.s1d':
       'Asegúrate de tener <a href="https://git-scm.com/download/win" target="_blank" rel="noopener">Git for Windows</a> y al menos un CLI de agente logueado (Claude Code, Antigravity <code>agy</code>, OpenCode o Codex). Luego instala <strong>psmux</strong> (el multiplexor que mantiene vivas tus sesiones) y ejecuta el instalador de Tofu:',
     'tut.s1tip':
-      'Luego ejecuta <code class="win-exe-name">Tofu_0.25.0_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
+      'Luego ejecuta <code class="win-exe-name">Tofu_0.25.1_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
     'tut.s2t': 'Conecta los hooks solo-lectura y el skill integrado',
     'tut.s2d':
       'Ejecuta <code>tofu integrate</code> una sola vez para que Claude Code y Antigravity reporten su estado en vivo, medidores de cuota y reciban el skill oficial <code>tofu</code>. Tus configs previos se respaldan en <code>*.tofu.bak</code>.',

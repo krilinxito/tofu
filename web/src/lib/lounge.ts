@@ -1,42 +1,65 @@
 import type { Mood } from './mood'
+import { isActionableRemote } from './relay'
 import { kindLabel, waitingLabel } from './sessions'
-import type { Agent, Session } from './types'
+import { ORCHESTRATOR, leadOf } from './team'
+import type { Agent, Handoff, Member, Session } from './types'
 
 export type LoungeTone = 'work' | 'ask' | 'err' | 'done' | 'rest'
+export type LoungeEdgeState = 'idle' | 'working' | 'returning' | 'approval' | 'needs_input'
 
 export interface LoungeCat {
   id: string
   device: string
   sessionId: string
   agentId?: string
+  role?: string
   kind: string
   label: string
   sublabel: string
   mood: Mood
   bubble: string
   tone: LoungeTone
-  x: number // percent 12..88
-  y: number // percent 56..86
-  roam: boolean // gentle patrolling between spots while active
+  x: number // percent 8..92
+  y: number // percent 28..86
+  depth: number // 0 = root/solo, 1 = direct report, 2+ = nested
+  roam: boolean // gentle patrolling (disabled on tree nodes so edges stay pinned)
   urgent: boolean
-  dim?: boolean // preview / idle-only visual cue
+  standby?: boolean // team role with no spawned agent yet
+  remoteDevice?: string
+  needsApproval?: boolean
 }
 
-// Curated cozy spots on the open wooden floor & central woven rug (never overlapping the wall).
-const SPOTS: readonly [number, number][] = [
-  [50, 72], // center of the woven rug
-  [28, 70], // left sunlit floorboards
-  [72, 70], // right near the low shelf
-  [38, 82], // lower-left rug edge
-  [62, 82], // lower-right rug edge
-  [18, 78], // near the monstera plant
-  [82, 76], // near the woven cushion
-  [50, 60], // upper rug edge
-  [26, 60], // upper-left floor
-  [74, 60], // upper-right floor
-  [42, 66],
-  [58, 66],
-]
+export interface LoungeEdge {
+  id: string
+  fromX: number
+  fromY: number
+  toX: number
+  toY: number
+  state: LoungeEdgeState
+  label: string
+  title: string
+}
+
+export interface LoungeZone {
+  id: string
+  device: string
+  sessionId: string
+  title: string
+  isTeam: boolean
+  factory: boolean
+  x1: number
+  x2: number
+  cx: number
+  catCount: number
+  urgent: boolean
+}
+
+export interface LoungeScene {
+  cats: LoungeCat[]
+  edges: LoungeEdge[]
+  zones: LoungeZone[]
+  maxDepth: number
+}
 
 const IDLE_VARIETY: readonly Mood[] = ['loaf', 'reading', 'sleepy']
 
@@ -53,7 +76,7 @@ function capRole(r: string): string {
   return r ? r[0].toUpperCase() + r.slice(1) : ''
 }
 
-function clip(s: string, max = 26): string {
+function clip(s: string, max = 24): string {
   const clean = s.replace(/\s+/g, ' ').trim()
   return clean.length <= max ? clean : clean.slice(0, max - 1) + '…'
 }
@@ -91,22 +114,22 @@ export function catStateForAgent(
     const w = waitingLabel(a)
     if (w) {
       return {
-        mood: a.role === 'orchestrator' ? 'conductor' : 'thinking',
-        bubble: clip(w, 24),
+        mood: a.role === ORCHESTRATOR ? 'conductor' : 'thinking',
+        bubble: clip(w, 22),
         tone: 'work',
         roam: false,
         urgent: false,
       }
     }
     if (a.waiting_cmd) {
-      return { mood: 'thinking', bubble: clip(a.waiting_cmd, 24), tone: 'work', roam: false, urgent: false }
+      return { mood: 'thinking', bubble: clip(a.waiting_cmd, 22), tone: 'work', roam: false, urgent: false }
     }
-    if (a.role === 'orchestrator') {
+    if (a.role === ORCHESTRATOR) {
       return { mood: 'conductor', bubble: 'Directing team…', tone: 'work', roam: false, urgent: false }
     }
     return {
       mood: 'coding',
-      bubble: a.task ? clip(a.task, 24) : 'Coding…',
+      bubble: a.task ? clip(a.task, 22) : 'Coding…',
       tone: 'work',
       roam: true,
       urgent: false,
@@ -133,57 +156,340 @@ export interface SessionSource {
   session: Session
 }
 
-/** Places every live coding agent from the given sessions into the Cat Lounge. */
-export function buildLoungeCats(sources: SessionSource[], opts: { night?: boolean; singleSession?: boolean } = {}): LoungeCat[] {
-  const raw: { src: SessionSource; a: Agent }[] = []
-  for (const src of sources) {
-    if (src.session.ended_at) continue
-    for (const a of src.session.agents) {
-      if (a.state === 'ended') continue
-      raw.push({ src, a })
-    }
-  }
-  // Keep urgent and working cats first so they claim the prime center/front rug spots.
-  raw.sort((l, r) => {
-    const score = (a: Agent) =>
-      a.state === 'needs_input' || (a.approvals ?? 0) > 0
-        ? 0
-        : a.state === 'error' || a.state === 'auth_required'
-          ? 1
-          : a.state === 'working' || a.state === 'starting'
-            ? 2
-            : a.attention
-              ? 3
-              : 4
-    const d = score(l.a) - score(r.a)
-    if (d !== 0) return d
-    return l.a.id.localeCompare(r.a.id)
-  })
-
-  return raw.slice(0, SPOTS.length).map(({ src, a }, idx) => {
-    const s = src.session
-    const st = catStateForAgent(a, { night: opts.night || !!s.factory?.enabled })
-    const [x, y] = SPOTS[idx]
-    const label = a.role ? capRole(a.role) : kindLabel[a.kind] ?? a.kind
-    const sublabel = opts.singleSession
-      ? a.branch?.replace(/^tofu\//, '') || a.running?.model || ''
-      : s.title || s.project
-    return {
-      id: `${src.device}:${s.id}:${a.id}`,
-      device: src.device,
-      sessionId: s.id,
-      agentId: a.id,
-      kind: a.kind,
-      label,
-      sublabel: clip(sublabel, 22),
-      ...st,
-      x,
-      y,
-    }
-  })
+interface TreeNode {
+  member: Member
+  children: TreeNode[]
+  depth: number
+  leaves: number
 }
 
-/** Picks a gentle nearby floor destination for a roaming cat. */
+function buildRoleTree(members: Member[]): { roots: TreeNode[]; maxDepth: number } {
+  const byRole = new Map<string, TreeNode>()
+  for (const m of members) {
+    byRole.set(m.role, { member: m, children: [], depth: 0, leaves: 1 })
+  }
+  const roots: TreeNode[] = []
+  for (const m of members) {
+    const node = byRole.get(m.role)!
+    const parentRole = leadOf(m)
+    const parent = parentRole ? byRole.get(parentRole) : undefined
+    if (parent && parent !== node) parent.children.push(node)
+    else roots.push(node)
+  }
+  // Cycle-safe depth & subtree leaf count computation.
+  let maxDepth = 0
+  const visited = new Set<string>()
+  const walk = (n: TreeNode, d: number): number => {
+    if (visited.has(n.member.role)) return 1
+    visited.add(n.member.role)
+    n.depth = d
+    if (d > maxDepth) maxDepth = d
+    if (!n.children.length) {
+      n.leaves = 1
+      return 1
+    }
+    let total = 0
+    for (const c of n.children) total += walk(c, d + 1)
+    n.leaves = Math.max(1, total)
+    return n.leaves
+  }
+  for (const r of roots) walk(r, 0)
+  return { roots, maxDepth }
+}
+
+function levelY(depth: number, maxDepth: number): number {
+  if (maxDepth <= 0) return 68
+  if (maxDepth === 1) return depth === 0 ? 37 : 77
+  if (maxDepth === 2) return depth === 0 ? 29 : depth === 1 ? 56 : 82
+  const t = depth / maxDepth
+  return Math.round((26 + t * 58) * 10) / 10
+}
+
+function edgeActivityFor(
+  fromRole: string,
+  toRole: string,
+  handoffs: Handoff[],
+  nowSec: number,
+): { state: LoungeEdgeState; label: string; title: string } {
+  let best: { prio: number; state: LoungeEdgeState; label: string; title: string } = {
+    prio: 99,
+    state: 'idle',
+    label: '',
+    title: '',
+  }
+  for (const h of handoffs) {
+    const by = h.by || ORCHESTRATOR
+    if (by !== fromRole || h.role !== toRole) continue
+    if (h.state === 'approval' || h.state === 'remote' || h.state === 'paused') {
+      const label = h.state === 'remote' ? 'Remote' : h.state === 'paused' ? 'Paused' : 'Approve?'
+      if (best.prio > 0) best = { prio: 0, state: 'approval', label, title: h.text }
+    } else if (h.state === 'needs_input') {
+      const label = h.reason === 'budget' ? '5h cap' : h.reason === 'auth' ? 'Sign in' : 'Needs you'
+      if (best.prio > 1) best = { prio: 1, state: 'needs_input', label, title: h.text }
+    } else if (h.state === 'working' || h.state === 'sent' || h.state === 'starting') {
+      if (best.prio > 2) best = { prio: 2, state: 'working', label: clip(h.text, 20), title: h.text }
+    } else if (h.state === 'done' && h.done_at && nowSec - h.done_at <= 15) {
+      const fl = h.files?.length ? `✓ ${h.files.length} ${h.files.length === 1 ? 'file' : 'files'}` : '✓ done'
+      if (best.prio > 3) best = { prio: 3, state: 'returning', label: fl, title: h.text }
+    }
+  }
+  return { state: best.state, label: best.label, title: best.title }
+}
+
+function pickPrimaryAgent(list: Agent[]): Agent | undefined {
+  if (!list.length) return undefined
+  return (
+    list.find((a) => a.state === 'needs_input' || (a.approvals ?? 0) > 0) ??
+    list.find((a) => a.state === 'error' || a.state === 'auth_required') ??
+    list.find((a) => a.state === 'working' || a.state === 'starting') ??
+    list.find((a) => a.attention) ??
+    list[0]
+  )
+}
+
+/**
+ * Builds the full hierarchical Tofu Cat Lounge scene across one or multiple
+ * live sessions:
+ * - Orchestra sessions render their true `reports_to` hierarchy tree (all
+ *   levels!) with live animated handoff communication threads between parent
+ *   and child cats.
+ * - Multiple sessions on Home automatically partition into distinct studio
+ *   zones so teams and solo sessions never collide or mix.
+ */
+export function buildLoungeScene(
+  sources: SessionSource[],
+  opts: { night?: boolean; singleSession?: boolean; filterSessionId?: string; nowSec?: number } = {},
+): LoungeScene {
+  const nowSec = opts.nowSec ?? Math.floor(Date.now() / 1000)
+  const active = sources.filter((src) => {
+    if (src.session.ended_at) return false
+    if (opts.filterSessionId && `${src.device}:${src.session.id}` !== opts.filterSessionId) return false
+    if (src.session.team?.members?.length) return true
+    return src.session.agents.some((a) => a.state !== 'ended')
+  })
+
+  if (!active.length) {
+    return { cats: [], edges: [], zones: [], maxDepth: 0 }
+  }
+
+  // Sort teams & urgent sessions first, capped at 4 visible zones on Home for legibility.
+  const ordered = [...active]
+    .sort((l, r) => {
+      const score = (s: Session) => {
+        const urg = s.agents.some((a) => a.state !== 'ended' && (a.state === 'needs_input' || (a.approvals ?? 0) > 0))
+        if (urg) return 0
+        if (s.team?.members?.length) return 1
+        return 2
+      }
+      const d = score(l.session) - score(r.session)
+      if (d !== 0) return d
+      return r.session.updated_at - l.session.updated_at
+    })
+    .slice(0, opts.singleSession ? 1 : 4)
+
+  // Compute proportional horizontal weight for each session zone.
+  const meta = ordered.map((src) => {
+    const s = src.session
+    const isTeam = !!(s.team && s.team.members.length > 0)
+    if (isTeam) {
+      const tree = buildRoleTree(s.team!.members)
+      const leaves = tree.roots.reduce((sum, r) => sum + r.leaves, 0)
+      return { src, isTeam, tree, weight: Math.max(2, Math.min(5, leaves)) }
+    }
+    const live = s.agents.filter((a) => a.state !== 'ended')
+    return { src, isTeam: false, tree: null, weight: Math.max(1, Math.min(2.2, live.length)) }
+  })
+
+  const totalWeight = meta.reduce((sum, m) => sum + m.weight, 0)
+  const X_MIN = ordered.length === 1 ? 8 : 6
+  const X_MAX = ordered.length === 1 ? 92 : 94
+  const GAP = ordered.length === 1 ? 0 : 3
+  const usable = X_MAX - X_MIN - GAP * (ordered.length - 1)
+
+  const cats: LoungeCat[] = []
+  const edges: LoungeEdge[] = []
+  const zones: LoungeZone[] = []
+  let globalMaxDepth = 0
+
+  let cursor = X_MIN
+  for (const item of meta) {
+    const w = (item.weight / totalWeight) * usable
+    const x1 = cursor
+    const x2 = cursor + w
+    cursor = x2 + GAP
+
+    const { src, isTeam, tree } = item
+    const s = src.session
+    const night = opts.night || !!s.factory?.enabled
+    const liveAgents = s.agents.filter((a) => a.state !== 'ended')
+    const handoffs = s.handoffs ?? []
+    const zoneStartCats = cats.length
+
+    if (isTeam && tree) {
+      if (tree.maxDepth > globalMaxDepth) globalMaxDepth = tree.maxDepth
+      const posByRole = new Map<string, { x: number; y: number }>()
+      const totalLeaves = tree.roots.reduce((sum, r) => sum + r.leaves, 0)
+      const pad = Math.min(4, w * 0.08)
+      const innerX1 = x1 + pad
+      const innerW = Math.max(8, w - pad * 2)
+
+      const place = (node: TreeNode, spanLeft: number, spanW: number) => {
+        const cx = Math.round((spanLeft + spanW / 2) * 10) / 10
+        const cy = levelY(node.depth, tree.maxDepth)
+        const m = node.member
+        posByRole.set(m.role, { x: cx, y: cy })
+
+        const roleAgents = liveAgents.filter((a) => a.role === m.role)
+        const primary = pickPrimaryAgent(roleAgents)
+        const pendingApproval = handoffs.filter((h) => h.role === m.role && h.state === 'approval').length
+        const pendingRemote = handoffs.find((h) => h.role === m.role && isActionableRemote(h))
+
+        let mood: Mood
+        let bubble: string
+        let tone: LoungeTone
+        let urgent = false
+        let standby = false
+        let needsApproval = false
+
+        if (primary) {
+          // For the orchestrator, approvals belong to its target roles on the tree;
+          // only mark orchestrator urgent if it itself needs user input.
+          const st = catStateForAgent(primary, { night, approvals: m.role === ORCHESTRATOR ? 0 : pendingApproval })
+          mood = st.mood
+          bubble = st.bubble
+          tone = st.tone
+          urgent = st.urgent
+          needsApproval = pendingApproval > 0 && m.role !== ORCHESTRATOR
+        } else if (pendingApproval > 0) {
+          mood = 'surprised'
+          bubble = pendingApproval === 1 ? 'Approve task?' : `${pendingApproval} to approve`
+          tone = 'ask'
+          urgent = true
+          standby = true
+          needsApproval = true
+        } else if (pendingRemote) {
+          mood = 'thinking'
+          bubble = m.device ? `Remote · ${m.device}` : 'Remote task'
+          tone = 'work'
+          standby = true
+        } else {
+          mood = night ? 'night' : 'sleepy'
+          bubble = m.device ? m.device : 'Standby'
+          tone = 'rest'
+          standby = true
+        }
+
+        const label = m.role === ORCHESTRATOR ? 'Orchestrator' : capRole(m.role)
+        const subParts: string[] = []
+        if (roleAgents.length > 1) subParts.push(`×${roleAgents.length}`)
+        if (primary?.branch) subParts.push(primary.branch.replace(/^tofu\//, ''))
+        else if (m.device) subParts.push(m.device)
+        else if (m.owns) subParts.push(m.owns)
+
+        cats.push({
+          id: `${src.device}:${s.id}:role:${m.role}`,
+          device: src.device,
+          sessionId: s.id,
+          agentId: primary?.id,
+          role: m.role,
+          kind: primary?.kind ?? m.kind,
+          label,
+          sublabel: clip(subParts.join(' · '), 18),
+          mood,
+          bubble,
+          tone,
+          x: cx,
+          y: cy,
+          depth: node.depth,
+          roam: false, // stay pinned to hierarchy tree coordinates
+          urgent,
+          standby,
+          remoteDevice: m.device,
+          needsApproval,
+        })
+
+        let childCursor = spanLeft
+        for (const child of node.children) {
+          const cw = (child.leaves / node.leaves) * spanW
+          place(child, childCursor, cw)
+          childCursor += cw
+        }
+      }
+
+      let rootCursor = innerX1
+      for (const r of tree.roots) {
+        const rw = (r.leaves / totalLeaves) * innerW
+        place(r, rootCursor, rw)
+        rootCursor += rw
+      }
+
+      // Build communication edges between every lead and its direct reports.
+      for (const m of s.team!.members) {
+        const parentRole = leadOf(m)
+        if (!parentRole) continue
+        const p = posByRole.get(parentRole)
+        const c = posByRole.get(m.role)
+        if (!p || !c) continue
+        const act = edgeActivityFor(parentRole, m.role, handoffs, nowSec)
+        edges.push({
+          id: `${src.device}:${s.id}:${parentRole}>${m.role}`,
+          fromX: p.x,
+          fromY: p.y,
+          toX: c.x,
+          toY: c.y,
+          ...act,
+        })
+      }
+    } else {
+      // Solo or non-team multi-agent session in its own studio zone.
+      const count = liveAgents.length
+      liveAgents.forEach((a, idx) => {
+        const frac = count === 1 ? 0.5 : (idx + 0.5) / count
+        const cx = Math.round((x1 + w * frac) * 10) / 10
+        const cy = count > 2 && idx % 2 === 1 ? 79 : 71
+        const st = catStateForAgent(a, { night })
+        cats.push({
+          id: `${src.device}:${s.id}:${a.id}`,
+          device: src.device,
+          sessionId: s.id,
+          agentId: a.id,
+          kind: a.kind,
+          label: kindLabel[a.kind] ?? a.kind,
+          sublabel: clip(opts.singleSession ? a.running?.model || '' : s.title || s.project, 20),
+          ...st,
+          x: cx,
+          y: cy,
+          depth: 0,
+          roam: st.roam && ordered.length === 1,
+        })
+      })
+    }
+
+    const zoneCats = cats.slice(zoneStartCats)
+    zones.push({
+      id: `${src.device}:${s.id}`,
+      device: src.device,
+      sessionId: s.id,
+      title: clip(s.title || s.project, 22),
+      isTeam,
+      factory: !!s.factory?.enabled,
+      x1,
+      x2,
+      cx: Math.round(((x1 + x2) / 2) * 10) / 10,
+      catCount: zoneCats.length,
+      urgent: zoneCats.some((c) => c.urgent),
+    })
+  }
+
+  return { cats, edges, zones, maxDepth: globalMaxDepth }
+}
+
+/** Convenience wrapper returning just the placed cats. */
+export function buildLoungeCats(sources: SessionSource[], opts: { night?: boolean; singleSession?: boolean } = {}): LoungeCat[] {
+  return buildLoungeScene(sources, opts).cats
+}
+
+/** Picks a gentle nearby floor destination for a roaming solo cat. */
 export function nextRoamSpot(cat: LoungeCat, step: number): { x: number; y: number } {
   const h = hashStr(`${cat.id}:${step}`)
   const dx = ((h % 15) - 7) * 1.4

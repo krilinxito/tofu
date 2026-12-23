@@ -1160,6 +1160,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.28.1:** Hierarchical **Tofu Cat Lounge** (v0.25.1): Orchestra sessions render their true multi-level `reports_to` tree inside the Cat Lounge with live animated Bezier communication threads (blue downward task packets, green upward answers, amber approvals) and standby/remote role cats; Home partitions multiple simultaneous sessions into distinct studio zones with top session filter pills; replaced generic glowing-dot status pills with Tofu stationery stamps across the app and GitHub Pages landing/tutorial site (`site/`).
 - **v0.28:** Cozy UI overhaul (v0.25.0): Herdr-inspired **Tofu Cat Lounge** (`CatLounge.svelte` with illustrated Day & Night Japanese studio backdrops in `web/public/lounge/` and live animated Tofu cats per agent on Home and inside Squads via `Lounge | Graph`), two-axis Home layout (`Co-Pilot` vs `Factory` segmented control + single unified `Solo / Squad / Blueprint` composer), single-row `TeamBar` with `⋯` overflow menu for board/edit/save/dock, flat hairline lists across `MemoryPanel`, `Inbox`, and `Automation`, and Task Graph dependency/verify badges on `Board`.
 
 - **v0.27:** Complete Tofu vNext roadmap — Fluidity, Real Orchestration, Overnight Factory, and Vanilla PWA Mobile (ADR 0031):
