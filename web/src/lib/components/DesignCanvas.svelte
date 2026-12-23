@@ -1032,16 +1032,20 @@
   }
   .fusen {
     font-size: 11px;
+    font-weight: 700;
     padding: 2px 7px;
-    border-radius: 2px 4px 4px 2px;
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
-    border-left: 3px solid var(--blue);
-    color: var(--fg);
+    border-radius: 3px;
+    background: color-mix(in srgb, var(--blue) 10%, var(--bg-raise));
+    border: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line));
+    border-bottom: 2px solid var(--blue);
+    color: var(--blue);
     white-space: nowrap;
   }
   .fusen.src {
-    border-left-color: var(--red);
+    background: color-mix(in srgb, var(--red) 9%, var(--bg-raise));
+    border-color: color-mix(in srgb, var(--red) 45%, var(--line));
+    border-bottom-color: var(--red);
+    color: var(--red);
     max-width: 220px;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1153,28 +1157,42 @@
     gap: 6px;
   }
   .chip {
+    --fold: var(--green);
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 10px;
-    border-radius: 2px 6px 6px 2px;
+    padding: 6px 14px 6px 10px;
+    border-radius: 3px 0 3px 3px;
     border: 1px solid var(--line);
-    border-left: 3px solid var(--green);
+    border-bottom: 2px solid var(--fold);
+    clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 0 100%);
     background: var(--bg);
     color: var(--fg);
     font-size: 12px;
     cursor: pointer;
     transition: border-color 120ms ease, background 120ms ease;
   }
+  .chip::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 8px;
+    height: 8px;
+    background: var(--fold);
+    clip-path: polygon(0 0, 0 100%, 100% 100%);
+    opacity: 0.85;
+  }
   .chip:hover {
     background: var(--bg-hover);
     border-color: var(--ink);
   }
   .chip.file {
-    border-left-color: var(--blue);
+    --fold: var(--blue);
   }
   .chip.muted-chip {
-    border-left-color: var(--muted);
+    --fold: var(--muted);
   }
   .launch-foot {
     padding-top: 6px;
@@ -1203,12 +1221,14 @@
     left: 50%;
     transform: translateX(-50%);
     z-index: 4;
-    padding: 4px 10px;
+    padding: 4px 13px 4px 10px;
     font-size: 11.5px;
+    font-weight: 700;
     background: var(--bg-raise);
     border: 1px solid var(--line);
-    border-left: 3px solid var(--blue);
-    border-radius: 2px 5px 5px 2px;
+    border-bottom: 2px solid var(--blue);
+    border-radius: 3px 0 3px 3px;
+    clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
   }
   .artboard-wrap {
     position: relative;
@@ -1317,8 +1337,8 @@
     align-items: center;
     gap: 6px;
     border: 1px solid var(--line);
-    border-left: 3px solid var(--red);
-    border-radius: 2px 6px 6px 2px;
+    border-bottom: 2px solid var(--red);
+    border-radius: 4px;
     padding: 4px 8px;
     background: var(--bg);
   }
@@ -1400,15 +1420,13 @@
     gap: 3px;
     font-size: 11px;
     color: var(--muted);
-    padding-left: 5px;
-    border-left: 2px solid transparent;
   }
   .prop.full {
     grid-column: 1 / -1;
   }
   .prop.mod {
-    border-left-color: var(--red);
-    color: var(--fg);
+    color: var(--red);
+    font-weight: 700;
   }
   .ctrl {
     display: flex;
@@ -1543,9 +1561,9 @@
   .q-chip {
     display: inline-flex;
     align-items: center;
-    border: 1px solid var(--line);
-    border-left: 3px solid var(--red);
-    border-radius: 2px 5px 5px 2px;
+    border: 1px solid color-mix(in srgb, var(--red) 42%, var(--line));
+    border-bottom: 2px solid var(--red);
+    border-radius: 4px;
     background: var(--bg);
     font-size: 11.5px;
   }

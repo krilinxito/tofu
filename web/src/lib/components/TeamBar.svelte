@@ -1349,11 +1349,11 @@
   .ask {
     margin-left: auto;
     padding: 1px 8px;
-    border-radius: 2px 5px 5px 2px;
-    border: 1px solid var(--line);
-    border-left: 3px solid var(--amber);
-    background: var(--bg-raise);
-    color: var(--fg);
+    border-radius: 3px;
+    border: 1px solid color-mix(in srgb, var(--amber) 48%, var(--line));
+    border-bottom: 2px solid var(--amber);
+    background: color-mix(in srgb, var(--amber) 9%, var(--bg-raise));
+    color: var(--amber);
     font-size: 11.5px;
     white-space: nowrap;
   }
@@ -1363,7 +1363,10 @@
     cursor: pointer;
   }
   .ask.remote-pill {
-    border-left-color: var(--blue);
+    border-color: color-mix(in srgb, var(--blue) 48%, var(--line));
+    border-bottom-color: var(--blue);
+    background: color-mix(in srgb, var(--blue) 9%, var(--bg-raise));
+    color: var(--blue);
   }
   .dev-pill {
     display: inline-flex;

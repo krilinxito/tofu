@@ -465,28 +465,15 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 14px 12px 14px 14px;
+    padding: 14px 12px;
     border: 0;
     border-bottom: 1px solid var(--line);
-    border-left: 3px solid transparent;
     border-radius: 0;
     background: transparent;
     transition: background 0.12s ease;
   }
   .card:hover {
     background: var(--bg-side);
-  }
-  .card.approval {
-    border-left-color: var(--amber);
-  }
-  .card.remote {
-    border-left-color: var(--ink);
-  }
-  .card.needs-input {
-    border-left-color: var(--amber);
-  }
-  .card.attention {
-    border-left-color: var(--green);
   }
   .chead {
     display: flex;
@@ -499,23 +486,34 @@
     align-items: center;
     gap: 4px;
     padding: 2px 8px;
-    border-radius: 2px 5px 5px 2px;
+    border-radius: 3px;
     border: 1px solid var(--line);
-    border-left: 3px solid var(--muted);
+    border-bottom: 2px solid var(--muted);
     background: var(--bg-raise);
     color: var(--fg);
-    font-size: 11.5px;
-    font-weight: 700;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.03em;
+    text-transform: uppercase;
   }
   .tag-approval,
   .tag-ask {
-    border-left-color: var(--amber);
+    border-color: color-mix(in srgb, var(--amber) 48%, var(--line));
+    border-bottom-color: var(--amber);
+    background: color-mix(in srgb, var(--amber) 10%, var(--bg-raise));
+    color: var(--amber);
   }
   .tag-remote {
-    border-left-color: var(--blue);
+    border-color: color-mix(in srgb, var(--blue) 48%, var(--line));
+    border-bottom-color: var(--blue);
+    background: color-mix(in srgb, var(--blue) 10%, var(--bg-raise));
+    color: var(--blue);
   }
   .tag-done {
-    border-left-color: var(--green);
+    border-color: color-mix(in srgb, var(--green) 48%, var(--line));
+    border-bottom-color: var(--green);
+    background: color-mix(in srgb, var(--green) 10%, var(--bg-raise));
+    color: var(--green);
   }
   .who {
     color: var(--fg);

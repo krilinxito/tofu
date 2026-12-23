@@ -3946,7 +3946,7 @@ dependencies = [
 
 [[package]]
 name = "tofu-desktop"
-version = "0.26.0"
+version = "0.26.1"
 dependencies = [
  "serde_json",
  "tauri",

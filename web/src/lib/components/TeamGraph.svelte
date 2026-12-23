@@ -603,23 +603,35 @@
     }
   }
   .epill {
+    --fold: var(--muted);
     position: absolute;
     z-index: 3;
     transform: translate(-50%, -50%);
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    max-width: 158px;
-    padding: 2px 7px;
-    border-radius: 2px 5px 5px 2px;
-    border-left: 3px solid var(--muted);
+    max-width: 162px;
+    padding: 2px 11px 2px 7px;
+    border-radius: 3px 0 3px 3px;
     border: 1px solid var(--line);
+    border-bottom: 2px solid var(--fold);
+    clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
     background: var(--bg-raise);
     font-size: 10px;
     font-weight: 700;
     white-space: nowrap;
-    box-shadow: 0 2px 6px #00000014;
     pointer-events: auto;
+  }
+  .epill::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 7px;
+    height: 7px;
+    background: var(--fold);
+    clip-path: polygon(0 0, 0 100%, 100% 100%);
+    opacity: 0.85;
   }
   .epill-text {
     overflow: hidden;
@@ -627,21 +639,21 @@
   }
   .epill-cnt {
     padding: 0 4px;
-    border-radius: 999px;
-    background: color-mix(in srgb, currentColor 15%, transparent);
+    border-radius: 3px;
+    background: color-mix(in srgb, currentColor 14%, transparent);
     font-size: 9.5px;
   }
   .epill.working {
-    border-color: color-mix(in srgb, var(--blue) 55%, var(--line));
+    --fold: var(--blue);
     color: var(--blue);
   }
   .epill.returning {
-    border-color: color-mix(in srgb, var(--green, #2f855a) 55%, var(--line));
-    color: var(--green, #2f855a);
+    --fold: var(--green);
+    color: var(--green);
   }
   .epill.approval,
   .epill.needs_input {
-    border-color: color-mix(in srgb, var(--amber) 60%, var(--line));
+    --fold: var(--amber);
     color: var(--amber);
   }
   .node {

@@ -1317,13 +1317,13 @@
     display: inline-flex;
     align-items: center;
     padding: 2px 8px;
-    border-radius: 2px 5px 5px 2px;
-    border: 1px solid var(--line);
-    border-left: 3px solid var(--amber);
-    background: var(--bg-raise);
-    color: var(--fg);
-    font-size: 12px;
-    font-weight: 650;
+    border-radius: 3px;
+    border: 1px solid color-mix(in srgb, var(--amber) 48%, var(--line));
+    border-bottom: 2px solid var(--amber);
+    background: color-mix(in srgb, var(--amber) 10%, var(--bg-raise));
+    color: var(--amber);
+    font-size: 11.5px;
+    font-weight: 700;
   }
   .fb-resume {
     height: 26px;
@@ -1556,13 +1556,13 @@
     gap: 5px;
     height: 28px;
     padding: 0 9px;
-    border-radius: 2px 6px 6px 2px;
-    border: 1px solid var(--line);
-    border-left: 3px solid var(--amber);
-    background: var(--bg-raise);
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, var(--amber) 48%, var(--line));
+    border-bottom: 2px solid var(--amber);
+    background: color-mix(in srgb, var(--amber) 9%, var(--bg-raise));
     color: var(--fg);
     font-size: 12px;
-    font-weight: 650;
+    font-weight: 700;
     cursor: pointer;
     flex: none;
     transition: background 120ms ease, border-color 120ms ease;
@@ -1572,7 +1572,8 @@
     border-color: var(--ink);
   }
   .mode-tab.factory {
-    border-left-color: var(--blue);
+    border-color: color-mix(in srgb, var(--blue) 52%, var(--line));
+    border-bottom-color: var(--blue);
     background: color-mix(in srgb, var(--blue) 12%, var(--bg-raise));
     color: var(--fg);
   }
@@ -1610,10 +1611,10 @@
   .mode-stamp {
     width: 30px;
     height: 30px;
-    border-radius: 6px;
-    border: 1px solid var(--line);
-    border-left: 3px solid var(--blue);
-    background: var(--bg-side);
+    border-radius: 5px;
+    border: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line));
+    border-bottom: 2px solid var(--blue);
+    background: color-mix(in srgb, var(--blue) 10%, var(--bg-side));
     color: var(--blue);
     display: inline-flex;
     align-items: center;

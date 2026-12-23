@@ -398,21 +398,26 @@
     align-items: center;
     gap: 4px;
     padding: 1px 7px;
-    border-radius: 2px 5px 5px 2px;
+    border-radius: 3px;
     border: 1px solid var(--line);
-    border-left: 3px solid var(--muted);
+    border-bottom: 2px solid var(--muted);
     background: var(--bg-raise);
     font-size: 11.5px;
     font-weight: 650;
   }
   .tag.live {
-    border-left-color: var(--blue);
+    border-color: color-mix(in srgb, var(--blue) 45%, var(--line));
+    border-bottom-color: var(--blue);
+    background: color-mix(in srgb, var(--blue) 9%, var(--bg-raise));
+    color: var(--blue);
   }
   .tag.live .dot {
     display: none;
   }
   .tag.blocked {
-    border-left-color: var(--red);
+    border-color: color-mix(in srgb, var(--red) 45%, var(--line));
+    border-bottom-color: var(--red);
+    background: color-mix(in srgb, var(--red) 9%, var(--bg-raise));
     color: var(--red);
   }
   .empty {

@@ -1,6 +1,6 @@
 /* Tofu: Hobonichi Techo / Japanese stationery aesthetic. Tomoe River cream
-   paper (day) & cool midnight slate paper (night), sumi ink outlines, muted
-   aizome/matcha/ochre/hanko pigments, fusen index tabs, dividers over boxes. */
+   paper (day) & neutral marengo/graphite charcoal (night), sumi ink outlines,
+   muted aizome/matcha/ochre/hanko pigments, editorial stamps, dividers over boxes. */
 
 @import '@fontsource-variable/nunito';
 
@@ -38,48 +38,48 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme='light']) {
-    --bg: #1a1e27; /* cool midnight slate paper */
-    --bg-side: #141820;
-    --bg-raise: #212632;
-    --bg-hover: #282e3c;
-    --bg-active: #313849;
-    --fg: #ece8e0;
-    --fg-soft: #b8b5ae;
-    --muted: #818694;
-    --line: #2d3342;
-    --ink: #ece8e0;
-    --accent-soft: #ece8e012;
+    --bg: #171718; /* marengo charcoal */
+    --bg-side: #111112; /* dark graphite */
+    --bg-raise: #1f1f21; /* lead grey / plomo */
+    --bg-hover: #27272a;
+    --bg-active: #303034;
+    --fg: #eceae5;
+    --fg-soft: #b6b4ae;
+    --muted: #84848a;
+    --line: #2c2c30;
+    --ink: #eceae5;
+    --accent-soft: #eceae512;
     --blue: #7fa6cb;
     --amber: #d4a65e;
     --red: #da7868;
     --green: #82b086;
-    --grid: rgba(236, 232, 224, 0.036);
+    --grid: rgba(236, 234, 229, 0.032);
     --shadow: 0 14px 36px #0008, 0 2px 6px #0006;
-    --term-bg: #161a22;
-    --term-fg: #e6e3dc;
+    --term-bg: #141415;
+    --term-fg: #e8e6e1;
     color-scheme: dark;
   }
 }
 :root[data-theme='dark'] {
-  --bg: #1a1e27;
-  --bg-side: #141820;
-  --bg-raise: #212632;
-  --bg-hover: #282e3c;
-  --bg-active: #313849;
-  --fg: #ece8e0;
-  --fg-soft: #b8b5ae;
-  --muted: #818694;
-  --line: #2d3342;
-  --ink: #ece8e0;
-  --accent-soft: #ece8e012;
+  --bg: #171718;
+  --bg-side: #111112;
+  --bg-raise: #1f1f21;
+  --bg-hover: #27272a;
+  --bg-active: #303034;
+  --fg: #eceae5;
+  --fg-soft: #b6b4ae;
+  --muted: #84848a;
+  --line: #2c2c30;
+  --ink: #eceae5;
+  --accent-soft: #eceae512;
   --blue: #7fa6cb;
   --amber: #d4a65e;
   --red: #da7868;
   --green: #82b086;
-  --grid: rgba(236, 232, 224, 0.036);
+  --grid: rgba(236, 234, 229, 0.032);
   --shadow: 0 14px 36px #0008, 0 2px 6px #0006;
-  --term-bg: #161a22;
-  --term-fg: #e6e3dc;
+  --term-bg: #141415;
+  --term-fg: #e8e6e1;
   color-scheme: dark;
 }
 

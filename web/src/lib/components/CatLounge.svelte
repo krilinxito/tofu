@@ -319,7 +319,7 @@
             <Cat mood={p.walking ? 'walking' : c.mood} size={catSize} />
           </span>
           <span class="tag">
-            <AgentIcon kind={c.kind} size={11} />
+            <AgentIcon kind={c.kind} size={13} />
             <span class="tname">{c.label}</span>
             {#if c.sublabel && !compact && zones.length <= 1}<span class="tsub">{c.sublabel}</span>{/if}
           </span>
@@ -348,7 +348,7 @@
             <Cat mood={night ? 'night' : i === 0 ? 'conductor' : 'coding'} size={compact ? 50 : 58} />
           </span>
           <span class="tag">
-            <AgentIcon kind={pk.kind} size={11} />
+            <AgentIcon kind={pk.kind} size={13} />
             <span class="tname">{pk.role}</span>
           </span>
         </div>
@@ -452,46 +452,62 @@
   .status-stamp,
   .scene-btn {
     pointer-events: auto;
+    --fold: #8c8378;
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 6px;
     height: 26px;
-    padding: 0 9px;
-    border-radius: 2px 5px 5px 2px;
+    padding: 0 13px 0 9px;
+    border-radius: 3px 0 3px 3px;
     font-size: 12px;
     font-weight: 700;
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
-    background: rgba(255, 253, 250, 0.92);
+    background: rgba(255, 253, 250, 0.94);
     color: #262322;
     border: 1px solid rgba(38, 35, 34, 0.16);
-    border-left: 3px solid #8c8378;
-    box-shadow: 0 1px 0 rgba(38, 35, 34, 0.06);
+    border-bottom: 2px solid var(--fold);
+    clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
+  }
+  .status-stamp::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 7px;
+    height: 7px;
+    background: var(--fold);
+    clip-path: polygon(0 0, 0 100%, 100% 100%);
+    opacity: 0.85;
   }
   .status-stamp.live {
-    border-left-color: #557e58;
+    --fold: #557e58;
   }
   .status-stamp.ask {
-    border-left-color: #b84a39;
+    --fold: #b84a39;
   }
   .scene-btn {
     border-radius: 5px;
-    border-left-width: 1px;
+    padding: 0 9px;
+    border-bottom-width: 1px;
+    clip-path: none;
     cursor: pointer;
     flex: none;
     transition: transform 0.12s ease;
   }
   .lounge.night .status-stamp,
   .lounge.night .scene-btn {
-    background: rgba(24, 30, 44, 0.88);
-    color: #ece8e0;
-    border-color: rgba(236, 232, 224, 0.16);
+    --fold: #84848a;
+    background: rgba(23, 24, 28, 0.9);
+    color: #eceae5;
+    border-color: rgba(236, 234, 229, 0.16);
   }
   .lounge.night .status-stamp.live {
-    border-left-color: #82b086;
+    --fold: #82b086;
   }
   .lounge.night .status-stamp.ask {
-    border-left-color: #da7868;
+    --fold: #da7868;
   }
   .stamp-mark {
     display: none;
@@ -536,8 +552,8 @@
     color: #fbf8f2;
   }
   .lounge.night .sf.on {
-    background: #ece8e0;
-    color: #1a1e27;
+    background: #eceae5;
+    color: #171718;
   }
 
   /* Multi-session zone dividers & Hobonichi index tags */
@@ -558,6 +574,7 @@
     border-left-color: rgba(236, 232, 224, 0.14);
   }
   .zone-pill {
+    --fold: #8c8378;
     pointer-events: auto;
     position: absolute;
     bottom: 7px;
@@ -565,12 +582,13 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    height: 21px;
-    padding: 0 8px;
-    border-radius: 2px 5px 5px 2px;
+    height: 22px;
+    padding: 0 12px 0 8px;
+    border-radius: 3px 0 3px 3px;
     border: 1px solid rgba(38, 35, 34, 0.16);
-    border-left: 3px solid #8c8378;
-    background: rgba(255, 253, 250, 0.92);
+    border-bottom: 2px solid var(--fold);
+    clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
+    background: rgba(255, 253, 250, 0.94);
     color: #5c554d;
     font-size: 10.5px;
     font-weight: 700;
@@ -578,25 +596,35 @@
     max-width: 164px;
     overflow: hidden;
     text-overflow: ellipsis;
-    box-shadow: 0 1px 0 rgba(38, 35, 34, 0.05);
+  }
+  .zone-pill::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 7px;
+    height: 7px;
+    background: var(--fold);
+    clip-path: polygon(0 0, 0 100%, 100% 100%);
+    opacity: 0.85;
   }
   .zone-pill:hover {
     color: #262322;
     border-color: #262322;
   }
   .lounge.night .zone-pill {
-    background: rgba(24, 30, 44, 0.88);
-    color: #b8b5ae;
-    border-color: rgba(236, 232, 224, 0.16);
-    border-left-color: #7fa6cb;
+    --fold: #7fa6cb;
+    background: rgba(23, 24, 28, 0.9);
+    color: #b6b4ae;
+    border-color: rgba(236, 234, 229, 0.16);
   }
   .zone-pill.urgent {
-    border-left-color: #b84a39;
+    --fold: #b84a39;
     color: #262322;
   }
   .lounge.night .zone-pill.urgent {
-    border-left-color: #da7868;
-    color: #ece8e0;
+    --fold: #da7868;
+    color: #eceae5;
   }
 
   /* Subtle continuous Hobonichi graphite lines — zero dashed arrows, zero neon glow */
@@ -646,38 +674,50 @@
     z-index: 88;
     pointer-events: none;
   }
-  /* Fusen paper strip labels along graphite lines */
+  /* Origami folded-corner paper slips along graphite lines */
   .elabel {
+    --fold: #8c8378;
     position: absolute;
     transform: translate(-50%, -50%);
-    padding: 2px 7px;
-    border-radius: 2px 5px 5px 2px;
+    padding: 2px 11px 2px 7px;
+    border-radius: 3px 0 3px 3px;
     font-size: 10.5px;
     font-weight: 750;
     white-space: nowrap;
-    max-width: 136px;
+    max-width: 140px;
     overflow: hidden;
     text-overflow: ellipsis;
-    background: rgba(255, 253, 250, 0.96);
-    border: 1px solid rgba(38, 35, 34, 0.16);
-    border-left: 3px solid #8c8378;
+    background: rgba(255, 253, 248, 0.96);
+    border: 1px solid rgba(38, 35, 34, 0.18);
+    border-bottom: 2px solid var(--fold);
+    clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
     color: #262322;
-    box-shadow: 0 1px 0 rgba(38, 35, 34, 0.06);
+  }
+  .elabel::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 7px;
+    height: 7px;
+    background: var(--fold);
+    clip-path: polygon(0 0, 0 100%, 100% 100%);
+    opacity: 0.85;
   }
   .lounge.night .elabel {
-    background: rgba(24, 30, 44, 0.94);
-    border-color: rgba(236, 232, 224, 0.18);
-    color: #ece8e0;
+    background: rgba(23, 24, 28, 0.94);
+    border-color: rgba(236, 234, 229, 0.18);
+    color: #eceae5;
   }
   .elabel.working {
-    border-left-color: var(--blue);
+    --fold: var(--blue);
   }
   .elabel.returning {
-    border-left-color: var(--green);
+    --fold: var(--green);
   }
   .elabel.approval,
   .elabel.needs_input {
-    border-left-color: var(--red);
+    --fold: var(--red);
   }
 
   /* Cats */
@@ -728,41 +768,54 @@
     transform: scaleX(-1);
   }
 
-  /* Fusen speech tabs on cats */
+  /* Origami folded-corner speech slips on cats */
   .bubble {
+    --fold: #8c8378;
+    position: relative;
     font-size: 10.5px;
     font-weight: 750;
     line-height: 1.25;
-    padding: 2px 7px;
-    border-radius: 2px 5px 5px 2px;
+    padding: 2px 11px 2px 7px;
+    border-radius: 3px 0 3px 3px;
     white-space: nowrap;
-    max-width: 138px;
+    max-width: 142px;
     overflow: hidden;
     text-overflow: ellipsis;
-    background: rgba(255, 253, 250, 0.96);
+    background: rgba(255, 253, 248, 0.96);
     color: #262322;
-    border: 1px solid rgba(38, 35, 34, 0.16);
-    border-left: 3px solid #8c8378;
-    box-shadow: 0 1px 0 rgba(38, 35, 34, 0.06);
-    margin-bottom: -4px;
+    border: 1px solid rgba(38, 35, 34, 0.18);
+    border-bottom: 2px solid var(--fold);
+    clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
+    margin-bottom: -3px;
     z-index: 2;
   }
+  .bubble::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 7px;
+    height: 7px;
+    background: var(--fold);
+    clip-path: polygon(0 0, 0 100%, 100% 100%);
+    opacity: 0.85;
+  }
   .lounge.night .bubble {
-    background: rgba(24, 30, 44, 0.94);
-    color: #ece8e0;
-    border-color: rgba(236, 232, 224, 0.18);
+    background: rgba(23, 24, 28, 0.94);
+    color: #eceae5;
+    border-color: rgba(236, 234, 229, 0.18);
   }
   .bubble.work {
-    border-left-color: var(--blue);
+    --fold: var(--blue);
   }
   .bubble.ask {
-    border-left-color: var(--amber);
+    --fold: var(--amber);
   }
   .bubble.err {
-    border-left-color: var(--red);
+    --fold: var(--red);
   }
   .bubble.done {
-    border-left-color: var(--green);
+    --fold: var(--green);
   }
   .bubble.rest {
     opacity: 0.88;

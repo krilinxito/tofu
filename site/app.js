@@ -1,6 +1,6 @@
 (() => {
   const REPO = 'krilinxito/tofu'
-  const FALLBACK_VERSION = '0.26.0'
+  const FALLBACK_VERSION = '0.26.1'
 
   // Bilingual copy (English + Spanish) so both global users and Spanish speakers feel at home.
   const ES = {
@@ -91,7 +91,7 @@
     'tut.s1d':
       'Asegúrate de tener <a href="https://git-scm.com/download/win" target="_blank" rel="noopener">Git for Windows</a> y al menos un CLI de agente logueado (Claude Code, Antigravity <code>agy</code>, OpenCode o Codex). Luego instala <strong>psmux</strong> (el multiplexor que mantiene vivas tus sesiones) y ejecuta el instalador de Tofu:',
     'tut.s1tip':
-      'Luego ejecuta <code class="win-exe-name">Tofu_0.26.0_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
+      'Luego ejecuta <code class="win-exe-name">Tofu_0.26.1_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
     'tut.s2t': 'Conecta los hooks solo-lectura y el skill integrado',
     'tut.s2d':
       'Ejecuta <code>tofu integrate</code> una sola vez para que Claude Code y Antigravity reporten su estado en vivo, medidores de cuota y reciban el skill oficial <code>tofu</code>. Tus configs previos se respaldan en <code>*.tofu.bak</code>.',

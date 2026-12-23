@@ -362,15 +362,16 @@
     gap: 6px;
   }
   .tag {
-    font-size: 10.5px;
-    font-weight: 750;
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
     text-transform: uppercase;
     padding: 1px 6px;
-    border-radius: 2px 4px 4px 2px;
-    border: 1px solid var(--line);
-    border-left: 3px solid var(--blue);
-    background: var(--bg-raise);
-    color: var(--fg-soft);
+    border-radius: 3px;
+    border: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line));
+    border-bottom: 2px solid var(--blue);
+    background: color-mix(in srgb, var(--blue) 9%, var(--bg-raise));
+    color: var(--blue);
   }
   .ctitle {
     flex: 1;
