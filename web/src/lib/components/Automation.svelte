@@ -770,20 +770,24 @@
   .cards {
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 0;
   }
   .card {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 14px 16px;
-    border: 1px solid var(--line);
-    border-radius: 14px;
-    background: var(--bg-raise);
-    transition: border-color 0.12s, opacity 0.12s;
+    padding: 14px 10px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 0;
+    background: transparent;
+    transition: background 0.12s, opacity 0.12s;
+  }
+  .card:first-child {
+    border-top: 1px solid var(--line);
   }
   .card:hover {
-    border-color: var(--muted);
+    background: var(--bg-side);
   }
   .card.disabled {
     opacity: 0.72;
@@ -850,11 +854,11 @@
   }
   .prompt-preview {
     margin: 0;
-    padding: 8px 10px;
-    border-radius: 10px;
-    background: var(--bg-side);
+    padding: 2px 0 2px 10px;
+    border-left: 2px solid var(--line);
+    background: transparent;
     color: var(--fg-soft);
-    font-size: 12.5px;
+    font-size: 13px;
     line-height: 1.45;
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -869,8 +873,7 @@
     justify-content: space-between;
     flex-wrap: wrap;
     gap: 8px;
-    padding-top: 4px;
-    border-top: 1px solid var(--line);
+    padding-top: 2px;
   }
   .last-run {
     display: flex;

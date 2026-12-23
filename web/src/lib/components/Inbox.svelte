@@ -459,28 +459,34 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 10px;
+    border-top: 1px solid var(--line);
   }
   .card {
     display: flex;
     flex-direction: column;
     gap: 8px;
-    padding: 12px 14px;
-    border: var(--stroke) solid var(--line);
-    border-radius: 14px;
-    background: var(--bg-raise);
+    padding: 14px 12px 14px 14px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-left: 3px solid transparent;
+    border-radius: 0;
+    background: transparent;
+    transition: background 0.12s ease;
+  }
+  .card:hover {
+    background: var(--bg-side);
   }
   .card.approval {
-    border-color: var(--amber);
+    border-left-color: var(--amber);
   }
   .card.remote {
-    border-color: var(--ink);
+    border-left-color: var(--ink);
   }
   .card.needs-input {
-    border-color: color-mix(in srgb, var(--amber) 70%, var(--line));
+    border-left-color: var(--amber);
   }
   .card.attention {
-    border-color: color-mix(in srgb, var(--green) 60%, var(--line));
+    border-left-color: var(--green);
   }
   .chead {
     display: flex;
@@ -565,15 +571,16 @@
   }
   .preview {
     margin: 0;
-    padding: 8px 10px;
+    padding: 2px 0 2px 10px;
     max-height: 150px;
     overflow: auto;
     white-space: pre-wrap;
     word-break: break-word;
-    border-radius: 10px;
-    background: var(--bg);
+    border-left: 2px solid var(--line);
+    background: transparent;
     color: var(--fg);
-    font-size: 13px;
+    font-size: 13.5px;
+    line-height: 1.5;
   }
   .task-edit {
     height: auto;

@@ -161,8 +161,12 @@
                 <span class="t">{c.title}</span>
                 {#if c.body}<span class="b muted">{c.body}</span>{/if}
                 <span class="tags">
+                  {#if c.role}<span class="tag">{c.role}</span>{/if}
+                  {#if c.depends_on?.length}<span class="tag mono" title="Depends on: {c.depends_on.join(', ')}">← {c.depends_on.join(', ')}</span>{/if}
+                  {#if c.verify_cmd}<span class="tag mono" title="Verification gate: {c.verify_cmd}">✓ {c.verify_cmd}</span>{/if}
                   {#if c.milestone}<span class="tag">{c.milestone}</span>{/if}
                   {#if c.branch}<span class="tag mono"><Icon name="git-branch" size={11} /> {c.branch.replace(/^tofu\//, '')}</span>{/if}
+                  {#if c.blocked_reason}<span class="tag blocked" title={c.blocked_reason}>blocked</span>{/if}
                   {#if s}<span class="tag live"><span class="dot"></span> session</span>
                   {:else if c.device && c.device !== dev.name}<span class="tag muted">on {c.device}</span>{/if}
                 </span>
@@ -332,7 +336,7 @@
     flex-direction: column;
     min-height: 0;
     border-radius: 14px;
-    background: var(--bg-hover);
+    background: var(--bg-side);
     transition: box-shadow 0.12s;
   }
   .col.over {
@@ -404,6 +408,10 @@
     height: 6px;
     border-radius: 50%;
     background: var(--blue);
+  }
+  .tag.blocked {
+    background: color-mix(in srgb, var(--red) 15%, transparent);
+    color: var(--red);
   }
   .empty {
     display: flex;

@@ -9,6 +9,7 @@
   import { canClear } from '../clear'
   import type { Agent, Handoff, Member, Session, Tokens } from '../types'
   import AgentIcon from './AgentIcon.svelte'
+  import CatLounge from './CatLounge.svelte'
   import ContextMeter from './ContextMeter.svelte'
   import Dot from './Dot.svelte'
   import Icon from './Icon.svelte'
@@ -55,6 +56,7 @@
   const approving = (role: string) => waiting.filter((h) => h.role === role).length
 
   let boardOpen = $state(false)
+  let menuOpen = $state(false)
   let noteDraft = $state('')
   let noteBusy = $state(false)
   let pausing = $state(false)
@@ -494,9 +496,38 @@
       <button class="ask remote-pill btn-pill" title="Show remote handoffs" onclick={focusAlerts}>{remoteOpen.length} remote</button>
     {/if}
 
+    <div class="view-seg" role="tablist" aria-label="Team view">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={open && teamLayout.view === 'lounge'}
+        class:on={open && teamLayout.view === 'lounge'}
+        title="Cozy Cat Lounge view of your squad"
+        onclick={() => {
+          if (app.narrow) mobileOpen = true
+          teamLayout.view = 'lounge'
+        }}
+      >
+        Lounge
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={open && teamLayout.view === 'graph'}
+        class:on={open && teamLayout.view === 'graph'}
+        title="Technical org chart & handoff flow graph"
+        onclick={() => {
+          if (app.narrow) mobileOpen = true
+          teamLayout.view = 'graph'
+        }}
+      >
+        Graph
+      </button>
+    </div>
+
     {#if !s.ended_at}
       <button
-        class="edit-btn"
+        class="ghost-btn"
         class:pause-on={paused}
         title={paused
           ? 'Resume orchestra flow (releases held tasks and waiters)'
@@ -509,69 +540,90 @@
       </button>
     {/if}
 
-    {#if !app.narrow}
+    <div class="more-wrap">
       <button
-        class="edit-btn"
-        class:active={open && teamLayout.showGraph}
-        title="Show or hide node graph"
-        onclick={() => {
-          if (!open) {
-            teamLayout.open = true
-            teamLayout.showGraph = true
-          } else {
-            teamLayout.showGraph = !teamLayout.showGraph
-          }
-        }}
+        class="ghost-btn icon-only"
+        class:active={menuOpen || boardOpen}
+        title="Team options, shared board & layout"
+        aria-expanded={menuOpen}
+        onclick={() => (menuOpen = !menuOpen)}
       >
-        Graph
+        <Icon name="ellipsis" size={14} />
       </button>
-    {/if}
-
-    <button
-      class="edit-btn"
-      class:active={boardOpen || notes.length > 0}
-      title="Shared team board (notes, contracts, asset paths)"
-      onclick={() => {
-        if (app.narrow) mobileOpen = true
-        else teamLayout.open = true
-        boardOpen = !boardOpen
-      }}
-    >
-      Board{#if notes.length} ({notes.length}){/if}
-    </button>
-    <button
-      class="edit-btn"
-      title="Save this workflow as a reusable blueprint"
-      disabled={dev.online === false || savingBlueprint}
-      onclick={saveSessionBlueprint}
-    >
-      <Icon name="workflow" size={12} /> Save blueprint
-    </button>
-    <button class="edit-btn" title="Edit team roles and org chart" disabled={dev.online === false} onclick={openEditTeam}>
-      <Icon name="pencil" size={12} /> Edit team
-    </button>
-    {#if team.temporary}
-      <button class="edit-btn danger-pill" title="Stop temporary workers and return to solo mode" disabled={dev.online === false || disbanding} onclick={disbandTeam}>
-        <Icon name="x" size={12} /> {disbanding ? 'Disbanding…' : 'Disband'}
-      </button>
-    {/if}
-
-    {#if !app.narrow}
-      <div class="dock-seg" role="group" aria-label="Team panel position">
-        <button class:on={dock === 'top'} title="Dock at top" onclick={() => (teamLayout.dock = 'top')}>
-          <Icon name="panel-top" size={12} />
-        </button>
-        <button class:on={dock === 'left'} title="Dock on left" onclick={() => (teamLayout.dock = 'left')}>
-          <Icon name="panel-left" size={12} />
-        </button>
-        <button class:on={dock === 'right'} title="Dock on right" onclick={() => (teamLayout.dock = 'right')}>
-          <Icon name="panel-right" size={12} />
-        </button>
-        <button class:on={dock === 'float'} title="Pop out as movable floating panel" onclick={() => (teamLayout.dock = 'float')}>
-          <Icon name="picture-in-picture-2" size={12} />
-        </button>
-      </div>
-    {/if}
+      {#if menuOpen}
+        <button class="menu-backdrop" aria-label="Close team menu" onclick={() => (menuOpen = false)}></button>
+        <div class="tmenu surface" role="menu">
+          <button
+            role="menuitem"
+            onclick={() => {
+              menuOpen = false
+              if (app.narrow) mobileOpen = true
+              else teamLayout.open = true
+              boardOpen = !boardOpen
+            }}
+          >
+            <Icon name="list-checks" size={13} />
+            <span>{boardOpen ? 'Hide shared board' : 'Shared board'}{#if notes.length} ({notes.length}){/if}</span>
+          </button>
+          <button
+            role="menuitem"
+            disabled={dev.online === false}
+            onclick={() => {
+              menuOpen = false
+              openEditTeam()
+            }}
+          >
+            <Icon name="pencil" size={13} />
+            <span>Edit team &amp; roles</span>
+          </button>
+          <button
+            role="menuitem"
+            disabled={dev.online === false || savingBlueprint}
+            onclick={() => {
+              menuOpen = false
+              saveSessionBlueprint()
+            }}
+          >
+            <Icon name="workflow" size={13} />
+            <span>Save as blueprint</span>
+          </button>
+          {#if team.temporary}
+            <button
+              role="menuitem"
+              class="danger-item"
+              disabled={dev.online === false || disbanding}
+              onclick={() => {
+                menuOpen = false
+                disbandTeam()
+              }}
+            >
+              <Icon name="x" size={13} />
+              <span>{disbanding ? 'Disbanding…' : 'Disband temporary team'}</span>
+            </button>
+          {/if}
+          {#if !app.narrow}
+            <div class="tmenu-sep"></div>
+            <div class="tmenu-dock">
+              <span class="muted small">Dock</span>
+              <div class="dock-seg" role="group" aria-label="Team panel position">
+                <button class:on={dock === 'top'} title="Dock at top" onclick={() => ((teamLayout.dock = 'top'), (menuOpen = false))}>
+                  <Icon name="panel-top" size={12} />
+                </button>
+                <button class:on={dock === 'left'} title="Dock on left" onclick={() => ((teamLayout.dock = 'left'), (menuOpen = false))}>
+                  <Icon name="panel-left" size={12} />
+                </button>
+                <button class:on={dock === 'right'} title="Dock on right" onclick={() => ((teamLayout.dock = 'right'), (menuOpen = false))}>
+                  <Icon name="panel-right" size={12} />
+                </button>
+                <button class:on={dock === 'float'} title="Pop out as movable floating panel" onclick={() => ((teamLayout.dock = 'float'), (menuOpen = false))}>
+                  <Icon name="picture-in-picture-2" size={12} />
+                </button>
+              </div>
+            </div>
+          {/if}
+        </div>
+      {/if}
+    </div>
   </div>
 
   {#if paused}
@@ -590,7 +642,19 @@
 
   {#if open}
     <div class="tcontent scroll">
-      {#if app.narrow}
+      {#if teamLayout.view === 'lounge'}
+        <div class="lounge-wrap">
+          <CatLounge
+            sources={[{ device: dev.url, session: s }]}
+            night={!!s.factory?.enabled}
+            singleSession
+            compact
+            emptyMood="conductor"
+            emptyLine="Squad standing by"
+            onselect={(_d, _s, agentId) => agentId && onselect(agentId)}
+          />
+        </div>
+      {:else if app.narrow}
         <ul class="list" aria-label="Team chart">
           {#each inOrder(chart) as { m, depth } (m.role)}
             <li style:padding-left="{depth * 14}px">
@@ -827,8 +891,116 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 4px 6px;
-    padding: 3px 10px 3px 4px;
+    padding: 4px 10px 4px 6px;
     border-bottom: 1px solid transparent;
+  }
+  .lounge-wrap {
+    padding: 8px 12px 6px;
+  }
+  .view-seg {
+    display: inline-flex;
+    padding: 2px;
+    border-radius: 999px;
+    background: var(--bg-side);
+    border: 1px solid var(--line);
+    gap: 2px;
+  }
+  .view-seg button {
+    height: 22px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--fg-soft);
+    font-size: 11.5px;
+    font-weight: 750;
+  }
+  .view-seg button.on {
+    background: var(--bg-raise);
+    color: var(--fg);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  }
+  .ghost-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    height: 26px;
+    padding: 0 8px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--fg-soft);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .ghost-btn:hover:not(:disabled),
+  .ghost-btn.active {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .ghost-btn.icon-only {
+    width: 26px;
+    padding: 0;
+    justify-content: center;
+  }
+  .ghost-btn.pause-on {
+    background: color-mix(in srgb, var(--amber) 18%, transparent);
+    color: var(--amber);
+  }
+  .more-wrap {
+    position: relative;
+  }
+  .menu-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    border: 0;
+    background: transparent;
+    cursor: default;
+  }
+  .tmenu {
+    position: absolute;
+    right: 0;
+    top: 30px;
+    z-index: 31;
+    min-width: 210px;
+    padding: 6px;
+    border-radius: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .tmenu > button {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    color: var(--fg);
+    font-size: 12.5px;
+    font-weight: 650;
+    text-align: left;
+  }
+  .tmenu > button:hover:not(:disabled) {
+    background: var(--bg-hover);
+  }
+  .tmenu > button.danger-item {
+    color: var(--red);
+  }
+  .tmenu-sep {
+    height: 1px;
+    background: var(--line);
+    margin: 4px 6px;
+  }
+  .tmenu-dock {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 4px 8px;
+    gap: 8px;
   }
   .team.open .head-row,
   .team.paused .head-row {

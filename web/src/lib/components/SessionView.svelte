@@ -1031,9 +1031,9 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 10px;
-    padding: 6px 14px;
+    padding: 5px 14px;
     border-bottom: 1px solid var(--line);
-    background: color-mix(in srgb, var(--amber) 10%, var(--bg));
+    background: var(--bg-side);
     font-size: 12.5px;
     flex: none;
   }

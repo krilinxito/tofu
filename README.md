@@ -42,15 +42,26 @@ Tofu keeps your workflow simple with **four building blocks** that work together
 
 | Building block | What it is for | Example |
 |---|---|---|
-| **Solo & Quick Start** | Prompt-first Home composer with 1-click worktree toggle, Claude & Antigravity permission modes, message queue while working, `Alt+↑` edit, and desktop Split View. | Fix a bug with Claude Code while keeping a Git Bash shell or second agent side by side. |
+| **Tofu Cat Lounge & Quick Start** | Cozy living studio on Home (and inside any Squad via **Lounge \| Graph**) where every live agent appears as a real animated Tofu cat coding, directing, resting, or calling for you — click any cat to jump straight in. Below it, one clean two-axis composer separates **Co-Pilot (Day)** vs **Factory (Night)** from **Solo / Squad / Blueprint**. | Watch Claude and Gemini Neon work side by side in the sunlit studio, or flip to **Factory** to watch the room shift into a moonlit night studio with Sleep Safe caps. |
 | **Squads, Role Presets & Blueprints** | Multi-agent teams (from 1-click **Design + Code** Quick Squads up to 16-role org charts) with built-in & custom reusable **Role Presets**, live **Split View**, 1-click **"Send to `<role>`"** handoffs, async **Mailbox** (`tofu team msg/inbox`), and **SQLite FTS5 Project Memory** (`tofu mem`). | Claude Sonnet designs & reviews on the left while Gemini Neon Medium codes in parallel on the right — sharing decisions via `tofu mem` without copy-paste. |
 | **Factory Mode (Overnight)** | Toggle **Factory (Night)** on Solo or Squad sessions: isolated git worktrees, executable **Task Graph** over `.tofu/cards` (`tofu tasks`) with local **Verification Gates** (tests/build), **Quiet Night** (0 spam, 1 morning summary), **Sleep Safe** 5-hour quota caps (`Claude ≤ 65%`, `Neon ≤ 80%`), automatic **Provider Failover** (if one provider hits its 5h cap, active roles on other providers keep advancing independent tasks while the paused role waits cleanly), and a **Morning Report** banner with 1-click **Resume** once the 5h window resets. | Queue 5 cards before bed with `pnpm test` as the verification gate, cap 5h spend, let Neon keep shipping if Claude hits its cap, and wake up to reviewed diffs ready to merge. |
 | **Native Skills & Quick Prompts** | Create reusable `/prompts` in 5 seconds via **Quick prompt** (or design full `SKILL.md` workflows interactively with **`+ Create skill`**), optionally wired to spin up a **temporary Blueprint orchestra** on demand. | Save `/review-diff` directly to Claude & Antigravity, or say *"prepare the PR"* to spin up your PR Review blueprint temporarily and disband when done. |
 | **Crons & Local MCP** | Scheduled Solo or Blueprint runs while the PC is on, plus a zero-dep stdio **`tofu mcp`** server exposing memory, tasks, and mailbox natively to any agent. | Weekday 09:00 repo health check in a fresh worktree, or `claude mcp add tofu -- tofu mcp` for frictionless tool calls without Bash quoting. |
 
-<p align="center">
-  <img src="docs/screenshots/home-quick.png" alt="Tofu prompt-first Home composer with 1-click Design + Code Quick Squad and Co-Pilot / Factory mode switch" width="100%" />
-</p>
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/home-quick.png" alt="Tofu Cat Lounge in Co-Pilot Day mode with live agents and clean composer" width="100%" /><br />
+        <sub><b>Co-Pilot (Day Studio) — live agents in the Tofu Cat Lounge</b></sub>
+      </td>
+      <td align="center" width="50%">
+        <img src="docs/screenshots/home-factory.png" alt="Tofu Cat Lounge in Factory Night mode with moonlit lantern and Sleep Safe caps" width="100%" /><br />
+        <sub><b>Factory (Night Studio) — verification gate &amp; Sleep Safe 5h caps</b></sub>
+      </td>
+    </tr>
+  </table>
+</div>
 
 ---
 

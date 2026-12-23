@@ -3,6 +3,7 @@
 // and the position of the floating approvals/notifications card.
 
 export type TeamDock = 'top' | 'left' | 'right' | 'float'
+export type TeamView = 'lounge' | 'graph'
 
 export interface FloatRect {
   x: number
@@ -20,6 +21,7 @@ interface StoredLayout {
   dock: TeamDock
   open: boolean
   showGraph: boolean
+  view: TeamView
   floatRect: FloatRect
   alertsPos: Point | null
   alertsCollapsed: boolean
@@ -51,6 +53,7 @@ function load(): StoredLayout {
     dock: 'top',
     open: true,
     showGraph: true,
+    view: 'lounge',
     floatRect: { ...DEFAULT_FLOAT },
     alertsPos: null,
     alertsCollapsed: false,
@@ -61,6 +64,7 @@ function load(): StoredLayout {
     const dock = VALID_DOCKS.has(raw.dock as TeamDock) ? (raw.dock as TeamDock) : fallback.dock
     const open = typeof raw.open === 'boolean' ? raw.open : fallback.open
     const showGraph = typeof raw.showGraph === 'boolean' ? raw.showGraph : fallback.showGraph
+    const view: TeamView = raw.view === 'graph' || raw.view === 'lounge' ? raw.view : fallback.view
     const fr = raw.floatRect
     const floatRect =
       fr && typeof fr.x === 'number' && typeof fr.y === 'number' && typeof fr.w === 'number' && typeof fr.h === 'number'
@@ -69,7 +73,7 @@ function load(): StoredLayout {
     const ap = raw.alertsPos
     const alertsPos = ap && typeof ap.x === 'number' && typeof ap.y === 'number' ? { x: ap.x, y: ap.y } : null
     const alertsCollapsed = typeof raw.alertsCollapsed === 'boolean' ? raw.alertsCollapsed : false
-    return { dock, open, showGraph, floatRect, alertsPos, alertsCollapsed }
+    return { dock, open, showGraph, view, floatRect, alertsPos, alertsCollapsed }
   } catch {
     return fallback
   }
@@ -109,6 +113,16 @@ class TeamLayout {
   }
   set showGraph(v: boolean) {
     this.#s.showGraph = v
+    this.#save()
+  }
+
+  get view(): TeamView {
+    return this.#s.view
+  }
+  set view(v: TeamView) {
+    this.#s.view = v
+    this.#s.showGraph = true
+    this.#s.open = true
     this.#save()
   }
 

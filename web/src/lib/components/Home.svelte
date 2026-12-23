@@ -1,21 +1,25 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { app, type Dev } from '../state.svelte'
+  import { app } from '../state.svelte'
   import { homeMood } from '../mood'
   import { pairError, parseLink } from '../pairing'
   import { kindLabel } from '../sessions'
   import { choiceOf, groupModels, idFor } from '../efforts'
   import { efforts, modelsOf, modesFor } from '../models.svelte'
+  import { remember } from '../tabs'
   import { brief, fromTemplate, templates, withBriefs } from '../team'
   import type { Blueprint, FactoryConfig, Member, Project } from '../types'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
+  import CatLounge from './CatLounge.svelte'
   import Icon from './Icon.svelte'
   import { inApp, onPhone } from '../native'
   import ScanButton from './ScanButton.svelte'
 
-  // Prompt-first quick start (ADR 0031): write a prompt right from Home in Solo
-  // or 1-click Quick Squad mode, remembering your last project/agent choices.
+  // Two-axis Home workspace (v0.25):
+  //   Top:    Tofu Cat Lounge — every live agent as a living cat (click to open)
+  //   Axis 1: Co-Pilot (Day, live with you) vs Factory (Night, autonomous + caps)
+  //   Axis 2: One unified composer choosing Project + Who (Solo agent / Squad / Blueprint)
   const QUICK_KEY = 'tofu.quick'
   interface QuickSaved {
     device?: string
@@ -45,7 +49,7 @@
   let link = $state('')
   let error = $state('')
 
-  // Quick composer state
+  // Composer state
   let deviceURL = $state(saved.device ?? '')
   let projectID = $state(saved.project ?? '')
   let preset = $state(saved.preset ?? 'solo')
@@ -56,6 +60,7 @@
   let useWorktree = $state(!!saved.worktree)
   let planFirst = $state(!!saved.planFirst)
   let factoryOn = $state(!!saved.factory)
+  let showCaps = $state(false)
   let verifyCmd = $state(saved.verifyCmd ?? '')
   let quietNight = $state(saved.quietNight ?? true)
   let claudeCap = $state(saved.claudeCap ?? 65)
@@ -70,13 +75,14 @@
   const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
   const m = $derived(homeMood({ devices: app.devices, live: app.sessions.live }))
   const heroMood = $derived.by(() => {
-    // Urgent / live agent states always take priority; otherwise react to the composer mode.
-    if (m.mood !== 'sleepy' && m.mood !== 'loaf') return m.mood
     if (factoryOn) return 'night'
     if (preset !== 'solo') return 'conductor'
     if (prompt.trim()) return 'coding'
-    return m.mood
+    return m.mood === 'sleepy' || m.mood === 'loaf' ? m.mood : 'loaf'
   })
+
+  // Live sessions across all paired devices for the Cat Lounge.
+  const loungeSources = $derived(app.sessions.live.map((s) => ({ device: s.device, session: s })))
 
   // Pick an online device automatically if saved device isn't present.
   $effect(() => {
@@ -181,16 +187,39 @@
     void prompt
     if (!box) return
     box.style.height = 'auto'
-    box.style.height = `${Math.min(box.scrollHeight, 180)}px`
+    box.style.height = `${Math.min(box.scrollHeight, 160)}px`
   })
 
   const designCodeTpl = templates.find((t) => t.id === 'design-code') ?? templates[0]
   const activeBlueprint = $derived(preset.startsWith('bp:') ? blueprints.find((b) => `bp:${b.id}` === preset) : undefined)
 
+  // Unified "Who" selector value: "solo:<kind>" | "design-code" | "bp:<id>"
+  const whoValue = $derived(preset === 'solo' ? `solo:${kind}` : preset)
+  function pickWho(e: Event & { currentTarget: HTMLSelectElement }) {
+    const v = e.currentTarget.value
+    if (v.startsWith('solo:')) {
+      preset = 'solo'
+      kind = v.slice(5)
+    } else {
+      preset = v
+    }
+  }
+
   function squadMembers(): { members: Member[]; blueprint?: string } | null {
     if (preset === 'design-code') return { members: fromTemplate(designCodeTpl) }
     if (activeBlueprint) return { members: activeBlueprint.team.members.map((x) => ({ ...x })), blueprint: activeBlueprint.name }
     return null
+  }
+
+  const previewKinds = $derived.by(() => {
+    const sq = squadMembers()
+    if (sq) return sq.members.map((mem) => ({ kind: mem.kind, role: mem.role }))
+    return []
+  })
+
+  function openLoungeCat(device: string, sessionId: string, agentId?: string) {
+    if (agentId) remember(device, sessionId, agentId)
+    app.route = { name: 'session', device, id: sessionId }
   }
 
   function makeWorktreeSlug(text: string): string {
@@ -298,9 +327,7 @@
         if (!kind) return
         const wt = (useWorktree || factoryOn) && isGit && kind !== 'shell' ? makeWorktreeSlug(prompt || 'factory') : undefined
         const effectiveMode =
-          kind === 'claude' || kind === 'agy'
-            ? mode || (factory ? (wt && kind === 'claude' ? 'accept-edits' : 'accept-edits') : undefined)
-            : undefined
+          kind === 'claude' || kind === 'agy' ? mode || (factory ? 'accept-edits' : undefined) : undefined
         const taskText = kind === 'shell' ? undefined : factoryDirective(prompt, factory) || undefined
         ;({ session } = await dev.api.createSession({
           project: projectID,
@@ -346,124 +373,145 @@
 </script>
 
 <div class="home scroll">
-  <Cat mood={heroMood} size={app.devices.length ? 116 : 168} />
-  {#if inApp && app.devices.length === 0}
-    <span class="wordmark">tofu</span>
-    {#if app.localError}
-      <p class="error">{app.localError}</p>
-      <button class="btn primary" onclick={() => app.connectLocal()}>Try again</button>
+  {#if app.devices.length === 0}
+    <Cat mood={heroMood} size={168} />
+    {#if inApp}
+      <span class="wordmark">tofu</span>
+      {#if app.localError}
+        <p class="error">{app.localError}</p>
+        <button class="btn primary" onclick={() => app.connectLocal()}>Try again</button>
+      {:else}
+        <p class="muted">Waking up…</p>
+      {/if}
+    {:else if onPhone}
+      <span class="wordmark">tofu</span>
+      <h1 class="title">Pair this phone</h1>
+      <p class="muted">On your computer, open Tofu → Settings → Pair another device, and scan the code. Tailscale must be on.</p>
+      <ScanButton big />
+      <form class="pair-form" onsubmit={(e) => (e.preventDefault(), add())}>
+        <input class="field" placeholder="…or paste the link here" bind:value={link} />
+      </form>
+      {#if error}<p class="error">{error}</p>{/if}
     {:else}
-      <p class="muted">Waking up…</p>
+      <span class="wordmark">tofu</span>
+      <h1 class="title">Pair this browser</h1>
+      <p class="muted">Run <code>tofu pair</code> on your computer and open the link it prints.</p>
+      <form class="pair-form" onsubmit={(e) => (e.preventDefault(), add())}>
+        <input class="field" placeholder="…or paste the link here" bind:value={link} />
+      </form>
+      {#if error}<p class="error">{error}</p>{/if}
     {/if}
-  {:else if onPhone && app.devices.length === 0}
-    <span class="wordmark">tofu</span>
-    <h1 class="title">Pair this phone</h1>
-    <p class="muted">On your computer, open Tofu → Settings → Pair another device, and scan the code. Tailscale must be on.</p>
-    <ScanButton big />
-    <form class="pair-form" onsubmit={(e) => (e.preventDefault(), add())}>
-      <input class="field" placeholder="…or paste the link here" bind:value={link} />
-    </form>
-    {#if error}<p class="error">{error}</p>{/if}
-  {:else if app.devices.length === 0}
-    <span class="wordmark">tofu</span>
-    <h1 class="title">Pair this browser</h1>
-    <p class="muted">Run <code>tofu pair</code> on your computer and open the link it prints.</p>
-    <form class="pair-form" onsubmit={(e) => (e.preventDefault(), add())}>
-      <input class="field" placeholder="…or paste the link here" bind:value={link} />
-    </form>
-    {#if error}<p class="error">{error}</p>{/if}
   {:else}
-    {#if m.open}
-      <button class="line link" onclick={() => (app.route = { name: 'session', ...m.open! })}>{m.line} →</button>
-    {:else}
-      <p class="line">{m.line}</p>
-    {/if}
+    <div class="stage">
+      <!-- Living Tofu Cat Lounge (Herdr-inspired studio with every live agent) -->
+      <CatLounge
+        sources={loungeSources}
+        night={factoryOn}
+        emptyMood={heroMood}
+        emptyLine={factoryOn ? 'Ready for overnight Factory run' : m.line}
+        {previewKinds}
+        onselect={openLoungeCat}
+        ontogglenight={() => (factoryOn = !factoryOn)}
+      />
 
-    <div class="quick">
-      <div class="presets" role="tablist" aria-label="Start mode">
-        <button class="preset" class:on={preset === 'solo'} onclick={() => (preset = 'solo')}>
-          <Icon name="message-circle" size={14} />Solo
-        </button>
-        {#if hasSquadAgents}
-          <button
-            class="preset"
-            class:on={preset === 'design-code'}
-            title="Balanced for $20+$20 plans: Claude Sonnet designs & reviews, Gemini Neon codes"
-            onclick={() => (preset = 'design-code')}
-          >
-            <Icon name="network" size={14} />Design + Code
-          </button>
-        {/if}
-        {#each blueprints.slice(0, 3) as bp (bp.id)}
-          <button class="preset" class:on={preset === `bp:${bp.id}`} onclick={() => (preset = `bp:${bp.id}`)}>
-            <Icon name="network" size={13} />{bp.name}
-          </button>
-        {/each}
-        <button
-          class="preset factory-pill"
-          class:on={factoryOn}
-          title="Overnight Factory mode: isolated worktree, Verification Gate, Quiet Night, and Sleep Safe quota caps"
-          onclick={() => (factoryOn = !factoryOn)}
-        >
-          <Icon name={factoryOn ? 'moon' : 'zap'} size={13} />{factoryOn ? 'Factory (Night)' : 'Co-Pilot'}
-        </button>
-        <button class="preset ghost" title="Full New Session & Team Editor" onclick={openCustom}>
-          <Icon name="settings" size={13} />Custom…
-        </button>
-      </div>
-
-      {#if factoryOn}
-        <div class="factory-bar">
-          <input
-            class="pill f-verify mono"
-            placeholder="Verify cmd (e.g. pnpm test or go test ./...)"
-            bind:value={verifyCmd}
-          />
+      <!-- Axis 1: Clear 2-mode switch — Co-Pilot (with you) vs Factory (overnight) -->
+      <div class="mode-row">
+        <div class="seg" role="tablist" aria-label="Workflow mode">
           <button
             type="button"
-            class="pill toggle"
-            class:on={quietNight}
-            title="Suppress intermediate alerts; send 1 morning summary when done or capped"
-            onclick={() => (quietNight = !quietNight)}
+            role="tab"
+            aria-selected={!factoryOn}
+            class:on={!factoryOn}
+            onclick={() => (factoryOn = false)}
           >
-            <Icon name="moon" size={12} />Quiet night
+            <Icon name="sun" size={13} />
+            <span>Co-Pilot</span>
           </button>
-          <label class="cap-field" title="Sleep Safe 5h quota cap for Claude agents (%)">
-            <span class="muted small">Claude ≤</span>
-            <input class="cap-in mono" type="number" min="0" max="100" bind:value={claudeCap} />%
-          </label>
-          <label class="cap-field" title="Sleep Safe 5h quota cap for Antigravity/Neon agents (%)">
-            <span class="muted small">Neon ≤</span>
-            <input class="cap-in mono" type="number" min="0" max="100" bind:value={agyCap} />%
-          </label>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={factoryOn}
+            class:on={factoryOn}
+            class:night-tab={factoryOn}
+            onclick={() => (factoryOn = true)}
+          >
+            <Icon name="moon" size={13} />
+            <span>Factory</span>
+          </button>
         </div>
-      {/if}
+        <span class="mode-hint muted">
+          {#if factoryOn}
+            Worktree + verify gate + Sleep Safe 5h caps
+          {:else}
+            Interactive session with you in control
+          {/if}
+        </span>
+      </div>
 
-      <form class="composer" onsubmit={(e) => (e.preventDefault(), quickStart())}>
+      <!-- Axis 2: Single uncluttered composer -->
+      <form class="composer" class:factory={factoryOn} onsubmit={(e) => (e.preventDefault(), quickStart())}>
         <textarea
           bind:this={box}
           bind:value={prompt}
           rows="2"
-          placeholder={preset === 'solo'
-            ? 'What are we working on? (Enter to start, or leave empty to open chat)'
-            : 'Describe the goal for the squad (or leave empty so the lead asks you)…'}
+          placeholder={factoryOn
+            ? 'Describe the batch to run overnight (or leave empty to pull from .tofu/cards)…'
+            : preset === 'solo'
+              ? 'What are we working on? (Enter to start)'
+              : 'Describe the goal for the squad (Enter to start)…'}
           disabled={busy || !dev || dev.online === false}
           onkeydown={onPromptKey}
         ></textarea>
 
+        {#if factoryOn}
+          <div class="factory-strip">
+            <Icon name="check" size={13} />
+            <input
+              class="verify-in mono"
+              placeholder="Verify command (e.g. pnpm test)"
+              bind:value={verifyCmd}
+            />
+            <button
+              type="button"
+              class="cap-summary"
+              title="Adjust Quiet Night and 5h Sleep Safe quota caps"
+              onclick={() => (showCaps = !showCaps)}
+            >
+              {quietNight ? 'Quiet' : 'Alerts'} · Claude ≤{claudeCap}% · Neon ≤{agyCap}%
+              <Icon name={showCaps ? 'chevron-down' : 'chevron-right'} size={12} />
+            </button>
+          </div>
+          {#if showCaps}
+            <div class="cap-drawer">
+              <label class="chk">
+                <input type="checkbox" bind:checked={quietNight} />
+                <span>Quiet night (1 summary, no spam)</span>
+              </label>
+              <label class="cap-field">
+                <span class="muted">Claude ≤</span>
+                <input class="cap-in mono" type="number" min="0" max="100" bind:value={claudeCap} />%
+              </label>
+              <label class="cap-field">
+                <span class="muted">Neon ≤</span>
+                <input class="cap-in mono" type="number" min="0" max="100" bind:value={agyCap} />%
+              </label>
+            </div>
+          {/if}
+        {/if}
+
         <div class="bar">
-          <div class="pills">
+          <div class="controls">
             {#if app.devices.length > 1}
-              <select class="pill" title="Device" bind:value={deviceURL}>
+              <select class="ctl" title="Device" bind:value={deviceURL}>
                 {#each app.devices as d (d.url)}
                   <option value={d.url} disabled={d.online === false}>{d.name || d.url}</option>
                 {/each}
               </select>
             {/if}
 
-            <select class="pill proj" title="Project" bind:value={projectID} disabled={!projects.length}>
+            <select class="ctl strong" title="Project" bind:value={projectID} disabled={!projects.length}>
               {#if !projects.length}
-                <option value="">Loading projects…</option>
+                <option value="">Projects…</option>
               {:else}
                 {#each projects as p (p.id)}
                   <option value={p.id}>{p.name}</option>
@@ -471,16 +519,31 @@
               {/if}
             </select>
 
-            {#if preset === 'solo'}
-              <select class="pill" title="Agent" bind:value={kind} disabled={!available.length}>
-                {#each available as k (k)}
-                  <option value={k}>{kindLabel[k] ?? k}</option>
-                {/each}
-              </select>
+            <span class="sep" aria-hidden="true"></span>
 
+            <!-- Unified Who selector: Solo agents + Squads & Blueprints -->
+            <select class="ctl strong" title="Who runs this session" value={whoValue} onchange={pickWho}>
+              <optgroup label="Solo">
+                {#each available as k (k)}
+                  <option value={`solo:${k}`}>Solo · {kindLabel[k] ?? k}</option>
+                {/each}
+              </optgroup>
+              {#if hasSquadAgents || blueprints.length > 0}
+                <optgroup label="Squads & Blueprints">
+                  {#if hasSquadAgents}
+                    <option value="design-code">Squad · Design + Code</option>
+                  {/if}
+                  {#each blueprints as bp (bp.id)}
+                    <option value={`bp:${bp.id}`}>Team · {bp.name}</option>
+                  {/each}
+                </optgroup>
+              {/if}
+            </select>
+
+            {#if preset === 'solo'}
               {#if kind && kind !== 'shell' && kind !== 'opencode'}
                 {#if choices.length}
-                  <select class="pill" title="Model" value={at.choice?.key ?? model} onchange={pickModel}>
+                  <select class="ctl" title="Model" value={at.choice?.key ?? model} onchange={pickModel}>
                     <option value="">Default model</option>
                     {#each choices as c (c.key)}
                       <option value={c.key}>{c.name}</option>
@@ -488,7 +551,7 @@
                   </select>
                 {/if}
                 {#if levels.length}
-                  <select class="pill" title="Effort" value={at.fixed ?? effort} onchange={pickEffort}>
+                  <select class="ctl" title="Effort" value={at.fixed ?? effort} onchange={pickEffort}>
                     {#if !at.fixed}<option value="">Effort</option>{/if}
                     {#each levels as lv (lv)}
                       <option value={lv}>{lv}</option>
@@ -496,20 +559,19 @@
                   </select>
                 {/if}
                 {#if modeList.length}
-                  <select class="pill" title="Permissions" bind:value={mode}>
+                  <select class="ctl" title="Permissions" bind:value={mode}>
                     {#each modeList as md (md.id)}
                       <option value={md.id}>{md.name}</option>
                     {/each}
                   </select>
                 {/if}
               {/if}
-
-              {#if isGit && kind !== 'shell'}
+              {#if isGit && kind !== 'shell' && !factoryOn}
                 <button
                   type="button"
-                  class="pill toggle"
+                  class="ctl toggle"
                   class:on={useWorktree}
-                  title="Start in an isolated git worktree branch"
+                  title="Run in an isolated git worktree branch"
                   onclick={() => (useWorktree = !useWorktree)}
                 >
                   <Icon name="git-branch" size={12} />Worktree
@@ -518,28 +580,40 @@
             {:else}
               {@const sq = squadMembers()}
               {#if sq}
-                <span class="squad-meta muted small">
+                <span class="squad-meta muted" title="Roles in this squad">
                   {#each sq.members as mem, idx (mem.role)}
-                    {#if idx > 0} · {/if}<AgentIcon kind={mem.kind} size={12} /> {mem.role}
+                    {#if idx > 0}·{/if}<AgentIcon kind={mem.kind} size={12} />
                   {/each}
+                  <span>{sq.members.length} roles</span>
                 </span>
               {/if}
-              <button
-                type="button"
-                class="pill toggle"
-                class:on={planFirst}
-                title="Lead asks clarifying questions and gets your OK before delegating"
-                onclick={() => (planFirst = !planFirst)}
-              >
-                <Icon name="list-checks" size={12} />Plan first
-              </button>
+              {#if !factoryOn}
+                <button
+                  type="button"
+                  class="ctl toggle"
+                  class:on={planFirst}
+                  title="Lead aligns on the plan with you before delegating"
+                  onclick={() => (planFirst = !planFirst)}
+                >
+                  <Icon name="list-checks" size={12} />Plan first
+                </button>
+              {/if}
             {/if}
+
+            <button
+              type="button"
+              class="ctl icon-only"
+              title="Customize agents, roles & team graph…"
+              onclick={openCustom}
+            >
+              <Icon name="settings" size={13} />
+            </button>
           </div>
 
           <button
             class="go"
             type="submit"
-            title={preset === 'solo' ? 'Start session (Enter)' : 'Start squad (Enter)'}
+            title={factoryOn ? 'Start Factory run (Enter)' : preset === 'solo' ? 'Start session (Enter)' : 'Start squad (Enter)'}
             disabled={busy || !projectID || !dev || dev.online === false || (preset === 'solo' && !kind)}
           >
             <Icon name="arrow-up" size={17} stroke={2.3} />
@@ -559,30 +633,19 @@
     align-items: center;
     justify-content: center;
     gap: 12px;
-    padding: 24px 18px 32px;
-    text-align: center;
+    padding: 20px 24px 28px;
+  }
+  .stage {
+    width: min(740px, 100%);
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
   }
   .wordmark {
     margin-top: -6px;
     font-size: 34px;
     font-weight: 850;
     letter-spacing: -0.03em;
-  }
-  .line {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 700;
-    color: var(--fg-soft);
-  }
-  .link {
-    border: 0;
-    background: none;
-    padding: 4px 10px;
-    border-radius: 999px;
-    color: var(--fg);
-  }
-  .link:hover {
-    background: var(--bg-hover);
   }
   h1 {
     margin: 8px 0 0;
@@ -595,97 +658,69 @@
     width: min(380px, 100%);
     margin-top: 6px;
   }
-  .quick {
-    width: min(680px, 100%);
+
+  /* Axis 1: Clean 2-segment Co-Pilot vs Factory switch */
+  .mode-row {
     display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-top: 4px;
-    text-align: left;
-  }
-  .presets {
-    display: flex;
-    flex-wrap: wrap;
     align-items: center;
-    gap: 6px;
+    gap: 12px;
+    flex-wrap: wrap;
     padding: 0 2px;
   }
-  .preset {
+  .seg {
+    display: inline-flex;
+    padding: 3px;
+    border-radius: 999px;
+    background: var(--bg-side);
+    border: 1px solid var(--line);
+    gap: 2px;
+  }
+  .seg button {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    height: 30px;
-    padding: 0 11px;
+    gap: 6px;
+    height: 28px;
+    padding: 0 13px;
+    border: 0;
     border-radius: 999px;
-    border: 1px solid var(--line);
-    background: var(--bg-raise);
+    background: transparent;
     color: var(--fg-soft);
     font-size: 12.5px;
-    font-weight: 700;
+    font-weight: 750;
+    transition: background 0.15s ease, color 0.15s ease;
   }
-  .preset:hover {
-    background: var(--bg-hover);
+  .seg button:hover:not(.on) {
     color: var(--fg);
   }
-  .preset.on {
-    border-color: var(--ink);
+  .seg button.on {
+    background: var(--bg-raise);
+    color: var(--fg);
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+  }
+  .seg button.night-tab.on {
     background: var(--ink);
     color: var(--bg);
   }
-  .preset.ghost {
-    margin-left: auto;
-    background: transparent;
-    border-style: dashed;
+  .mode-hint {
+    font-size: 12.5px;
+    font-weight: 600;
   }
-  .preset.factory-pill.on {
-    border-color: var(--amber);
-    background: color-mix(in srgb, var(--amber) 20%, var(--bg-raise));
-    color: var(--fg);
-  }
-  .factory-bar {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
-    padding: 7px 10px;
-    border-radius: 12px;
-    border: 1px dashed var(--amber);
-    background: color-mix(in srgb, var(--amber) 7%, var(--bg-raise));
-  }
-  .f-verify {
-    flex: 1 1 200px;
-    max-width: none;
-  }
-  .cap-field {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    font-size: 11.5px;
-    font-weight: 700;
-  }
-  .cap-in {
-    width: 44px;
-    height: 24px;
-    padding: 0 4px;
-    border-radius: 6px;
-    border: 1px solid var(--line);
-    background: var(--bg);
-    color: var(--fg);
-    font-size: 11.5px;
-    text-align: center;
-  }
+
+  /* Axis 2: Single flat-surface composer */
   .composer {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    padding: 12px 12px 10px 14px;
-    border-radius: var(--r-lg);
+    border-radius: 18px;
     background: var(--bg-raise);
-    border: var(--stroke) solid var(--line);
-    box-shadow: var(--shadow);
+    border: 1px solid var(--line);
+    box-shadow: 0 6px 24px rgba(38, 35, 34, 0.06);
+    transition: border-color 0.18s ease, box-shadow 0.18s ease;
   }
   .composer:focus-within {
     border-color: var(--ink);
+  }
+  .composer.factory {
+    border-color: color-mix(in srgb, var(--amber) 45%, var(--line));
   }
   .composer textarea {
     width: 100%;
@@ -695,63 +730,152 @@
     outline: none;
     color: var(--fg);
     font-size: 15px;
-    line-height: 1.45;
-    min-height: 44px;
-    max-height: 180px;
-    padding: 0;
+    line-height: 1.5;
+    min-height: 52px;
+    max-height: 160px;
+    padding: 14px 16px 10px;
   }
+
+  /* Inline hairline Factory strip (zero nested boxes) */
+  .factory-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 14px;
+    border-top: 1px solid var(--line);
+    background: color-mix(in srgb, var(--amber) 5%, transparent);
+    color: var(--fg-soft);
+    font-size: 12px;
+  }
+  .verify-in {
+    flex: 1 1 160px;
+    min-width: 0;
+    border: 0;
+    background: none;
+    outline: none;
+    color: var(--fg);
+    font-size: 12.5px;
+  }
+  .cap-summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    border: 0;
+    background: none;
+    padding: 2px 6px;
+    border-radius: 6px;
+    color: var(--fg-soft);
+    font-size: 12px;
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  .cap-summary:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .cap-drawer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 14px;
+    padding: 8px 14px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+    background: var(--bg-side);
+  }
+  .chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 650;
+  }
+  .cap-field {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-weight: 700;
+  }
+  .cap-in {
+    width: 44px;
+    height: 24px;
+    padding: 0 4px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-raise);
+    color: var(--fg);
+    font-size: 12px;
+    text-align: center;
+  }
+
+  /* Bottom unified toolbar (ghost controls, no pill soup) */
   .bar {
     display: flex;
-    align-items: flex-end;
+    align-items: center;
     gap: 8px;
-    padding-top: 6px;
+    padding: 8px 10px 8px 12px;
     border-top: 1px solid var(--line);
   }
-  .pills {
+  .controls {
     flex: 1;
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     min-width: 0;
   }
-  .pill {
+  .sep {
+    width: 1px;
+    height: 16px;
+    background: var(--line);
+    margin: 0 3px;
+  }
+  .ctl {
     height: 28px;
     padding: 0 8px;
     border-radius: 8px;
-    border: 1px solid var(--line);
-    background: var(--bg);
+    border: 1px solid transparent;
+    background: transparent;
     color: var(--fg-soft);
-    font-size: 12px;
-    font-weight: 700;
-    max-width: 155px;
+    font-size: 12.5px;
+    font-weight: 650;
+    max-width: 175px;
     outline: none;
+    transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
   }
-  .pill.proj {
+  .ctl.strong {
     color: var(--fg);
-    max-width: 170px;
+    font-weight: 750;
+    background: var(--bg-side);
   }
-  .pill:hover:not(:disabled),
-  .pill:focus {
-    border-color: var(--ink);
+  .ctl:hover:not(:disabled),
+  .ctl:focus {
+    background: var(--bg-hover);
     color: var(--fg);
   }
-  .pill.toggle {
+  .ctl.toggle {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     cursor: pointer;
   }
-  .pill.toggle.on {
-    border-color: var(--ink);
+  .ctl.toggle.on {
     background: var(--accent-soft);
+    border-color: color-mix(in srgb, var(--ink) 28%, transparent);
     color: var(--fg);
+  }
+  .ctl.icon-only {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    padding: 0;
   }
   .squad-meta {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 0 4px;
+    padding: 0 6px;
+    font-size: 12px;
     font-weight: 700;
   }
   .go {
@@ -764,9 +888,13 @@
     color: var(--bg);
     display: grid;
     place-items: center;
+    transition: transform 0.12s ease, opacity 0.12s ease;
+  }
+  .go:hover:not(:disabled) {
+    transform: translateY(-1px);
   }
   .go:disabled {
-    opacity: 0.35;
+    opacity: 0.32;
   }
   .error {
     color: var(--red);
@@ -777,5 +905,14 @@
     background: var(--bg-hover);
     padding: 2px 6px;
     border-radius: 6px;
+  }
+  @media (max-width: 760px) {
+    .home {
+      padding: 12px 12px 24px;
+      justify-content: flex-start;
+    }
+    .mode-hint {
+      display: none;
+    }
   }
 </style>

@@ -243,24 +243,27 @@
   }
   .tabs {
     display: flex;
-    gap: 4px;
+    gap: 2px;
   }
   .tabs button {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    height: 28px;
+    height: 30px;
     padding: 0 10px;
-    border: 1px solid transparent;
-    border-radius: 8px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 6px 6px 0 0;
     background: none;
-    color: var(--fg-soft);
+    color: var(--muted);
     font-size: 12.5px;
-    font-weight: 700;
+    font-weight: 750;
+  }
+  .tabs button:hover {
+    color: var(--fg);
   }
   .tabs button.on {
-    background: var(--bg-raise);
-    border-color: var(--line);
+    border-bottom-color: var(--ink);
     color: var(--fg);
   }
   .cnt {
@@ -337,19 +340,21 @@
   .list {
     flex: 1;
     min-height: 0;
-    padding: 10px 12px;
+    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
   }
   .card {
-    padding: 9px 10px;
-    border-radius: 10px;
-    border: 1px solid var(--line);
-    background: var(--bg-raise);
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--line);
+    background: transparent;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 5px;
+    transition: background 0.12s ease;
+  }
+  .card:hover {
+    background: var(--bg-side);
   }
   .chead {
     display: flex;
