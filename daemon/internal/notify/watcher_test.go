@@ -269,3 +269,59 @@ func TestPhones(t *testing.T) {
 		t.Fatalf("forgot %v, err %q", forgot, x.w.Err())
 	}
 }
+
+func TestBrowserPushSkipsSilentClear(t *testing.T) {
+	x := newWorld(t, "claude")
+	x.set.Notify.On = false
+	browserPhone := Phone{
+		Endpoint: "https://web.push.apple.com/QHxyz123",
+		Device:   "https://pc.tail.ts.net",
+	}
+	x.w.d.Phones = func() []Phone { return []Phone{browserPhone} }
+	x.state(0, session.StateNeedsInput)
+	x.pass(10 * time.Second)
+	if len(x.f.pushed) != 1 || x.f.pushed[0].Clear {
+		t.Fatalf("expected 1 real push, got %+v", x.f.pushed)
+	}
+	// Answering must NOT send a silent {Clear: true} push to Apple/Chrome/Firefox endpoints.
+	x.state(0, session.StateWorking)
+	x.pass(6 * time.Second)
+	if len(x.f.pushed) != 1 {
+		t.Fatalf("browser push endpoint should not receive silent clear push: %+v", x.f.pushed)
+	}
+}
+
+func TestQuietNightDeliversPendingOnceIdle(t *testing.T) {
+	x := newWorld(t, "claude", "agy")
+	x.live[0].Factory = &store.FactoryConfig{Enabled: true, QuietNight: true}
+	// Both start working; agent 0 asks for input while agent 1 keeps working.
+	x.state(0, session.StateWorking)
+	x.state(1, session.StateWorking)
+	x.pass(10 * time.Second)
+	x.state(0, session.StateNeedsInput)
+	x.pass(30 * time.Second)
+	// Still quiet because agent 1 is working.
+	x.want()
+	// Now agent 1 finishes (becomes idle), while agent 0 still needs input.
+	x.state(1, session.StateIdle)
+	x.pass(10 * time.Second)
+	// The pending needs-input alert MUST now be delivered (not dropped).
+	x.want("Claude Code needs you")
+}
+
+func TestManualTestNotifiesPhonesWithoutNtfy(t *testing.T) {
+	x := newWorld(t, "claude")
+	x.set.Notify.On = false
+	x.set.Notify.Topic = ""
+	phone := Phone{
+		Endpoint: "https://fcm.googleapis.com/fcm/send/abc",
+		Device:   "https://pc.tail.ts.net",
+	}
+	x.w.d.Phones = func() []Phone { return []Phone{phone} }
+	if err := x.w.Test(context.Background()); err != nil {
+		t.Fatalf("Test with registered phone should succeed without ntfy: %v", err)
+	}
+	if len(x.f.pushed) != 1 || x.f.pushed[0].Device != phone.Device || x.f.pushed[0].Kind != "test" {
+		t.Fatalf("unexpected test push: %+v", x.f.pushed)
+	}
+}

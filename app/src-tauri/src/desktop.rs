@@ -21,41 +21,50 @@ pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartSc
 /// Opens the system's folder picker, at start if given (ADR 0026). None when
 /// the user cancels. Only the path comes back; the daemon checks it as any
 /// project folder.
-#[tauri::command(async)]
-fn pick_folder(app: AppHandle, start: Option<String>) -> Option<String> {
+#[tauri::command]
+async fn pick_folder(app: AppHandle, start: Option<String>) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
-    let mut d = app.dialog().file().set_title("Choose a project folder");
-    if let Some(s) = start.filter(|s| !s.is_empty()) {
-        d = d.set_directory(s);
-    }
-    if let Some(w) = app.get_webview_window("main") {
-        d = d.set_parent(&w);
-    }
-    d.blocking_pick_folder()
-        .and_then(|p| p.into_path().ok())
-        .map(|p| p.display().to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut d = app.dialog().file().set_title("Choose a project folder");
+        if let Some(s) = start.filter(|s| !s.is_empty()) {
+            d = d.set_directory(s);
+        }
+        if let Some(w) = app.get_webview_window("main") {
+            d = d.set_parent(&w);
+        }
+        d.blocking_pick_folder()
+            .and_then(|p| p.into_path().ok())
+            .map(|p| p.display().to_string())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// Makes sure this device's daemon runs, and says how to reach it.
-#[tauri::command(async)]
-fn local() -> Result<Value, String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let tofu = exe.with_file_name(if cfg!(windows) { "tofu.exe" } else { "tofu" });
-    let mut cmd = Command::new(&tofu);
-    cmd.args(["start", "--json"]);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    }
-    let out = cmd
-        .output()
-        .map_err(|e| format!("can't run {}: {e}", tofu.display()))?;
-    if !out.status.success() {
-        let why = String::from_utf8_lossy(&out.stderr);
-        return Err(why.trim().trim_start_matches("tofu: ").to_string());
-    }
-    serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+#[tauri::command]
+async fn local() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let tofu = exe.with_file_name(if cfg!(windows) { "tofu.exe" } else { "tofu" });
+        let mut cmd = Command::new(&tofu);
+        cmd.args(["start", "--json"]);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+        }
+        let out = cmd
+            .output()
+            .map_err(|e| format!("can't run {}: {e}", tofu.display()))?;
+        if !out.status.success() {
+            let why = String::from_utf8_lossy(&out.stderr);
+            return Err(why.trim().trim_start_matches("tofu: ").to_string());
+        }
+        serde_json::from_slice(&out.stdout).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

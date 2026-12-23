@@ -32,9 +32,25 @@
   let status = $state<CardStatus>(start?.status ?? 'todo')
   let milestone = $state(start?.milestone ?? '')
   let body = $state(start?.body ?? '')
+  let role = $state(start?.role ?? '')
+  let dependsText = $state((start?.depends_on ?? []).join(', '))
+  let verifyCmd = $state(start?.verify_cmd ?? '')
+  let maxAttempts = $state(start?.max_attempts ? String(start.max_attempts) : '')
   let etag = start?.etag ?? ''
   let busy = $state(false)
   let error = $state('')
+
+  function parseDepends(raw: string): string[] {
+    return raw
+      .split(',')
+      .map((x) => x.trim())
+      .filter((x, i, a) => !!x && a.indexOf(x) === i)
+  }
+
+  function parseMaxAttempts(raw: string): number {
+    const n = Number(raw.trim())
+    return Number.isFinite(n) && n > 0 ? Math.min(20, Math.floor(n)) : 0
+  }
 
   // Starting a session from it.
   const kinds = $derived((dev.info?.agents ?? []).filter((k) => k !== 'shell'))
@@ -62,7 +78,19 @@
   })
 
   const changed = $derived(
-    !card || title !== card.title || status !== card.status || milestone !== (card.milestone ?? '') || body !== card.body,
+    !card ||
+      title !== card.title ||
+      status !== card.status ||
+      milestone !== (card.milestone ?? '') ||
+      body !== card.body ||
+      role.trim() !== (card.role ?? '') ||
+      parseDepends(dependsText).join(',') !== (card.depends_on ?? []).join(',') ||
+      verifyCmd.trim() !== (card.verify_cmd ?? '') ||
+      parseMaxAttempts(maxAttempts) !== (card.max_attempts ?? 0),
+  )
+
+  const hasGraph = $derived(
+    !!(start?.role || start?.depends_on?.length || start?.verify_cmd || start?.max_attempts || start?.blocked_reason),
   )
 
   async function run(f: () => Promise<void>) {
@@ -77,9 +105,20 @@
     }
   }
 
+  const patch = () => ({
+    title: title.trim(),
+    status,
+    milestone: milestone.trim(),
+    body,
+    role: role.trim(),
+    depends_on: parseDepends(dependsText),
+    verify_cmd: verifyCmd.trim(),
+    max_attempts: parseMaxAttempts(maxAttempts),
+  })
+
   const save = () =>
     run(async () => {
-      const c = { title: title.trim(), status, milestone: milestone.trim(), body }
+      const c = patch()
       onsaved(card ? await dev.api.changeCard(project.id, card.id, etag, c) : await dev.api.addCard(project.id, c))
     })
 
@@ -96,7 +135,9 @@
       if (!card) return
       if (changed) {
         // Start from what is on screen.
-        etag = (await dev.api.changeCard(project.id, card.id, etag, { title: title.trim(), milestone: milestone.trim(), body })).etag
+        const { status: _s, ...rest } = patch()
+        void _s
+        etag = (await dev.api.changeCard(project.id, card.id, etag, rest)).etag
       }
       const w = parsePct(warn)!
       const s = parsePct(stop)!
@@ -137,10 +178,41 @@
       </datalist>
     </div>
     <textarea class="field" rows="5" placeholder="Notes, acceptance criteria, links" bind:value={body}></textarea>
-    {#if card?.branch || card?.device}
+    {#if card?.blocked_reason}
+      <div class="blocked-note">
+        <strong>Blocked</strong>
+        <span>{card.blocked_reason}</span>
+        {#if card.attempts}
+          <span class="muted small mono">Attempts: {card.attempts}{card.max_attempts ? `/${card.max_attempts}` : ''}</span>
+        {/if}
+      </div>
+    {/if}
+    <details class="graph-sec" open={hasGraph}>
+      <summary>Factory &amp; Task Graph options</summary>
+      <div class="graph-grid">
+        <label>
+          <span>Role</span>
+          <input class="field" placeholder="e.g. coder, tester" bind:value={role} maxlength="60" />
+        </label>
+        <label>
+          <span>Max attempts</span>
+          <input class="field mono" inputmode="numeric" placeholder="3" bind:value={maxAttempts} />
+        </label>
+        <label class="wide">
+          <span>Depends on (card IDs, comma-separated)</span>
+          <input class="field mono" placeholder="01J..., 01K..." bind:value={dependsText} />
+        </label>
+        <label class="wide">
+          <span>Verification command (gate)</span>
+          <input class="field mono" placeholder="e.g. pnpm test" bind:value={verifyCmd} maxlength="300" />
+        </label>
+      </div>
+    </details>
+    {#if card?.branch || card?.device || card?.attempts}
       <p class="muted small meta">
         {#if card.branch}<Icon name="git-branch" size={13} /> <span class="mono">{card.branch}</span>{/if}
         {#if card.device}<span>on {card.device}</span>{/if}
+        {#if card.attempts && !card.blocked_reason}<span class="mono">attempts: {card.attempts}{card.max_attempts ? `/${card.max_attempts}` : ''}</span>{/if}
       </p>
     {/if}
 
@@ -241,14 +313,15 @@
     display: inline-flex;
     gap: 2px;
     padding: 3px;
-    border-radius: 999px;
-    background: var(--bg-hover);
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-side);
     overflow-x: auto;
   }
   .tabs button {
-    padding: 6px 12px;
+    padding: 5px 10px;
     border: 0;
-    border-radius: 999px;
+    border-radius: 4px;
     background: none;
     color: var(--fg-soft);
     font-weight: 700;
@@ -257,7 +330,50 @@
   .tabs button.sel {
     background: var(--bg-raise);
     color: var(--fg);
-    box-shadow: 0 0 0 var(--stroke) var(--ink);
+    box-shadow: 0 0 0 1px var(--ink);
+  }
+  .blocked-note {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 8px 10px;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, var(--red) 45%, var(--line));
+    border-bottom: 2px solid var(--red);
+    background: color-mix(in srgb, var(--red) 7%, var(--bg-raise));
+    font-size: 12.5px;
+    color: var(--red);
+  }
+  .graph-sec {
+    padding-top: 4px;
+    border-top: 1px dashed var(--line);
+  }
+  .graph-sec summary {
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--fg-soft);
+    cursor: pointer;
+    user-select: none;
+  }
+  .graph-grid {
+    display: grid;
+    grid-template-columns: 1fr 110px;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .graph-grid label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    font-size: 11.5px;
+    color: var(--muted);
+  }
+  .graph-grid label.wide {
+    grid-column: 1 / -1;
+  }
+  .graph-grid .field {
+    height: 32px;
+    font-size: 12.5px;
   }
   .small-tabs button {
     padding: 4px 10px;

@@ -4,16 +4,20 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	slopMaxFiles = 20
-	slopMaxAdded = 900
+	slopMaxFiles         = 20
+	slopMaxAdded         = 900
+	maxUntrackedScan     = 50
+	maxUntrackedFileSize = 256 * 1024
 )
 
 // DiffGateReport is the deterministic mechanical scope & anti-slop check run
@@ -54,29 +58,74 @@ func CheckDiffGate(ctx context.Context, cwd, owns string) DiffGateReport {
 		return DiffGateReport{}
 	}
 
-	// Prefer uncommitted working-tree changes against HEAD; if clean on a tofu/*
-	// worktree branch, inspect the latest commit(s) vs base so committed worktree
-	// tasks are checked just as strictly.
-	numstat, _ := runGit(tctx, cwd, "diff", "HEAD", "--numstat")
-	patch, _ := runGit(tctx, cwd, "diff", "HEAD", "-U0")
-	untracked, _ := runGit(tctx, cwd, "ls-files", "--others", "--exclude-standard")
-
-	if strings.TrimSpace(numstat) == "" && strings.TrimSpace(untracked) == "" {
-		branch, ok := runGit(tctx, cwd, "rev-parse", "--abbrev-ref", "HEAD")
+	// On tofu/* worktree branches, diff directly from the branch's merge-base
+	// against the live working tree so BOTH committed worktree commits AND
+	// uncommitted edits are checked together without skipping either.
+	baseRef := "HEAD"
+	if branch, ok := runGit(tctx, cwd, "rev-parse", "--abbrev-ref", "HEAD"); ok {
 		branch = strings.TrimSpace(branch)
-		if ok && strings.HasPrefix(branch, "tofu/") {
-			baseRef := "HEAD~1"
+		if strings.HasPrefix(branch, "tofu/") {
 			if mb, ok := runGit(tctx, cwd, "merge-base", "HEAD", "main"); ok && strings.TrimSpace(mb) != "" {
 				baseRef = strings.TrimSpace(mb)
 			} else if mb, ok := runGit(tctx, cwd, "merge-base", "HEAD", "master"); ok && strings.TrimSpace(mb) != "" {
 				baseRef = strings.TrimSpace(mb)
+			} else if _, ok := runGit(tctx, cwd, "rev-parse", "--verify", "HEAD~1"); ok {
+				baseRef = "HEAD~1"
 			}
-			numstat, _ = runGit(tctx, cwd, "diff", baseRef+"..HEAD", "--numstat")
-			patch, _ = runGit(tctx, cwd, "diff", baseRef+"..HEAD", "-U0")
 		}
 	}
 
+	numstat, _ := runGit(tctx, cwd, "diff", baseRef, "--numstat")
+	patch, _ := runGit(tctx, cwd, "diff", baseRef, "-U0")
+	untracked, _ := runGit(tctx, cwd, "ls-files", "--others", "--exclude-standard")
+
+	// Also synthesize patch lines and line counts for untracked text files so
+	// newly created files cannot bypass merge-conflict, anti-slop, or size gates.
+	extraNumstat, extraPatch := synthesizeUntracked(cwd, untracked)
+	if extraNumstat != "" {
+		numstat = numstat + "\n" + extraNumstat
+	}
+	if extraPatch != "" {
+		patch = patch + "\n" + extraPatch
+	}
+
 	return AnalyzeDiff(numstat, untracked, patch, owns)
+}
+
+func synthesizeUntracked(cwd, untracked string) (string, string) {
+	var ns, patch strings.Builder
+	scanned := 0
+	for _, raw := range strings.Split(strings.ReplaceAll(untracked, "\r\n", "\n"), "\n") {
+		rel := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(raw), `\`, "/"), "./")
+		if rel == "" || strings.HasPrefix(rel, ".tofu/") {
+			continue
+		}
+		if scanned >= maxUntrackedScan {
+			break
+		}
+		full := filepath.Join(cwd, filepath.FromSlash(rel))
+		st, err := os.Lstat(full)
+		if err != nil || st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Size() > maxUntrackedFileSize {
+			continue
+		}
+		data, err := os.ReadFile(full)
+		if err != nil || bytes.IndexByte(data, 0) >= 0 {
+			continue // skip binary files
+		}
+		scanned++
+		lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+		if len(lines) > 0 && lines[len(lines)-1] == "" {
+			lines = lines[:len(lines)-1]
+		}
+		fmt.Fprintf(&ns, "%d\t0\t%s\n", len(lines), rel)
+		fmt.Fprintf(&patch, "+++ b/%s\n", rel)
+		for _, ln := range lines {
+			patch.WriteByte('+')
+			patch.WriteString(ln)
+			patch.WriteByte('\n')
+		}
+	}
+	return ns.String(), patch.String()
 }
 
 // AnalyzeDiff runs pure deterministic scope + anti-slop analysis over git
@@ -107,7 +156,9 @@ func AnalyzeDiff(numstat, untracked, patch, owns string) DiffGateReport {
 		if d, err := strconv.Atoi(parts[1]); err == nil {
 			rep.Deleted += d
 		}
-		addFile(parts[2])
+		for _, p := range expandNumstatPath(parts[2]) {
+			addFile(p)
+		}
 	}
 	for _, line := range strings.Split(strings.ReplaceAll(untracked, "\r\n", "\n"), "\n") {
 		addFile(line)
@@ -209,18 +260,92 @@ func parseOwns(owns string) []string {
 	return out
 }
 
+// expandNumstatPath unpacks git --numstat rename formats such as
+// "dir/{old.go => new.go}" or "old/a.go => new/b.go" into clean paths.
+func expandNumstatPath(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if !strings.Contains(raw, " => ") {
+		return []string{raw}
+	}
+	if l := strings.IndexByte(raw, '{'); l >= 0 {
+		if r := strings.IndexByte(raw[l:], '}'); r > 0 {
+			r += l
+			inner := raw[l+1 : r]
+			if a, b, ok := strings.Cut(inner, " => "); ok {
+				prefix, suffix := raw[:l], raw[r+1:]
+				return []string{
+					strings.ReplaceAll(prefix+a+suffix, "//", "/"),
+					strings.ReplaceAll(prefix+b+suffix, "//", "/"),
+				}
+			}
+		}
+	}
+	if a, b, ok := strings.Cut(raw, " => "); ok {
+		return []string{strings.TrimSpace(a), strings.TrimSpace(b)}
+	}
+	return []string{raw}
+}
+
 func matchesAnyPrefix(file string, prefixes []string) bool {
-	fLow := strings.ToLower(file)
+	fLow := strings.ToLower(strings.TrimPrefix(file, "./"))
 	for _, pref := range prefixes {
-		pLow := strings.ToLower(pref)
-		if fLow == pLow || strings.HasPrefix(fLow, pLow) {
+		pLow := strings.ToLower(strings.TrimPrefix(pref, "./"))
+		if strings.ContainsAny(pLow, "*?[") {
+			if matchGlob(pLow, fLow) {
+				return true
+			}
+			continue
+		}
+		clean := strings.TrimRight(pLow, "/")
+		if clean == "" {
 			return true
 		}
-		if !strings.HasSuffix(pLow, "/") && strings.HasPrefix(fLow, pLow+"/") {
+		if fLow == clean || strings.HasPrefix(fLow, clean+"/") {
 			return true
 		}
 	}
 	return false
+}
+
+// matchGlob supports standard path.Match globs plus recursive "**" segments
+// (e.g. "src/**", "daemon/**/*.go", "web/*.ts").
+func matchGlob(pattern, name string) bool {
+	if !strings.Contains(pattern, "**") {
+		ok, _ := path.Match(pattern, name)
+		return ok
+	}
+	pSegs := strings.Split(pattern, "/")
+	nSegs := strings.Split(name, "/")
+	var rec func(pi, ni int) bool
+	rec = func(pi, ni int) bool {
+		for pi < len(pSegs) {
+			if pSegs[pi] == "**" {
+				for pi+1 < len(pSegs) && pSegs[pi+1] == "**" {
+					pi++
+				}
+				if pi == len(pSegs)-1 {
+					return true
+				}
+				for skip := ni; skip <= len(nSegs); skip++ {
+					if rec(pi+1, skip) {
+						return true
+					}
+				}
+				return false
+			}
+			if ni >= len(nSegs) {
+				return false
+			}
+			ok, _ := path.Match(pSegs[pi], nSegs[ni])
+			if !ok {
+				return false
+			}
+			pi++
+			ni++
+		}
+		return ni == len(nSegs)
+	}
+	return rec(0, 0)
 }
 
 func isMetaOrDoc(f string) bool {

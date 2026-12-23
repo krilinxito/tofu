@@ -20,10 +20,15 @@
   let list = $state<PairedDevice[] | null>(null)
   let listError = $state('')
 
-  const pairDev = $derived(app.dev(pairURL))
-  const live = $derived(code && code.url === pairURL && code.expires > now ? code : null)
+  const pairDev = $derived(app.dev(pairURL) ?? app.devices.find((d) => d.info?.url) ?? app.devices[0])
+  const activeURL = $derived(pairDev?.url ?? '')
+  const live = $derived(code && code.url === activeURL && code.expires > now ? code : null)
   // Phones reach a computer through `tailscale serve` (DESIGN §12 S4).
-  const link = $derived(live && pairDev?.info?.url ? pairLink(pairDev.info.url, live.code, pairDev.name) : '')
+  // Fall back to the device URL itself when it is already a Tailscale Serve HTTPS URL.
+  const publicURL = $derived(
+    pairDev?.info?.url || (pairDev && /^https:\/\/[^/]+\.ts\.net$/i.test(pairDev.url) ? pairDev.url : ''),
+  )
+  const link = $derived(live && publicURL ? pairLink(publicURL, live.code, pairDev?.name || '') : '')
   const left = $derived(live ? Math.max(0, Math.ceil((live.expires - now) / 1000)) : 0)
   const qr = $derived.by(() => {
     if (!link) return ''
@@ -41,7 +46,7 @@
   onDestroy(() => clearInterval(tick))
 
   $effect(() => {
-    void pairURL
+    void activeURL
     list = null
     load()
   })
@@ -49,14 +54,15 @@
   async function load() {
     const d = pairDev
     if (!d) return
+    const target = d.url
     try {
       const xs = await d.api.pairedDevices()
-      if (d.url === pairURL) {
+      if (activeURL === target) {
         list = xs
         listError = ''
       }
     } catch (e) {
-      if (d.url === pairURL) listError = e instanceof Error ? e.message : String(e)
+      if (activeURL === target) listError = e instanceof Error ? e.message : String(e)
     }
   }
 
@@ -83,9 +89,13 @@
   }
 
   async function copy() {
-    await navigator.clipboard.writeText(link)
-    copied = true
-    setTimeout(() => (copied = false), 1500)
+    try {
+      await navigator.clipboard.writeText(link)
+      copied = true
+      setTimeout(() => (copied = false), 1500)
+    } catch {
+      error = 'Could not copy automatically — copy the link manually or scan the QR.'
+    }
   }
 
   async function rename(x: PairedDevice) {
@@ -118,18 +128,19 @@
   }
 </script>
 
+{#if app.devices.length > 0}
 <section>
   <h3 class="label">Pair another device</h3>
   {#if app.devices.length > 1}
     <div class="seg">
       {#each app.devices as d (d.url)}
-        <button class:sel={d.url === pairURL} onclick={() => (pairURL = d.url)}>{d.name || d.url}</button>
+        <button class:sel={d.url === activeURL} onclick={() => (pairURL = d.url)}>{d.name || d.url}</button>
       {/each}
     </div>
   {/if}
-  {#if !pairDev?.info?.url}
+  {#if !publicURL}
     <p class="muted small">
-      {pairDev?.online === false ? `${pairDev.name} is unreachable.` : 'Tailscale isn’t running on this computer, so phones can’t reach it yet.'}
+      {pairDev?.online === false ? `${pairDev.name} is unreachable.` : `Tailscale Serve isn’t active on ${pairDev?.name || 'this computer'} yet — run the command below so phones can reach it.`}
     </p>
   {:else if link}
     <div class="pair">
@@ -142,8 +153,10 @@
     </div>
   {:else}
     <div class="row">
-      <span class="main muted small">Makes a code that works once, for five minutes.</span>
-      <button class="btn" disabled={busy} onclick={makeCode}><Icon name="scan-qr-code" size={14} />{code ? 'New pairing code' : 'Show pairing code'}</button>
+      <span class="main muted small">Generate a fresh 5-minute code for each phone or laptop you want to pair.</span>
+      <button class="btn" disabled={busy} onclick={makeCode}>
+        <Icon name="scan-qr-code" size={14} />{code ? 'New pairing code' : app.devices.length > 1 ? `Show pairing code (${pairDev?.name || 'device'})` : 'Show pairing code'}
+      </button>
     </div>
   {/if}
   {#if error}<p class="error">{error}</p>{/if}
@@ -164,6 +177,7 @@
   {/if}
   {#if listError}<p class="error">{listError}</p>{/if}
 </section>
+{/if}
 
 <style>
   section {

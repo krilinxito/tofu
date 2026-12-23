@@ -2,6 +2,7 @@
   import { app, type Dev } from '../state.svelte'
   import { collectInbox, completeRemoteHandoff, dispatchRemoteHandoff, type InboxItem } from '../relay'
   import { ago, kindLabel, sessionTitle } from '../sessions'
+  import { remember } from '../tabs'
   import { ORCHESTRATOR } from '../team'
   import type { Agent, Handoff, Session } from '../types'
   import AgentIcon from './AgentIcon.svelte'
@@ -20,7 +21,7 @@
 
   let filter = $state<Filter>('all')
   let editing = $state<Record<string, string>>({})
-  let busy = $state('')
+  let busyMap = $state<Record<string, boolean>>({})
   let error = $state('')
 
   const items = $derived(collectInbox(app.devices))
@@ -53,19 +54,21 @@
     return `${it.kind}:${it.device.url}:${it.session.id}:${it.agent.id}`
   }
 
-  function openSession(deviceUrl: string, sessionId: string) {
+  function openSession(deviceUrl: string, sessionId: string, agentId?: string) {
+    if (agentId) remember(deviceUrl, sessionId, agentId)
     app.route = { name: 'session', device: deviceUrl, id: sessionId }
   }
 
   async function run(key: string, fn: () => Promise<void>) {
-    busy = key
+    if (busyMap[key]) return
+    busyMap[key] = true
     error = ''
     try {
       await fn()
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     } finally {
-      if (busy === key) busy = ''
+      delete busyMap[key]
     }
   }
 
@@ -171,7 +174,7 @@
       <ul class="cards" aria-label="Actionable items">
         {#each visible as item (itemKey(item))}
           {@const key = itemKey(item)}
-          {@const isBusy = busy === key}
+          {@const isBusy = !!busyMap[key]}
 
           {#if item.kind === 'team_start'}
             {@const req = item.request}
@@ -319,7 +322,7 @@
                 {#if a.task}<span>· {a.task}</span>{/if}
               </div>
               <div class="actions">
-                <button class="btn primary" onclick={() => openSession(item.device.url, item.session.id)}>
+                <button class="btn primary" onclick={() => openSession(item.device.url, item.session.id, a.id)}>
                   Open session
                 </button>
               </div>
@@ -339,7 +342,7 @@
                 {#if a.task}<span>· {a.task}</span>{/if}
               </div>
               <div class="actions">
-                <button class="btn primary" onclick={() => openSession(item.device.url, item.session.id)}>
+                <button class="btn primary" onclick={() => openSession(item.device.url, item.session.id, a.id)}>
                   Open
                 </button>
                 <button class="btn" disabled={isBusy} onclick={() => markSeen(key, item.device, item.session)}>
@@ -373,10 +376,12 @@
     font-size: 19px;
   }
   .total-badge {
-    padding: 1px 8px;
-    border-radius: 999px;
-    background: var(--bg-hover);
-    color: var(--fg-soft);
+    padding: 1px 7px;
+    border-radius: 3px;
+    border: 1px solid var(--line);
+    border-bottom: 2px solid var(--ink);
+    background: var(--bg-raise);
+    color: var(--fg);
     font-size: 12px;
     font-weight: 700;
   }
@@ -553,8 +558,9 @@
     align-items: center;
     gap: 4px;
     padding: 1px 6px;
-    border-radius: 999px;
-    background: var(--bg-hover);
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    background: var(--bg-raise);
     color: var(--fg);
   }
   .warn {
@@ -570,13 +576,15 @@
   }
   .preview {
     margin: 0;
-    padding: 2px 0 2px 10px;
+    padding: 8px 10px;
     max-height: 150px;
     overflow: auto;
     white-space: pre-wrap;
     word-break: break-word;
-    border-left: 2px solid var(--line);
-    background: transparent;
+    border: 1px solid var(--line);
+    border-bottom: 2px solid var(--line-strong, var(--line));
+    border-radius: 4px;
+    background: var(--bg-raise);
     color: var(--fg);
     font-size: 13.5px;
     line-height: 1.5;

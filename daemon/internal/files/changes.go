@@ -258,7 +258,8 @@ func walkSnapshot(root string) (map[string]snapEntry, bool) {
 		if skipTrackedPath(rel) {
 			return nil
 		}
-		if d.Type()&os.ModeSymlink != 0 {
+		// Never follow symlinks or Windows NTFS junctions (ModeIrregular) outside the project root.
+		if d.Type()&(os.ModeSymlink|fs.ModeIrregular) != 0 {
 			if _, err := Resolve(root, rel); err != nil {
 				if d.IsDir() {
 					return filepath.SkipDir

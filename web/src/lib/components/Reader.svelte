@@ -59,16 +59,16 @@
   const name = $derived(kindLabel[agent.kind] ?? agent.kind)
   const phase = $derived(sub ? (sub.ended_at || ended ? 'ended' : 'working') : agent.state)
 
-  // svelte-ignore state_referenced_locally
-  const conv = new Conversation(api, session, agent.id, sub?.id)
+  const conv = $derived(new Conversation(api, session, agent.id, sub?.id))
   const list = $derived(blocks(conv.feed.items))
 
   $effect(() => {
+    const c = conv
     void app.wake
     if (!visible || app.hidden) return
     const follow = phase !== 'ended'
-    untrack(() => conv.start(follow))
-    return () => conv.stop()
+    untrack(() => c.start(follow))
+    return () => c.stop()
   })
 
   // A chat that loads fast shows no cat at all (.wait waits before it
@@ -127,11 +127,12 @@
     if (s.scrollTop < 300) older()
   }
   async function older() {
-    if (conv.loadingOlder || !conv.more) return
+    if (conv.loadingOlder || !conv.more || !scroller) return
     await conv.older()
-    const fromEnd = scroller!.scrollHeight - scroller!.scrollTop
+    if (!scroller) return
+    const fromEnd = scroller.scrollHeight - scroller.scrollTop
     await tick()
-    if (!stick) scroller!.scrollTop = scroller!.scrollHeight - fromEnd
+    if (!stick && scroller) scroller.scrollTop = scroller.scrollHeight - fromEnd
   }
   // A page can be shorter than the screen.
   $effect(() => {
@@ -469,11 +470,16 @@
     void queueTick
     return sub ? [] : messageQueue.list(agent.id)
   })
+  const queuePaused = $derived.by(() => {
+    void queueTick
+    return sub ? '' : messageQueue.pausedError(agent.id)
+  })
   $effect(() => messageQueue.subscribe(() => queueTick++))
 
   // Deliver the next queued user message as soon as the agent returns to idle (ADR 0031).
+  // Pauses on failure instead of re-queueing into a tight infinite retry loop.
   $effect(() => {
-    if (!talks || agent.stopped || prompt || draining || agent.state !== 'idle' || !queued.length) return
+    if (!talks || agent.stopped || prompt || draining || queuePaused || agent.state !== 'idle' || !queued.length) return
     const next = messageQueue.shift(agent.id)
     if (!next) return
     draining = true
@@ -486,8 +492,10 @@
         forget(id)
       })
       .catch((e) => {
-        error = message(e)
-        messageQueue.enqueue(agent.id, next.text)
+        const msg = message(e)
+        error = msg
+        messageQueue.unshift(agent.id, next)
+        messageQueue.pause(agent.id, msg)
         if (e instanceof ApiError && e.status === 409) look++
       })
       .finally(() => {
@@ -498,6 +506,7 @@
   async function sendQueuedNow(item: QueuedMessage) {
     if (!talks || agent.stopped) return
     messageQueue.remove(agent.id, item.id)
+    messageQueue.resume(agent.id)
     error = ''
     toEnd()
     try {
@@ -505,8 +514,10 @@
       if (item.text.startsWith('/')) look++
       forget(id)
     } catch (e) {
-      error = message(e)
-      messageQueue.enqueue(agent.id, item.text)
+      const msg = message(e)
+      error = msg
+      messageQueue.unshift(agent.id, item)
+      messageQueue.pause(agent.id, msg)
       if (e instanceof ApiError && e.status === 409) look++
     }
   }
@@ -919,7 +930,12 @@
         {#if queued.length}
           <div class="queue-tray" aria-label="Queued messages">
             <div class="queue-head">
-              <span class="label">Queued ({queued.length}) · sends when idle</span>
+              <span class="label">
+                {queuePaused ? `Queue paused (${queued.length})` : `Queued (${queued.length}) · sends when idle`}
+              </span>
+              {#if queuePaused}
+                <button type="button" class="q-clear" onclick={() => messageQueue.resume(agent.id)}>Retry</button>
+              {/if}
               {#if queued.length > 1}
                 <button type="button" class="q-clear" onclick={() => messageQueue.clear(agent.id)}>Clear all</button>
               {/if}
@@ -1328,8 +1344,11 @@
     color: var(--red);
   }
   .plan {
-    padding-left: 14px;
-    border-left: 3px solid var(--ink);
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-bottom: 2px solid var(--ink);
+    border-radius: 5px;
+    background: var(--bg-raise);
   }
   .status {
     display: flex;
@@ -1347,9 +1366,10 @@
   }
   .tok {
     flex: none;
-    padding: 1px 7px;
-    border-radius: 999px;
-    background: var(--bg-hover);
+    padding: 1px 6px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    background: var(--bg-raise);
     color: var(--fg-soft);
     font-size: 11.5px;
     font-weight: 650;

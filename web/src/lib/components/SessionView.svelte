@@ -53,10 +53,10 @@
       ok: 'End when back',
       mood: 'sleepy',
     })
-    if (ok) app.endWhenBack(device, id)
+    if (ok) app.endWhenBack(device, s?.id ?? id)
   }
   function hideHere() {
-    app.hideHere(device, id)
+    app.hideHere(device, s?.id ?? id)
     app.route = { name: 'home' }
   }
   // Live agents; in an ended session, the ones with something to read.
@@ -103,6 +103,40 @@
       if (dismissedRot[a.id] && contextRatio(a) < 0.4) {
         delete dismissedRot[a.id]
       }
+    }
+  })
+
+  // Session-level fallback queue drainer: delivers queued messages to idle agents
+  // whose Reader is NOT currently mounted (terminal view, background tabs, or codex/opencode).
+  let queueTick = $state(0)
+  const drainingBg = new Set<string>()
+  $effect(() => messageQueue.subscribe(() => queueTick++))
+  $effect(() => {
+    void queueTick
+    if (!dev || !s || ended || away) return
+    const readerActive = (a: Agent) =>
+      hasReader(a.kind) &&
+      view(a) === 'reader' &&
+      !reading[a.id] &&
+      (a.id === tab || (splitting && a.id === splitTab))
+    for (const a of agents) {
+      if (a.state !== 'idle' || a.stopped || readerActive(a) || drainingBg.has(a.id)) continue
+      if (messageQueue.pausedError(a.id) || !messageQueue.list(a.id).length) continue
+      const next = messageQueue.shift(a.id)
+      if (!next) continue
+      drainingBg.add(a.id)
+      const sessionId = s.id
+      const api = dev.api
+      api
+        .send(sessionId, a.id, next.text)
+        .catch((e) => {
+          const msg = e instanceof Error ? e.message : String(e)
+          messageQueue.unshift(a.id, next)
+          messageQueue.pause(a.id, msg)
+        })
+        .finally(() => {
+          drainingBg.delete(a.id)
+        })
     }
   })
 
@@ -275,6 +309,7 @@
     }
     let alive = true
     const load = () => {
+      if (app.hidden) return
       d.api
         .cards(sess.project)
         .then((cs) => {
@@ -374,21 +409,23 @@
       : agents.find((a) => a.kind !== 'shell' && a.state !== 'ended' && !a.stopped) ?? null,
   )
 
-  async function applyDesignBrief(brief: string) {
-    if (!dev || !s || !designTarget) return
+  async function applyDesignBrief(brief: string): Promise<boolean> {
+    if (!dev || !s || !designTarget) return false
     const label = names[designTarget.id] ?? kindLabel[designTarget.kind] ?? designTarget.kind
     if (designTarget.id !== tab) tab = designTarget.id
     if (app.narrow) showCanvas = false
     if (designTarget.state === 'working' || designTarget.state === 'starting') {
       messageQueue.enqueue(designTarget.id, brief)
       app.notify(`Queued design edits for ${label} (sends when idle)`, 'happy')
-      return
+      return true
     }
     try {
       await dev.api.send(s.id, designTarget.id, brief)
       app.notify(`Sent design edits to ${label}`, 'happy')
+      return true
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
+      return false
     }
   }
 
@@ -579,6 +616,10 @@
       <Cat mood="grumpy" size={120} />
       <p class="muted">Can’t reach {dev.name}</p>
       <button class="btn" disabled={retrying} onclick={retry}><Icon name="refresh-cw" size={14} />{retrying ? 'Trying…' : 'Try again'}</button>
+    {:else if !dev || dev.online === true}
+      <Cat mood="sleepy" size={120} />
+      <p class="muted">{!dev ? 'Device not found' : 'Session not found'}</p>
+      <button class="btn" onclick={() => (app.route = { name: 'home' })}><Icon name="arrow-left" size={14} />Go home</button>
     {:else}
       <Cat mood="running" size={120} />
       <p class="muted">Loading…</p>
@@ -715,7 +756,7 @@
         <div class="away-actions">
           <button class="btn" disabled={retrying} onclick={retry}><Icon name="refresh-cw" size={14} />{retrying ? 'Trying…' : 'Try again'}</button>
           {#if willEnd}
-            <button class="btn" onclick={() => app.endWhenBack(device, id, false)}>Don’t end it</button>
+            <button class="btn" onclick={() => app.endWhenBack(device, s.id, false)}>Don’t end it</button>
           {:else}
             <button class="btn" onclick={endWhenBack}>End when back</button>
           {/if}
@@ -819,6 +860,9 @@
               onclear={clearContext}
               onopenfile={(path) => {
                 showFiles = true
+                showMemory = false
+                showCanvas = false
+                canvasExpanded = false
                 openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
               }}
             />
@@ -992,6 +1036,9 @@
                     onhandoff={(targetId, text) => handoffTo(a, targetId, text)}
                     onopenfile={(path) => {
                       showFiles = true
+                      showMemory = false
+                      showCanvas = false
+                      canvasExpanded = false
                       openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
                     }}
                     onterminal={() => (app.views[a.id] = 'terminal')}

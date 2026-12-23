@@ -5,6 +5,7 @@ describe('routes', () => {
   it('round-trips', () => {
     const rs: Route[] = [
       { name: 'home' },
+      { name: 'studio' },
       { name: 'session', device: 'https://pc.tail0000.ts.net', id: '01JABC' },
       { name: 'projects', device: undefined, project: undefined },
       { name: 'projects', device: 'http://127.0.0.1:47800', project: undefined },

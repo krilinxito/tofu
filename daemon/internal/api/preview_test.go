@@ -24,7 +24,7 @@ func TestPreviewPortProxyAndRewriting(t *testing.T) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.Header().Set("X-Frame-Options", "DENY")
 			w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
-			io.WriteString(w, `<!doctype html><html><head><link rel="stylesheet" href="/app.css"></head><body><h1>Hello</h1><script type="module" src="/src/main.ts"></script><a href="//cdn.example/x">ext</a></body></html>`)
+			io.WriteString(w, `<!doctype html><html><head><link rel="stylesheet" href="/app.css"></head><body><h1>Hello</h1><script type="module" src="/src/main.ts"></script><script type="module">import boot from "/src/boot.js";</script><a href="//cdn.example/x">ext</a></body></html>`)
 		case "/app.css":
 			w.Header().Set("Content-Type", "text/css")
 			io.WriteString(w, `@import "/base.css"; body { background: url("/bg.png"); color: url('/dot.svg'); mask: url(/m.png); }`)
@@ -95,6 +95,7 @@ func TestPreviewPortProxyAndRewriting(t *testing.T) {
 	for _, want := range []string{
 		`href="` + sess.Base + `/app.css"`,
 		`src="` + sess.Base + `/src/main.ts"`,
+		`from "` + sess.Base + `/src/boot.js"`,
 		`href="//cdn.example/x"`, // protocol-relative external URL must NOT be rewritten
 		`window.__TOFU_PREVIEW__=`,
 		sess.Nonce,
@@ -176,6 +177,16 @@ func TestPreviewPortProxyAndRewriting(t *testing.T) {
 	hopRes.Body.Close()
 	if hopRes.StatusCode != http.StatusBadRequest {
 		t.Errorf("expected 400 on preview hop loop, got %d", hopRes.StatusCode)
+	}
+
+	// 7b. Bare /api/v1/p/{id} (without trailing slash) redirects cleanly instead of 401.
+	bareRes, err := noFollow.Get(e.srv.URL + sess.Base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bareRes.Body.Close()
+	if bareRes.StatusCode != http.StatusTemporaryRedirect || bareRes.Header.Get("Location") != sess.Base+"/" {
+		t.Errorf("bare preview redirect: %d loc=%q", bareRes.StatusCode, bareRes.Header.Get("Location"))
 	}
 
 	// 7. Unknown session returns 404.

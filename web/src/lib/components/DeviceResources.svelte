@@ -60,7 +60,9 @@
     }
 
     load()
-    const timer = window.setInterval(load, 10_000)
+    const timer = window.setInterval(() => {
+      if (!app.hidden) load()
+    }, 10_000)
     return () => {
       alive = false
       ctl?.abort()
@@ -131,10 +133,10 @@
   .pill {
     display: inline-flex;
     align-items: center;
-    padding: 2px 8px;
-    border-radius: 999px;
+    padding: 2px 7px;
+    border-radius: 4px;
     border: 1px solid var(--line);
-    background: var(--bg-hover);
+    background: var(--bg-raise);
     color: var(--fg-soft);
     font-size: 11.5px;
     line-height: 1.35;
@@ -149,9 +151,10 @@
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 2px 10px;
-    border: var(--stroke) solid var(--ink);
-    border-radius: 999px;
+    padding: 2px 9px;
+    border: 1px solid var(--ink);
+    border-bottom: 2px solid var(--ink);
+    border-radius: 5px;
     background: var(--bg-raise);
     color: var(--fg);
     font-size: 12px;

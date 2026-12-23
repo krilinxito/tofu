@@ -172,6 +172,10 @@ func CompleteWithScope(ctx context.Context, root, cwd, id, fallbackVerifyCmd str
 		saved, err := Update(root, id, "", func(fresh *Card) {
 			fresh.Attempts++
 			fresh.MaxAttempts = maxAtt
+			if fresh.Attempts >= maxAtt {
+				fresh.Status = Blocked
+				fresh.BlockedReason = fmt.Sprintf("Failed scope/slop gate (%d/%d attempts): %s", fresh.Attempts, maxAtt, gate.HardIssues[0])
+			}
 		})
 		if err != nil {
 			return VerifyResult{}, err
@@ -196,6 +200,10 @@ func CompleteWithScope(ctx context.Context, root, cwd, id, fallbackVerifyCmd str
 			saved, err := Update(root, id, "", func(fresh *Card) {
 				fresh.Attempts++
 				fresh.MaxAttempts = maxAtt
+				if fresh.Attempts >= maxAtt {
+					fresh.Status = Blocked
+					fresh.BlockedReason = fmt.Sprintf("Failed verify gate `%s` (%d/%d attempts)", cmdStr, fresh.Attempts, maxAtt)
+				}
 			})
 			if err != nil {
 				return VerifyResult{}, err
@@ -230,6 +238,36 @@ func CompleteWithScope(ctx context.Context, root, cwd, id, fallbackVerifyCmd str
 	return VerifyResult{Passed: true, Card: saved, Command: cmdStr, Attempts: saved.Attempts, MaxAttempts: maxAtt, Gate: gatePtr}, nil
 }
 
+const maxVerifyOutputBytes = 256 * 1024
+
+// cappedTailBuffer retains at most the last maxVerifyOutputBytes written to it
+// so noisy verification commands cannot exhaust daemon memory.
+type cappedTailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (b *cappedTailBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(p) >= maxVerifyOutputBytes {
+		b.buf = append(b.buf[:0], p[len(p)-maxVerifyOutputBytes:]...)
+		return len(p), nil
+	}
+	if excess := len(b.buf) + len(p) - maxVerifyOutputBytes; excess > 0 {
+		copy(b.buf, b.buf[excess:])
+		b.buf = b.buf[:len(b.buf)-excess]
+	}
+	b.buf = append(b.buf, p...)
+	return len(p), nil
+}
+
+func (b *cappedTailBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return string(bytes.Clone(b.buf))
+}
+
 func runVerify(ctx context.Context, cwd, cmdStr string) (bool, string) {
 	tctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
@@ -240,7 +278,8 @@ func runVerify(ctx context.Context, cwd, cmdStr string) (bool, string) {
 		cmd = exec.CommandContext(tctx, "sh", "-c", cmdStr)
 	}
 	cmd.Dir = cwd
-	var buf bytes.Buffer
+	cmd.WaitDelay = 3 * time.Second
+	var buf cappedTailBuffer
 	cmd.Stdout = &buf
 	cmd.Stderr = &buf
 	err := cmd.Run()

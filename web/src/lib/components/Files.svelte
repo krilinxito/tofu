@@ -128,15 +128,15 @@
     loadChanges()
   }
 
-  // Only reset tree state when the project string itself actually changes;
+  // Reset tree state when the device URL or project slug changes;
   // parent re-renders (e.g. session.updated) must not collapse open folders.
-  let lastProject = ''
+  let lastKey = ''
   let lastAll: boolean | null = null
   $effect(() => {
-    const p = project
+    const key = `${api.dev.url}\0${project}`
     const a = all
-    if (p !== lastProject) {
-      lastProject = p
+    if (key !== lastKey) {
+      lastKey = key
       lastAll = a
       file = null
       open = {}
@@ -392,8 +392,9 @@
     display: inline-flex;
     gap: 2px;
     padding: 2px;
-    border-radius: 999px;
-    background: var(--bg-hover);
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-side);
   }
   .tabs button {
     display: inline-flex;
@@ -402,7 +403,7 @@
     height: 24px;
     padding: 0 9px;
     border: 0;
-    border-radius: 999px;
+    border-radius: 4px;
     background: none;
     color: var(--fg-soft);
     font-size: 12px;
@@ -411,12 +412,12 @@
   .tabs button.sel {
     background: var(--bg-raise);
     color: var(--fg);
-    box-shadow: 0 0 0 1px var(--line);
+    box-shadow: 0 0 0 1px var(--ink);
   }
   .cnt {
     min-width: 16px;
     padding: 0 4px;
-    border-radius: 999px;
+    border-radius: 3px;
     background: var(--bg-active);
     color: var(--fg);
     font-size: 10.5px;

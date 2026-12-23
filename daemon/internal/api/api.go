@@ -40,7 +40,11 @@ type Server struct {
 	// the token file works, and only from this computer.
 	Paired     *paired.Registry
 	OwnerLogin string
-	Device     DeviceInfo
+	// OwnerFunc and URLFunc resolve live Tailscale owner login and https URL
+	// dynamically when the daemon started before Tailscale finished connecting.
+	OwnerFunc func() string
+	URLFunc   func() string
+	Device    DeviceInfo
 	Origins    OriginPolicy
 	Settings   *settings.Manager
 	Notifier   *notify.Watcher
@@ -253,13 +257,23 @@ func (s *Server) Handler() http.Handler {
 	internal.HandleFunc("POST /internal/tasks/{id}/done", s.internalTasksDone)
 	internal.HandleFunc("POST /internal/tasks/{id}/block", s.internalTasksBlock)
 
+	ownerFn := func() string {
+		if s.OwnerLogin != "" {
+			return s.OwnerLogin
+		}
+		if s.OwnerFunc != nil {
+			return s.OwnerFunc()
+		}
+		return ""
+	}
 	root := http.NewServeMux()
 	root.Handle("/internal/", loopbackOnly(internal))
-	root.Handle("GET "+linkPath+"{link}/{name}", auth.OwnerOnly(s.OwnerLogin, http.HandlerFunc(s.linkedFile)))
-	root.Handle(previewFramePath+"{id}/{rest...}", auth.OwnerOnly(s.OwnerLogin, http.HandlerFunc(s.servePreview)))
+	root.Handle("GET "+linkPath+"{link}/{name}", auth.OwnerOnlyFunc(ownerFn, http.HandlerFunc(s.linkedFile)))
+	root.Handle(previewFramePath+"{id}", auth.OwnerOnlyFunc(ownerFn, http.HandlerFunc(s.servePreviewRoot)))
+	root.Handle(previewFramePath+"{id}/{rest...}", auth.OwnerOnlyFunc(ownerFn, http.HandlerFunc(s.servePreview)))
 	// The pairing code is the credential here, so no token (ADR 0019).
-	root.Handle("POST "+v1+"/pair/redeem", s.Origins.cors(auth.OwnerOnly(s.OwnerLogin, http.HandlerFunc(s.redeem))))
-	root.Handle("/api/", s.Origins.cors(auth.Middleware(s.gate(), s.OwnerLogin, api)))
+	root.Handle("POST "+v1+"/pair/redeem", s.Origins.cors(auth.OwnerOnlyFunc(ownerFn, http.HandlerFunc(s.redeem))))
+	root.Handle("/api/", s.Origins.cors(auth.MiddlewareFunc(s.gate(), ownerFn, api)))
 	// The web app holds no data; everything it shows comes from the
 	// authenticated API.
 	root.Handle("/", uiHandler(s.Origins.CSP()))
@@ -302,6 +316,9 @@ func securityHeaders(next http.Handler) http.Handler {
 
 func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 	d := s.Device
+	if d.URL == "" && s.URLFunc != nil {
+		d.URL = s.URLFunc()
+	}
 	d.OS = runtime.GOOS
 	writeJSON(w, http.StatusOK, d)
 }

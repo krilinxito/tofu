@@ -3,6 +3,7 @@
   import { isPinVaultSupported } from '../pinVault'
   import { app } from '../state.svelte'
   import { inApp, onPhone } from '../native'
+  import { webPush } from '../webPush.svelte'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
 
@@ -17,7 +18,6 @@
   const DISMISS_INSTALL = 'tofu.pwa.install.dismissed'
   const DISMISS_PUSH = 'tofu.pwa.push.dismissed'
   const DISMISS_PIN = 'tofu.pwa.pin.dismissed'
-  const PUSH_KEY = 'tofu.webpushed'
 
   const isBrowser = typeof window !== 'undefined' && !inApp && !onPhone
   const isMobile = isBrowser && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || matchMedia('(pointer: coarse)').matches)
@@ -30,7 +30,6 @@
   let installDismissed = $state(readFlag(DISMISS_INSTALL))
   let pushDismissed = $state(readFlag(DISMISS_PUSH))
   let pinDismissed = $state(readFlag(DISMISS_PIN))
-  let pushEnabled = $state(readFlag(PUSH_KEY))
   let busy = $state(false)
   let note = $state('')
 
@@ -73,15 +72,13 @@
   })
 
   const showInstall = $derived(isBrowser && isMobile && !app.locked && !standalone && !installDismissed)
-  const pushSupported =
-    isBrowser && 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window
   const showPush = $derived(
     isBrowser &&
       isMobile &&
       !app.locked &&
       !showInstall &&
-      pushSupported &&
-      !pushEnabled &&
+      webPush.supported &&
+      !webPush.enabled &&
       !pushDismissed &&
       app.devices.some((d) => d.online !== false) &&
       Notification.permission !== 'denied',
@@ -117,64 +114,20 @@
     }
   }
 
-  function b64urlToUint8(s: string): Uint8Array<ArrayBuffer> {
-    const pad = '='.repeat((4 - (s.length % 4)) % 4)
-    const bin = atob((s + pad).replace(/-/g, '+').replace(/_/g, '/'))
-    const buf = new ArrayBuffer(bin.length)
-    const out = new Uint8Array(buf)
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-    return out
-  }
-
-  function bytesToB64url(buf: ArrayBuffer | null): string {
-    if (!buf) return ''
-    const bytes = new Uint8Array(buf)
-    let bin = ''
-    for (const b of bytes) bin += String.fromCharCode(b)
-    return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
-  }
-
   async function enablePush() {
-    if (!pushSupported || busy) return
+    if (!webPush.supported || busy || webPush.busy) return
     busy = true
     note = ''
     try {
-      const perm = await Notification.requestPermission()
-      if (perm !== 'granted') {
+      const r = await webPush.enable(app.devices)
+      if (r.ok) {
+        app.notify('Push notifications enabled!', 'happy')
+      } else if (Notification.permission === 'denied') {
         pushDismissed = true
         setFlag(DISMISS_PUSH)
-        return
+      } else if (r.error) {
+        note = r.error
       }
-      const reg = await navigator.serviceWorker.register('/sw.js')
-      await navigator.serviceWorker.ready
-      const online = app.devices.filter((d) => d.online !== false)
-      const primary = online.find((d) => d.url === location.origin) ?? online[0]
-      if (!primary) return
-      const { public_key } = await primary.api.vapidKey()
-      let sub = await reg.pushManager.getSubscription()
-      if (!sub) {
-        sub = await reg.pushManager.subscribe({
-          userVisibleOnly: true,
-          applicationServerKey: b64urlToUint8(public_key),
-        })
-      }
-      const res = await primary.api.addPhone({
-        endpoint: sub.endpoint,
-        key: bytesToB64url(sub.getKey('p256dh')),
-        auth: bytesToB64url(sub.getKey('auth')),
-        device: primary.url,
-        name: 'Phone browser (PWA)',
-        test: true,
-      })
-      if (res.error) {
-        note = res.error
-      } else {
-        pushEnabled = true
-        setFlag(PUSH_KEY)
-        app.notify('Push notifications enabled!', 'happy')
-      }
-    } catch (e) {
-      note = e instanceof Error ? e.message : String(e)
     } finally {
       busy = false
     }

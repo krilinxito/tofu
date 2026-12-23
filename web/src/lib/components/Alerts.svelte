@@ -1,6 +1,8 @@
 <script lang="ts">
   import Loading from './Loading.svelte'
-  // Notifications and keep-awake of one device (DESIGN §14, §15.3).
+  // Notifications (PWA Web Push primary + optional ntfy legacy) and power/teams
+  // settings of one device (DESIGN §14, §15.3, ADR 0031).
+  import { dialog } from '../dialog.svelte'
   import { app } from '../state.svelte'
   import { subscribeLink } from '../alerts'
   import type { Daemon } from '../api'
@@ -14,6 +16,7 @@
   const api = $derived(dev?.api)
 
   let s = $state<DeviceSettings | null>(null)
+  let phones = $state<{ id: string; name: string }[] | null>(null)
   let error = $state('')
   let busy = $state(false)
   let sent = $state(false)
@@ -23,8 +26,17 @@
   let from: Daemon | undefined // the device `s` belongs to
 
   const android = /Android/i.test(navigator.userAgent)
-  const host = $derived(s ? new URL(s.notify.url).host : '')
+  const host = $derived(s ? safeHost(s.notify.url) : '')
   const edited = $derived(!!s && (server.trim() !== s.notify.url || topic.trim() !== s.notify.topic))
+  const canTest = $derived(!!s && ((phones?.length ?? 0) > 0 || (s.notify.on && !!s.notify.topic)))
+
+  function safeHost(u: string) {
+    try {
+      return new URL(u).host
+    } catch {
+      return u
+    }
+  }
 
   function show(x: DeviceSettings) {
     s = x
@@ -37,13 +49,25 @@
     void app.wake
     if (!a) return
     let live = true
-    if (a !== from) s = null
+    if (a !== from) {
+      s = null
+      phones = null
+    }
     from = a
     a.settings()
       // Coming back from copying a topic elsewhere must not lose the edit.
       .then((x) => live && !edited && show(x))
       .catch(() => live && (s = null))
-    return () => (live = false)
+    a.phones()
+      .then((list) => {
+        if (live) phones = list
+      })
+      .catch(() => {
+        if (live) phones = []
+      })
+    return () => {
+      live = false
+    }
   })
 
   async function act(f: () => Promise<unknown>) {
@@ -66,17 +90,36 @@
       setTimeout(() => (sent = false), 4000)
     })
 
+  async function removePhone(p: { id: string; name: string }) {
+    if (!api) return
+    const ok = await dialog.confirm({
+      title: `Remove ${p.name || 'this phone'}?`,
+      body: `${dev?.name || 'This device'} will stop pushing notifications to it.`,
+      ok: 'Remove',
+      danger: true,
+    })
+    if (!ok) return
+    await act(async () => {
+      await api.removePhone(p.id)
+      phones = (phones ?? []).filter((x) => x.id !== p.id)
+    })
+  }
+
   async function copy() {
-    await navigator.clipboard.writeText(s!.notify.topic)
-    copied = true
-    setTimeout(() => (copied = false), 1500)
+    if (!s) return
+    try {
+      await navigator.clipboard.writeText(s.notify.topic)
+      copied = true
+      setTimeout(() => (copied = false), 1500)
+    } catch {
+      error = 'Could not copy automatically — select the topic text manually.'
+    }
   }
 </script>
 
 {#if dev}
   <section>
-    <h3 class="label">{onPhone ? 'Notifications in the ntfy app' : 'Notifications'}</h3>
-    {#if onPhone}<p class="hint">Not needed in this app: turn on This phone above instead.</p>{/if}
+    <h3 class="label">Notifications</h3>
     {#if app.devices.length > 1}
       <div class="seg">
         {#each app.devices as d (d.url)}
@@ -85,49 +128,94 @@
       </div>
     {/if}
     {#if s}
-      <Switch on={s.notify.on} label="Tell my phone when an agent needs me" {busy} onchange={(on) => change({ notify: { on } })}>
-        Also when one fails, or finishes{s.notify.idle_after_minutes > 0 ? ` after ${s.notify.idle_after_minutes} minutes or more` : ''}. Quiet while you’re using Tofu.
-      </Switch>
-      {#if s.notify.on}
-        <ol>
-          <li>
-            Install the ntfy app on your phone:
-            <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noreferrer">Android</a> ·
-            <a href="https://apps.apple.com/us/app/ntfy/id1625396347" target="_blank" rel="noreferrer">iPhone</a>
-          </li>
-          <li>
-            {#if android}
-              <a class="btn outline" href={subscribeLink(s.notify)}><Icon name="smartphone" size={14} />Subscribe on this phone</a>
+      <div class="push-box">
+        <div class="push-head">
+          <span class="push-title">Phone Push (PWA · encrypted)</span>
+          {#if phones?.length}
+            <span class="hanko mono">{phones.length} subscribed</span>
+          {/if}
+        </div>
+        {#if phones === null}
+          <p class="hint">Checking subscribed phones…</p>
+        {:else if phones.length > 0}
+          <p class="hint">
+            Pushes when an agent needs input, hits an error, or finishes{s.notify.idle_after_minutes > 0 ? ` after ${s.notify.idle_after_minutes}+ min` : ''}. Quiet while you’re active in Tofu.
+          </p>
+          <div class="phone-list">
+            {#each phones as p (p.id)}
+              <div class="phone-row">
+                <Icon name="smartphone" size={14} />
+                <span class="phone-name">{p.name || 'Phone (PWA)'}</span>
+                <button class="btn icon danger" title="Remove phone" disabled={busy} onclick={() => removePhone(p)}>
+                  <Icon name="x" size={14} />
+                </button>
+              </div>
+            {/each}
+          </div>
+        {:else}
+          <p class="hint">
+            {#if onPhone}
+              Turn on <strong>This phone</strong> above to receive encrypted push notifications.
             {:else}
-              In the app, subscribe to this topic:
-              <button class="topic mono" title="Copy the topic" onclick={copy}>
-                <span>{s.notify.topic}</span><Icon name={copied ? 'check' : 'copy'} size={13} />
-              </button>
-              {#if host !== 'ntfy.sh'}<span class="muted">on the server {s.notify.url}</span>{/if}
+              No phone subscribed to {dev.name || 'this device'} yet. Open Tofu on your phone via <strong>Pair another device</strong> above and enable Web Push — no ntfy or APK required.
             {/if}
-          </li>
-          <li>
-            <button class="btn outline" disabled={busy} onclick={test}>{sent ? 'Sent' : 'Send a test'}</button>
-          </li>
-        </ol>
-        <Switch on={s.notify.details} label="Show session names" {busy} onchange={(details) => change({ notify: { details } })}>
-          Adds the session, project and device, and a link that opens it. {host} can read what it delivers. What you and your agents write is never
-          included.
-        </Switch>
-        <details>
-          <summary>Server and topic</summary>
-          <form onsubmit={(e) => (e.preventDefault(), change({ notify: { url: server.trim(), topic: topic.trim() } }))}>
-            <label>Server<input class="field" bind:value={server} spellcheck="false" autocapitalize="off" /></label>
-            <label>Topic<input class="field mono" bind:value={topic} spellcheck="false" autocapitalize="off" placeholder="Empty makes a new one" /></label>
-            <p class="hint">
-              The topic works like a password: anyone who knows it can read your notifications. Use the same one on your other devices to subscribe only
-              once.
-            </p>
-            <button class="btn primary" disabled={busy || !edited}>Save</button>
-          </form>
-        </details>
-      {/if}
-      {#if error || (s.notify.on && s.status.notify_error)}<p class="error">{error || s.status.notify_error}</p>{/if}
+          </p>
+        {/if}
+        {#if canTest}
+          <div class="test-row">
+            <button class="btn outline" disabled={busy} onclick={test}>
+              <Icon name="zap" size={13} />{sent ? 'Test sent' : 'Send test notification'}
+            </button>
+          </div>
+        {/if}
+      </div>
+
+      <details class="ntfy-details" open={s.notify.on}>
+        <summary>External ntfy server (optional / legacy)</summary>
+        <div class="ntfy-body">
+          <Switch on={s.notify.on} label="Also forward alerts through ntfy" {busy} onchange={(on) => change({ notify: { on } })}>
+            Only needed if you prefer a self-hosted or public ntfy server instead of built-in PWA Web Push.
+          </Switch>
+          {#if s.notify.on}
+            <ol>
+              <li>
+                Install the ntfy app on your phone:
+                <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noreferrer">Android</a> ·
+                <a href="https://apps.apple.com/us/app/ntfy/id1625396347" target="_blank" rel="noreferrer">iPhone</a>
+              </li>
+              <li>
+                {#if android}
+                  <a class="btn outline" href={subscribeLink(s.notify)}><Icon name="smartphone" size={14} />Subscribe on this phone</a>
+                {:else}
+                  In the app, subscribe to this topic:
+                  <button class="topic mono" title="Copy the topic" onclick={copy}>
+                    <span>{s.notify.topic}</span><Icon name={copied ? 'check' : 'copy'} size={13} />
+                  </button>
+                  {#if host !== 'ntfy.sh'}<span class="muted">on the server {s.notify.url}</span>{/if}
+                {/if}
+              </li>
+            </ol>
+            <Switch on={s.notify.details} label="Show session names in ntfy" {busy} onchange={(details) => change({ notify: { details } })}>
+              Adds the session, project and device, and a link that opens it. {host} can read what it delivers. What you and your agents write is never
+              included.
+            </Switch>
+            <details>
+              <summary>Server and topic</summary>
+              <form onsubmit={(e) => (e.preventDefault(), change({ notify: { url: server.trim(), topic: topic.trim() } }))}>
+                <label>Server<input class="field" bind:value={server} spellcheck="false" autocapitalize="off" /></label>
+                <label>Topic<input class="field mono" bind:value={topic} spellcheck="false" autocapitalize="off" placeholder="Empty makes a new one" /></label>
+                <p class="hint">
+                  The topic works like a password: anyone who knows it can read your notifications. Use the same one on your other devices to subscribe only
+                  once.
+                </p>
+                <button class="btn primary" disabled={busy || !edited}>Save</button>
+              </form>
+            </details>
+          {/if}
+        </div>
+      </details>
+
+      {#if error || s.status.notify_error}<p class="error">{error || s.status.notify_error}</p>{/if}
     {:else}
       {#if dev.online === false}<p class="hint">{dev.name} is unreachable.</p>{:else}<Loading />{/if}
     {/if}
@@ -165,6 +253,69 @@
     margin: 0 0 10px;
     font-weight: 500;
   }
+  .push-box {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .push-head {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .push-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .hanko {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    padding: 1px 6px;
+    border-radius: 3px;
+    border: 1px solid color-mix(in srgb, var(--green) 48%, var(--line));
+    border-bottom: 2px solid var(--green);
+    background: color-mix(in srgb, var(--green) 9%, var(--bg-raise));
+    color: var(--green);
+  }
+  .phone-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .phone-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-raise);
+    font-size: 13px;
+  }
+  .phone-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .test-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 2px;
+  }
+  .ntfy-details {
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--line);
+  }
+  .ntfy-body {
+    padding-top: 8px;
+  }
   ol {
     margin: 6px 0 10px;
     padding-left: 20px;
@@ -185,7 +336,7 @@
     max-width: 100%;
     padding: 3px 8px;
     border: 0;
-    border-radius: 7px;
+    border-radius: 5px;
     background: var(--bg-side);
     color: var(--fg-soft);
     font-size: 12px;
@@ -200,6 +351,7 @@
   }
   summary {
     color: var(--fg-soft);
+    font-size: 12.5px;
     cursor: pointer;
   }
   form {

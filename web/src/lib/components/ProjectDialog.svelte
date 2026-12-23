@@ -224,13 +224,14 @@
     display: inline-flex;
     gap: 2px;
     padding: 3px;
-    border-radius: 999px;
-    background: var(--bg-hover);
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-side);
   }
   .tabs button {
-    padding: 6px 14px;
+    padding: 5px 12px;
     border: 0;
-    border-radius: 999px;
+    border-radius: 4px;
     background: none;
     color: var(--fg-soft);
     font-weight: 700;
@@ -238,7 +239,7 @@
   .tabs button.sel {
     background: var(--bg-raise);
     color: var(--fg);
-    box-shadow: 0 0 0 var(--stroke) var(--ink);
+    box-shadow: 0 0 0 1px var(--ink);
   }
   .body {
     display: flex;

@@ -193,7 +193,9 @@
     align-items: center;
     gap: 4px;
     padding: 2px 4px;
-    border-radius: 999px;
+    border: 1px solid var(--line);
+    border-bottom: 2px solid var(--ink);
+    border-radius: 6px;
     background: var(--bg-raise);
     box-shadow: var(--shadow);
     font-size: 12.5px;

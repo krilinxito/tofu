@@ -26,7 +26,7 @@
   let card = $state<HTMLDivElement>()
   let editing = $state<Record<string, string>>({})
   let showBrief = $state<Record<string, boolean>>({})
-  let busy = $state('')
+  let busyMap = $state<Record<string, boolean>>({})
   let error = $state('')
   let dragging = $state(false)
   let vw = $state(typeof window !== 'undefined' ? window.innerWidth : 1280)
@@ -85,7 +85,8 @@
   }
 
   async function answer(h: Handoff, ok: boolean) {
-    busy = h.id
+    if (busyMap[h.id]) return
+    busyMap[h.id] = true
     error = ''
     try {
       await dev.api.approveHandoff(s.id, h.id, ok, ok ? editing[h.id] : undefined)
@@ -94,12 +95,13 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     } finally {
-      busy = ''
+      delete busyMap[h.id]
     }
   }
 
   async function dispatchRemote(h: Handoff, target: Dev) {
-    busy = h.id
+    if (busyMap[h.id]) return
+    busyMap[h.id] = true
     error = ''
     try {
       await dispatchRemoteHandoff(dev, s, h, target)
@@ -108,12 +110,13 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     } finally {
-      busy = ''
+      delete busyMap[h.id]
     }
   }
 
   async function syncRemote(h: Handoff, target: Dev) {
-    busy = h.id
+    if (busyMap[h.id]) return
+    busyMap[h.id] = true
     error = ''
     try {
       const done = await completeRemoteHandoff(dev, s, h, target)
@@ -123,13 +126,13 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     } finally {
-      busy = ''
+      delete busyMap[h.id]
     }
   }
 
   async function decideTeamStart(approve: boolean, alwaysAuto = false) {
-    if (!teamReq || busy) return
-    busy = 'team_req'
+    if (!teamReq || busyMap.team_req) return
+    busyMap.team_req = true
     error = ''
     try {
       await dev.api.approveTeamStart(s.id, approve, alwaysAuto)
@@ -145,7 +148,7 @@
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     } finally {
-      busy = ''
+      delete busyMap.team_req
     }
   }
 </script>
@@ -203,9 +206,9 @@
               {/each}
             </div>
             <div class="actions">
-              <button class="btn primary" disabled={busy === 'team_req'} onclick={() => decideTeamStart(true)}>Approve</button>
-              <button class="btn" disabled={busy === 'team_req'} onclick={() => decideTeamStart(true, true)}>Always allow</button>
-              <button class="btn" disabled={busy === 'team_req'} onclick={() => decideTeamStart(false)}>Decline</button>
+              <button class="btn primary" disabled={!!busyMap.team_req} onclick={() => decideTeamStart(true)}>Approve</button>
+              <button class="btn" disabled={!!busyMap.team_req} onclick={() => decideTeamStart(true, true)}>Always allow</button>
+              <button class="btn" disabled={!!busyMap.team_req} onclick={() => decideTeamStart(false)}>Decline</button>
             </div>
           </div>
         {/if}
@@ -229,13 +232,13 @@
               {#if showBrief[h.id]}<pre class="rbrief">{memberOf(h.role)?.brief}</pre>{/if}
             {/if}
             <div class="actions">
-              <button class="btn primary" disabled={busy === h.id} onclick={() => answer(h, true)}>Send</button>
+              <button class="btn primary" disabled={!!busyMap[h.id]} onclick={() => answer(h, true)}>Send</button>
               {#if editing[h.id] === undefined}
                 <button class="btn" onclick={() => (editing[h.id] = h.text)}>Edit</button>
               {:else}
                 <button class="btn" onclick={() => delete editing[h.id]}>Cancel</button>
               {/if}
-              <button class="btn" disabled={busy === h.id} onclick={() => answer(h, false)}>Don't send</button>
+              <button class="btn" disabled={!!busyMap[h.id]} onclick={() => answer(h, false)}>Don't send</button>
             </div>
           </div>
         {/each}
@@ -256,11 +259,11 @@
             <p class="text">{h.text}</p>
             <div class="actions">
               {#if !dispatched}
-                <button class="btn primary" disabled={!target || busy === h.id} onclick={() => target && dispatchRemote(h, target)}>
+                <button class="btn primary" disabled={!target || !!busyMap[h.id]} onclick={() => target && dispatchRemote(h, target)}>
                   Dispatch to {target ? target.name : h.device || 'target'}
                 </button>
               {:else}
-                <button class="btn primary" disabled={!target || busy === h.id} onclick={() => target && syncRemote(h, target)}>
+                <button class="btn primary" disabled={!target || !!busyMap[h.id]} onclick={() => target && syncRemote(h, target)}>
                   Sync reply
                 </button>
                 {#if target && h.remote_session}
@@ -339,7 +342,7 @@
     min-width: 20px;
     height: 20px;
     padding: 0 6px;
-    border-radius: 999px;
+    border-radius: 3px;
     background: var(--amber);
     color: #fff;
     font-size: 11px;
@@ -420,8 +423,9 @@
     align-items: center;
     gap: 4px;
     padding: 1px 7px;
-    border-radius: 999px;
-    background: var(--bg-hover);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    background: var(--bg-raise);
     color: var(--fg);
   }
   .linkish {
@@ -448,7 +452,7 @@
   .rroute {
     padding: 1px 6px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: 4px;
     background: var(--bg-raise);
     color: var(--fg-soft);
     font-size: 10.5px;

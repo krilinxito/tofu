@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/api"
@@ -163,30 +164,29 @@ func runDaemon(args []string) error {
 	go sched.Watch(ctx)
 
 	// Remote access (§12 S3) is limited to owner_login; by default that's the
-	// Tailscale login this device is signed in with.
-	owner := e.cfg.OwnerLogin
-	self, hasTS := tailnet.Status(ctx)
-	if owner == "" && hasTS && self.Login != "" {
-		owner = self.Login
+	// Tailscale login this device is signed in with. Refresh dynamically if the
+	// daemon booted before Tailscale finished connecting.
+	tsCache := newTailnetCache(ctx, e.cfg.OwnerLogin)
+	if tsCache.Owner() == "" {
+		slog.Warn("no owner_login and no Tailscale login yet: will re-probe Tailscale automatically once connected")
+	} else if e.cfg.OwnerLogin == "" {
 		slog.Info("owner_login not set; using this device's Tailscale login")
-	}
-	if owner == "" {
-		slog.Warn("no owner_login and no Tailscale login: remote (tailnet) requests will be refused")
 	}
 	phones, err := notify.NewBook(ctx, st)
 	if err != nil {
 		return err
 	}
-	vapidSub := self.URL()
-	if vapidSub == "" {
-		vapidSub = "mailto:tofu@localhost"
-	}
-	vapid, err := notify.LoadOrCreateVAPID(ctx, st, vapidSub)
+	vapid, err := notify.LoadOrCreateVAPID(ctx, st, tsCache.URL())
 	if err != nil {
 		slog.Warn("vapid key init failed; PWA web push disabled", "err", err)
+	} else {
+		vapid.SubjectFunc = tsCache.URL
 	}
-	notifier := notify.New(notify.Deps{Settings: set.Get, Sender: notify.Ntfy{VAPID: vapid}, Device: e.cfg.Device.Name, URL: self.URL(),
-		Phones: phones.List, Forget: phones.Forget})
+	notifier := notify.New(notify.Deps{
+		Settings: set.Get, Sender: notify.Ntfy{VAPID: vapid}, Device: e.cfg.Device.Name,
+		URL: tsCache.URL(), URLFunc: tsCache.URL,
+		Phones: phones.List, Forget: phones.Forget,
+	})
 	devices, err := paired.New(ctx, st)
 	if err != nil {
 		return err
@@ -207,7 +207,8 @@ func runDaemon(args []string) error {
 	}
 	srv := &api.Server{
 		Settings: set, Notifier: notifier, Phones: phones, VAPIDPublic: vapidPub, Power: keeper,
-		Registry: reg, Projects: projects, Auth: e.auth, Paired: devices, OwnerLogin: owner, Ctx: ctx,
+		Registry: reg, Projects: projects, Auth: e.auth, Paired: devices,
+		OwnerLogin: e.cfg.OwnerLogin, OwnerFunc: tsCache.Owner, URLFunc: tsCache.URL, Ctx: ctx,
 		Origins: api.OriginPolicy{Extra: e.cfg.CORSOrigins},
 		Home:      userHome(),
 		Ext:       extensions(e.dataDir),
@@ -217,7 +218,7 @@ func runDaemon(args []string) error {
 		Peers:   tailnet.Peers,
 		Stop:    stop,
 		Device: api.DeviceInfo{
-			Name: e.cfg.Device.Name, Version: Version, Tags: e.cfg.Device.Tags, Mux: mx.Name(), Agents: agents, URL: self.URL(),
+			Name: e.cfg.Device.Name, Version: Version, Tags: e.cfg.Device.Tags, Mux: mx.Name(), Agents: agents, URL: tsCache.URL(),
 		},
 	}
 	ln, err := net.Listen("tcp", e.cfg.Listen)
@@ -272,6 +273,57 @@ func extensions(dataDir string) *ext.Manager {
 		Home: h, ClaudeDir: os.Getenv("CLAUDE_CONFIG_DIR"), Run: ext.Exec, Installed: ext.HasCommand,
 		BackupDir: filepath.Join(dataDir, "backups"), MarksFile: filepath.Join(dataDir, "extensions-local.json"),
 	}
+}
+
+// tailnetCache caches this machine's Tailscale URL and owner login and
+// automatically re-probes Tailscale (throttled to every 5s) when the daemon
+// booted before tailscaled came online.
+type tailnetCache struct {
+	mu           sync.Mutex
+	ctx          context.Context
+	staticOwner  string
+	self         tailnet.Self
+	lastProbe    time.Time
+}
+
+func newTailnetCache(ctx context.Context, staticOwner string) *tailnetCache {
+	c := &tailnetCache{ctx: ctx, staticOwner: staticOwner}
+	c.probe()
+	return c
+}
+
+func (c *tailnetCache) probe() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.self.URL() != "" && (c.staticOwner != "" || c.self.Login != "") {
+		return
+	}
+	if !c.lastProbe.IsZero() && time.Since(c.lastProbe) < 5*time.Second {
+		return
+	}
+	c.lastProbe = time.Now()
+	pctx, cancel := context.WithTimeout(c.ctx, 2*time.Second)
+	defer cancel()
+	if s, ok := tailnet.Status(pctx); ok {
+		c.self = s
+	}
+}
+
+func (c *tailnetCache) URL() string {
+	c.probe()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.self.URL()
+}
+
+func (c *tailnetCache) Owner() string {
+	if c.staticOwner != "" {
+		return c.staticOwner
+	}
+	c.probe()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.self.Login
 }
 
 // userHome is the folder the project picker may browse (ADR 0006).

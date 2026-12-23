@@ -52,3 +52,23 @@ func TestAnalyzeDiffCleanAndLargeWarning(t *testing.T) {
 		t.Fatalf("expected large diff warning, got %v", rep.Warnings)
 	}
 }
+
+func TestAnalyzeDiffPrefixBoundaryGlobAndRename(t *testing.T) {
+	// "api" MUST NOT match sibling directory "api_admin/secret.go".
+	rep := AnalyzeDiff("4\t1\tapi_admin/secret.go\n3\t0\tapi/handler.go\n", "", "", "api")
+	if len(rep.OutOfScope) != 1 || rep.OutOfScope[0] != "api_admin/secret.go" {
+		t.Fatalf("expected api_admin/secret.go out of scope, got %v", rep.OutOfScope)
+	}
+
+	// Globs like "src/**" and "daemon/*.go" must work.
+	globRep := AnalyzeDiff("2\t0\tsrc/a/b/c.ts\n1\t0\tdaemon/main.go\n1\t0\tdaemon/sub/x.go\n", "", "", "src/**, daemon/*.go")
+	if len(globRep.OutOfScope) != 1 || globRep.OutOfScope[0] != "daemon/sub/x.go" {
+		t.Fatalf("expected only daemon/sub/x.go out of scope, got %v", globRep.OutOfScope)
+	}
+
+	// Git rename syntax "{old => new}" must expand cleanly to both paths.
+	renRep := AnalyzeDiff("5\t5\tsrc/{old.ts => new.ts}\n1\t1\tsrc/x.ts => other/x.ts\n", "", "", "src/")
+	if len(renRep.OutOfScope) != 1 || renRep.OutOfScope[0] != "other/x.ts" {
+		t.Fatalf("expected rename target other/x.ts out of scope, got %v (files=%v)", renRep.OutOfScope, renRep.Files)
+	}
+}

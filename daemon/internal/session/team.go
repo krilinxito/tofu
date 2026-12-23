@@ -157,6 +157,7 @@ func handoffToRecord(h Handoff) store.HandoffRecord {
 		Fresh: h.Fresh, Worktree: h.Worktree, Branch: h.Branch,
 		Files: slices.Clone(h.Files), Tokens: h.Tokens,
 		WTCommits: h.WTCommits, WTDirty: h.WTDirty, WTStat: h.WTStat,
+		GateAlerts: slices.Clone(h.GateAlerts),
 	}
 }
 
@@ -169,6 +170,7 @@ func handoffFromRecord(rec store.HandoffRecord) Handoff {
 		Fresh: rec.Fresh, Worktree: rec.Worktree, Branch: rec.Branch,
 		Files: rec.Files, Tokens: rec.Tokens,
 		WTCommits: rec.WTCommits, WTDirty: rec.WTDirty, WTStat: rec.WTStat,
+		GateAlerts:   rec.GateAlerts,
 		filesScanned: rec.State == HandDone && len(rec.Files) > 0,
 	}
 }
@@ -631,9 +633,16 @@ func (r *Registry) Approve(ctx context.Context, sessionRef, id string, ok bool, 
 		r.saveHandoff(ctx, *h)
 		return *h, nil
 	}
-	m, _ := x.Team.Member(h.Role)
+	m, hasRole := x.Team.Member(h.Role)
+	if !hasRole {
+		return *h, fmt.Errorf("%w: role %q is no longer in this team", errs.Conflict, h.Role)
+	}
 	if h.To != "" { // the agent it was for may have ended or got busy since
-		if a, err := r.d.Store.GetAgent(ctx, h.To); err != nil || a.EndedAt != 0 {
+		busyElsewhere := slices.ContainsFunc(r.handoffs, func(o *Handoff) bool {
+			return o.ID != h.ID && o.To == h.To && o.open()
+		})
+		a, err := r.d.Store.GetAgent(ctx, h.To)
+		if err != nil || a.EndedAt != 0 || busyElsewhere || a.State == StateWorking || a.State == StateStarting || a.State == StateNeedsInput {
 			r.hset(func() { h.To = "" })
 		}
 	}
@@ -673,6 +682,7 @@ func (r *Registry) CancelHandoff(ctx context.Context, agentID, key, id string) (
 	var interruptMux string
 	if h.To != "" {
 		delete(r.tasks, h.To)
+		delete(r.dispatching, h.To)
 		delete(r.clearing, h.To)
 		if a, err := r.d.Store.GetAgent(ctx, h.To); err == nil && a.EndedAt == 0 && (a.State == StateWorking || a.State == StateNeedsInput) {
 			interruptMux = a.MuxSession
@@ -817,10 +827,13 @@ func (r *Registry) WaitMany(ctx context.Context, agentID, key string, ids []stri
 		if done {
 			out := make([]WaitResult, len(got))
 			type metaUpdate struct {
-				files   []string
-				scanned bool
-				tokens  int64
-				wt      *project.WorktreeInfo
+				files      []string
+				scanned    bool
+				tokens     int64
+				wt         *project.WorktreeInfo
+				wtStat     string
+				gateAlerts []string
+				hasGate    bool
 			}
 			updates := map[string]metaUpdate{}
 			for i, h := range got {
@@ -860,13 +873,17 @@ func (r *Registry) WaitMany(ctx context.Context, agentID, key string, ids []stri
 						gate := board.CheckDiffGate(ctx, workDir, owns)
 						if h.WTStat == "" && gate.Summary() != "" {
 							h.WTStat = gate.Summary()
+							u.wtStat = h.WTStat
 						}
+						var alerts []string
 						for _, hi := range gate.HardIssues {
-							h.GateAlerts = append(h.GateAlerts, "BLOCKER: "+hi)
+							alerts = append(alerts, "BLOCKER: "+hi)
 						}
-						h.GateAlerts = append(h.GateAlerts, gate.Warnings...)
+						alerts = append(alerts, gate.Warnings...)
+						h.GateAlerts = alerts
+						u.gateAlerts, u.hasGate = alerts, true
 					}
-					if u.scanned || u.wt != nil {
+					if u.scanned || u.wt != nil || u.hasGate || u.wtStat != "" {
 						updates[h.ID] = u
 					}
 				}
@@ -889,10 +906,16 @@ func (r *Registry) WaitMany(ctx context.Context, agentID, key string, ids []stri
 						}
 						if u.wt != nil {
 							o.WTCommits, o.WTDirty, o.WTStat = u.wt.Commits, u.wt.Dirty, u.wt.Stat
+						} else if u.wtStat != "" && o.WTStat == "" {
+							o.WTStat = u.wtStat
+						}
+						if u.hasGate {
+							o.GateAlerts = slices.Clone(u.gateAlerts)
 						}
 						toSave = append(toSave, *o)
 					}
 				})
+				r.publish(ctx, EventUpdated, x.ID)
 				r.mu.Unlock()
 				for _, s := range toSave {
 					r.saveHandoff(ctx, s)
@@ -1495,10 +1518,16 @@ func (r *Registry) settleHandoff(ctx context.Context, h *Handoff, paused bool) {
 	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		return
 	}
-	_, pending := r.tasks[a.ID]
+	_, pendingTask := r.tasks[a.ID]
+	_, clearing := r.clearing[a.ID]
+	if a.State == StateWorking && !clearing {
+		delete(r.dispatching, a.ID)
+	}
+	pending := pendingTask || clearing || r.dispatching[a.ID]
 	now := r.d.Now().Unix()
 	var doneTokens int64
-	if !paused && err == nil && a.EndedAt == 0 && a.State == StateIdle && !pending && (h.State == HandWorking || h.State == HandNeeds) {
+	completable := h.State == HandWorking || (h.State == HandNeeds && h.Reason != ReasonBudget)
+	if !paused && err == nil && a.EndedAt == 0 && a.State == StateIdle && !pending && completable {
 		if d := r.agentTotalTokens(ctx, a.ID) - h.startTokens; d > 0 {
 			doneTokens = d
 		}
@@ -1510,15 +1539,15 @@ func (r *Registry) settleHandoff(ctx context.Context, h *Handoff, paused bool) {
 	switch {
 	case err != nil || a.EndedAt != 0 || a.State == StateError:
 		h.State, h.Reason, h.DoneAt = HandEnded, "", now
-	case a.State == StateWorking:
+	case a.State == StateWorking && !clearing:
 		h.State, h.Reason = HandWorking, ""
-	case a.State == StateNeedsInput:
+	case a.State == StateNeedsInput && !clearing:
 		h.State, h.Reason = HandNeeds, ReasonQuestion
 	case a.State == StateOverLimit:
 		h.State, h.Reason = HandNeeds, ReasonBudget
 	case a.State == StateAuthRequired:
 		h.State, h.Reason = HandNeeds, ReasonAuth
-	case !paused && a.State == StateIdle && !pending && (h.State == HandWorking || h.State == HandNeeds):
+	case !paused && a.State == StateIdle && !pending && completable:
 		h.State, h.Reason, h.DoneAt = HandDone, "", now
 		if doneTokens > 0 {
 			h.Tokens = doneTokens

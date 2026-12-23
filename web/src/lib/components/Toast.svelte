@@ -22,8 +22,9 @@
     display: flex;
     align-items: center;
     gap: 10px;
-    padding: 6px 18px 6px 8px;
-    border-radius: 999px;
+    padding: 6px 16px 6px 8px;
+    border-radius: 7px;
+    border-bottom: 2px solid var(--ink);
     font-weight: 700;
     white-space: nowrap;
     animation: rise 0.25s ease-out;

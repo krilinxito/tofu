@@ -145,6 +145,22 @@ func TestJunctionEscape(t *testing.T) {
 	if got := strings.Join(names, ","); strings.Contains(got, "junction,") && !strings.Contains(got, "inner-junction") || strings.Contains(","+got+",", ",junction,") {
 		t.Fatalf("listing: %s", got)
 	}
+	// SearchPaths and TakeSnapshot must NOT follow junctions outside project root.
+	hits, err := SearchPaths(root, "secret", 20)
+	if err != nil {
+		t.Fatalf("SearchPaths: %v", err)
+	}
+	for _, h := range hits {
+		if strings.Contains(h, "secret") || strings.Contains(h, "junction") {
+			t.Fatalf("SearchPaths leaked escaping junction path: %v", hits)
+		}
+	}
+	snap := TakeSnapshot(root)
+	for p := range snap.entries {
+		if strings.Contains(p, "secret") {
+			t.Fatalf("TakeSnapshot leaked escaping junction path: %s", p)
+		}
+	}
 }
 
 func TestList(t *testing.T) {

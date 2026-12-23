@@ -195,6 +195,13 @@ func SearchPaths(root, query string, limit int) ([]string, error) {
 			return nil
 		}
 		name := d.Name()
+		// Never follow symlinks or Windows NTFS junctions (ModeIrregular) outside the project root.
+		if d.Type()&(fs.ModeSymlink|fs.ModeIrregular) != 0 {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if d.IsDir() {
 			if DefaultIgnore[name] || name == ".tofu" || strings.HasPrefix(name, ".") {
 				return filepath.SkipDir
@@ -205,8 +212,8 @@ func SearchPaths(root, query string, limit int) ([]string, error) {
 		if walked > maxWalk {
 			return fs.SkipAll
 		}
-		// Never follow symlinks outside the project root; skip hidden and secret files.
-		if d.Type()&fs.ModeSymlink != 0 || strings.HasPrefix(name, ".") {
+		// Skip hidden and secret files.
+		if strings.HasPrefix(name, ".") {
 			return nil
 		}
 		rel, err := filepath.Rel(dir, p)

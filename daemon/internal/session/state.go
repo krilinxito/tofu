@@ -421,11 +421,19 @@ func (r *Registry) giveTask(a store.Agent) {
 		delete(r.clearing, a.ID)
 	}
 	delete(r.tasks, a.ID)
+	r.dispatching[a.ID] = true
 	go func() {
-		ctx := context.Background()
-		if err := r.Input(ctx, a.SessionID, a.ID, task, true); err != nil {
+		bg := context.Background()
+		err := r.Input(bg, a.SessionID, a.ID, task, true)
+		if err != nil {
 			slog.Warn("giving an agent its task", "agent", a.ID, "err", err)
 		}
+		r.mu.Lock()
+		delete(r.dispatching, a.ID)
+		if cur, err2 := r.d.Store.GetAgent(bg, a.ID); err2 == nil {
+			r.teamMoved(bg, cur)
+		}
+		r.mu.Unlock()
 	}()
 }
 

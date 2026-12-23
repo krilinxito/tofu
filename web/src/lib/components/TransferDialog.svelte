@@ -514,7 +514,7 @@
     flex: none;
     width: 24px;
     height: 24px;
-    border-radius: 999px;
+    border-radius: 4px;
     background: var(--green);
     color: #fff;
   }

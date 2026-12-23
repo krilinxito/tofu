@@ -55,7 +55,9 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const c of clients) {
         if ('focus' in c) {
-          c.navigate?.(targetUrl)
+          // Route via postMessage instead of c.navigate() so the SPA keeps live
+          // terminals and the in-memory PIN vault key instead of reloading.
+          c.postMessage({ type: 'tofu.open', device: device || '', session: session || '' })
           return c.focus()
         }
       }

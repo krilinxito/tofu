@@ -10,10 +10,36 @@
   // in memory until unlocked.
   const l = $derived(app.locked!)
 
+  const THROTTLE_KEY = 'tofu.pin_throttle'
+
+  function loadThrottle(): { failures: number; cooldownUntil: number } {
+    try {
+      const raw = localStorage.getItem(THROTTLE_KEY)
+      if (!raw) return { failures: 0, cooldownUntil: 0 }
+      const p = JSON.parse(raw) as { failures?: number; cooldownUntil?: number }
+      return {
+        failures: typeof p.failures === 'number' && p.failures > 0 ? p.failures : 0,
+        cooldownUntil: typeof p.cooldownUntil === 'number' && p.cooldownUntil > 0 ? p.cooldownUntil : 0,
+      }
+    } catch {
+      return { failures: 0, cooldownUntil: 0 }
+    }
+  }
+
+  function saveThrottle(f: number, until: number) {
+    try {
+      if (f <= 0 && until <= 0) localStorage.removeItem(THROTTLE_KEY)
+      else localStorage.setItem(THROTTLE_KEY, JSON.stringify({ failures: f, cooldownUntil: until }))
+    } catch {
+      /* ignore */
+    }
+  }
+
+  const initThrottle = loadThrottle()
   let pin = $state('')
   let pinErr = $state('')
-  let failures = $state(0)
-  let cooldownUntil = $state(0)
+  let failures = $state(initThrottle.failures)
+  let cooldownUntil = $state(initThrottle.cooldownUntil)
   let nowMs = $state(Date.now())
 
   $effect(() => {
@@ -52,6 +78,7 @@
         pin = ''
         failures = 0
         cooldownUntil = 0
+        saveThrottle(0, 0)
         return
       }
       failures++
@@ -60,8 +87,10 @@
       if (ms > 0) {
         cooldownUntil = Date.now() + ms
         nowMs = Date.now()
+        saveThrottle(failures, cooldownUntil)
         pinErr = `Wrong PIN. Try again in ${Math.ceil(ms / 1000)}s.`
       } else {
+        saveThrottle(failures, 0)
         pinErr = 'Wrong PIN. Try again.'
       }
     } catch (e) {
@@ -90,7 +119,12 @@
       ok: 'Reset & pair again',
       danger: true,
     })
-    if (ok) app.resetPinVault()
+    if (ok) {
+      failures = 0
+      cooldownUntil = 0
+      saveThrottle(0, 0)
+      app.resetPinVault()
+    }
   }
 </script>
 

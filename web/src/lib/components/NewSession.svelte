@@ -3,7 +3,7 @@
   import { untrack } from 'svelte'
   import { app, type Dev } from '../state.svelte'
   import { kindLabel } from '../sessions'
-  import type { Member, Project } from '../types'
+  import type { FactoryConfig, Member, Project } from '../types'
   import { brief, fromTemplate, teamProblem, templates, withBriefs } from '../team'
   import AgentIcon from './AgentIcon.svelte'
   import AgentSpec from './AgentSpec.svelte'
@@ -29,8 +29,15 @@
     Object.fromEntries((preset?.agents ?? []).map((a) => [a.kind, { model: a.model ?? '', effort: a.effort ?? '', mode: '' }])),
   )
   let mode = $state<'solo' | 'orchestra'>(preset?.mode ?? 'solo')
+  let factoryOn = $state(false)
+  let verifyCmd = $state('')
+  let quietNight = $state(true)
+  let claudeCap = $state(65)
+  let agyCap = $state(80)
   let task = $state('')
-  let members = $state<Member[]>(preset?.team ? preset.team.members.map((m) => ({ ...m })) : fromTemplate(templates[0]))
+  const defaultTpl = templates.find((t) => t.id === 'design-code') ?? templates[0]
+  let members = $state<Member[]>(preset?.team ? preset.team.members.map((m) => ({ ...m })) : fromTemplate(defaultTpl))
+  let userPickedTeam = !!preset?.team
   let claudeAuto = $state(!!preset?.team?.claude_auto)
   let planFirst = $state(!!preset?.team?.plan_first)
   let blueprint = $state(preset?.team?.blueprint ?? '')
@@ -76,9 +83,11 @@
 
   $effect(() => {
     const d = dev
+    const online = d?.online
+    void app.wake
     projects = null
     error = ''
-    if (!d || untrack(() => d.online) === false) return
+    if (!d || online === false) return
     untrack(() => app.loadProjects(d, true))
       .then((ps) => {
         if (dev !== d) return
@@ -86,15 +95,22 @@
         projects = ps.filter((p) => !p.archived || (preset?.device === d.url && preset.project === p.id))
         projectID = defaultProject(d, projects)
       })
-      .catch((e) => (error = e.message))
+      .catch((e) => {
+        if (dev === d) error = e instanceof Error ? e.message : String(e)
+      })
   })
-  // Default agent: Claude Code if the device has it.
+  // Default agent: Claude Code if the device has it; default orchestra template
+  // falls back to templates[0] if device doesn't have both claude & agy.
   $effect(() => {
     const a = available
     untrack(() => {
       const keep = kinds.filter((k) => a.includes(k))
       if (!keep.length && a.length) kinds = [a.includes('claude') ? 'claude' : a[0]]
       else if (keep.length !== kinds.length) kinds = keep
+      if (!userPickedTeam && a.length && !(a.includes('claude') && a.includes('agy'))) {
+        members = fromTemplate(templates[0])
+        userPickedTeam = true
+      }
     })
   })
 
@@ -121,13 +137,23 @@
     busy = true
     error = ''
     try {
+      const factory: FactoryConfig | undefined = factoryOn
+        ? {
+            enabled: true,
+            verify_cmd: verifyCmd.trim() || undefined,
+            quiet_night: quietNight,
+            claude_cap_pct: Math.max(0, Math.min(100, Number(claudeCap) || 0)) || undefined,
+            agy_cap_pct: Math.max(0, Math.min(100, Number(agyCap) || 0)) || undefined,
+          }
+        : undefined
       let session
       if (mode === 'orchestra') {
-        ;({ session } = await dev.api.createSession({ project: projectID, title: title.trim(), team, task: brief(task, team, isGit) }))
+        const effectiveTeam = factoryOn ? { ...team, claude_auto: true } : team
+        ;({ session } = await dev.api.createSession({ project: projectID, title: title.trim(), team: effectiveTeam, task: brief(task, effectiveTeam, isGit), factory }))
       } else {
         const [first, ...rest] = kinds
         const s = (k: string) => ({ model: specOf(k).model || undefined, effort: specOf(k).effort || undefined, mode: specOf(k).mode || undefined })
-        ;({ session } = await dev.api.createSession({ project: projectID, title: title.trim(), agent: first, ...s(first), task: task.trim() || undefined }))
+        ;({ session } = await dev.api.createSession({ project: projectID, title: title.trim(), agent: first, ...s(first), task: task.trim() || undefined, factory }))
         for (const k of rest) await dev.api.addAgent(session.id, { kind: k, ...s(k) })
       }
       await app.refreshDev(dev)
@@ -284,6 +310,24 @@
     {/if}
 
     <section>
+      <label class="factory-toggle">
+        <input type="checkbox" bind:checked={factoryOn} />
+        <Icon name="moon" size={14} />
+        <span><strong>Factory mode</strong> <span class="muted small">— overnight autonomous run with Sleep Safe 5h caps &amp; verify gate</span></span>
+      </label>
+      {#if factoryOn}
+        <div class="factory-opts">
+          <input class="field mono" placeholder="Verify command (optional, e.g. pnpm test)" bind:value={verifyCmd} />
+          <div class="caps-row">
+            <label>Claude cap <input class="field mono num" type="number" min="0" max="100" bind:value={claudeCap} />%</label>
+            <label>Agy cap <input class="field mono num" type="number" min="0" max="100" bind:value={agyCap} />%</label>
+            <label class="qn"><input type="checkbox" bind:checked={quietNight} /> Quiet night</label>
+          </div>
+        </div>
+      {/if}
+    </section>
+
+    <section>
       <input class="field" placeholder="Title (optional)" bind:value={title} onkeydown={(e) => e.key === 'Enter' && start()} />
     </section>
 
@@ -412,15 +456,17 @@
     align-items: center;
     gap: 8px;
     height: 36px;
-    padding: 0 16px;
-    border: var(--stroke) solid var(--line);
-    border-radius: 999px;
+    padding: 0 14px;
+    border: 1px solid var(--line);
+    border-bottom: 2px solid var(--line-strong, var(--line));
+    border-radius: 6px;
     background: var(--bg-raise);
     color: var(--fg-soft);
     font-weight: 650;
   }
   .chip.sel {
     border-color: var(--ink);
+    border-bottom-color: var(--ink);
     color: var(--fg);
   }
   .error {
@@ -488,6 +534,49 @@
   .why {
     margin-right: auto;
     align-self: center;
+  }
+  .factory-toggle {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg-side);
+    cursor: pointer;
+    font-size: 13px;
+  }
+  .factory-opts {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 8px;
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-bottom: 2px solid var(--ink);
+    border-radius: 6px;
+    background: var(--bg-raise);
+  }
+  .caps-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 12.5px;
+    color: var(--fg-soft);
+  }
+  .caps-row label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .caps-row .num {
+    width: 58px;
+    height: 28px;
+    text-align: right;
+  }
+  .caps-row .qn {
+    cursor: pointer;
   }
   footer {
     display: flex;

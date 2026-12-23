@@ -66,9 +66,10 @@ type Registry struct {
 	// What agents use of the subscriptions; guarded by mu.
 	usage   *usage.Tracker
 	scanned map[string]time.Time   // when each agent's transcripts were last read
-	outside  map[string]*usage.File // transcripts of agents Tofu didn't start, by path
-	tasks    map[string]string      // tasks to type into agents once they are ready
-	clearing map[string]string      // agent id → old conversation id while waiting for /clear to settle
+	outside     map[string]*usage.File // transcripts of agents Tofu didn't start, by path
+	tasks       map[string]string      // tasks to type into agents once they are ready
+	dispatching map[string]bool        // agent id → async giveTask currently submitting input
+	clearing    map[string]string      // agent id → old conversation id while waiting for /clear to settle
 	ended    map[string]time.Time   // sessions that ended by themselves, to forget if empty (forget.go)
 
 	typing sync.Map // agent id → *sync.Mutex: one message or answer at a time
@@ -90,8 +91,9 @@ type Registry struct {
 	// sessions so `tofu team diff` works without git; guarded by hmu.
 	sessionSnaps map[string]files.Snapshot
 	// teamReqs holds pending temporary-team activation requests (ADR 0029),
-	// keyed by session id; guarded by mu.
-	teamReqs map[string]*teamReqEntry
+	// keyed by session id; guarded by teamReqMu (read from Get/List without mu).
+	teamReqMu sync.RWMutex
+	teamReqs  map[string]*teamReqEntry
 	// failoverNotified tracks "<sessionID>:<kind>" already broadcast for
 	// Factory provider failover during the current 5h window (ADR 0031); guarded by mu.
 	failoverNotified map[string]bool
@@ -129,7 +131,7 @@ func New(d Deps) *Registry {
 	}
 	return &Registry{
 		d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{},
-		outside: map[string]*usage.File{}, tasks: map[string]string{}, clearing: map[string]string{},
+		outside: map[string]*usage.File{}, tasks: map[string]string{}, dispatching: map[string]bool{}, clearing: map[string]string{},
 		ended: map[string]time.Time{}, waits: map[string][]string{}, sessionSnaps: map[string]files.Snapshot{},
 		teamReqs: map[string]*teamReqEntry{}, failoverNotified: map[string]bool{}, hnotify: make(chan struct{}),
 	}
@@ -417,7 +419,8 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 		return View{}, fmt.Errorf("%w: cannot change mode of an ended session", errs.BadRequest)
 	}
 	now := r.d.Now()
-	wasFactory := x.Factory != nil && x.Factory.Enabled
+	prevFactory := x.Factory
+	wasFactory := prevFactory != nil && prevFactory.Enabled
 	// Reset failover dedupe for this session on mode transition.
 	prefix := x.ID + ":"
 	for k := range r.failoverNotified {
@@ -435,6 +438,7 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 				x.Team.Members[i].StopPct = applyFactoryCap(c, x.Team.Members[i].Kind, x.Team.Members[i].StopPct)
 			}
 		}
+		var checkIDs []string
 		if agents, err := r.d.Store.ListAgents(ctx, x.ID); err == nil {
 			for _, a := range agents {
 				if a.EndedAt != 0 || a.Kind == "shell" {
@@ -446,6 +450,8 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 					a.UpdatedAt = now.Unix()
 					if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
 						slog.Warn("apply factory cap to live agent", "agent", a.ID, "err", err)
+					} else {
+						checkIDs = append(checkIDs, a.ID)
 					}
 				}
 			}
@@ -477,9 +483,68 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 				At:      now.Unix(),
 			})
 		}
+		x.UpdatedAt = now.Unix()
+		if err := r.d.Store.UpdateSession(ctx, x); err != nil {
+			return View{}, err
+		}
+		// Immediately enforce newly tightened Sleep Safe caps against already-accrued 5h usage.
+		for _, id := range checkIDs {
+			if err := r.checkBudget(ctx, id); err != nil {
+				slog.Warn("enforce factory cap", "agent", id, "err", err)
+			}
+		}
+		r.publish(ctx, EventUpdated, x.ID)
+		return r.viewOf(ctx, x)
 	} else {
 		x.Factory = nil
 		if wasFactory {
+			factoryCapFor := func(kind string) float64 {
+				switch kind {
+				case "claude":
+					return prevFactory.ClaudeCapPct
+				case "agy":
+					return prevFactory.AgyCapPct
+				default:
+					return 0
+				}
+			}
+			if x.Team != nil {
+				for i := range x.Team.Members {
+					capPct := factoryCapFor(x.Team.Members[i].Kind)
+					if capPct > 0 && x.Team.Members[i].StopPct != nil && *x.Team.Members[i].StopPct == capPct {
+						x.Team.Members[i].StopPct = nil
+					}
+				}
+			}
+			if agents, err := r.d.Store.ListAgents(ctx, x.ID); err == nil {
+				for _, a := range agents {
+					if a.EndedAt != 0 || a.Kind == "shell" {
+						continue
+					}
+					capPct := factoryCapFor(a.Kind)
+					if capPct > 0 && a.StopPct != nil && *a.StopPct == capPct {
+						old := a
+						a.StopPct = nil
+						a.UpdatedAt = now.Unix()
+						if a.Stopped {
+							rows, _ := r.d.Store.AgentUsage(ctx, a.ID)
+							var total float64
+							for _, u := range rows {
+								total += u.Share5h
+							}
+							b := r.budgetOf(a)
+							if b.StopPct == 0 || total < b.StopPct {
+								a.Stopped = false
+							}
+						}
+						if t, terr := r.trackOf(ctx, a); terr == nil {
+							_ = r.saveObserved(ctx, old, a, t, false, true)
+						} else {
+							_ = r.d.Store.UpdateAgent(ctx, a)
+						}
+					}
+				}
+			}
 			_ = r.d.Store.AddTeamMessage(ctx, store.TeamMessage{
 				ID:      "msg-" + Short(NewULID(now)),
 				Session: x.ID,

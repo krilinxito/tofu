@@ -23,7 +23,9 @@
   $effect(() => {
     const list = devs
     for (const d of list) load(d)
-    const t = setInterval(() => list.forEach(load), 10_000)
+    const t = setInterval(() => {
+      if (!app.hidden) list.forEach(load)
+    }, 10_000)
     return () => clearInterval(t)
   })
 
@@ -156,6 +158,11 @@
           </p>
         </section>
       {/if}
+    {:else}
+      <div class="none">
+        <Cat mood="sleepy" size={64} />
+        <span class="muted small">{app.devices.length ? 'All paired devices are offline right now.' : 'No paired devices yet.'}</span>
+      </div>
     {/each}
   </div>
 </div>

@@ -74,28 +74,38 @@
   let graph = $state<TeamGraph>()
   let rolePresets = $state<RolePreset[]>(allRolePresets())
 
-  // Undo / redo history for structural edits.
+  // Undo / redo history for structural edits (preserving live rename map in sync).
   const MAX_HIST = 30
-  let past = $state.raw<Member[][]>([])
-  let future = $state.raw<Member[][]>([])
+  interface HistEntry {
+    members: Member[]
+    renames: Record<string, string>
+  }
+  let past = $state.raw<HistEntry[]>([])
+  let future = $state.raw<HistEntry[]>([])
   const clone = (ms: Member[]) => ms.map((m) => ({ ...m }))
+  const snap = (): HistEntry => ({ members: clone(members), renames: { ...renames } })
 
-  function commit(next: Member[]) {
-    past = [...past.slice(-(MAX_HIST - 1)), clone(members)]
+  function commit(next: Member[], nextRenames?: Record<string, string>) {
+    past = [...past.slice(-(MAX_HIST - 1)), snap()]
     future = []
     members = next
+    if (nextRenames !== undefined) renames = nextRenames
   }
   function undo() {
     if (!past.length) return
-    future = [...future, clone(members)]
-    members = past[past.length - 1]
+    future = [...future, snap()]
+    const prev = past[past.length - 1]
+    members = prev.members
+    renames = { ...prev.renames }
     past = past.slice(0, -1)
     if (!members.some((m) => m.role === selected)) selected = ORCHESTRATOR
   }
   function redo() {
     if (!future.length) return
-    past = [...past, clone(members)]
-    members = future[future.length - 1]
+    past = [...past, snap()]
+    const next = future[future.length - 1]
+    members = next.members
+    renames = { ...next.renames }
     future = future.slice(0, -1)
     if (!members.some((m) => m.role === selected)) selected = ORCHESTRATOR
   }
@@ -253,9 +263,8 @@
     }
     if (orig === to) delete nextRenames[orig]
     else nextRenames[orig] = to
-    renames = nextRenames
 
-    commit(renamed(members, from, to))
+    commit(renamed(members, from, to), nextRenames)
     selected = to
   }
 
@@ -912,7 +921,7 @@
     gap: 5px;
     padding: 4px 10px;
     border: 0;
-    border-radius: 999px;
+    border-radius: 4px;
     background: none;
     color: var(--fg-soft);
     font-weight: 650;
@@ -922,7 +931,7 @@
   .seg button.sel {
     background: var(--bg-raise);
     color: var(--fg);
-    box-shadow: 0 0 0 var(--stroke) var(--ink);
+    box-shadow: 0 0 0 1px var(--ink);
   }
   .more {
     display: grid;
@@ -1044,8 +1053,9 @@
     display: inline-flex;
     gap: 2px;
     padding: 3px;
-    border-radius: 999px;
-    background: var(--bg-hover);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg-side);
     align-self: flex-start;
   }
   .auto p {
@@ -1066,7 +1076,8 @@
     display: inline-flex;
     align-items: center;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-bottom: 2px solid var(--line-strong, var(--line));
+    border-radius: 5px;
     background: var(--bg-raise);
     overflow: hidden;
   }

@@ -53,7 +53,14 @@ func DeviceOf(r *http.Request) string {
 // Middleware requires a working token on every request (S2) and, for
 // requests that came through `tailscale serve`, the owner's login (S3).
 func Middleware(g Gate, ownerLogin string, next http.Handler) http.Handler {
-	return OwnerOnly(ownerLogin, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return MiddlewareFunc(g, func() string { return ownerLogin }, next)
+}
+
+// MiddlewareFunc is like Middleware, reading the owner login dynamically so a
+// daemon started before Tailscale finishes connecting can accept remote
+// requests once Tailscale is up.
+func MiddlewareFunc(g Gate, ownerFn func() string, next http.Handler) http.Handler {
+	return OwnerOnlyFunc(ownerFn, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		tok := Presented(r)
 		remote := Proxied(r)
 		id, ok := g.Check(tok, remote)
@@ -74,7 +81,16 @@ func Middleware(g Gate, ownerLogin string, next http.Handler) http.Handler {
 // loopback too). Tagged devices and Funnel arrive without an identity, so a
 // remote request without Tailscale-User-Login is refused as well.
 func OwnerOnly(ownerLogin string, next http.Handler) http.Handler {
+	return OwnerOnlyFunc(func() string { return ownerLogin }, next)
+}
+
+// OwnerOnlyFunc is like OwnerOnly, resolving the owner login dynamically.
+func OwnerOnlyFunc(ownerFn func() string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ownerLogin := ""
+		if ownerFn != nil {
+			ownerLogin = ownerFn()
+		}
 		login := r.Header.Get(tailscaleLoginHeader)
 		switch {
 		case login == "" && !Proxied(r):

@@ -165,10 +165,21 @@
   })
 
   async function refresh() {
-    await Promise.all([
+    const tasks: Promise<unknown>[] = [
       loadWorktrees(api, project),
       loadDiff(api, project, selectedWorktree, selectedPath),
-    ])
+    ]
+    if (selectedPath) {
+      tasks.push(
+        api
+          .projectDiff(project, selectedWorktree, '')
+          .then((res) => {
+            allFiles = res.files
+          })
+          .catch(() => {}),
+      )
+    }
+    await Promise.all(tasks)
   }
 
   function changeWorktree(wt: string) {
@@ -524,7 +535,7 @@
     height: 28px;
     padding: 0 10px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: 5px;
     background: var(--bg-raise);
     color: var(--fg-soft);
     font-size: 12.5px;

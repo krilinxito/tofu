@@ -44,6 +44,11 @@
       </button>
     {/if}
     <div class="head-acts">
+      {#if app.narrow}
+        <button class="btn icon" title="Studio & Factory composer" onclick={() => (app.route = { name: 'studio' })}>
+          <Icon name="sun" size={16} />
+        </button>
+      {/if}
       <button class="btn icon" title="Quick switcher (Ctrl+K)" onclick={() => (app.switcher = true)}>
         <Icon name="search" size={16} />
       </button>
@@ -82,9 +87,9 @@
   {/if}
 
   {#if app.narrow}
-    <button class="mood" onclick={() => m.open && (app.route = { name: 'session', ...m.open })}>
+    <button class="mood" onclick={() => (app.route = m.open ? { name: 'session', ...m.open } : { name: 'studio' })}>
       <Cat mood={m.mood} size={64} />
-      <span>{m.line}</span>
+      <span>{m.line || 'Open Cat Lounge & Factory'}</span>
     </button>
   {/if}
 
@@ -262,15 +267,17 @@
   .led {
     width: 6px;
     height: 6px;
-    border-radius: 50%;
+    border-radius: 1.5px;
     background: var(--green);
+    flex: none;
   }
   .device.off {
     color: var(--muted);
   }
   .device.off .led {
-    background: var(--muted);
-    opacity: 0.5;
+    background: transparent;
+    border: 1.5px solid var(--muted);
+    opacity: 0.7;
   }
   .mood {
     display: flex;
@@ -420,7 +427,7 @@
     min-width: 15px;
     height: 15px;
     padding: 0 4px;
-    border-radius: 999px;
+    border-radius: 3px;
     background: var(--ink);
     color: var(--bg);
     font-size: 9.5px;

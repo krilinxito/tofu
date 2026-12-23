@@ -31,12 +31,18 @@
 
   $effect(() => {
     const d = dev
+    const online = d?.online
+    void app.wake
     list = null
     error = ''
-    if (!d) return
+    if (!d || online === false) return
     untrack(() => app.loadProjects(d, true))
-      .then((ps) => dev === d && (list = ps))
-      .catch((e) => (error = e.message))
+      .then((ps) => {
+        if (dev === d) list = ps
+      })
+      .catch((e) => {
+        if (dev === d) error = e instanceof Error ? e.message : String(e)
+      })
   })
 
   const select = (p?: string, d = devURL, t?: ProjectTab) => (app.route = { name: 'projects', device: d, project: p, tab: t })
@@ -255,14 +261,16 @@
     padding: 8px 12px 0;
   }
   .devs button {
-    padding: 4px 12px;
-    border: 0;
-    border-radius: 999px;
+    padding: 4px 10px;
+    border: 1px solid transparent;
+    border-radius: 5px;
     background: none;
     color: var(--fg-soft);
   }
   .devs button.sel {
-    background: var(--bg-active);
+    border-color: var(--line-strong, var(--line));
+    border-bottom: 2px solid var(--ink);
+    background: var(--bg-raise);
     color: var(--fg);
   }
   .list {
@@ -321,8 +329,9 @@
     margin-left: auto;
     min-width: 18px;
     padding: 0 5px;
-    border-radius: 999px;
-    background: var(--bg-active);
+    border-radius: 3px;
+    border: 1px solid var(--line);
+    background: var(--bg-raise);
     font-size: 11px;
     text-align: center;
     color: var(--fg-soft);
@@ -392,17 +401,18 @@
     gap: 2px;
     margin-left: auto;
     padding: 3px;
-    border-radius: 999px;
-    background: var(--bg-hover);
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-side);
     flex: none;
   }
   .views .tabs button {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 5px 12px;
+    padding: 4px 10px;
     border: 0;
-    border-radius: 999px;
+    border-radius: 4px;
     background: none;
     color: var(--fg-soft);
     font-weight: 700;
@@ -410,7 +420,7 @@
   .views .tabs button.sel {
     background: var(--bg-raise);
     color: var(--fg);
-    box-shadow: 0 0 0 var(--stroke) var(--ink);
+    box-shadow: 0 0 0 1px var(--ink);
   }
   .view {
     flex: 1;

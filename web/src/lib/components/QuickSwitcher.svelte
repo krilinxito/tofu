@@ -87,6 +87,19 @@
         icon: 'settings',
         run: () => (app.route = { name: 'settings' }),
       },
+      ...(app.pinEnabled
+        ? [
+            {
+              id: 'act:lock',
+              kind: 'action' as const,
+              title: 'Lock Tofu',
+              subtitle: 'Clear decrypted keys from memory and require App PIN',
+              keywords: 'pin vault security logout',
+              icon: 'lock' as const,
+              run: () => app.lock(),
+            },
+          ]
+        : []),
     ]
 
     for (const s of app.sessions.live) {
@@ -169,6 +182,8 @@
     }
   }
 </script>
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (e.preventDefault(), onclose())} />
 
 <div class="scrim" role="presentation" onclick={onclose}></div>
 <div class="box surface" role="dialog" aria-label="Quick switcher" tabindex="-1" {onkeydown}>
@@ -300,9 +315,9 @@
   }
   .badge {
     flex: none;
-    padding: 1px 7px;
+    padding: 1px 6px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: 3px;
     font-size: 10.5px;
     font-weight: 700;
     color: var(--muted);

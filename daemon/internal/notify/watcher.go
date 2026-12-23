@@ -32,7 +32,8 @@ type Deps struct {
 	Sender   Sender
 	Device   string
 	// URL is where the phone opens Tofu; "" = notifications have no link.
-	URL string
+	URL     string
+	URLFunc func() string // optional live lookup (e.g. Tailscale URL once connected)
 	// Phones are the Tofu apps that get notifications by push; Forget drops
 	// one whose endpoint is gone. Both may be nil.
 	Phones func() []Phone
@@ -124,13 +125,43 @@ func (w *Watcher) Present() bool {
 }
 
 // Test sends a notification now, so the user can check their phone.
+// Sends to registered PWA/UnifiedPush phones and/or ntfy topic if enabled.
 func (w *Watcher) Test(ctx context.Context) error {
 	n := w.d.Settings().Notify
-	err := w.d.Sender.Send(ctx, Target{n.URL, n.Topic}, Message{
-		Title: "Tofu works here", Body: "You’ll hear from your agents like this.", Priority: PriorityHigh, Tag: "cat", Seq: "test",
-	})
-	w.setErr(err)
-	return err
+	var phones []Phone
+	if w.d.Phones != nil {
+		phones = w.d.Phones()
+	}
+	var firstErr error
+	sent := false
+	for _, p := range phones {
+		if err := w.TestPhone(ctx, p); err != nil {
+			if errors.Is(err, ErrGone) {
+				w.forget(p)
+			} else if firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			sent = true
+		}
+	}
+	if n.Topic != "" && (n.On || len(phones) == 0) {
+		if err := w.d.Sender.Send(ctx, Target{n.URL, n.Topic}, Message{
+			Title: "Tofu works here", Body: "You’ll hear from your agents like this.", Priority: PriorityHigh, Tag: "cat", Seq: "test",
+		}); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+		} else {
+			sent = true
+		}
+	}
+	if !sent && firstErr != nil {
+		w.setErr(firstErr)
+		return firstErr
+	}
+	w.setErr(firstErr)
+	return firstErr
 }
 
 // Look compares the live sessions with what was known and sends what's due.
@@ -192,9 +223,10 @@ func (w *Watcher) Look(ctx context.Context, live []session.View) {
 				case evDone, evNeeds:
 					if !anyWorking {
 						filtered = append(filtered, d)
-					} else {
-						d.m.told = true
 					}
+					// While another agent is still working in Quiet Night, leave
+					// d.m.told == false so pending questions/completions are still
+					// delivered as soon as the squad settles instead of being dropped.
 				}
 			}
 			ds = filtered
@@ -356,7 +388,24 @@ func (w *Watcher) forget(p Phone) {
 
 // TestPhone sends a notification to a phone that just registered.
 func (w *Watcher) TestPhone(ctx context.Context, p Phone) error {
-	return w.d.Sender.Push(ctx, p, PushNote{Seq: "test", Kind: "test", Title: "Tofu works here", Body: "You’ll hear from your agents like this.", Urgent: true})
+	return w.d.Sender.Push(ctx, p, PushNote{
+		Seq: "test", Kind: "test", Title: "Tofu works here",
+		Body: "You’ll hear from your agents like this.", Urgent: true, Device: p.Device,
+	})
+}
+
+// isBrowserPushEndpoint reports whether endpoint belongs to a standard browser
+// Web Push service enforcing userVisibleOnly:true (Chrome FCM, Apple APNs,
+// Firefox Autopush, Edge WNS). Sending silent {clear:true} pushes to these
+// causes Safari to revoke subscriptions after 3 pushes and Chrome to display
+// forced background-update alerts.
+func isBrowserPushEndpoint(endpoint string) bool {
+	low := strings.ToLower(endpoint)
+	return strings.Contains(low, "fcm.googleapis.com") ||
+		strings.Contains(low, "web.push.apple.com") ||
+		strings.Contains(low, "push.services.mozilla.com") ||
+		strings.Contains(low, "notify.windows.com") ||
+		strings.Contains(low, "wns.windows.com")
 }
 
 func (w *Watcher) clear(ctx context.Context, id string, m *sessionMemory) {
@@ -371,6 +420,9 @@ func (w *Watcher) clear(ctx context.Context, id string, m *sessionMemory) {
 	phones := m.phones
 	m.phones = nil
 	for _, p := range phones {
+		if isBrowserPushEndpoint(p.Endpoint) {
+			continue
+		}
 		err := w.d.Sender.Push(ctx, p, PushNote{Seq: seqOf(id), Clear: true})
 		if errors.Is(err, ErrGone) {
 			w.forget(p)
@@ -428,8 +480,12 @@ func (w *Watcher) message(v session.View, ds []due, details bool) Message {
 			where = append([]string{v.Title}, where...)
 		}
 		lines = append(lines, strings.Join(where, " · "))
-		if w.d.URL != "" {
-			out.Click = w.d.URL + "/#/s/" + strings.NewReplacer(":", "%3A", "/", "%2F").Replace(w.d.URL) + "/" + v.ID
+		u := w.d.URL
+		if u == "" && w.d.URLFunc != nil {
+			u = w.d.URLFunc()
+		}
+		if u != "" {
+			out.Click = u + "/#/s/" + strings.NewReplacer(":", "%3A", "/", "%2F").Replace(u) + "/" + v.ID
 		}
 	} else {
 		lines = append(lines, "Open Tofu to see it.")

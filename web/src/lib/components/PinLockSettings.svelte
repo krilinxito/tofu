@@ -159,6 +159,8 @@
     display: flex;
     flex-direction: column;
     gap: 8px;
+    padding: 18px 0;
+    border-top: 1px solid var(--line);
   }
   .pin-head {
     display: flex;

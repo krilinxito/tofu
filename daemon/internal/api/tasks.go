@@ -27,6 +27,16 @@ func (s *Server) internalTasksList(w http.ResponseWriter, r *http.Request) {
 		cards, err = board.Ready(ci.Project.Root, role)
 	} else {
 		cards, err = board.List(ci.Project.Root)
+		if err == nil && strings.TrimSpace(role) != "" {
+			want := strings.TrimSpace(role)
+			filtered := cards[:0]
+			for _, c := range cards {
+				if strings.EqualFold(c.Role, want) {
+					filtered = append(filtered, c)
+				}
+			}
+			cards = filtered
+		}
 	}
 	if err != nil {
 		writeFail(w, err)

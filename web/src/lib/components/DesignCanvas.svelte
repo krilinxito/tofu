@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte'
   import type { Daemon } from '../api'
   import type { PreviewSession, PreviewTargets } from '../types'
   import {
@@ -28,7 +29,7 @@
     canSend?: boolean
     expanded?: boolean
     onexpand?: () => void
-    onapply: (brief: string) => void
+    onapply: (brief: string) => boolean | void | Promise<boolean | void>
     onclose: () => void
   } = $props()
 
@@ -181,12 +182,15 @@
 
   // Discover active local ports and static project HTML entries on mount / project change.
   $effect(() => {
-    void project
-    scanTargets()
-    const saved = localStorage.getItem(STORAGE_KEY)
-    if (saved && !session) {
-      targetInput = saved
-    }
+    const p = project
+    void p
+    untrack(() => {
+      scanTargets()
+      const saved = localStorage.getItem(STORAGE_KEY)
+      if (saved && !session) {
+        targetInput = saved
+      }
+    })
   })
 
   async function scanTargets() {
@@ -371,13 +375,22 @@
     }
   }
 
-  function sendBrief() {
+  let sending = $state(false)
+
+  async function sendBrief() {
+    if (sending) return
     const brief = formatDesignBrief(targetLabel || 'preview', activeChanges, framework)
     if (!brief) return
-    onapply(brief)
-    changes = {}
-    order = []
-    sendToFrame('tofu:setPins', { pins: [] })
+    sending = true
+    try {
+      const ok = await onapply(brief)
+      if (ok === false) return
+      changes = {}
+      order = []
+      sendToFrame('tofu:setPins', { pins: [] })
+    } finally {
+      sending = false
+    }
   }
 </script>
 

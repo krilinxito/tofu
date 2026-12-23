@@ -88,6 +88,10 @@ func (r *Registry) onProviderPausedLocked(ctx context.Context, a store.Agent, re
 
 	// One-time nudge to idle siblings on other providers so overnight work
 	// continues cleanly on independent tasks without blocking on the paused role.
+	// Never nudge workers while the user has explicitly paused the team.
+	if x.Team != nil && x.Team.Paused {
+		return
+	}
 	for _, sib := range idleSiblings {
 		prompt := fmt.Sprintf(
 			"[Tofu Failover] %s (%s) hit its 5h cap%s and is paused safely. Keep working on independent tasks that do not need %s: check `tofu tasks ready`, verify your changes, save decisions via `tofu mem add`, and leave %s-dependent reviews for the Morning Report.",

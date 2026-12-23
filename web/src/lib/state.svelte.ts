@@ -16,6 +16,7 @@ import { deviceLabel, KEY as PAIRED_KEY, loadPaired, parseFragment, savePaired, 
 import type { Mood } from './mood'
 import { inApp, native, onPhone, phone, vault, type Opened, type Update } from './native'
 import { Push } from './push.svelte'
+import { webPush } from './webPush.svelte'
 import { Notices } from './notices'
 import { pickUpdate } from './update'
 import { fromHash, toHash, type Route } from './route'
@@ -153,6 +154,7 @@ class App {
   /** A notification tapped while locked: opened after unlocking. */
   #pendingOpen: Opened | null = null
   #saving: Promise<unknown> = Promise.resolve()
+  #vaultEpoch = 0
 
   #timer = 0
   #noticeTimer = 0
@@ -180,7 +182,19 @@ class App {
       }
     }
     this.#route = fromHash(location.hash)
-    window.addEventListener('popstate', () => (this.#route = fromHash(location.hash)))
+    const syncRoute = () => (this.#route = fromHash(location.hash))
+    window.addEventListener('popstate', syncRoute)
+    window.addEventListener('hashchange', syncRoute)
+    if (!onPhone && !inApp && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', (ev) => {
+        const msg = ev.data as { type?: string; device?: string; session?: string } | null
+        if (!msg || msg.type !== 'tofu.open') return
+        const o: Opened = { device: msg.device || '', session: msg.session || '' }
+        if (!o.device || !o.session) return
+        if (this.locked) this.#pendingOpen = o
+        else this.#open(o)
+      })
+    }
     this.devices = paired.map(makeDev)
     this.applyTheme()
     if (inApp) this.#startApp()
@@ -311,6 +325,9 @@ class App {
           this.notify(`Couldn't pair with ${inv.name || inv.url}: ${e instanceof Error ? e.message : e}`, 'grumpy'),
         )
       }
+      const o = this.#pendingOpen
+      this.#pendingOpen = null
+      if (o) this.#open(o)
       return true
     } catch (e) {
       if (e instanceof Error && e.message === 'wrong_pin') return false
@@ -323,6 +340,8 @@ class App {
   /** Encrypts paired devices with a new PIN and removes plaintext storage. */
   async enablePin(pin: string) {
     if (onPhone || inApp) return
+    await this.#saving
+    this.#vaultEpoch++
     const opened = await setupPinVault(pin, this.paired(), localStorage)
     this.#pinVault = { key: opened.key, salt: opened.salt, iter: opened.iter }
     this.pinEnabled = true
@@ -333,7 +352,9 @@ class App {
   /** Verifies current PIN and re-encrypts paired devices under a new PIN. */
   async changePin(currentPin: string, newPin: string) {
     if (onPhone || inApp) return
+    await this.#saving
     await unlockPinVault(currentPin, localStorage)
+    this.#vaultEpoch++
     const opened = await setupPinVault(newPin, this.paired(), localStorage)
     this.#pinVault = { key: opened.key, salt: opened.salt, iter: opened.iter }
     this.pinEnabled = true
@@ -343,6 +364,8 @@ class App {
   /** Verifies current PIN, restores plaintext localStorage, and turns off PIN lock. */
   async removePin(currentPin: string) {
     if (onPhone || inApp) return
+    await this.#saving
+    this.#vaultEpoch++
     await disablePinVault(currentPin, localStorage)
     this.#pinVault = null
     this.pinEnabled = false
@@ -352,10 +375,13 @@ class App {
 
   /** Wipes the PIN vault and opens Settings so the user can pair again. */
   resetPinVault() {
+    this.#vaultEpoch++
     clearPinVault(localStorage)
     localStorage.removeItem(PAIRED_KEY)
+    localStorage.removeItem('tofu.pin_throttle')
     this.#pinVault = null
     this.#pendingInvite = null
+    this.#pendingOpen = null
     this.pinEnabled = false
     this.locked = null
     this.devices = []
@@ -420,9 +446,13 @@ class App {
     if (this.pinEnabled && !inApp) {
       if (this.locked || !this.#pinVault) return
       const key = this.#pinVault
+      const epoch = this.#vaultEpoch
       const copy = list.slice()
       this.#saving = this.#saving
-        .then(() => saveToPinVault(copy, key, localStorage))
+        .then(() => {
+          if (epoch !== this.#vaultEpoch) return
+          return saveToPinVault(copy, key, localStorage)
+        })
         .catch((e) => this.notify(`Couldn't save encrypted devices: ${e}`, 'grumpy'))
       return
     }
@@ -603,6 +633,8 @@ class App {
     if (existing) {
       existing.api = new Daemon(p)
       existing.info = null
+      existing.name = p.name || existing.name
+      existing.error = ''
     } else if (first) this.devices.unshift(makeDev(p))
     else this.devices.push(makeDev(p))
     this.#store(upsert(this.paired(), p))
@@ -635,8 +667,7 @@ class App {
     // Then ends this device's token on that computer; with the computer's own
     // token (an old pairing, or the desktop app) there's nothing to end.
     if (d)
-      Promise.resolve(this.push?.forget(d.api))
-        .catch(() => {})
+      Promise.allSettled([this.push?.forget(d.api), webPush.forgetDevice(d)])
         .then(() => d.api.revokeDevice('self'))
         .catch(() => {})
     this.#store(this.paired().filter((p) => p.url !== url))
@@ -652,6 +683,7 @@ class App {
 
   private rename(d: Dev, name: string) {
     d.name = name
+    d.api.dev.name = name
     this.#store(this.paired().map((p) => (p.url === d.url ? { ...p, name } : p)))
   }
 

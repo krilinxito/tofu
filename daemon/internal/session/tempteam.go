@@ -54,6 +54,8 @@ type teamReqEntry struct {
 }
 
 func (r *Registry) pendingTeamRequest(sessionID string) *TeamRequest {
+	r.teamReqMu.RLock()
+	defer r.teamReqMu.RUnlock()
 	e := r.teamReqs[sessionID]
 	if e == nil || e.req.State != TeamReqPending {
 		return nil
@@ -63,13 +65,30 @@ func (r *Registry) pendingTeamRequest(sessionID string) *TeamRequest {
 }
 
 func (r *Registry) cancelTeamReqLocked(sessionID string) {
+	r.teamReqMu.Lock()
 	e := r.teamReqs[sessionID]
 	if e == nil || e.req.State != TeamReqPending {
+		r.teamReqMu.Unlock()
 		return
 	}
 	e.req.State, e.req.DoneAt = TeamReqCanceled, r.d.Now().Unix()
 	close(e.done)
 	delete(r.teamReqs, sessionID)
+	r.teamReqMu.Unlock()
+}
+
+func (r *Registry) cancelTeamReqForAgentLocked(sessionID, agentID string) bool {
+	r.teamReqMu.Lock()
+	e := r.teamReqs[sessionID]
+	if e == nil || e.req.State != TeamReqPending || e.req.Agent != agentID {
+		r.teamReqMu.Unlock()
+		return false
+	}
+	e.req.State, e.req.DoneAt = TeamReqCanceled, r.d.Now().Unix()
+	close(e.done)
+	delete(r.teamReqs, sessionID)
+	r.teamReqMu.Unlock()
+	return true
 }
 
 func (r *Registry) agentCallerLocked(ctx context.Context, agentID, key string) (store.Agent, store.Session, error) {
@@ -212,7 +231,10 @@ func (r *Registry) StartTeam(ctx context.Context, agentID, key, blueprintRef, re
 		r.mu.Unlock()
 		return StartTeamResult{}, fmt.Errorf("%w: this session already has a team (%s)", errs.Conflict, x.Team.Blueprint)
 	}
-	if cur := r.teamReqs[x.ID]; cur != nil && cur.req.State == TeamReqPending {
+	r.teamReqMu.RLock()
+	hasPending := r.teamReqs[x.ID] != nil && r.teamReqs[x.ID].req.State == TeamReqPending
+	r.teamReqMu.RUnlock()
+	if hasPending {
 		r.mu.Unlock()
 		return StartTeamResult{}, fmt.Errorf("%w: a team activation request is already waiting for approval", errs.Conflict)
 	}
@@ -256,7 +278,9 @@ func (r *Registry) StartTeam(ctx context.Context, agentID, key, blueprintRef, re
 		},
 		done: make(chan struct{}),
 	}
+	r.teamReqMu.Lock()
 	r.teamReqs[x.ID] = entry
+	r.teamReqMu.Unlock()
 	r.publish(ctx, EventUpdated, x.ID)
 	r.mu.Unlock()
 
@@ -264,24 +288,34 @@ func (r *Registry) StartTeam(ctx context.Context, agentID, key, blueprintRef, re
 	defer timer.Stop()
 	select {
 	case <-entry.done:
-		r.mu.Lock()
+		r.teamReqMu.RLock()
 		res := StartTeamResult{State: entry.req.State, Blueprint: entry.req.Blueprint, Team: entry.req.Team}
-		r.mu.Unlock()
+		r.teamReqMu.RUnlock()
 		return res, nil
 	case <-timer.C:
 		r.mu.Lock()
-		if r.teamReqs[x.ID] == entry && entry.req.State == TeamReqPending {
+		r.teamReqMu.Lock()
+		canceled := r.teamReqs[x.ID] == entry && entry.req.State == TeamReqPending
+		if canceled {
 			entry.req.State, entry.req.DoneAt = TeamReqCanceled, r.d.Now().Unix()
 			delete(r.teamReqs, x.ID)
+		}
+		r.teamReqMu.Unlock()
+		if canceled {
 			r.publish(ctx, EventUpdated, x.ID)
 		}
 		r.mu.Unlock()
 		return StartTeamResult{State: TeamReqCanceled, Blueprint: bp.Name, Team: team}, nil
 	case <-ctx.Done():
 		r.mu.Lock()
-		if r.teamReqs[x.ID] == entry && entry.req.State == TeamReqPending {
+		r.teamReqMu.Lock()
+		canceled := r.teamReqs[x.ID] == entry && entry.req.State == TeamReqPending
+		if canceled {
 			entry.req.State, entry.req.DoneAt = TeamReqCanceled, r.d.Now().Unix()
 			delete(r.teamReqs, x.ID)
+		}
+		r.teamReqMu.Unlock()
+		if canceled {
 			r.publish(ctx, EventUpdated, x.ID)
 		}
 		r.mu.Unlock()
@@ -298,21 +332,28 @@ func (r *Registry) ApproveTeamStart(ctx context.Context, sessionRef string, appr
 	if err != nil {
 		return View{}, err
 	}
+	r.teamReqMu.RLock()
 	entry := r.teamReqs[x.ID]
-	if entry == nil || entry.req.State != TeamReqPending {
+	pending := entry != nil && entry.req.State == TeamReqPending
+	r.teamReqMu.RUnlock()
+	if !pending {
 		return View{}, fmt.Errorf("%w: no pending team activation request", errs.NotFound)
 	}
 	if !approve {
+		r.teamReqMu.Lock()
 		entry.req.State, entry.req.DoneAt = TeamReqRefused, r.d.Now().Unix()
 		delete(r.teamReqs, x.ID)
+		r.teamReqMu.Unlock()
 		close(entry.done)
 		r.publish(ctx, EventUpdated, x.ID)
 		return r.viewOf(ctx, x)
 	}
 	caller, err := r.d.Store.GetAgent(ctx, entry.req.Agent)
 	if err != nil || caller.EndedAt != 0 {
+		r.teamReqMu.Lock()
 		entry.req.State, entry.req.DoneAt = TeamReqCanceled, r.d.Now().Unix()
 		delete(r.teamReqs, x.ID)
+		r.teamReqMu.Unlock()
 		close(entry.done)
 		r.publish(ctx, EventUpdated, x.ID)
 		return View{}, fmt.Errorf("%w: the requesting agent is no longer running", errs.Conflict)
@@ -320,8 +361,10 @@ func (r *Registry) ApproveTeamStart(ctx context.Context, sessionRef string, appr
 	if err := r.activateTempTeamLocked(ctx, &x, &caller, entry.req.Team); err != nil {
 		return View{}, err
 	}
+	r.teamReqMu.Lock()
 	entry.req.State, entry.req.DoneAt = TeamReqApproved, r.d.Now().Unix()
 	delete(r.teamReqs, x.ID)
+	r.teamReqMu.Unlock()
 	close(entry.done)
 	r.publish(ctx, EventUpdated, x.ID)
 	return r.viewOf(ctx, x)

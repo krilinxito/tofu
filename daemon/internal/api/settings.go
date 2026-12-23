@@ -43,12 +43,13 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 
 // testNotify sends a notification so the user can check their phone.
 func (s *Server) testNotify(w http.ResponseWriter, r *http.Request) {
-	if s.Settings.Get().Notify.Topic == "" {
+	hasPhones := s.Phones != nil && len(s.Phones.List()) > 0
+	if s.Settings.Get().Notify.Topic == "" && !hasPhones {
 		writeErr(w, http.StatusConflict, "conflict", "turn notifications on first")
 		return
 	}
 	if err := s.Notifier.Test(r.Context()); err != nil {
-		writeErr(w, http.StatusBadGateway, "ntfy", err.Error())
+		writeErr(w, http.StatusBadGateway, "notify", err.Error())
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

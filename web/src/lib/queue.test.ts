@@ -29,4 +29,21 @@ describe('MessageQueue', () => {
     expect(q.list('a2')).toEqual([])
     unsub()
   })
+
+  it('preserves front order on unshift and pauses/resumes on send failure', () => {
+    const q = new MessageQueue()
+    const m1 = q.enqueue('a1', 'First')!
+    q.enqueue('a1', 'Second')
+
+    const popped = q.shift('a1')!
+    expect(popped.id).toBe(m1.id)
+
+    q.unshift('a1', popped)
+    q.pause('a1', 'offline')
+    expect(q.list('a1').map((x) => x.text)).toEqual(['First', 'Second'])
+    expect(q.pausedError('a1')).toBe('offline')
+
+    q.resume('a1')
+    expect(q.pausedError('a1')).toBe('')
+  })
 })

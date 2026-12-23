@@ -128,7 +128,12 @@
     d.api
       .blueprints()
       .then((bps) => {
-        if (dev === d) blueprints = bps
+        if (dev !== d) return
+        blueprints = bps
+        const curPreset = untrack(() => preset)
+        if (curPreset.startsWith('bp:') && !bps.some((b) => `bp:${b.id}` === curPreset)) {
+          preset = 'solo'
+        }
       })
       .catch(() => {})
   })
@@ -198,8 +203,14 @@
   function pickWho(e: Event & { currentTarget: HTMLSelectElement }) {
     const v = e.currentTarget.value
     if (v.startsWith('solo:')) {
+      const nextKind = v.slice(5)
       preset = 'solo'
-      kind = v.slice(5)
+      if (nextKind !== kind) {
+        kind = nextKind
+        model = ''
+        effort = ''
+        mode = ''
+      }
     } else {
       preset = v
     }
@@ -402,6 +413,14 @@
       {#if error}<p class="error">{error}</p>{/if}
     {/if}
   {:else}
+    {#if app.narrow}
+      <div class="mobile-bar">
+        <button class="btn icon" title="Sessions" onclick={() => (app.route = { name: 'home' })}>
+          <Icon name="arrow-left" size={18} />
+        </button>
+        <span class="title">Studio</span>
+      </div>
+    {/if}
     <div class="stage">
       <!-- Living Tofu Cat Lounge (Herdr-inspired studio with every live agent) -->
       <CatLounge
@@ -645,6 +664,15 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
+  }
+  .mobile-bar {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: -8px 0 4px;
+    font-size: 16px;
+    font-weight: 700;
   }
   .wordmark {
     margin-top: -6px;

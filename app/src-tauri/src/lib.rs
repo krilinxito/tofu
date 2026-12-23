@@ -16,8 +16,8 @@ use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Url, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
 
-/// The page itself, and downloads of a file the user asked for (ADR 0010).
-/// Everything else opens in the browser.
+/// The page itself, Design Canvas previews, and downloads of a file the user
+/// asked for (ADR 0010, ADR 0032). Everything else opens in the browser.
 fn stays_inside(url: &Url) -> bool {
     let host = url.host_str().unwrap_or_default();
     let page = match url.scheme() {
@@ -27,17 +27,24 @@ fn stays_inside(url: &Url) -> bool {
         }
         _ => false,
     };
-    page || is_download(url)
+    page || is_download(url) || is_preview(url)
+}
+
+fn is_daemon_host(url: &Url) -> bool {
+    let host = url.host_str().unwrap_or_default();
+    match url.scheme() {
+        "http" => host == "127.0.0.1" || host == "localhost",
+        "https" => host.ends_with(".ts.net"),
+        _ => false,
+    }
 }
 
 fn is_download(url: &Url) -> bool {
-    let host = url.host_str().unwrap_or_default();
-    let daemon = match url.scheme() {
-        "http" => host == "127.0.0.1",
-        "https" => host.ends_with(".ts.net"),
-        _ => false,
-    };
-    daemon && url.path().starts_with("/api/v1/open/") && url.query() == Some("download=1")
+    is_daemon_host(url) && url.path().starts_with("/api/v1/open/") && url.query() == Some("download=1")
+}
+
+fn is_preview(url: &Url) -> bool {
+    is_daemon_host(url) && url.path().starts_with("/api/v1/p/")
 }
 
 fn open_outside(app: &AppHandle, url: &Url) {
@@ -105,7 +112,10 @@ mod tests {
         for u in [
             "http://tauri.localhost/#/settings",
             "http://127.0.0.1:47800/api/v1/open/ABC/notes.txt?download=1",
+            "http://localhost:47800/api/v1/open/ABC/notes.txt?download=1",
             "https://pc.tail0000.ts.net/api/v1/open/ABC/notes.txt?download=1",
+            "http://127.0.0.1:47800/api/v1/p/preview123/",
+            "https://pc.tail0000.ts.net/api/v1/p/preview123/index.html",
         ] {
             assert!(inside(u), "{u}");
         }

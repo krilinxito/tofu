@@ -115,6 +115,10 @@
     sock.binaryType = 'arraybuffer'
     ws = sock
     sock.onopen = () => {
+      if (ws !== sock || destroyed) {
+        sock.close()
+        return
+      }
       retry = 0
       status = 'live'
       // A fresh attach redraws the screen at the new size.
@@ -122,6 +126,7 @@
       resize()
     }
     sock.onmessage = (e) => {
+      if (ws !== sock || destroyed) return
       if (e.data instanceof ArrayBuffer) term.write(new Uint8Array(e.data))
       else term.write(String(e.data))
     }
@@ -163,6 +168,7 @@
     // WebGL is faster on desktop; the DOM renderer is the fallback (DESIGN §13.2).
     import('@xterm/addon-webgl')
       .then(({ WebglAddon }) => {
+        if (destroyed) return
         const gl = new WebglAddon()
         gl.onContextLoss(() => gl.dispose())
         term.loadAddon(gl)
@@ -214,11 +220,12 @@
   })
 
   // Reconnect when the page comes back (phone backgrounding, network change).
+  // Mobile browsers often leave a half-open socket reporting readyState === OPEN.
   let lastWake = app.wake
   $effect(() => {
     if (app.wake !== lastWake) {
       lastWake = app.wake
-      if (!ws || ws.readyState !== WebSocket.OPEN) {
+      if (!ended && !destroyed) {
         status = 'reconnecting'
         retry = 0
         connect()
@@ -235,6 +242,8 @@
   $effect(() => {
     if (ended) {
       clearTimeout(retryTimer)
+      ws?.close()
+      ws = null
       status = 'closed'
     }
   })
@@ -310,7 +319,7 @@
     color: var(--muted);
     background: var(--term-bg);
     padding: 2px 8px;
-    border-radius: 999px;
+    border-radius: 4px;
     box-shadow: 0 0 0 1px var(--line);
   }
   .term-tools {
@@ -335,7 +344,7 @@
     height: 24px;
     padding: 0 8px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: 4px;
     background: var(--term-bg);
     color: var(--fg-soft);
     font-size: 11.5px;

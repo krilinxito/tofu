@@ -43,6 +43,7 @@
   })
 
   // On a phone the list is its own screen; elsewhere it's a sidebar.
+  // Tapping Studio on a phone opens Home (Cat Lounge + Quick/Factory composer).
   const showSide = $derived(!app.narrow || app.route.name === 'home')
   const showMain = $derived(!app.narrow || app.route.name !== 'home' || app.devices.length === 0)
 

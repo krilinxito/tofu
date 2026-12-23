@@ -103,7 +103,7 @@
         <Icon name="arrow-left" size={18} />
       </button>
     {/if}
-    <h2>Extensions</h2>
+    <h2 class="title">Extensions</h2>
     <span class="grow"></span>
     <button class="btn primary small-btn" disabled={!devs.length} onclick={() => (creatingSkill = true)}>
       <Icon name="plus" size={14} /> Create skill
@@ -366,10 +366,10 @@
     font-size: 10.5px;
     font-weight: 650;
     padding: 1px 6px;
-    border-radius: 999px;
+    border-radius: 3px;
     border: 1px solid var(--line);
     color: var(--fg-soft);
-    background: var(--bg-hover);
+    background: var(--bg-raise);
     text-transform: uppercase;
   }
   .desc {

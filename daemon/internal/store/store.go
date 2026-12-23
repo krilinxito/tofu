@@ -244,6 +244,8 @@ CREATE INDEX team_messages_session ON team_messages(session_id, to_role, read_at
 ALTER TABLE memories ADD COLUMN topic_key TEXT NOT NULL DEFAULT '';
 ALTER TABLE memories ADD COLUMN revisions INTEGER NOT NULL DEFAULT 1;
 CREATE UNIQUE INDEX memories_project_key ON memories(project_id, topic_key) WHERE topic_key != '';
+`, `
+ALTER TABLE handoffs ADD COLUMN gate_alerts TEXT NOT NULL DEFAULT '[]';
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

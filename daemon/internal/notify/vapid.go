@@ -20,9 +20,10 @@ import (
 // ADR 0031), enabling vanilla PWA push notifications on Android Chrome & iOS
 // Safari without ntfy or a native APK.
 type VAPID struct {
-	Private   *ecdsa.PrivateKey
-	PublicKey string // uncompressed 65-byte P-256 point, base64url (no padding)
-	Subject   string // mailto: or https:// URI
+	Private     *ecdsa.PrivateKey
+	PublicKey   string        // uncompressed 65-byte P-256 point, base64url (no padding)
+	Subject     string        // mailto: or https:// URI (RFC 8292; must be valid public URL/email for Apple APNs)
+	SubjectFunc func() string // optional live lookup (e.g. Tailscale URL once connected)
 }
 
 type settingStore interface {
@@ -30,13 +31,16 @@ type settingStore interface {
 	PutSetting(ctx context.Context, key, value string) error
 }
 
-const vapidSettingKey = "vapid_private_key"
+const (
+	vapidSettingKey     = "vapid_private_key"
+	defaultVAPIDSubject = "https://github.com/krilinxito/tofu"
+)
 
 // LoadOrCreateVAPID loads the persisted VAPID keypair from SQLite settings or
 // generates and saves a new P-256 keypair on first run.
 func LoadOrCreateVAPID(ctx context.Context, st settingStore, subject string) (*VAPID, error) {
 	if subject == "" {
-		subject = "mailto:tofu@localhost"
+		subject = defaultVAPIDSubject
 	}
 	var priv *ecdsa.PrivateKey
 	raw, err := st.Setting(ctx, vapidSettingKey)
@@ -100,11 +104,20 @@ func (v *VAPID) Header(endpoint string, now time.Time) (string, error) {
 		return "", errors.New("invalid push endpoint")
 	}
 	aud := u.Scheme + "://" + u.Host
+	sub := v.Subject
+	if v.SubjectFunc != nil {
+		if live := strings.TrimSpace(v.SubjectFunc()); live != "" {
+			sub = live
+		}
+	}
+	if sub == "" || strings.HasSuffix(strings.ToLower(sub), "@localhost") {
+		sub = defaultVAPIDSubject
+	}
 	head, _ := json.Marshal(map[string]string{"typ": "JWT", "alg": "ES256"})
 	claims, _ := json.Marshal(map[string]any{
 		"aud": aud,
 		"exp": now.Add(12 * time.Hour).Unix(),
-		"sub": v.Subject,
+		"sub": sub,
 	})
 	signingInput := base64.RawURLEncoding.EncodeToString(head) + "." + base64.RawURLEncoding.EncodeToString(claims)
 	hash := sha256.Sum256([]byte(signingInput))

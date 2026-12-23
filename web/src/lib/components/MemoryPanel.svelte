@@ -64,41 +64,64 @@
   let msgTo = $state('all')
   let msgBody = $state('')
 
-  async function loadMemories() {
-    loading = true
+  let memSeq = 0
+  let specSeq = 0
+  let msgSeq = 0
+
+  async function loadMemories(silent = false) {
+    const seq = ++memSeq
+    const p = project
+    if (!silent) loading = true
     error = ''
     try {
-      memories = await api.memories(project, { q: q.trim() || undefined, topic: topic || undefined, limit: 60 })
+      const rows = await api.memories(p, { q: q.trim() || undefined, topic: topic || undefined, limit: 60 })
+      if (seq === memSeq && p === project) memories = rows
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
+      if (seq === memSeq && !silent) error = e instanceof Error ? e.message : String(e)
     } finally {
-      loading = false
+      if (seq === memSeq && !silent) loading = false
     }
   }
 
-  async function loadSpecs() {
-    loading = true
+  async function loadSpecs(silent = false) {
+    const seq = ++specSeq
+    const p = project
+    if (!silent) loading = true
     error = ''
     try {
-      specs = await api.specs(project)
+      const rows = await api.specs(p)
+      if (seq === specSeq && p === project) specs = rows
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
+      if (seq === specSeq && !silent) error = e instanceof Error ? e.message : String(e)
     } finally {
-      loading = false
+      if (seq === specSeq && !silent) loading = false
     }
   }
 
-  async function loadMessages() {
-    loading = true
+  async function loadMessages(silent = false) {
+    const seq = ++msgSeq
+    const s = session
+    if (!silent) loading = true
     error = ''
     try {
-      messages = await api.sessionMessages(session)
+      const rows = await api.sessionMessages(s)
+      if (seq === msgSeq && s === session) messages = rows
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
+      if (seq === msgSeq && !silent) error = e instanceof Error ? e.message : String(e)
     } finally {
-      loading = false
+      if (seq === msgSeq && !silent) loading = false
     }
   }
+
+  // Pre-load counts for Specs & Mailbox on open / project or session change.
+  $effect(() => {
+    void project
+    untrack(() => loadSpecs(true))
+  })
+  $effect(() => {
+    void session
+    untrack(() => loadMessages(true))
+  })
 
   $effect(() => {
     void project
@@ -117,7 +140,12 @@
 
   $effect(() => {
     void session
-    if (tab === 'mailbox') untrack(() => loadMessages())
+    if (tab !== 'mailbox') return
+    untrack(() => loadMessages())
+    const t = window.setInterval(() => {
+      if (!document.hidden) loadMessages(true)
+    }, 5000)
+    return () => clearInterval(t)
   })
 
   async function saveMemory() {
@@ -435,7 +463,7 @@
   .cnt {
     font-size: 10.5px;
     padding: 0 5px;
-    border-radius: 999px;
+    border-radius: 3px;
     background: var(--bg-hover);
   }
   .controls {

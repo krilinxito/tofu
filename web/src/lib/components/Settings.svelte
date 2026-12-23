@@ -145,12 +145,14 @@
   .led {
     width: 7px;
     height: 7px;
-    border-radius: 50%;
+    border-radius: 1.5px;
     background: var(--green);
+    flex: none;
   }
   .led.off {
-    background: var(--muted);
-    opacity: 0.5;
+    background: transparent;
+    border: 1.5px solid var(--muted);
+    opacity: 0.7;
   }
   .main {
     flex: 1;

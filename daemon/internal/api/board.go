@@ -52,20 +52,42 @@ func (s *Server) getCard(w http.ResponseWriter, r *http.Request) {
 
 // cardChange is what a client may change on a card; nil keeps it.
 type cardChange struct {
-	Title     *string `json:"title"`
-	Status    *string `json:"status"`
-	Milestone *string `json:"milestone"`
-	Body      *string `json:"body"`
+	Title         *string   `json:"title"`
+	Status        *string   `json:"status"`
+	Milestone     *string   `json:"milestone"`
+	Body          *string   `json:"body"`
+	Role          *string   `json:"role"`
+	DependsOn     *[]string `json:"depends_on"`
+	VerifyCmd     *string   `json:"verify_cmd"`
+	MaxAttempts   *int      `json:"max_attempts"`
+	BlockedReason *string   `json:"blocked_reason"`
 }
 
 func (c cardChange) apply(x *board.Card) {
 	for _, f := range []struct {
 		dst *string
 		v   *string
-	}{{&x.Title, c.Title}, {&x.Status, c.Status}, {&x.Milestone, c.Milestone}, {&x.Body, c.Body}} {
+	}{
+		{&x.Title, c.Title},
+		{&x.Status, c.Status},
+		{&x.Milestone, c.Milestone},
+		{&x.Body, c.Body},
+		{&x.Role, c.Role},
+		{&x.VerifyCmd, c.VerifyCmd},
+		{&x.BlockedReason, c.BlockedReason},
+	} {
 		if f.v != nil {
 			*f.dst = *f.v
 		}
+	}
+	if c.DependsOn != nil {
+		x.DependsOn = append([]string(nil), (*c.DependsOn)...)
+	}
+	if c.MaxAttempts != nil {
+		x.MaxAttempts = *c.MaxAttempts
+	}
+	if c.Status != nil && *c.Status != board.Blocked && c.BlockedReason == nil {
+		x.BlockedReason = ""
 	}
 }
 

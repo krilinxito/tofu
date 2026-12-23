@@ -5,6 +5,7 @@ import type { Card, CardStatus, Roadmap } from './types'
 export const columns: { status: CardStatus; label: string }[] = [
   { status: 'todo', label: 'To do' },
   { status: 'doing', label: 'Doing' },
+  { status: 'blocked', label: 'Blocked' },
   { status: 'review', label: 'Review' },
   { status: 'done', label: 'Done' },
 ]

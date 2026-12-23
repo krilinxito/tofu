@@ -212,14 +212,16 @@
   }
 
   async function loadCronRuns(id: string) {
-    if (!dev) return
+    const target = dev
+    if (!target) return
     loadingRuns[id] = true
     try {
-      runsByCron[id] = await dev.api.cronRuns(id)
+      const runs = await target.api.cronRuns(id)
+      if (dev === target) runsByCron[id] = runs
     } catch (e) {
-      app.notify(e instanceof Error ? e.message : String(e), 'grumpy')
+      if (dev === target) app.notify(e instanceof Error ? e.message : String(e), 'grumpy')
     } finally {
-      loadingRuns[id] = false
+      if (dev === target) loadingRuns[id] = false
     }
   }
 
@@ -257,6 +259,9 @@
     schedule: string
     mode: 'solo' | 'blueprint'
     kind: string
+    agentModel?: string
+    agentEffort?: string
+    agentMode?: string
     blueprintId: string
     existingTeam: Team | null
     prompt: string
@@ -304,6 +309,9 @@
       schedule: c.schedule,
       mode: c.team ? 'blueprint' : 'solo',
       kind: defaultAgentKind(c.kind),
+      agentModel: c.model,
+      agentEffort: c.effort,
+      agentMode: c.mode,
       blueprintId: matched.blueprintId,
       existingTeam: matched.existingTeam,
       prompt: c.prompt ?? '',
@@ -355,6 +363,9 @@
         schedule: f.schedule.trim(),
         enabled: f.enabled,
         kind: team ? undefined : f.kind,
+        model: team ? undefined : f.agentModel || undefined,
+        effort: team ? undefined : f.agentEffort || undefined,
+        mode: team ? undefined : f.agentMode || undefined,
         team,
         prompt: f.prompt.trim() || undefined,
         worktree: team ? false : f.worktree || undefined,
@@ -735,7 +746,7 @@
     height: 30px;
     padding: 0 10px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: 6px;
     background: var(--bg-raise);
     color: var(--fg);
     font-size: 12.5px;
@@ -854,9 +865,11 @@
   }
   .prompt-preview {
     margin: 0;
-    padding: 2px 0 2px 10px;
-    border-left: 2px solid var(--line);
-    background: transparent;
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-bottom: 2px solid var(--line-strong, var(--line));
+    border-radius: 4px;
+    background: var(--bg-raise);
     color: var(--fg-soft);
     font-size: 13px;
     line-height: 1.45;
@@ -885,7 +898,7 @@
   .status-dot {
     width: 7px;
     height: 7px;
-    border-radius: 50%;
+    border-radius: 1.5px;
     background: var(--muted);
     flex: none;
   }
@@ -1028,7 +1041,7 @@
     gap: 6px;
     padding: 4px 10px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: 5px;
     background: var(--bg-side);
     font-size: 12px;
     font-weight: 600;

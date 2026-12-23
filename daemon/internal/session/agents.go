@@ -88,10 +88,14 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 	if err != nil {
 		return store.Agent{}, err
 	}
+	stopPct := o.StopPct
+	if x.Factory != nil && x.Factory.Enabled && o.Kind != "shell" {
+		stopPct = applyFactoryCap(*x.Factory, o.Kind, stopPct)
+	}
 	a := store.Agent{
 		ID: id, SessionID: x.ID, Kind: o.Kind, State: StateStarting,
 		MuxSession: MuxName(proj.ID, id), MuxWindow: WindowName(o.Kind, id), Cwd: proj.Root,
-		Task: o.Task, WarnPct: o.WarnPct, StopPct: o.StopPct, SubWarnPct: o.SubWarnPct,
+		Task: o.Task, WarnPct: o.WarnPct, StopPct: stopPct, SubWarnPct: o.SubWarnPct,
 		Model: o.Model, Effort: o.Effort, Role: o.Role,
 		CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
 	}
@@ -319,11 +323,19 @@ func (r *Registry) endAgent(ctx context.Context, a *store.Agent) error {
 	now := r.d.Now().Unix()
 	a.State, a.EndedAt, a.UpdatedAt, a.MuxPane, a.Attention = StateEnded, now, now, "", false
 	delete(r.tracks, a.ID)
+	delete(r.tasks, a.ID)
+	delete(r.dispatching, a.ID)
 	delete(r.clearing, a.ID)
+	r.cancelTeamReqForAgentLocked(a.SessionID, a.ID)
 	if err := r.d.Store.EndSubagents(ctx, a.ID, now); err != nil {
 		return err
 	}
-	return r.d.Store.UpdateAgent(ctx, *a)
+	if err := r.d.Store.UpdateAgent(ctx, *a); err != nil {
+		return err
+	}
+	// Immediately settle any open handoffs targeting this ended agent and wake WaitMany.
+	r.teamMoved(ctx, *a)
+	return nil
 }
 
 // AllowedKeys are the key names the keys endpoint accepts.

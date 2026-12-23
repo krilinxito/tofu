@@ -629,6 +629,11 @@ export interface CardChange {
   status?: CardStatus
   milestone?: string
   body?: string
+  role?: string
+  depends_on?: string[]
+  verify_cmd?: string
+  max_attempts?: number
+  blocked_reason?: string
 }
 export interface Milestone {
   title: string

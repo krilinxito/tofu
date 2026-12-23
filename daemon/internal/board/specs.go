@@ -49,16 +49,32 @@ func normalizeSpecStatus(st string) string {
 	}
 }
 
+func isLinkOrIrregular(m fs.FileMode) bool {
+	return m&(fs.ModeSymlink|fs.ModeIrregular) != 0
+}
+
 func specDirSafe(root string, create bool) (string, error) {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return "", err
+	}
 	tofuDir := filepath.Join(root, ".tofu")
 	dir := filepath.Join(tofuDir, specsDirName)
 	for _, p := range []string{tofuDir, dir} {
 		if st, err := os.Lstat(p); err == nil {
-			if st.Mode()&fs.ModeSymlink != 0 {
-				return "", fmt.Errorf("%w: refusing symlink %s", errs.Forbidden, p)
+			if isLinkOrIrregular(st.Mode()) {
+				return "", fmt.Errorf("%w: refusing symlink or junction %s", errs.Forbidden, p)
 			}
 			if !st.IsDir() {
 				return "", fmt.Errorf("%w: %s is not a directory", errs.BadRequest, p)
+			}
+			realP, err := filepath.EvalSymlinks(p)
+			if err != nil {
+				return "", err
+			}
+			rel, err := filepath.Rel(realRoot, realP)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				return "", fmt.Errorf("%w: refusing path outside project root %s", errs.Forbidden, p)
 			}
 		} else if !os.IsNotExist(err) {
 			return "", err
@@ -82,7 +98,7 @@ func specFilePath(root, slug string, create bool) (string, string, error) {
 		return "", "", err
 	}
 	p := filepath.Join(dir, clean+".md")
-	if st, err := os.Lstat(p); err == nil && st.Mode()&fs.ModeSymlink != 0 {
+	if st, err := os.Lstat(p); err == nil && isLinkOrIrregular(st.Mode()) {
 		return "", "", fmt.Errorf("%w: refusing symlink spec %s", errs.Forbidden, clean)
 	}
 	return clean, p, nil
@@ -91,11 +107,17 @@ func specFilePath(root, slug string, create bool) (string, string, error) {
 func parseSpecMarkdown(slug string, raw []byte) Spec {
 	s := Spec{Slug: slug, Status: "draft"}
 	text := strings.ReplaceAll(string(raw), "\r\n", "\n")
-	if strings.HasPrefix(text, "---\n") {
-		if end := strings.Index(text[4:], "\n---\n"); end >= 0 {
-			fm := text[4 : 4+end]
-			s.Body = strings.TrimSpace(text[4+end+5:])
-			for _, line := range strings.Split(fm, "\n") {
+	lines := strings.Split(text, "\n")
+	if len(lines) > 0 && strings.TrimSpace(lines[0]) == "---" {
+		end := -1
+		for i := 1; i < len(lines); i++ {
+			if strings.TrimSpace(lines[i]) == "---" {
+				end = i
+				break
+			}
+		}
+		if end > 0 {
+			for _, line := range lines[1:end] {
 				k, v, ok := strings.Cut(line, ":")
 				if !ok {
 					continue
@@ -110,6 +132,7 @@ func parseSpecMarkdown(slug string, raw []byte) Spec {
 					s.Updated = v
 				}
 			}
+			s.Body = strings.TrimSpace(strings.Join(lines[end+1:], "\n"))
 		} else {
 			s.Body = strings.TrimSpace(text)
 		}
@@ -125,13 +148,14 @@ func parseSpecMarkdown(slug string, raw []byte) Spec {
 func formatSpecMarkdown(s Spec) []byte {
 	var b strings.Builder
 	b.WriteString("---\n")
-	fmt.Fprintf(&b, "title: %s\n", strings.ReplaceAll(s.Title, "\n", " "))
+	cleanTitle := strings.NewReplacer("\r", "", "\n", " ").Replace(s.Title)
+	fmt.Fprintf(&b, "title: %s\n", cleanTitle)
 	fmt.Fprintf(&b, "status: %s\n", normalizeSpecStatus(s.Status))
 	if s.Updated != "" {
 		fmt.Fprintf(&b, "updated: %s\n", s.Updated)
 	}
 	b.WriteString("---\n\n")
-	b.WriteString(strings.TrimSpace(s.Body))
+	b.WriteString(strings.TrimSpace(strings.ReplaceAll(s.Body, "\r\n", "\n")))
 	b.WriteByte('\n')
 	return []byte(b.String())
 }
@@ -159,7 +183,7 @@ func ListSpecs(root string) ([]Spec, error) {
 			continue
 		}
 		p := filepath.Join(dir, e.Name())
-		if st, err := os.Lstat(p); err != nil || st.Mode()&fs.ModeSymlink != 0 {
+		if st, err := os.Lstat(p); err != nil || isLinkOrIrregular(st.Mode()) {
 			continue
 		}
 		b, err := os.ReadFile(p)
@@ -213,10 +237,32 @@ func SaveSpec(root string, s Spec) (Spec, error) {
 		return Spec{}, fmt.Errorf("%w: spec body too large (keep specs crisp, max 32 KB)", errs.BadRequest)
 	}
 	s.Updated = time.Now().UTC().Format("2006-01-02T15:04Z")
-	if err := os.WriteFile(p, formatSpecMarkdown(s), 0o644); err != nil {
+	if err := writeAtomicFile(p, formatSpecMarkdown(s)); err != nil {
 		return Spec{}, err
 	}
 	return s, nil
+}
+
+func writeAtomicFile(path string, data []byte) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".spec-*.tmp")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		os.Remove(name)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		os.Remove(name)
+		return err
+	}
+	return nil
 }
 
 // DeleteSpec removes a spec file by slug.

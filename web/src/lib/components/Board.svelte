@@ -167,7 +167,7 @@
                   {#if c.milestone}<span class="tag">{c.milestone}</span>{/if}
                   {#if c.branch}<span class="tag mono"><Icon name="git-branch" size={11} /> {c.branch.replace(/^tofu\//, '')}</span>{/if}
                   {#if c.blocked_reason}<span class="tag blocked" title={c.blocked_reason}>blocked</span>{/if}
-                  {#if s}<span class="tag live"><span class="dot"></span> session</span>
+                  {#if s}<span class="tag live">session</span>
                   {:else if c.device && c.device !== dev.name}<span class="tag muted">on {c.device}</span>{/if}
                 </span>
               </button>
@@ -218,16 +218,18 @@
     scrollbar-width: none;
   }
   .chips button {
-    padding: 4px 12px;
-    border: 0;
-    border-radius: 999px;
+    padding: 4px 10px;
+    border: 1px solid transparent;
+    border-radius: 5px;
     background: none;
     color: var(--fg-soft);
     white-space: nowrap;
     font-weight: 650;
   }
   .chips button.sel {
-    background: var(--bg-active);
+    border-color: var(--line-strong, var(--line));
+    border-bottom: 2px solid var(--ink);
+    background: var(--bg-raise);
     color: var(--fg);
   }
   .grow {
@@ -319,13 +321,13 @@
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: repeat(4, minmax(200px, 1fr));
+    grid-template-columns: repeat(5, minmax(195px, 1fr));
     gap: 10px;
     padding: 12px;
     overflow-x: auto;
   }
   .cols.narrow {
-    grid-template-columns: repeat(4, 84vw);
+    grid-template-columns: repeat(5, 84vw);
     scroll-snap-type: x mandatory;
   }
   .narrow .col {
@@ -410,9 +412,6 @@
     border-bottom-color: var(--blue);
     background: color-mix(in srgb, var(--blue) 9%, var(--bg-raise));
     color: var(--blue);
-  }
-  .tag.live .dot {
-    display: none;
   }
   .tag.blocked {
     border-color: color-mix(in srgb, var(--red) 45%, var(--line));

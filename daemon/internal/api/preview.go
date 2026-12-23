@@ -117,6 +117,15 @@ var commonDevPorts = []struct {
 }
 
 func requestPort(r *http.Request) int {
+	// Prefer the actual local listening socket port so Tailscale Serve requests
+	// (whose Host header omits :47800) still detect Tofu's own port accurately.
+	if addr, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && addr != nil {
+		if _, portStr, err := net.SplitHostPort(addr.String()); err == nil {
+			if n, err := strconv.Atoi(portStr); err == nil && n > 0 {
+				return n
+			}
+		}
+	}
 	_, portStr, err := net.SplitHostPort(r.Host)
 	if err != nil {
 		return 0
@@ -343,6 +352,15 @@ func cleanPreviewPath(raw string) (string, error) {
 
 // --- Frame serving & reverse proxy (/api/v1/p/{id}/{rest...}) ---
 
+func (s *Server) servePreviewRoot(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	target := previewFramePath + id + "/"
+	if r.URL.RawQuery != "" {
+		target += "?" + r.URL.RawQuery
+	}
+	http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+}
+
 func (s *Server) servePreview(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get(previewHopHeader) != "" {
 		writeErr(w, http.StatusBadRequest, "loop_detected", "cannot preview Tofu itself")
@@ -439,6 +457,22 @@ func (s *Server) serveProjectPreview(w http.ResponseWriter, r *http.Request, ps 
 		return
 	}
 
+	if ext == ".js" || ext == ".mjs" || strings.Contains(ctype, "javascript") || strings.Contains(ctype, "ecmascript") {
+		if st, err := os.Stat(abs); err == nil && st.Size() <= maxRewriteBytes {
+			raw, err := os.ReadFile(abs)
+			if err != nil {
+				writeFail(w, err)
+				return
+			}
+			rewritten := rewritePreviewJS(raw, prefix, 0)
+			w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(http.StatusOK)
+			w.Write(rewritten)
+			return
+		}
+	}
+
 	f, err := os.Open(abs)
 	if err != nil {
 		writeFail(w, err)
@@ -507,20 +541,26 @@ func (s *Server) servePortPreview(w http.ResponseWriter, r *http.Request, ps pre
 				return nil
 			}
 
-			// Guard body size so huge bundles pass through without buffering.
+			// Guard body size so huge bundles pass through without buffering or truncation.
 			if resp.ContentLength > maxRewriteBytes {
 				return nil
 			}
-			raw, err := io.ReadAll(io.LimitReader(resp.Body, maxRewriteBytes+1))
-			resp.Body.Close()
+			origBody := resp.Body
+			raw, err := io.ReadAll(io.LimitReader(origBody, maxRewriteBytes+1))
 			if err != nil {
+				origBody.Close()
 				return err
 			}
 			if len(raw) > maxRewriteBytes {
-				// Too large to rewrite safely: return verbatim as-is.
-				resp.Body = io.NopCloser(bytes.NewReader(raw))
+				// Too large to rewrite safely: stream the already-read prefix followed
+				// by the remainder of origBody verbatim so chunked bundles are never cut off.
+				resp.Body = struct {
+					io.Reader
+					io.Closer
+				}{io.MultiReader(bytes.NewReader(raw), origBody), origBody}
 				return nil
 			}
+			origBody.Close()
 
 			var out []byte
 			switch {
@@ -567,6 +607,7 @@ var (
 	reJSImportSQ    = regexp.MustCompile(`(\b(?:from|import)\s*)'(/[^'\r\n]*)'`)
 	reJSDynImportDQ = regexp.MustCompile(`(\bimport\s*\(\s*)"(/[^"\r\n]*)"`)
 	reJSDynImportSQ = regexp.MustCompile(`(\bimport\s*\(\s*)'(/[^'\r\n]*)'`)
+	reInlineScript  = regexp.MustCompile(`(?is)(<script\b[^>]*>)(.*?)(</script>)`)
 )
 
 func prefixRootPath(p, prefix string) string {
@@ -653,6 +694,14 @@ func rewritePreviewHTML(raw []byte, prefix, nonce string, port int, mode string)
 	}
 	s = replacePair(s, reHTMLAttrDQ, `"`, prefix)
 	s = replacePair(s, reHTMLAttrSQ, `'`, prefix)
+	// Rewrite root-absolute ES imports inside inline <script> blocks (e.g. Vite/SvelteKit).
+	s = reInlineScript.ReplaceAllStringFunc(s, func(block string) string {
+		parts := reInlineScript.FindStringSubmatch(block)
+		if len(parts) != 4 || strings.TrimSpace(parts[2]) == "" {
+			return block
+		}
+		return parts[1] + string(rewritePreviewJS([]byte(parts[2]), prefix, port)) + parts[3]
+	})
 
 	shim := buildHeadShim(prefix, nonce, port, mode)
 	if loc := reHeadOpen.FindStringIndex(s); loc != nil {

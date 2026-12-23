@@ -55,7 +55,8 @@
   const asking = (role: string) => live.filter((a) => a.role === role && a.state === 'needs_input')
   const approving = (role: string) => waiting.filter((h) => h.role === role).length
 
-  let boardOpen = $state(false)
+  let boardPref = $state<boolean | null>(null)
+  const boardVisible = $derived(boardPref ?? notes.length > 0)
   let menuOpen = $state(false)
   let noteDraft = $state('')
   let noteBusy = $state(false)
@@ -288,6 +289,7 @@
   }
 
   function openEditTeam() {
+    if (!dev.projects && dev.online !== false) app.loadProjects(dev).catch(() => {})
     draftMembers = (placed(team.members) ? team.members : tidy(team.members)).map((m) => ({ ...m }))
     draftClaudeAuto = !!team.claude_auto
     draftPlanFirst = !!team.plan_first
@@ -543,7 +545,7 @@
     <div class="more-wrap">
       <button
         class="ghost-btn icon-only"
-        class:active={menuOpen || boardOpen}
+        class:active={menuOpen || boardVisible}
         title="Team options, shared board & layout"
         aria-expanded={menuOpen}
         onclick={() => (menuOpen = !menuOpen)}
@@ -557,13 +559,16 @@
             role="menuitem"
             onclick={() => {
               menuOpen = false
-              if (app.narrow) mobileOpen = true
-              else teamLayout.open = true
-              boardOpen = !boardOpen
+              const next = !boardVisible
+              if (next) {
+                if (app.narrow) mobileOpen = true
+                else teamLayout.open = true
+              }
+              boardPref = next
             }}
           >
             <Icon name="list-checks" size={13} />
-            <span>{boardOpen ? 'Hide shared board' : 'Shared board'}{#if notes.length} ({notes.length}){/if}</span>
+            <span>{boardVisible ? 'Hide shared board' : 'Shared board'}{#if notes.length} ({notes.length}){/if}</span>
           </button>
           <button
             role="menuitem"
@@ -673,7 +678,7 @@
         </div>
       {/if}
 
-      {#if boardOpen || notes.length > 0}
+      {#if boardVisible}
         <div class="board">
           <div class="board-head">
             <span class="btitle">Shared board</span>
@@ -1065,9 +1070,9 @@
     align-items: center;
     gap: 5px;
     height: 24px;
-    padding: 0 9px;
+    padding: 0 8px;
     border: 1px solid var(--line);
-    border-radius: 999px;
+    border-radius: 5px;
     background: var(--bg-raise);
     color: var(--fg-soft);
     font-size: 11.5px;
@@ -1118,7 +1123,7 @@
   }
   .pause-pill {
     padding: 1px 7px;
-    border-radius: 999px;
+    border-radius: 3px;
     background: var(--amber);
     color: #fff;
     font-size: 10.5px;
@@ -1169,8 +1174,8 @@
   .temp-pill {
     padding: 1px 6px;
     border: 1px solid var(--line);
-    border-radius: 999px;
-    background: var(--bg-hover);
+    border-radius: 3px;
+    background: var(--bg-raise);
     color: var(--fg-soft);
     font-size: 10.5px;
     font-weight: 700;
@@ -1450,7 +1455,7 @@
     margin-left: auto;
     flex: none;
     padding: 0 6px;
-    border-radius: 999px;
+    border-radius: 3px;
     background: var(--bg-hover);
     font-size: 10.5px;
     font-weight: 700;
