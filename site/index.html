@@ -29,7 +29,7 @@
         <a class="brand" href="#top" aria-label="Tofu home">
           <img src="assets/logo.png" alt="" width="30" height="30" />
           <span class="wordmark">tofu</span>
-          <span class="ver mono" id="nav-version">v0.26.1</span>
+          <span class="ver mono" id="nav-version">v0.27.0</span>
         </a>
 
         <nav class="nav-links" aria-label="Primary">
@@ -66,12 +66,12 @@
             </p>
 
             <div class="dl-row">
-              <a class="btn primary big" id="dl-win" href="https://github.com/krilinxito/tofu/releases/download/v0.26.1/Tofu_0.26.1_x64-setup.exe">
+              <a class="btn primary big" id="dl-win" href="https://github.com/krilinxito/tofu/releases/download/v0.27.0/Tofu_0.27.0_x64-setup.exe">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/></svg>
                 <span data-i18n="hero.dlWin">Download for Windows</span>
-                <span class="btn-sub mono" id="dl-win-ver">v0.26.1</span>
+                <span class="btn-sub mono" id="dl-win-ver">v0.27.0</span>
               </a>
-              <a class="btn outline big" id="dl-apk" href="https://github.com/krilinxito/tofu/releases/download/v0.26.1/Tofu_0.26.1_android.apk">
+              <a class="btn outline big" id="dl-apk" href="https://github.com/krilinxito/tofu/releases/download/v0.27.0/Tofu_0.27.0_android.apk">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></svg>
                 <span data-i18n="hero.dlApk">Android APK</span>
               </a>
@@ -187,7 +187,7 @@
                 <img src="assets/cats/thinking.webp" alt="" width="34" height="34" />
                 <h3 data-i18n="p3.t">Tuned for $20 + $20 plans</h3>
               </div>
-              <p data-i18n="p3.d">Shared SQLite FTS5 memory (<code>tofu mem</code>), compact briefs, Sleep Safe 5h quota caps, and cross-provider Failover keep token spend lean.</p>
+              <p data-i18n="p3.d">Upsert FTS5 memory (<code>tofu mem --key</code> + compact index), <code>.tofu/specs/</code> contracts, Context Rot Guard, Sleep Safe 5h caps, and Provider Failover keep spend lean.</p>
             </div>
             <div class="p-item">
               <div class="p-head">
@@ -275,7 +275,7 @@
               <ul class="clean-list">
                 <li data-i18n="feat.cp1"><strong>Design Canvas (Figma-style web editor):</strong> inspect any local dev server or project HTML in Solo or Squad, tweak typography/spacing/colors live (0 tokens), and send surgical diffs to your active agent.</li>
                 <li data-i18n="feat.cp2"><strong>Split View, Message Queue &amp; 1-click handoff:</strong> watch Claude design on the left while Gemini Neon codes on the right, queue thoughts with <code>Alt+↑</code>, and forward replies in one click.</li>
-                <li data-i18n="feat.cp3"><strong>Shared FTS5 Memory + Save &amp; /clear:</strong> store key decisions in <code>tofu mem</code> and reset bloated contexts without losing architecture.</li>
+                <li data-i18n="feat.cp3"><strong>Engram v2 Memory, Specs &amp; Context Rot Guard:</strong> upsert decisions by key (<code>tofu mem --key</code>), keep short contracts in <code>.tofu/specs/</code>, and get a calm <strong>Save &amp; /clear</strong> prompt past 60% context.</li>
                 <li data-i18n="feat.cp4"><strong>Live handoff to Factory anytime:</strong> finish setting up in Co-Pilot, then flip that exact running session straight into Factory mode (and back again) without losing a single agent or line of context.</li>
               </ul>
             </article>
@@ -285,7 +285,7 @@
               <h3 data-i18n="feat.faTitle">Safe overnight task runs with guardrails</h3>
               <ul class="clean-list">
                 <li data-i18n="feat.fa1"><strong>Executable Task Graph (<code>tofu tasks</code>):</strong> cards in <code>.tofu/cards</code> with <code>depends_on</code> prerequisites and atomic claiming.</li>
-                <li data-i18n="feat.fa2"><strong>Local Verification Gate:</strong> tasks only mark <code>done</code> when your test/build command passes; after 3 tries they mark <code>blocked</code> cleanly instead of looping.</li>
+                <li data-i18n="feat.fa2"><strong>Mechanical Scope &amp; Anti-Slop Gate:</strong> enforces role <code>owns</code> paths, blocks merge conflicts, flags debug/TODO leftovers, and runs your test/build gate locally before marking <code>done</code>.</li>
                 <li data-i18n="feat.fa3"><strong>Sleep Safe caps &amp; Quiet Night:</strong> auto-cap 5h usage (default Claude ≤ 65%, Neon ≤ 80%) and silence noisy turn pings while you sleep.</li>
                 <li data-i18n="feat.fa4"><strong>Cross-Provider Failover:</strong> if Claude hits its 5h cap, Neon keeps advancing independent tasks; wake up to a Morning Report with 1-click <strong>Resume</strong>.</li>
               </ul>
@@ -321,7 +321,7 @@
                   <button type="button" class="copy-btn" data-copy="cmd-1" data-i18n="tut.copy">Copy</button>
                 </div>
                 <p class="step-tip muted" data-i18n="tut.s1tip">
-                  Then run <code class="win-exe-name">Tofu_0.26.1_x64-setup.exe</code> from the Download button above. Opening Tofu starts the local daemon automatically.
+                  Then run <code class="win-exe-name">Tofu_0.27.0_x64-setup.exe</code> from the Download button above. Opening Tofu starts the local daemon automatically.
                 </p>
               </div>
             </li>

@@ -1,6 +1,6 @@
 ---
 name: tofu
-description: Explains the Tofu workspace environment when running inside a Tofu session, including safe CLI commands (tofu usage, tofu team, temporary blueprint teams, shared board notes, worktrees), project layout (.tofu/), and operational boundaries.
+description: Explains the Tofu workspace environment when running inside a Tofu session, including safe CLI commands (tofu usage, tofu mem, tofu spec, tofu tasks, tofu team, tofu mcp, temporary blueprint teams, worktrees), project layout (.tofu/), and operational boundaries.
 ---
 
 # Tofu Workspace Guide
@@ -30,23 +30,32 @@ tofu usage
 
 Shows subscription 5-hour and weekly window usage plus your own task's budget share and limits.
 
-### Persistent Project Memory (`tofu mem`)
+### Persistent Project Memory (`tofu mem` — Engram v2)
 
-Save tokens across turns, `/clear`, and multiple agents by storing crisp decisions, specs, contracts, and asset paths in SQLite FTS5 instead of re-reading the repo:
+Save tokens across turns, `/clear`, and multiple agents by storing crisp decisions, specs, contracts, and asset paths in SQLite FTS5 instead of re-reading the repo. Use `--key <slug>` so updates replace the previous revision in place instead of creating contradictory duplicates:
 
-- `tofu mem search "<query>"` — full-text search project memories before scanning files.
-- `tofu mem list [--topic design|arch|contract|asset|bug]` — list recent decisions.
-- `tofu mem add [--topic <t>] "<title>" "<concise body>"` — record a shared decision (~100–300 tokens).
-- `tofu mem rm <id>` — remove an obsolete entry.
+- `tofu mem search "<query>" [--topic <t>] [--full]` — returns a compact index (ID, key, revision, title, snippet). Pass `--full` only when you need bodies.
+- `tofu mem get <id|key>` — read the full body of one specific memory (progressive disclosure).
+- `tofu mem list [--topic design|arch|contract|asset|bug] [--full]` — compact list of recent decisions.
+- `tofu mem add [--topic <t>] [--key <slug>] "<title>" "<concise body>"` — insert or upsert a shared decision (~100–300 tokens). Example: `--key auth/jwt-strategy`.
+- `tofu mem rm <id|key>` — remove an obsolete entry.
 
-### Executable Task Graph & Verification Gates (`tofu tasks`)
+### Lightweight Spec-Driven Contracts (`.tofu/specs/`)
 
-Coordinate parallel work over `.tofu/cards/` with dependency locking and deterministic local test verification:
+For non-trivial features, agree on a short contract in `.tofu/specs/<slug>.md` (Goal, Out of Scope, Contracts & Files, Verification Criteria) before writing code so coders and reviewers share the exact bar:
+
+- `tofu spec list` — list project specs (`slug`, `status`, `title`).
+- `tofu spec get <slug>` — read a spec's full markdown contract.
+- `tofu spec write <slug> "<markdown>"` (or `--file <path|->`) — create or update `.tofu/specs/<slug>.md`.
+
+### Executable Task Graph, Scope & Anti-Slop Gates (`tofu tasks`)
+
+Coordinate parallel work over `.tofu/cards/` with dependency locking, deterministic scope checks, and local test verification:
 
 - `tofu tasks ready [--role <r>]` — list `todo` tasks whose dependencies are all `done`.
 - `tofu tasks add "<title>" [--role <r>] [--depends id1,id2] [--verify "<cmd>"] [--body "<spec>"]` — add a task card.
 - `tofu tasks claim <id>` — atomically lock a ready task (`todo` → `doing`).
-- `tofu tasks done <id> [--note "..."]` — runs the card/factory `verify_cmd` locally; marks `done` only when it passes, or prints the last ~40 error lines + attempt counter (`attempts/max`).
+- `tofu tasks done <id> [--note "..."]` — runs Tofu's mechanical diff gate (enforces your role's `owns` paths, blocks merge-conflict markers `<<<<<<<`/`>>>>>>>`, and warns on added debug statements, new `TODO`/`FIXME`, or oversized diffs) AND runs the card/factory `verify_cmd` locally. Marks `done` only when both pass.
 - `tofu tasks block <id> "<reason>"` — mark blocked after hitting max attempts so workers move on instead of looping.
 - **Factory Provider Failover:** If a sibling provider hits its 5h Sleep Safe cap (`[Tofu Failover]` / Mailbox notice), active roles on other providers keep claiming independent `tofu tasks ready` items and save decisions to `tofu mem`, leaving paused-role reviews for the user's Morning Report.
 
@@ -59,16 +68,20 @@ When your session is an **Orchestra** (or a temporary team), use `tofu team` in 
 - `tofu team inbox [--all]` — read unread (or all) mailbox messages addressed to your role.
 - `tofu team note "<text>"` — pin a short shared contract, interface, asset path, or decision on the session board so every role and the user can see it.
 - `tofu team note rm <id>` — remove a note you (or your report) pinned.
-- `tofu team diff [id|agent|wt] [path]` — inspect a worktree git diff, or observe-only snapshot changes in non-git folders.
+- `tofu team diff [id|agent|wt] [path] [--full]` — prints a compact `--stat` summary by default to protect your context window; pass `--full` or an explicit `[path]` when you need the unified patch.
 
 If you are the **orchestrator** or a **lead** (roles report to you):
 
-- `tofu team ask [--fresh] [--worktree <name>] [--file <path|->] <role|agent> "<task>"` — hand a concise, file-targeted task to a direct report. Tofu starts an agent of that role if none is free. Tasks for Claude roles may wait for user approval.
-- `tofu team wait <id> [<id>...] [--any] [--timeout SECONDS] [--full]` — wait for one or more handoffs to finish and read their files changed + answer.
+- `tofu team ask [--fresh] [--worktree <name>] [--file <path|->] <role|agent> "<task>"` — hand a concise, file-targeted task to a direct report. Prefer `--fresh` for unrelated tasks so context stays crisp. Tasks for Claude roles may wait for user approval.
+- `tofu team wait <id> [<id>...] [--any] [--timeout SECONDS] [--full]` — wait for one or more handoffs to finish and read their files changed, mechanical diff/scope gate alerts, and answer.
 - `tofu team merge <id|agent|wt> [--remove]` — merge a worker's committed worktree branch back into the main checkout.
 - `tofu team clear <agent>` — send `/clear` to an idle direct report before an unrelated task.
 - `tofu team cancel <id>` — cancel an open handoff (pending approval or stuck).
 - `tofu team stop <agent>` — stop a direct report that is no longer needed.
+
+### Compact Native MCP Server (`tofu mcp`)
+
+If `tofu mcp` is configured as a stdio MCP server, these compact tools map directly to the commands above without shell overhead: `mem_search`, `mem_get`, `mem_save`, `spec_read`, `task_ready`, `task_claim`, `task_done`, and `team_msg`.
 
 #### When the Team Is Paused by the User
 
@@ -91,8 +104,9 @@ Only invoke `tofu team start` when the user asks for it or when a skill/workflow
 ## Project `.tofu/` Conventions
 
 - `.tofu/attachments/` — images and documents pasted or attached by the user from Tofu's chat or terminal (referenced as `@.tofu/attachments/...`).
+- `.tofu/specs/` — lightweight spec-driven contracts (`<slug>.md`) managed via `tofu spec`.
 - `.tofu/blueprints/` — project-scoped saved team blueprints (`<slug>.json`).
-- `.tofu/` may also hold the project's kanban cards and roadmap managed by Tofu.
+- `.tofu/cards/` & `.tofu/roadmap.md` — project task cards and roadmap managed by Tofu.
 
 ## Boundaries
 
@@ -100,4 +114,4 @@ Only invoke `tofu team start` when the user asks for it or when a skill/workflow
 - **Do not** kill `psmux`/`tmux` sessions or run `tofu stop` / `tofu end` unless the user explicitly asks you to.
 - Respect role ownership (`owns`) and git worktrees in team sessions; commit your worktree changes cleanly before finishing a worktree handoff.
 
-<!-- tofu-bundled-skill: v2 -->
+<!-- tofu-bundled-skill: v3 -->

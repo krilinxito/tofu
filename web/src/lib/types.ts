@@ -267,6 +267,7 @@ export interface Handoff {
   wt_commits?: number
   wt_dirty?: number
   wt_stat?: string
+  gate_alerts?: string[]
   device?: string // remote target device name/tag (ADR 0027)
   remote_session?: string
   remote_agent?: string
@@ -393,11 +394,21 @@ export interface Memory {
   id: string
   project: string
   topic: string
+  key?: string
+  revisions?: number
   title: string
   body: string
   author: string
   created_at: number
   updated_at: number
+}
+
+export interface Spec {
+  slug: string
+  title: string
+  status: 'draft' | 'approved' | 'done' | string
+  updated?: string
+  body: string
 }
 
 export interface TeamMessage {

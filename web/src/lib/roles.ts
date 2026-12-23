@@ -24,7 +24,7 @@ export const BUILTIN_ROLES: RolePreset[] = [
       model: 'sonnet',
       effort: 'medium',
       note: 'Design, UX, specs and visual review',
-      context: 'Focus on architecture, UX flow, and crisp specs. Save shared decisions via `tofu mem` or `tofu team note`; delegate implementation to coders instead of writing boilerplate.',
+      context: 'Focus on architecture, UX flow, and crisp specs. Save contracts with `tofu spec write <slug>` and upsert decisions via `tofu mem add --key <slug>`; delegate implementation to coders instead of writing boilerplate.',
     },
   },
   {
@@ -38,8 +38,24 @@ export const BUILTIN_ROLES: RolePreset[] = [
       mode: 'accept-edits',
       max: 2,
       worktree: true,
+      fresh: true,
       note: 'Implements features, builds and runs tests',
-      context: 'Check `tofu mem` / `tofu team` before exploring. Implement cleanly, run tests/build, commit on your branch, and reply with files changed + test results only.',
+      context: 'Check `tofu spec list` and `tofu mem search` before exploring. Keep diffs minimal inside your `owns` paths, run tests/build, commit on your branch, and reply with files changed + verification results only.',
+    },
+  },
+  {
+    id: 'builtin:verifier',
+    name: 'Anti-Slop Verifier',
+    builtin: true,
+    member: {
+      role: 'verifier',
+      kind: 'claude',
+      model: 'sonnet',
+      effort: 'medium',
+      mode: 'plan',
+      fresh: true,
+      note: 'Audits real diffs against specs; blocks slop, dead code and fake tests',
+      context: 'Trust code over prose. Inspect `tofu team diff` and `.tofu/specs/` rather than relying on worker summaries. Flag only real bugs, scope drift, debug leftovers, speculative abstractions, or unverified claims with file + line. Approve concisely when clean.',
     },
   },
   {
@@ -54,7 +70,7 @@ export const BUILTIN_ROLES: RolePreset[] = [
       mode: 'plan',
       fresh: true,
       note: 'Reviews diffs for bugs, regressions and edge cases',
-      context: 'Review diffs concisely: list only real bugs, regressions, security issues, or missing tests with file + line. Skip nitpicks and long praise.',
+      context: 'Review diffs concisely (`tofu team diff`): list only real bugs, regressions, security issues, or missing tests with file + line. Skip nitpicks and long praise.',
     },
   },
   {

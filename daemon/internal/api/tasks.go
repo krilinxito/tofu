@@ -109,7 +109,16 @@ func (s *Server) internalTasksDone(w http.ResponseWriter, r *http.Request) {
 			fallbackMax = ci.Session.Factory.MaxAttempts
 		}
 	}
-	res, err := board.Complete(r.Context(), ci.Project.Root, ci.Agent.Cwd, r.PathValue("id"), fallbackCmd, fallbackMax, body.Note)
+	owns := ""
+	if ci.Session.Team != nil {
+		for _, m := range ci.Session.Team.Members {
+			if strings.EqualFold(m.Role, ci.Role) {
+				owns = m.Owns
+				break
+			}
+		}
+	}
+	res, err := board.CompleteWithScope(r.Context(), ci.Project.Root, ci.Agent.Cwd, r.PathValue("id"), fallbackCmd, fallbackMax, owns, body.Note)
 	if err != nil {
 		writeFail(w, err)
 		return

@@ -30,10 +30,30 @@ func TestMemoriesFTSAndMailbox(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	hits, err := st.SearchMemories(ctx, "game", "coyote jump", 10)
+	hits, err := st.SearchMemories(ctx, "game", "coyote jump", "", 10)
 	if err != nil || len(hits) != 1 || hits[0].ID != "m-1" {
 		t.Fatalf("FTS search: %+v %v", hits, err)
 	}
+	// Engram v2 topic_key upsert + GetMemory by key + revision bump (no duplicate rows).
+	rev1, err := st.UpsertMemory(ctx, Memory{
+		ID: "m-auth-1", ProjectID: "game", Topic: "arch", Key: "Auth / JWT Strategy",
+		Title: "Auth v1", Body: "Bearer token in memory.", Author: "lead", CreatedAt: 30, UpdatedAt: 30,
+	})
+	if err != nil || rev1.Key != "auth/jwt-strategy" || rev1.Revisions != 1 {
+		t.Fatalf("upsert v1: %+v %v", rev1, err)
+	}
+	rev2, err := st.UpsertMemory(ctx, Memory{
+		ID: "m-auth-2", ProjectID: "game", Topic: "arch", Key: "auth/jwt-strategy",
+		Title: "Auth v2", Body: "Rotated bearer token + owner check.", Author: "lead", CreatedAt: 40, UpdatedAt: 40,
+	})
+	if err != nil || rev2.ID != "m-auth-1" || rev2.Revisions != 2 || rev2.Title != "Auth v2" {
+		t.Fatalf("upsert v2 should update in place: %+v %v", rev2, err)
+	}
+	byKey, err := st.GetMemory(ctx, "game", "auth/jwt-strategy")
+	if err != nil || byKey.ID != "m-auth-1" || byKey.Revisions != 2 {
+		t.Fatalf("GetMemory by key: %+v %v", byKey, err)
+	}
+
 	byTopic, err := st.ListMemories(ctx, "game", "asset", 10)
 	if err != nil || len(byTopic) != 1 || byTopic[0].ID != "m-2" {
 		t.Fatalf("topic filter: %+v %v", byTopic, err)
@@ -41,7 +61,7 @@ func TestMemoriesFTSAndMailbox(t *testing.T) {
 	if err := st.DeleteMemory(ctx, "game", "m-1"); err != nil {
 		t.Fatal(err)
 	}
-	hits, err = st.SearchMemories(ctx, "game", "coyote", 10)
+	hits, err = st.SearchMemories(ctx, "game", "coyote", "", 10)
 	if err != nil || len(hits) != 0 {
 		t.Fatalf("after delete: %+v %v", hits, err)
 	}

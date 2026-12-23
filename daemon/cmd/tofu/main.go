@@ -28,7 +28,8 @@ Usage:
   tofu team [ask|wait|msg|inbox|note|clear|cancel|diff|merge|stop] ...
                                            run by an agent of a team: hand tasks, async mailbox,
                                            shared notes, inspect/merge worktrees
-  tofu mem [search|list|add|rm] ...        persistent project memory (SQLite FTS5)
+  tofu mem [search|get|list|add|rm] ...    persistent project memory (SQLite FTS5, --key upsert)
+  tofu spec [list|get|write] ...           lightweight Spec-Driven contracts (.tofu/specs/)
   tofu tasks [ready|list|add|claim|done|block] ...
                                            executable Task Graph on .tofu/cards with Verification Gates
   tofu mcp                                 local stdio MCP server for agents (memory, tasks, mailbox)
@@ -84,6 +85,8 @@ func main() {
 		err = runTeam(os.Args[2:])
 	case "mem":
 		err = runMem(os.Args[2:])
+	case "spec":
+		err = runSpec(os.Args[2:])
 	case "tasks":
 		err = runTasks(os.Args[2:])
 	case "mcp":

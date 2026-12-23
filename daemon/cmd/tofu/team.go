@@ -152,19 +152,32 @@ func runTeam(args []string) error {
 		}
 		fmt.Printf("%s: canceled (%s).\n", h.ID, h.Role)
 		return nil
-	case args[0] == "diff" && len(args) <= 3:
+	case args[0] == "diff":
 		q := url.Values{}
-		if len(args) >= 2 {
-			q.Set("target", args[1])
+		fullDiff := false
+		var pos []string
+		for _, a := range args[1:] {
+			if a == "--full" {
+				fullDiff = true
+			} else if !strings.HasPrefix(a, "-") {
+				pos = append(pos, a)
+			}
 		}
-		if len(args) == 3 {
-			q.Set("path", args[2])
+		if len(pos) > 2 {
+			return errors.New("usage: tofu team diff [target] [path] [--full]")
+		}
+		if len(pos) >= 1 {
+			q.Set("target", pos[0])
+		}
+		if len(pos) == 2 {
+			q.Set("path", pos[1])
+			fullDiff = true
 		}
 		var res project.DiffResult
 		if err := t.do("GET", "/internal/team/diff?"+q.Encode(), nil, &res); err != nil {
 			return err
 		}
-		printDiff(os.Stdout, res)
+		printDiff(os.Stdout, res, fullDiff)
 		return nil
 	case args[0] == "merge":
 		target, remove, err := parseMergeArgs(args[1:])
@@ -613,6 +626,11 @@ func printWait(w io.Writer, h session.Handoff, reply string, full bool) {
 		if len(h.Files) > 0 {
 			fmt.Fprintf(w, "Files changed: %s\n", strings.Join(h.Files, ", "))
 		}
+		if len(h.GateAlerts) > 0 {
+			for _, g := range h.GateAlerts {
+				fmt.Fprintf(w, "Gate: %s\n", g)
+			}
+		}
 		if h.Worktree != "" && h.WTDirty > 0 {
 			fmt.Fprintf(w, "Warning: worktree %s has %d uncommitted file(s) not yet committed on %s.\n", h.Worktree, h.WTDirty, h.Branch)
 		}
@@ -647,7 +665,7 @@ func printWait(w io.Writer, h session.Handoff, reply string, full bool) {
 	}
 }
 
-func printDiff(w io.Writer, res project.DiffResult) {
+func printDiff(w io.Writer, res project.DiffResult, full bool) {
 	if res.Base == "snapshot" {
 		fmt.Fprintf(w, "Snapshot changes (no git) · %d file(s)\n", len(res.Files))
 		for _, f := range res.Files {
@@ -660,6 +678,10 @@ func printDiff(w io.Writer, res project.DiffResult) {
 	}
 	for _, f := range res.Files {
 		fmt.Fprintf(w, "  %s  %s (+%d -%d)\n", f.Status, f.Path, f.Added, f.Deleted)
+	}
+	if !full && res.Diff != "" {
+		fmt.Fprintln(w, "\n(Compact --stat summary to save tokens; pass a file path or `--full` for the unified patch.)")
+		return
 	}
 	if res.Diff != "" {
 		fmt.Fprintln(w)

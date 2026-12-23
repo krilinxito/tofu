@@ -177,12 +177,25 @@ func runTasks(args []string) error {
 			} else {
 				fmt.Printf("Task %s marked done.\n", res.Card.ID)
 			}
+			if res.Gate != nil {
+				if sum := res.Gate.Summary(); sum != "" {
+					fmt.Printf("Diff: %s\n", sum)
+				}
+				for _, w := range res.Gate.Warnings {
+					fmt.Printf("Anti-slop warning: %s\n", w)
+				}
+			}
 			return nil
 		}
 		fmt.Printf("VERIFY FAILED (%s) — attempt %d/%d.\n", res.Command, res.Attempts, res.MaxAttempts)
 		if res.Tail != "" {
 			fmt.Println("--- output tail ---")
 			fmt.Println(res.Tail)
+		}
+		if res.Gate != nil {
+			for _, w := range res.Gate.Warnings {
+				fmt.Printf("Anti-slop warning: %s\n", w)
+			}
 		}
 		if res.Attempts >= res.MaxAttempts {
 			fmt.Printf("Max attempts reached (%d/%d). Run `tofu tasks block %s \"<reason>\"` and move on.\n", res.Attempts, res.MaxAttempts, res.Card.ID)

@@ -1,13 +1,22 @@
 import { describe, expect, it } from 'vitest'
+import { ANTI_SLOP_SKILL_MD, ANTI_SLOP_SKILL_SLUG, encodeUTF8Base64 } from './antiSlopSkill'
 import { BUILTIN_ROLES, allRolePresets, deleteCustomRole, saveCustomRole } from './roles'
 import { teamProblem } from './team'
 
 describe('roles', () => {
-  it('provides valid built-in role presets', () => {
-    expect(BUILTIN_ROLES.length).toBeGreaterThanOrEqual(5)
+  it('provides valid built-in role presets including Anti-Slop Verifier', () => {
+    expect(BUILTIN_ROLES.length).toBeGreaterThanOrEqual(6)
+    expect(BUILTIN_ROLES.some((p) => p.id === 'builtin:verifier' && p.member.fresh)).toBe(true)
     for (const p of BUILTIN_ROLES) {
       expect(teamProblem([{ role: 'orchestrator', kind: 'claude' }, { ...p.member }])).toBe('')
     }
+  })
+
+  it('encodes the opt-in anti-slop skill cleanly as UTF-8 base64', () => {
+    expect(ANTI_SLOP_SKILL_SLUG).toBe('anti-slop')
+    expect(ANTI_SLOP_SKILL_MD).toContain('name: anti-slop')
+    const decoded = new TextDecoder().decode(Uint8Array.from(atob(encodeUTF8Base64(ANTI_SLOP_SKILL_MD)), (c) => c.charCodeAt(0)))
+    expect(decoded).toBe(ANTI_SLOP_SKILL_MD)
   })
 
   it('saves, lists, and deletes custom role presets', () => {

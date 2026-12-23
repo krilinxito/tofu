@@ -737,10 +737,22 @@
                 {#if h.branch}<span class="muted small mono">{h.branch}</span>{/if}
                 {#if h.wt_stat}<span class="muted small mono">{h.wt_stat}</span>{/if}
                 {#if h.wt_dirty}<span class="st needs_input">{h.wt_dirty} dirty</span>{/if}
+                {#if h.gate_alerts?.length}
+                  <span class="st gate-flag" title={h.gate_alerts.join('\n')}>
+                    {h.gate_alerts.length} gate {h.gate_alerts.length === 1 ? 'alert' : 'alerts'}
+                  </span>
+                {/if}
                 <span class="what">{h.text}</span>
                 {#if h.tokens}<span class="muted small mono">{shortTok(h.tokens)} tok</span>{/if}
                 <span class="muted small">{ago(h.done_at ?? h.at)}</span>
               </button>
+              {#if h.gate_alerts?.length}
+                <ul class="gate-alerts">
+                  {#each h.gate_alerts as alert (alert)}
+                    <li class="mono">{alert}</li>
+                  {/each}
+                </ul>
+              {/if}
               {#if h.files?.length && onopenfile}
                 <div class="fchips">
                   {#each h.files.slice(0, 5) as fp (fp)}
@@ -1278,6 +1290,27 @@
     border-color: var(--ink);
     color: var(--fg);
   }
+  .st.gate-flag {
+    border: 1px solid color-mix(in srgb, var(--amber) 48%, var(--line));
+    border-bottom: 2px solid var(--amber);
+    background: color-mix(in srgb, var(--amber) 10%, var(--bg-raise));
+    color: var(--amber);
+  }
+  .gate-alerts {
+    margin: 2px 6px 4px 76px;
+    padding: 5px 8px;
+    list-style: none;
+    border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--line));
+    border-bottom: 2px solid var(--amber);
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--amber) 7%, var(--bg-raise));
+    color: var(--fg-soft);
+    font-size: 11px;
+    line-height: 1.4;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
   .edit-scrim {
     position: fixed;
     inset: 0;
@@ -1342,8 +1375,10 @@
       padding: 10px 14px 14px;
       flex-wrap: wrap;
     }
-    .fchips {
+    .fchips,
+    .gate-alerts {
       padding-left: 6px;
+      margin-left: 6px;
     }
   }
   .ask {
@@ -1379,8 +1414,8 @@
     white-space: nowrap;
     padding: 0 5px;
     border: 1px solid var(--line);
-    border-left: 2.5px solid var(--blue);
-    border-radius: 2px 4px 4px 2px;
+    border-bottom: 2px solid var(--blue);
+    border-radius: 3px;
     background: var(--bg-side);
     color: var(--fg-soft);
     font-size: 10px;

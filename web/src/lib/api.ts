@@ -40,6 +40,7 @@ import type {
   SecretFile,
   Session,
   SettingsPatch,
+  Spec,
   StartCard,
   Team,
   TeamMessage,
@@ -290,11 +291,24 @@ export class Daemon {
     const qs = p.toString()
     return (await this.json<{ memories: Memory[] }>('GET', `/projects/${enc(project)}/memories${qs ? `?${qs}` : ''}`)).memories
   }
-  addMemory(project: string, body: { topic?: string; title: string; body: string }) {
+  addMemory(project: string, body: { topic?: string; key?: string; title: string; body: string }) {
     return this.json<Memory>('POST', `/projects/${enc(project)}/memories`, body)
   }
   deleteMemory(project: string, id: string) {
     return this.json<void>('DELETE', `/projects/${enc(project)}/memories/${enc(id)}`)
+  }
+  /** Lightweight Spec-Driven contracts stored in .tofu/specs/<slug>.md (ADR 0033). */
+  async specs(project: string) {
+    return (await this.json<{ specs: Spec[] }>('GET', `/projects/${enc(project)}/specs`)).specs
+  }
+  spec(project: string, slug: string) {
+    return this.json<Spec>('GET', `/projects/${enc(project)}/specs/${enc(slug)}`)
+  }
+  saveSpec(project: string, slug: string, body: string) {
+    return this.json<Spec>('PUT', `/projects/${enc(project)}/specs/${enc(slug)}`, { body })
+  }
+  deleteSpec(project: string, slug: string) {
+    return this.json<void>('DELETE', `/projects/${enc(project)}/specs/${enc(slug)}`)
   }
   /** Lists async mailbox messages for a session (ADR 0031). */
   async sessionMessages(session: string, opts?: { to?: string; unread?: boolean }) {

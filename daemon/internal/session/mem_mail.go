@@ -53,7 +53,7 @@ func (r *Registry) VerifyCaller(ctx context.Context, agentID, key string) (Calle
 
 // --- Persistent Project Memory (tofu mem, ADR 0031) ---
 
-func (r *Registry) AddMemory(ctx context.Context, projectID, topic, title, body, author string) (store.Memory, error) {
+func (r *Registry) AddMemory(ctx context.Context, projectID, topic, key, title, body, author string) (store.Memory, error) {
 	if _, err := r.d.Store.GetProject(ctx, projectID); err != nil {
 		return store.Memory{}, fmt.Errorf("%w: unknown project %q", errs.NotFound, projectID)
 	}
@@ -83,16 +83,22 @@ func (r *Registry) AddMemory(ctx context.Context, projectID, topic, title, body,
 		ID:        "m-" + Short(NewULID(now)),
 		ProjectID: projectID,
 		Topic:     topic,
+		Key:       store.NormalizeMemoryKey(key),
+		Revisions: 1,
 		Title:     title,
 		Body:      body,
 		Author:    strings.TrimSpace(author),
 		CreatedAt: now.Unix(),
 		UpdatedAt: now.Unix(),
 	}
-	if err := r.d.Store.AddMemory(ctx, m); err != nil {
-		return store.Memory{}, err
+	return r.d.Store.UpsertMemory(ctx, m)
+}
+
+func (r *Registry) GetMemory(ctx context.Context, projectID, ref string) (store.Memory, error) {
+	if _, err := r.d.Store.GetProject(ctx, projectID); err != nil {
+		return store.Memory{}, fmt.Errorf("%w: unknown project %q", errs.NotFound, projectID)
 	}
-	return m, nil
+	return r.d.Store.GetMemory(ctx, projectID, ref)
 }
 
 func (r *Registry) SearchMemories(ctx context.Context, projectID, query, topic string, limit int) ([]store.Memory, error) {
@@ -100,7 +106,7 @@ func (r *Registry) SearchMemories(ctx context.Context, projectID, query, topic s
 		return nil, fmt.Errorf("%w: unknown project %q", errs.NotFound, projectID)
 	}
 	if strings.TrimSpace(query) != "" {
-		return r.d.Store.SearchMemories(ctx, projectID, query, limit)
+		return r.d.Store.SearchMemories(ctx, projectID, query, strings.TrimSpace(topic), limit)
 	}
 	return r.d.Store.ListMemories(ctx, projectID, strings.TrimSpace(topic), limit)
 }

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/agent"
+	"github.com/krilinxito/tofu/daemon/internal/board"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/files"
 	"github.com/krilinxito/tofu/daemon/internal/project"
@@ -76,6 +77,7 @@ type Handoff struct {
 	WTCommits     int      `json:"wt_commits,omitempty"`
 	WTDirty       int      `json:"wt_dirty,omitempty"`
 	WTStat        string   `json:"wt_stat,omitempty"`
+	GateAlerts    []string `json:"gate_alerts,omitempty"`
 
 	startTokens  int64
 	startSnap    files.Snapshot
@@ -841,6 +843,28 @@ func (r *Registry) WaitMany(ctx context.Context, agentID, key string, ids []stri
 							h.WTCommits, h.WTDirty, h.WTStat = info.Commits, info.Dirty, info.Stat
 							u.wt = &info
 						}
+					}
+					if h.Device == "" {
+						workDir := projRoot
+						if h.To != "" {
+							if ag, aerr := r.d.Store.GetAgent(ctx, h.To); aerr == nil && ag.Cwd != "" {
+								workDir = ag.Cwd
+							}
+						}
+						owns := ""
+						if x.Team != nil {
+							if m, ok := x.Team.Member(h.Role); ok {
+								owns = m.Owns
+							}
+						}
+						gate := board.CheckDiffGate(ctx, workDir, owns)
+						if h.WTStat == "" && gate.Summary() != "" {
+							h.WTStat = gate.Summary()
+						}
+						for _, hi := range gate.HardIssues {
+							h.GateAlerts = append(h.GateAlerts, "BLOCKER: "+hi)
+						}
+						h.GateAlerts = append(h.GateAlerts, gate.Warnings...)
 					}
 					if u.scanned || u.wt != nil {
 						updates[h.ID] = u

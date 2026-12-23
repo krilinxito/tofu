@@ -91,7 +91,20 @@
   let error = $state('')
   let exporting = $state(false)
   let panes: Record<string, TerminalPane> = $state({})
+  let dismissedRot = $state<Record<string, boolean>>({})
   const effectiveDock = $derived(app.narrow ? 'top' : teamLayout.dock)
+
+  function contextRatio(a: Agent): number {
+    return a.context && a.context.size > 0 ? a.context.used / a.context.size : 0
+  }
+
+  $effect(() => {
+    for (const a of agents) {
+      if (dismissedRot[a.id] && contextRatio(a) < 0.4) {
+        delete dismissedRot[a.id]
+      }
+    }
+  })
 
   // The subagent being read, per agent.
   let reading = $state<Record<string, string>>({})
@@ -446,17 +459,19 @@
     }
   }
 
-  async function saveMemoryAndClear() {
-    if (!dev || !s || !current || current.state === 'ended' || current.stopped) return
+  async function saveMemoryAndClear(target?: Agent) {
+    const a = target ?? current
+    if (!dev || !s || !a || a.state === 'ended' || a.stopped) return
     const prompt =
-      'Before I clear context, save the 2-4 most important decisions, specs, file paths, or contracts from this conversation using `tofu mem add --topic <design|arch|contract|asset> "<title>" "<concise body>"`. Keep each entry under 200 words, then reply "Saved to memory — ready for /clear".'
-    if (current.state === 'working') {
-      messageQueue.enqueue(current.id, prompt)
+      'Before I clear context, upsert the 2-4 most important decisions, specs, file paths, or contracts from this conversation using `tofu mem add --topic <design|arch|contract|asset> --key <topic-slug> "<title>" "<concise body>"`. Keep each entry under 200 words, then reply "Saved to memory — ready for /clear".'
+    if (a.state === 'working') {
+      messageQueue.enqueue(a.id, prompt)
       app.notify('Queued memory save before /clear', 'happy')
       return
     }
     try {
-      await dev.api.send(s.id, current.id, prompt)
+      await dev.api.send(s.id, a.id, prompt)
+      dismissedRot[a.id] = true
       app.notify('Asked agent to save decisions to memory', 'happy')
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
@@ -650,7 +665,7 @@
       <button
         class="btn icon"
         class:on={showMemory}
-        title="Project Memory & Mailbox"
+        title="Memory, Specs & Mailbox"
         onclick={() => {
           showMemory = !showMemory
           if (showMemory) {
@@ -929,6 +944,29 @@
                       nothing until you raise it.</span
                     >
                     <button class="btn outline" onclick={() => raise(a)}>Raise to {Math.ceil((a.usage?.share_5h ?? 0) + 10)} %</button>
+                  </div>
+                {:else if !ended && hasReader(a.kind) && !dismissedRot[a.id] && contextRatio(a) >= 0.6}
+                  {@const ctxPct = Math.round(contextRatio(a) * 100)}
+                  <div class="rot-guard" class:high={ctxPct >= 80} role="status">
+                    <span class="rot-hanko mono">Context {ctxPct}%</span>
+                    <span class="rot-msg">
+                      {ctxPct >= 80
+                        ? 'Context is nearly full — quality drops fast. Upsert key decisions to memory and /clear now.'
+                        : 'Context past 60% — consider saving key decisions to tofu mem and clearing before starting a new subtask.'}
+                    </span>
+                    <div class="rot-actions">
+                      <button class="btn outline rot-btn" disabled={dev.online === false} onclick={() => saveMemoryAndClear(a)}>
+                        <Icon name="eraser" size={12} />Save &amp; /clear
+                      </button>
+                      {#if canClear(a)}
+                        <button class="btn rot-btn" disabled={dev.online === false} onclick={() => clearContext(a)}>
+                          /clear
+                        </button>
+                      {/if}
+                      <button class="btn icon rot-x" title="Dismiss until context resets" onclick={() => (dismissedRot[a.id] = true)}>
+                        <Icon name="x" size={13} />
+                      </button>
+                    </div>
                   </div>
                 {/if}
                 <Subagents
@@ -1378,6 +1416,62 @@
   .stopped .btn {
     flex: none;
     height: 30px;
+  }
+  .rot-guard {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px 10px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    color: var(--fg);
+    background: color-mix(in srgb, var(--amber) 7%, var(--bg-side));
+    border-bottom: 2px solid color-mix(in srgb, var(--amber) 65%, var(--line));
+    flex: none;
+  }
+  .rot-guard.high {
+    background: color-mix(in srgb, var(--red) 9%, var(--bg-side));
+    border-bottom-color: color-mix(in srgb, var(--red) 72%, var(--line));
+  }
+  .rot-hanko {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    padding: 1px 6px;
+    border-radius: 3px;
+    border: 1px solid color-mix(in srgb, var(--amber) 48%, var(--line));
+    border-bottom: 2px solid var(--amber);
+    background: color-mix(in srgb, var(--amber) 10%, var(--bg-raise));
+    color: var(--amber);
+    flex: none;
+  }
+  .rot-guard.high .rot-hanko {
+    border-color: color-mix(in srgb, var(--red) 50%, var(--line));
+    border-bottom-color: var(--red);
+    background: color-mix(in srgb, var(--red) 10%, var(--bg-raise));
+    color: var(--red);
+  }
+  .rot-msg {
+    flex: 1 1 220px;
+    color: var(--fg-soft);
+    line-height: 1.35;
+  }
+  .rot-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+  }
+  .rot-btn {
+    height: 26px;
+    padding: 0 9px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .rot-x {
+    width: 24px;
+    height: 24px;
   }
   .strip {
     display: flex;

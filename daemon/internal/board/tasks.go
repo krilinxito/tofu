@@ -16,14 +16,15 @@ import (
 
 var taskMu sync.Mutex
 
-// VerifyResult is returned by Complete (tofu tasks done, ADR 0031).
+// VerifyResult is returned by Complete (tofu tasks done, ADR 0031 / ADR 0033).
 type VerifyResult struct {
-	Passed      bool   `json:"passed"`
-	Card        Card   `json:"card"`
-	Command     string `json:"command,omitempty"`
-	Attempts    int    `json:"attempts,omitempty"`
-	MaxAttempts int    `json:"max_attempts,omitempty"`
-	Tail        string `json:"tail,omitempty"`
+	Passed      bool            `json:"passed"`
+	Card        Card            `json:"card"`
+	Command     string          `json:"command,omitempty"`
+	Attempts    int             `json:"attempts,omitempty"`
+	MaxAttempts int             `json:"max_attempts,omitempty"`
+	Tail        string          `json:"tail,omitempty"`
+	Gate        *DiffGateReport `json:"gate,omitempty"`
 }
 
 func parseList(v string) []string {
@@ -130,10 +131,15 @@ func Block(root, id, reason string) (Card, error) {
 	})
 }
 
-// Complete runs the optional Verification Gate (card.VerifyCmd or fallbackVerifyCmd)
-// inside cwd before marking the task done. On failure it increments Attempts
-// and returns the compact last ~40 lines of command output.
+// Complete runs the mechanical Scope/Slop Gate (against optional role owns) and
+// the optional Verification Gate (card.VerifyCmd or fallbackVerifyCmd) inside cwd
+// before marking the task done. On failure it increments Attempts and returns the
+// compact last ~40 lines of command output.
 func Complete(ctx context.Context, root, cwd, id, fallbackVerifyCmd string, fallbackMaxAttempts int, note string) (VerifyResult, error) {
+	return CompleteWithScope(ctx, root, cwd, id, fallbackVerifyCmd, fallbackMaxAttempts, "", note)
+}
+
+func CompleteWithScope(ctx context.Context, root, cwd, id, fallbackVerifyCmd string, fallbackMaxAttempts int, owns, note string) (VerifyResult, error) {
 	c, err := Get(root, id)
 	if err != nil {
 		return VerifyResult{}, err
@@ -149,11 +155,41 @@ func Complete(ctx context.Context, root, cwd, id, fallbackVerifyCmd string, fall
 	if maxAtt <= 0 {
 		maxAtt = 3
 	}
-	if cmdStr != "" {
-		if cwd == "" {
-			cwd = root
+	workDir := cwd
+	if workDir == "" {
+		workDir = root
+	}
+
+	// 1. Mechanical Scope & Anti-Slop Diff Gate (Lauren Tan "Code over Prose").
+	gate := CheckDiffGate(ctx, workDir, owns)
+	var gatePtr *DiffGateReport
+	if len(gate.Files) > 0 || len(gate.HardIssues) > 0 || len(gate.Warnings) > 0 {
+		gatePtr = &gate
+	}
+	if len(gate.HardIssues) > 0 {
+		taskMu.Lock()
+		defer taskMu.Unlock()
+		saved, err := Update(root, id, "", func(fresh *Card) {
+			fresh.Attempts++
+			fresh.MaxAttempts = maxAtt
+		})
+		if err != nil {
+			return VerifyResult{}, err
 		}
-		ok, tail := runVerify(ctx, cwd, cmdStr)
+		return VerifyResult{
+			Passed:      false,
+			Card:        saved,
+			Command:     "scope/slop gate",
+			Attempts:    saved.Attempts,
+			MaxAttempts: maxAtt,
+			Tail:        strings.Join(gate.HardIssues, "\n"),
+			Gate:        gatePtr,
+		}, nil
+	}
+
+	// 2. Deterministic Verification Command Gate.
+	if cmdStr != "" {
+		ok, tail := runVerify(ctx, workDir, cmdStr)
 		if !ok {
 			taskMu.Lock()
 			defer taskMu.Unlock()
@@ -171,6 +207,7 @@ func Complete(ctx context.Context, root, cwd, id, fallbackVerifyCmd string, fall
 				Attempts:    saved.Attempts,
 				MaxAttempts: maxAtt,
 				Tail:        tail,
+				Gate:        gatePtr,
 			}, nil
 		}
 	}
@@ -190,7 +227,7 @@ func Complete(ctx context.Context, root, cwd, id, fallbackVerifyCmd string, fall
 	if err != nil {
 		return VerifyResult{}, err
 	}
-	return VerifyResult{Passed: true, Card: saved, Command: cmdStr, Attempts: saved.Attempts, MaxAttempts: maxAtt}, nil
+	return VerifyResult{Passed: true, Card: saved, Command: cmdStr, Attempts: saved.Attempts, MaxAttempts: maxAtt, Gate: gatePtr}, nil
 }
 
 func runVerify(ctx context.Context, cwd, cmdStr string) (bool, string) {

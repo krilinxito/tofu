@@ -1,11 +1,14 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import type { Daemon } from '../api'
-  import type { Memory, TeamMessage } from '../types'
+  import { dialog } from '../dialog.svelte'
+  import { roleSlug } from '../team'
+  import type { Memory, Spec, TeamMessage } from '../types'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
 
-  // Project Memory (SQLite FTS5) + Async Team Mailbox drawer (ADR 0031).
+  // Project Memory (Engram v2 SQLite FTS5 upsert), Lightweight SDD Specs
+  // (.tofu/specs/), and Async Team Mailbox drawer (ADR 0031, ADR 0033).
   let {
     api,
     project,
@@ -24,19 +27,38 @@
 
   const TOPICS = ['', 'design', 'arch', 'contract', 'asset', 'bug', 'general']
 
-  let tab = $state<'memory' | 'mailbox'>('memory')
+  function specTemplate(slug: string): string {
+    const title = slug
+      ? slug
+          .split('-')
+          .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+          .join(' ')
+      : 'Feature Spec'
+    return `# ${title}\n\nStatus: draft\n\n## Goal\n- \n\n## Out of Scope\n- \n\n## Contracts & Files\n- \n\n## Verification Criteria\n- \n`
+  }
+
+  let tab = $state<'memory' | 'specs' | 'mailbox'>('memory')
   let q = $state('')
   let topic = $state('')
   let memories = $state<Memory[]>([])
+  let specs = $state<Spec[]>([])
   let messages = $state<TeamMessage[]>([])
   let loading = $state(false)
   let error = $state('')
 
-  // Add memory form
+  // Add / upsert memory form
   let adding = $state(false)
   let newTopic = $state('design')
+  let newKey = $state('')
   let newTitle = $state('')
   let newBody = $state('')
+
+  // Add / edit spec form
+  let editingSpec = $state(false)
+  let specSlug = $state('')
+  let specBody = $state('')
+  let specExisting = $state(false)
+  let openSpec = $state('')
 
   // Add mailbox message form
   let msgTo = $state('all')
@@ -47,6 +69,18 @@
     error = ''
     try {
       memories = await api.memories(project, { q: q.trim() || undefined, topic: topic || undefined, limit: 60 })
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      loading = false
+    }
+  }
+
+  async function loadSpecs() {
+    loading = true
+    error = ''
+    try {
+      specs = await api.specs(project)
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     } finally {
@@ -77,6 +111,11 @@
   })
 
   $effect(() => {
+    void project
+    if (tab === 'specs') untrack(() => loadSpecs())
+  })
+
+  $effect(() => {
     void session
     if (tab === 'mailbox') untrack(() => loadMessages())
   })
@@ -85,7 +124,13 @@
     if (!newTitle.trim() || !newBody.trim()) return
     error = ''
     try {
-      await api.addMemory(project, { topic: newTopic, title: newTitle.trim(), body: newBody.trim() })
+      await api.addMemory(project, {
+        topic: newTopic,
+        key: newKey.trim() || undefined,
+        title: newTitle.trim(),
+        body: newBody.trim(),
+      })
+      newKey = ''
       newTitle = ''
       newBody = ''
       adding = false
@@ -100,6 +145,56 @@
     try {
       await api.deleteMemory(project, id)
       memories = memories.filter((m) => m.id !== id)
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  function startNewSpec() {
+    specSlug = ''
+    specBody = specTemplate('')
+    specExisting = false
+    editingSpec = true
+  }
+
+  function startEditSpec(sp: Spec) {
+    specSlug = sp.slug
+    specBody = sp.body
+    specExisting = true
+    editingSpec = true
+  }
+
+  async function saveSpec() {
+    const slug = roleSlug(specSlug)
+    if (!slug) {
+      error = 'Give the spec a short slug (lowercase letters, digits, -).'
+      return
+    }
+    if (!specBody.trim()) return
+    error = ''
+    try {
+      const saved = await api.saveSpec(project, slug, specBody.trim() + '\n')
+      editingSpec = false
+      openSpec = saved.slug
+      await loadSpecs()
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  async function removeSpec(slug: string) {
+    const ok = await dialog.confirm({
+      title: `Delete spec “${slug}”?`,
+      body: `Removes .tofu/specs/${slug}.md from this project.`,
+      ok: 'Delete',
+      danger: true,
+    })
+    if (!ok) return
+    error = ''
+    try {
+      await api.deleteSpec(project, slug)
+      specs = specs.filter((x) => x.slug !== slug)
+      if (openSpec === slug) openSpec = ''
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
     }
@@ -124,6 +219,9 @@
       <button class:on={tab === 'memory'} onclick={() => (tab = 'memory')}>
         <Icon name="map" size={14} />Memory
       </button>
+      <button class:on={tab === 'specs'} onclick={() => (tab = 'specs')}>
+        <Icon name="file-text" size={14} />Specs {#if specs.length}<span class="cnt">{specs.length}</span>{/if}
+      </button>
       <button class:on={tab === 'mailbox'} onclick={() => (tab = 'mailbox')}>
         <Icon name="inbox" size={14} />Mailbox {#if messages.length}<span class="cnt">{messages.length}</span>{/if}
       </button>
@@ -143,12 +241,12 @@
       </div>
       <div class="actions">
         <button class="btn small-btn" onclick={() => (adding = !adding)}>
-          <Icon name={adding ? 'minus' : 'plus'} size={13} />{adding ? 'Cancel' : 'Add decision'}
+          <Icon name={adding ? 'minus' : 'plus'} size={13} />{adding ? 'Cancel' : 'Add / upsert'}
         </button>
         {#if onSaveAndClear}
           <button
             class="btn small-btn outline"
-            title="Ask the active agent to save key decisions to tofu mem so you can safely /clear context"
+            title="Ask the active agent to upsert key decisions to tofu mem so you can safely /clear context"
             onclick={onSaveAndClear}
           >
             <Icon name="eraser" size={13} />Save &amp; /clear
@@ -163,10 +261,13 @@
           <select class="field" bind:value={newTopic}>
             {#each TOPICS.filter(Boolean) as t (t)}<option value={t}>{t}</option>{/each}
           </select>
-          <input class="field grow" placeholder="Title (e.g. Jump physics)" bind:value={newTitle} />
+          <input class="field grow mono" placeholder="Key (optional, e.g. auth/jwt)" bind:value={newKey} />
         </div>
+        <input class="field" placeholder="Title (e.g. Jump physics)" bind:value={newTitle} />
         <textarea class="field" rows="3" placeholder="Concise decision, contract, or asset path (~100 tokens)…" bind:value={newBody}></textarea>
-        <button class="btn primary small-btn" type="submit" disabled={!newTitle.trim() || !newBody.trim()}>Save memory</button>
+        <button class="btn primary small-btn" type="submit" disabled={!newTitle.trim() || !newBody.trim()}>
+          {newKey.trim() ? 'Upsert memory' : 'Save memory'}
+        </button>
       </form>
     {/if}
 
@@ -176,7 +277,9 @@
       {:else if !memories.length}
         <div class="empty-cat">
           <Cat mood="reading" size={64} />
-          <p class="muted empty">No memories saved for this project yet. Agents can run <code>tofu mem add</code> or use <code>tofu mcp</code>.</p>
+          <p class="muted empty">
+            No memories saved yet. Agents can upsert with <code>tofu mem add --key &lt;slug&gt;</code> or use <code>tofu mcp</code>.
+          </p>
         </div>
       {:else}
         {#each memories as m (m.id)}
@@ -184,10 +287,69 @@
             <div class="chead">
               <span class="tag">{m.topic}</span>
               <strong class="ctitle">{m.title}</strong>
+              {#if (m.revisions ?? 1) > 1}<span class="rev mono" title="{m.revisions} revisions">r{m.revisions}</span>{/if}
               <button class="del" title="Delete memory" onclick={() => removeMemory(m.id)}><Icon name="trash-2" size={12} /></button>
             </div>
+            {#if m.key}
+              <span class="mkey mono">{m.key}</span>
+            {/if}
             <p class="cbody">{m.body}</p>
             <span class="muted meta mono">{m.id} · by {m.author}</span>
+          </article>
+        {/each}
+      {/if}
+    </div>
+  {:else if tab === 'specs'}
+    <div class="controls">
+      <div class="actions">
+        <button class="btn small-btn" onclick={() => (editingSpec ? (editingSpec = false) : startNewSpec())}>
+          <Icon name={editingSpec ? 'minus' : 'plus'} size={13} />{editingSpec ? 'Cancel' : 'New spec'}
+        </button>
+        <span class="muted small-hint mono">.tofu/specs/</span>
+      </div>
+    </div>
+
+    {#if editingSpec}
+      <form class="add-form" onsubmit={(e) => (e.preventDefault(), saveSpec())}>
+        <input
+          class="field mono"
+          placeholder="Slug (e.g. auth-refresh)"
+          disabled={specExisting}
+          bind:value={specSlug}
+        />
+        <textarea class="field mono spec-ta" rows="10" bind:value={specBody}></textarea>
+        <button class="btn primary small-btn" type="submit" disabled={!roleSlug(specSlug) || !specBody.trim()}>
+          {specExisting ? 'Update spec' : 'Save spec'}
+        </button>
+      </form>
+    {/if}
+
+    <div class="list scroll">
+      {#if loading && !specs.length}
+        <p class="muted empty">Loading specs…</p>
+      {:else if !specs.length}
+        <div class="empty-cat">
+          <Cat mood="reading" size={64} />
+          <p class="muted empty">
+            No specs in <code>.tofu/specs/</code> yet. Write short contracts (Goal, Out of Scope, Contracts &amp; Files, Verification Criteria) here or via <code>tofu spec write</code>.
+          </p>
+        </div>
+      {:else}
+        {#each specs as sp (sp.slug)}
+          {@const expanded = openSpec === sp.slug}
+          <article class="card">
+            <div class="chead">
+              <span class="tag st-{sp.status}">{sp.status || 'draft'}</span>
+              <button class="spec-toggle" onclick={() => (openSpec = expanded ? '' : sp.slug)}>
+                <strong class="ctitle">{sp.title || sp.slug}</strong>
+              </button>
+              <button class="del" title="Edit spec" onclick={() => startEditSpec(sp)}><Icon name="pencil" size={12} /></button>
+              <button class="del" title="Delete spec" onclick={() => removeSpec(sp.slug)}><Icon name="trash-2" size={12} /></button>
+            </div>
+            <span class="muted meta mono">.tofu/specs/{sp.slug}.md</span>
+            {#if expanded}
+              <pre class="spec-body">{sp.body}</pre>
+            {/if}
           </article>
         {/each}
       {/if}
@@ -236,28 +398,32 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 8px 10px 8px 12px;
+    gap: 6px;
+    padding: 8px 8px 8px 10px;
     border-bottom: 1px solid var(--line);
     flex: none;
   }
   .tabs {
     display: flex;
     gap: 2px;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
   .tabs button {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     height: 30px;
-    padding: 0 10px;
+    padding: 0 8px;
     border: 0;
     border-bottom: 2px solid transparent;
     border-radius: 6px 6px 0 0;
     background: none;
     color: var(--muted);
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 750;
+    white-space: nowrap;
   }
   .tabs button:hover {
     color: var(--fg);
@@ -267,7 +433,7 @@
     color: var(--fg);
   }
   .cnt {
-    font-size: 11px;
+    font-size: 10.5px;
     padding: 0 5px;
     border-radius: 999px;
     background: var(--bg-hover);
@@ -306,8 +472,13 @@
   }
   .actions {
     display: flex;
+    align-items: center;
     gap: 6px;
     flex-wrap: wrap;
+  }
+  .small-hint {
+    font-size: 11px;
+    margin-left: auto;
   }
   .small-btn {
     height: 28px;
@@ -372,6 +543,38 @@
     border-bottom: 2px solid var(--blue);
     background: color-mix(in srgb, var(--blue) 9%, var(--bg-raise));
     color: var(--blue);
+    flex: none;
+  }
+  .tag.st-draft {
+    border-color: color-mix(in srgb, var(--amber) 48%, var(--line));
+    border-bottom-color: var(--amber);
+    background: color-mix(in srgb, var(--amber) 9%, var(--bg-raise));
+    color: var(--amber);
+  }
+  .tag.st-done {
+    border-color: color-mix(in srgb, var(--green) 48%, var(--line));
+    border-bottom-color: var(--green);
+    background: color-mix(in srgb, var(--green) 9%, var(--bg-raise));
+    color: var(--green);
+  }
+  .rev {
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 5px;
+    border-radius: 3px;
+    border: 1px solid var(--line);
+    background: var(--bg-raise);
+    color: var(--fg-soft);
+    flex: none;
+  }
+  .mkey {
+    align-self: flex-start;
+    font-size: 10.5px;
+    color: var(--fg-soft);
+    padding: 0 5px;
+    border-radius: 3px;
+    border: 1px solid var(--line);
+    background: var(--bg-raise);
   }
   .ctitle {
     flex: 1;
@@ -381,12 +584,43 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .spec-toggle {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    text-align: left;
+    border: 0;
+    background: none;
+    color: inherit;
+    padding: 0;
+    cursor: pointer;
+  }
+  .spec-ta {
+    font-size: 12px;
+    line-height: 1.45;
+    resize: vertical;
+  }
+  .spec-body {
+    margin: 4px 0 0;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-bottom: 2px solid var(--line-strong, var(--line));
+    border-radius: 4px;
+    background: var(--bg-raise);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--fg-soft);
+  }
   .del {
     border: 0;
     background: none;
     color: var(--muted);
     padding: 2px;
     cursor: pointer;
+    flex: none;
   }
   .del:hover {
     color: var(--red);

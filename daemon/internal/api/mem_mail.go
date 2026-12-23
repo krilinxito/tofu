@@ -22,6 +22,7 @@ func (s *Server) listMemories(w http.ResponseWriter, r *http.Request) {
 func (s *Server) addMemory(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Topic  string `json:"topic"`
+		Key    string `json:"key"`
 		Title  string `json:"title"`
 		Body   string `json:"body"`
 		Author string `json:"author"`
@@ -33,12 +34,21 @@ func (s *Server) addMemory(w http.ResponseWriter, r *http.Request) {
 	if author == "" {
 		author = "user"
 	}
-	m, err := s.Registry.AddMemory(r.Context(), r.PathValue("p"), body.Topic, body.Title, body.Body, author)
+	m, err := s.Registry.AddMemory(r.Context(), r.PathValue("p"), body.Topic, body.Key, body.Title, body.Body, author)
 	if err != nil {
 		writeFail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, m)
+}
+
+func (s *Server) getMemory(w http.ResponseWriter, r *http.Request) {
+	m, err := s.Registry.GetMemory(r.Context(), r.PathValue("p"), r.PathValue("id"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
 }
 
 func (s *Server) deleteMemory(w http.ResponseWriter, r *http.Request) {
@@ -96,6 +106,21 @@ func (s *Server) internalMemList(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"memories": items})
 }
 
+func (s *Server) internalMemGet(w http.ResponseWriter, r *http.Request) {
+	id, key := caller(r)
+	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	m, err := s.Registry.GetMemory(r.Context(), ci.Project.ID, r.PathValue("id"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, m)
+}
+
 func (s *Server) internalMemAdd(w http.ResponseWriter, r *http.Request) {
 	id, key := caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
@@ -105,13 +130,14 @@ func (s *Server) internalMemAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		Topic string `json:"topic"`
+		Key   string `json:"key"`
 		Title string `json:"title"`
 		Body  string `json:"body"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
-	m, err := s.Registry.AddMemory(r.Context(), ci.Project.ID, body.Topic, body.Title, body.Body, ci.Role)
+	m, err := s.Registry.AddMemory(r.Context(), ci.Project.ID, body.Topic, body.Key, body.Title, body.Body, ci.Role)
 	if err != nil {
 		writeFail(w, err)
 		return

@@ -45,10 +45,10 @@ export const templates: Template[] = [
   {
     id: 'design-code',
     name: 'Design (Claude) + Code (Neon)',
-    hint: 'Tuned for $20+$20 plans: Sonnet designs & reviews; Neon Medium codes.',
+    hint: 'Tuned for $20+$20 plans: Sonnet designs & reviews; Neon Medium codes fresh per task.',
     members: [
       { role: ORCHESTRATOR, kind: 'claude', model: 'sonnet', effort: 'medium', note: 'Design, specs and review' },
-      { role: 'coder', kind: 'agy', model: 'gemini-4-neon-medium', mode: 'accept-edits', max: 2, note: 'Implements, builds and runs tests' },
+      { role: 'coder', kind: 'agy', model: 'gemini-4-neon-medium', mode: 'accept-edits', max: 2, fresh: true, note: 'Implements, builds and runs tests' },
     ],
   },
 ]
@@ -256,7 +256,7 @@ export function brief(goal: string, team: Team, hasGit = true): string {
   if (team.plan_first) {
     lines.push(
       '',
-      'Plan with me first. Before you hand out any work, ask me questions (with your question tool when you have one, one question at a time) until we agree on the architecture: what to build, its parts, and which role does which. Then write the plan down in one message and wait for my OK. Only after that, hand out tasks.',
+      'Plan with me first. Before you hand out any work, ask me questions (with your question tool when you have one, one question at a time) until we agree on the architecture: what to build, its parts, and which role does which. Then save a short contract with `tofu spec write <slug>`, summarize the plan in one message, and wait for my OK. Only after that, hand out tasks.',
     )
   }
   lines.push(...ownLines(top), '', ...teamLines(team, ORCHESTRATOR, hasGit))
@@ -267,10 +267,10 @@ export function brief(goal: string, team: Team, hasGit = true): string {
 export function roleBrief(team: Team, m: Member, hasGit = true): string {
   const lead = leadOf(m)
   const lines = [
-    `You are the ${m.role} in a team in Tofu. Your lead, the ${lead}, hands you tasks. Do each one, then end your turn with a brief structured answer: files changed, test/check results, and any blockers. Avoid long recaps. Run \`tofu team\` (read-only) to see shared board notes and what other roles changed, and use \`tofu team note "<contract or asset path>"\` to share interfaces, dimensions, or asset paths other roles need.`,
+    `You are the ${m.role} in a team in Tofu. Your lead, the ${lead}, hands you tasks. Check \`tofu spec list\` and \`tofu mem search\` before scanning files. Do each task cleanly, then end your turn with a brief structured answer: files changed, test/check results, and any blockers. Avoid long recaps. Run \`tofu team\` (read-only) to see shared board notes and what other roles changed, and use \`tofu team note "<contract or asset path>"\` or \`tofu mem add --key <slug>\` to share contracts other roles need.`,
   ]
   if (m.owns?.trim()) {
-    lines.push('', `Your assigned paths: ${m.owns.trim()}. Stay inside these paths unless your lead asks otherwise.`)
+    lines.push('', `Your assigned paths: ${m.owns.trim()}. Stay inside these paths unless your lead asks otherwise (Tofu checks diff scope automatically).`)
   }
   if (hasGit && m.worktree) {
     lines.push('', 'You run in your own git worktree and branch so parallel work does not collide. Commit your changes on your branch (leaving the working tree clean) before ending your turn so your lead can diff and merge cleanly.')

@@ -40,23 +40,36 @@ type rpcErr struct {
 var mcpTools = []map[string]any{
 	{
 		"name":        "mem_search",
-		"description": "Search persistent project memory (decisions, specs, contracts, asset paths).",
+		"description": "Search persistent project memory (returns compact index to save tokens; call mem_get for full body).",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"query": map[string]any{"type": "string", "description": "Search keywords (empty lists recent)"},
 				"topic": map[string]any{"type": "string", "description": "Optional topic filter"},
+				"full":  map[string]any{"type": "boolean", "description": "Include full bodies (default false)"},
+			},
+		},
+	},
+	{
+		"name":        "mem_get",
+		"description": "Read full details of one project memory by id or topic key.",
+		"inputSchema": map[string]any{
+			"type":     "object",
+			"required": []string{"ref"},
+			"properties": map[string]any{
+				"ref": map[string]any{"type": "string", "description": "Memory id (m-...) or topic key (e.g. auth/jwt)"},
 			},
 		},
 	},
 	{
 		"name":        "mem_save",
-		"description": "Save a concise decision, spec, or contract to project memory.",
+		"description": "Save or upsert (when key matches) a concise decision, spec, or contract to project memory.",
 		"inputSchema": map[string]any{
 			"type":     "object",
 			"required": []string{"title", "body"},
 			"properties": map[string]any{
 				"topic": map[string]any{"type": "string", "description": "design|arch|contract|asset|bug|general"},
+				"key":   map[string]any{"type": "string", "description": "Optional upsert key (e.g. auth/jwt) to update in place"},
 				"title": map[string]any{"type": "string"},
 				"body":  map[string]any{"type": "string"},
 			},
@@ -93,6 +106,16 @@ var mcpTools = []map[string]any{
 			"properties": map[string]any{
 				"id":   map[string]any{"type": "string"},
 				"note": map[string]any{"type": "string"},
+			},
+		},
+	},
+	{
+		"name":        "spec_read",
+		"description": "List .tofu/specs/ contracts (omit slug) or read one spec contract in full.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"slug": map[string]any{"type": "string", "description": "Optional spec slug to read in full"},
 			},
 		},
 	},
@@ -185,6 +208,7 @@ func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) 
 		var p struct {
 			Query string `json:"query"`
 			Topic string `json:"topic"`
+			Full  bool   `json:"full"`
 		}
 		_ = json.Unmarshal(raw, &p)
 		q := url.Values{}
@@ -209,13 +233,34 @@ func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) 
 		}
 		var b strings.Builder
 		for _, m := range res.Memories {
-			fmt.Fprintf(&b, "[%s] (%s · %s) %s\n  %s\n", m.ID, m.Topic, m.Author, m.Title, m.Body)
+			if p.Full {
+				fmt.Fprintf(&b, "[%s] (%s) %s\n  %s\n", m.ID, formatMemMeta(m), m.Title, m.Body)
+			} else {
+				fmt.Fprintf(&b, "[%s] (%s) %s\n", m.ID, formatMemMeta(m), m.Title)
+			}
+		}
+		if !p.Full {
+			b.WriteString("Use mem_get(ref) for full body.")
 		}
 		return strings.TrimSpace(b.String()), false
+
+	case "mem_get":
+		var p struct {
+			Ref string `json:"ref"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil || strings.TrimSpace(p.Ref) == "" {
+			return "ref (id or key) is required", true
+		}
+		var m store.Memory
+		if err := t.do("GET", "/internal/mem/"+url.PathEscape(p.Ref), nil, &m); err != nil {
+			return err.Error(), true
+		}
+		return fmt.Sprintf("[%s] (%s) %s\n%s", m.ID, formatMemMeta(m), m.Title, m.Body), false
 
 	case "mem_save":
 		var p struct {
 			Topic string `json:"topic"`
+			Key   string `json:"key"`
 			Title string `json:"title"`
 			Body  string `json:"body"`
 		}
@@ -226,7 +271,7 @@ func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) 
 		if err := t.do("POST", "/internal/mem", p, &m); err != nil {
 			return err.Error(), true
 		}
-		return fmt.Sprintf("Saved %s [%s]: %s", m.ID, m.Topic, m.Title), false
+		return fmt.Sprintf("Saved %s (%s): %s", m.ID, formatMemMeta(m), m.Title), false
 
 	case "task_ready":
 		var p struct {
@@ -288,9 +333,47 @@ func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) 
 			return err.Error(), true
 		}
 		if res.Passed {
-			return fmt.Sprintf("PASS — task %s marked done.", res.Card.ID), false
+			var b strings.Builder
+			fmt.Fprintf(&b, "PASS — task %s marked done.", res.Card.ID)
+			if res.Gate != nil {
+				if sum := res.Gate.Summary(); sum != "" {
+					fmt.Fprintf(&b, "\nDiff: %s", sum)
+				}
+				for _, w := range res.Gate.Warnings {
+					fmt.Fprintf(&b, "\nWarning: %s", w)
+				}
+			}
+			return b.String(), false
 		}
 		return fmt.Sprintf("VERIFY FAILED (%s) attempt %d/%d:\n%s", res.Command, res.Attempts, res.MaxAttempts, res.Tail), true
+
+	case "spec_read":
+		var p struct {
+			Slug string `json:"slug"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		if strings.TrimSpace(p.Slug) != "" {
+			var s board.Spec
+			if err := t.do("GET", "/internal/specs/"+url.PathEscape(p.Slug), nil, &s); err != nil {
+				return err.Error(), true
+			}
+			return fmt.Sprintf("# %s [%s] (%s)\n\n%s", s.Title, s.Slug, s.Status, s.Body), false
+		}
+		var res struct {
+			Specs []board.Spec `json:"specs"`
+		}
+		if err := t.do("GET", "/internal/specs", nil, &res); err != nil {
+			return err.Error(), true
+		}
+		if len(res.Specs) == 0 {
+			return "No specs in .tofu/specs/.", false
+		}
+		var b strings.Builder
+		for _, s := range res.Specs {
+			fmt.Fprintf(&b, "[%s] (%s) %s\n", s.Slug, s.Status, s.Title)
+		}
+		b.WriteString("Call spec_read(slug) for the full contract.")
+		return strings.TrimSpace(b.String()), false
 
 	case "team_msg":
 		var p struct {

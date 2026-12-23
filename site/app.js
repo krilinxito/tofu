@@ -1,6 +1,6 @@
 (() => {
   const REPO = 'krilinxito/tofu'
-  const FALLBACK_VERSION = '0.26.1'
+  const FALLBACK_VERSION = '0.27.0'
 
   // Bilingual copy (English + Spanish) so both global users and Spanish speakers feel at home.
   const ES = {
@@ -39,7 +39,7 @@
       'Cierra la app, actualiza Tofu, reinicia el daemon o pierde el Wi-Fi — tus agentes siguen vivos dentro de psmux o tmux.',
     'p3.t': 'Pensado para planes de $20 + $20',
     'p3.d':
-      'Memoria compartida SQLite FTS5 (<code>tofu mem</code>), briefs cortos, topes Sleep Safe de 5h y Failover entre proveedores para no malgastar tokens.',
+      'Memoria upsert FTS5 (<code>tofu mem --key</code> + índice compacto), contratos en <code>.tofu/specs/</code>, Context Rot Guard, topes Sleep Safe de 5h y Provider Failover para cuidar tus tokens.',
     'p4.t': 'Privado sobre Tailscale',
     'p4.d':
       'El daemon solo escucha en <code>127.0.0.1</code> con tokens por dispositivo, validación de dueño y Web Push VAPID cifrado directo — sin nube de terceros.',
@@ -71,14 +71,14 @@
     'feat.cp2':
       '<strong>Split View, Cola de mensajes y handoff:</strong> mira a Claude diseñar a la izquierda mientras Gemini Neon programa a la derecha, encola ideas con <code>Alt+↑</code> y pásale respuestas en 1 click.',
     'feat.cp3':
-      '<strong>Memoria FTS5 + Save &amp; /clear:</strong> guarda decisiones clave en <code>tofu mem</code> y limpia historiales inflados sin perder la arquitectura.',
+      '<strong>Memoria Engram v2, Specs y Context Rot Guard:</strong> actualiza decisiones por clave (<code>tofu mem --key</code>), guarda contratos cortos en <code>.tofu/specs/</code> y recibe aviso calmado de <strong>Save &amp; /clear</strong> al pasar 60% de contexto.',
     'feat.cp4':
       '<strong>Cambio en vivo Co-Pilot ⇄ Factory:</strong> configura todo en Co-Pilot y pasa esa misma sesión viva a modo Factory (y de vuelta a Co-Pilot en la mañana) sin perder agentes ni contexto.',
     'feat.faTitle': 'Tandas nocturnas autónomas con barandillas',
     'feat.fa1':
       '<strong>Grafo de Tareas ejecutable (<code>tofu tasks</code>):</strong> cards en <code>.tofu/cards</code> con dependencias <code>depends_on</code> y bloqueo atómico.',
     'feat.fa2':
-      '<strong>Verification Gate local:</strong> una tarea solo pasa a <code>done</code> si tu test/build pasa; tras 3 fallos se marca <code>blocked</code> sin loops infinitos.',
+      '<strong>Gate mecánico de Alcance y Anti-Slop:</strong> verifica rutas <code>owns</code>, bloquea conflictos de merge, avisa de debug/TODO nuevos y corre tu test/build local antes de marcar <code>done</code>.',
     'feat.fa3':
       '<strong>Sleep Safe y Quiet Night:</strong> topes automáticos de 5h (Claude ≤ 65%, Neon ≤ 80%) y silencio nocturno sin spam de notificaciones.',
     'feat.fa4':
@@ -91,7 +91,7 @@
     'tut.s1d':
       'Asegúrate de tener <a href="https://git-scm.com/download/win" target="_blank" rel="noopener">Git for Windows</a> y al menos un CLI de agente logueado (Claude Code, Antigravity <code>agy</code>, OpenCode o Codex). Luego instala <strong>psmux</strong> (el multiplexor que mantiene vivas tus sesiones) y ejecuta el instalador de Tofu:',
     'tut.s1tip':
-      'Luego ejecuta <code class="win-exe-name">Tofu_0.26.1_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
+      'Luego ejecuta <code class="win-exe-name">Tofu_0.27.0_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
     'tut.s2t': 'Conecta los hooks solo-lectura y el skill integrado',
     'tut.s2d':
       'Ejecuta <code>tofu integrate</code> una sola vez para que Claude Code y Antigravity reporten su estado en vivo, medidores de cuota y reciban el skill oficial <code>tofu</code>. Tus configs previos se respaldan en <code>*.tofu.bak</code>.',
@@ -214,12 +214,12 @@
     en: {
       lead: ['Delegating cleanly!', 'Check tofu mem!', 'Plan aligned ✓'],
       coder: ['Shipping in worktree!', '0 type errors!', 'Running tests…'],
-      reviewer: ['All 163 tests green!', 'Ready to merge!', 'Clean diff ✓'],
+      reviewer: ['All 170 tests green!', 'Ready to merge!', 'Zero slop diff ✓'],
     },
     es: {
-      lead: ['¡Delegando tareas!', '¡Revisa tofu mem!', 'Plan listo ✓'],
+      lead: ['¡Delegando tareas!', '¡Revisa tofu mem!', 'Spec lista ✓'],
       coder: ['¡Avanzando en worktree!', '¡0 errores!', 'Corriendo tests…'],
-      reviewer: ['¡163 tests en verde!', '¡Listo para merge!', 'Diff limpio ✓'],
+      reviewer: ['¡170 tests en verde!', '¡Listo para merge!', 'Diff sin slop ✓'],
     },
   }
   const quipIdx = { lead: 0, coder: 0, reviewer: 0 }

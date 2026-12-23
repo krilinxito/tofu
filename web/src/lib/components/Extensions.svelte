@@ -1,5 +1,7 @@
 <script lang="ts">
   import Loading from './Loading.svelte'
+  import { dialog } from '../dialog.svelte'
+  import { ANTI_SLOP_SKILL_MD, ANTI_SLOP_SKILL_SLUG, encodeUTF8Base64 } from '../antiSlopSkill'
   import { app, type Dev } from '../state.svelte'
   import { agentLabel, canReceive, placeKey, rows, typeLabel, typeOrder, type Cell, type Place, type Row } from '../extensions'
   import type { ExtItem } from '../types'
@@ -15,6 +17,7 @@
   let lists = $state<Record<string, { agents: string[]; items: ExtItem[] } | string>>({})
   let open = $state<{ row: Row; cell: Cell } | null>(null)
   let creatingSkill = $state(false)
+  let installingStarter = $state('')
 
   async function load(d: Dev) {
     try {
@@ -46,6 +49,42 @@
   const failed = $derived(devs.filter((d) => typeof lists[d.url] === 'string'))
   const loading = $derived(devs.some((d) => lists[d.url] === undefined))
   const many = $derived(devs.length > 1)
+  const skillPlaces = $derived(places.filter((p) => p.agent === 'claude' || p.agent === 'agy'))
+  const antiSlopRow = $derived(table.find((r) => r.type === 'skill' && r.name === ANTI_SLOP_SKILL_SLUG))
+
+  function hasAntiSlop(p: Place): boolean {
+    const cell = antiSlopRow?.cells.find((c) => placeKey(c.place) === placeKey(p))
+    return !!cell && cell.state !== 'missing' && cell.state !== 'n/a'
+  }
+
+  async function installAntiSlop(p: Place) {
+    const dev = app.devices.find((d) => d.url === p.dev)
+    if (!dev || installingStarter) return
+    const key = placeKey(p)
+    const exists = hasAntiSlop(p)
+    const targetPath =
+      p.agent === 'claude' ? '~/.claude/skills/anti-slop/SKILL.md' : '~/.gemini/config/skills/anti-slop/SKILL.md'
+    const ok = await dialog.confirm({
+      title: `${exists ? 'Update' : 'Install'} /${ANTI_SLOP_SKILL_SLUG} for ${agentLabel[p.agent] ?? p.agent}?`,
+      body: `Writes Tofu's opt-in Anti-Slop skill to ${targetPath}${many ? ` on ${p.devName}` : ''}. Existing files are backed up first. Tofu never injects this silently.`,
+      ok: exists ? 'Update skill' : 'Install skill',
+    })
+    if (!ok) return
+    installingStarter = key
+    try {
+      await dev.api.installExtension(p.agent, 'skill', ANTI_SLOP_SKILL_SLUG, {
+        type: 'skill',
+        files: [{ path: 'SKILL.md', data: encodeUTF8Base64(ANTI_SLOP_SKILL_MD) }],
+        replace: true,
+      })
+      await load(dev)
+      app.notify(`${exists ? 'Updated' : 'Installed'} /${ANTI_SLOP_SKILL_SLUG} for ${agentLabel[p.agent] ?? p.agent}`, 'happy')
+    } catch (e) {
+      app.notify(e instanceof Error ? e.message : String(e), 'grumpy')
+    } finally {
+      installingStarter = ''
+    }
+  }
 
   function title(c: Cell, r: Row): string {
     const where = `${agentLabel[c.place.agent] ?? c.place.agent}${many ? ` on ${c.place.devName}` : ''}`
@@ -80,6 +119,40 @@
     {#each failed as d (d.url)}
       <p class="error">{d.name}: {lists[d.url]}</p>
     {/each}
+
+    {#if skillPlaces.length}
+      <div class="starter-note">
+        <div class="starter-head">
+          <span class="hanko">opt-in skill</span>
+          <strong class="mono">/{ANTI_SLOP_SKILL_SLUG}</strong>
+          <span class="muted small">Code over Prose · minimal diffs · spec-first · zero leftovers</span>
+        </div>
+        <p class="muted starter-copy">
+          Optional engineering skill inspired by spec-driven &amp; anti-slop workflows. Installs as a normal native <code>SKILL.md</code> only when you confirm — Tofu never injects prompts behind your back.
+        </p>
+        <div class="starter-actions">
+          {#each skillPlaces as p (placeKey(p))}
+            {@const installed = hasAntiSlop(p)}
+            {@const key = placeKey(p)}
+            <button
+              class="btn small-btn"
+              class:outline={installed}
+              disabled={installingStarter === key}
+              onclick={() => installAntiSlop(p)}
+            >
+              <AgentIcon kind={p.agent} size={13} />
+              {#if installingStarter === key}
+                Installing…
+              {:else if installed}
+                <Icon name="check" size={12} /> {agentLabel[p.agent] ?? p.agent}{many ? ` (${p.devName})` : ''} · Update
+              {:else}
+                Install for {agentLabel[p.agent] ?? p.agent}{many ? ` (${p.devName})` : ''}
+              {/if}
+            </button>
+          {/each}
+        </div>
+      </div>
+    {/if}
 
     {#if loading && !table.length}
       <Loading />
@@ -193,7 +266,12 @@
 {/if}
 
 {#if creatingSkill}
-  <CreateSkillDialog onclose={() => (creatingSkill = false)} />
+  <CreateSkillDialog
+    onclose={() => {
+      creatingSkill = false
+      loadAll()
+    }}
+  />
 {/if}
 
 <style>
@@ -367,6 +445,62 @@
   .error {
     color: var(--red);
     font-size: 13px;
+  }
+  .starter-note {
+    position: relative;
+    margin: 14px 0 8px;
+    padding: 13px 16px 12px;
+    border: 1px solid var(--line);
+    border-bottom: 2px solid var(--blue);
+    border-radius: 6px;
+    background: var(--bg-raise);
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 0 100%);
+  }
+  .starter-note::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 14px;
+    height: 14px;
+    background: linear-gradient(225deg, transparent 50%, color-mix(in srgb, var(--line-strong, var(--line)) 80%, var(--bg)) 50%);
+    pointer-events: none;
+  }
+  .starter-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 5px;
+  }
+  .hanko {
+    font-size: 10px;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    padding: 1px 6px;
+    border-radius: 3px;
+    border: 1px solid color-mix(in srgb, var(--blue) 45%, var(--line));
+    border-bottom: 2px solid var(--blue);
+    background: color-mix(in srgb, var(--blue) 9%, var(--bg));
+    color: var(--blue);
+  }
+  .starter-copy {
+    margin: 0 0 10px;
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+  .starter-copy code {
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--bg-hover);
+  }
+  .starter-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
   }
   @media (max-width: 760px) {
     .content {
