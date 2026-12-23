@@ -8,6 +8,7 @@
     <em>A window onto your agents — never a harness.</em>
   </p>
   <p>
+    <a href="https://krilinxito.github.io/tofu/">Website &amp; Tutorial</a> ·
     <a href="https://github.com/krilinxito/tofu/releases/latest">Latest Release</a> ·
     <a href="docs/INSTALL.md">Install Guide</a> ·
     <a href="docs/MANUAL.md">User Manual</a> ·

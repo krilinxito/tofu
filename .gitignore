@@ -6,6 +6,7 @@
 # web
 node_modules/
 /web/dist/
+/_site/
 # tauri
 /app/src-tauri/target/
 # gen/android is the Android project (ADR 0014); its own .gitignore keeps builds out.
