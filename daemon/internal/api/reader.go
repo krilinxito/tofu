@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"encoding/json"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -92,4 +94,20 @@ func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, a)
+}
+
+func (s *Server) relayAgent(w http.ResponseWriter, r *http.Request) {
+	var opts session.RelayOpts
+	if r.Body != nil {
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&opts); err != nil && err != io.EOF {
+			writeErr(w, http.StatusBadRequest, "bad_json", "invalid json body")
+			return
+		}
+	}
+	res, err := s.Registry.RelayAgent(context.WithoutCancel(r.Context()), r.PathValue("s"), r.PathValue("a"), opts)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
 }

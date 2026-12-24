@@ -26,7 +26,8 @@
     withoutRole,
   } from '../team'
   import { allRolePresets, deleteCustomRole, saveCustomRole, type RolePreset } from '../roles'
-  import type { Blueprint, Member } from '../types'
+  import { FALLBACK_KINDS, formatTargetLabel } from '../fallback'
+  import type { Blueprint, FallbackTarget, Member } from '../types'
   import AgentIcon from './AgentIcon.svelte'
   import AgentSpec from './AgentSpec.svelte'
   import Icon from './Icon.svelte'
@@ -82,7 +83,8 @@
   }
   let past = $state.raw<HistEntry[]>([])
   let future = $state.raw<HistEntry[]>([])
-  const clone = (ms: Member[]) => ms.map((m) => ({ ...m }))
+  const clone = (ms: Member[]) =>
+    ms.map((m) => ({ ...m, fallback: m.fallback ? m.fallback.map((t) => ({ ...t })) : undefined }))
   const snap = (): HistEntry => ({ members: clone(members), renames: { ...renames } })
 
   function commit(next: Member[], nextRenames?: Record<string, string>) {
@@ -181,6 +183,35 @@
 
   function update(role: string, change: Partial<Member>) {
     members = members.map((m) => (m.role === role ? { ...m, ...change } : m))
+  }
+
+  function addRoleFallback(m: Member) {
+    const cur = m.fallback ? m.fallback.map((t) => ({ ...t })) : []
+    if (cur.length >= 6) return
+    const avail = kinds.length ? kinds : [...FALLBACK_KINDS]
+    const used = new Set([m.kind, ...cur.map((t) => t.kind)])
+    const nextKind = avail.find((k) => !used.has(k)) ?? avail.find((k) => k !== m.kind) ?? avail[0] ?? 'agy'
+    update(m.role, { fallback: [...cur, { kind: nextKind }] })
+  }
+
+  function patchRoleFallback(m: Member, idx: number, patch: Partial<FallbackTarget>, resetSpec = false) {
+    const cur = (m.fallback ?? []).map((t, i) =>
+      i !== idx ? t : resetSpec ? { kind: patch.kind ?? t.kind } : { ...t, ...patch },
+    )
+    update(m.role, { fallback: cur.length ? cur : undefined })
+  }
+
+  function moveRoleFallback(m: Member, idx: number, dir: -1 | 1) {
+    const cur = [...(m.fallback ?? [])]
+    const to = idx + dir
+    if (to < 0 || to >= cur.length) return
+    ;[cur[idx], cur[to]] = [cur[to], cur[idx]]
+    update(m.role, { fallback: cur })
+  }
+
+  function removeRoleFallback(m: Member, idx: number) {
+    const cur = (m.fallback ?? []).filter((_, i) => i !== idx)
+    update(m.role, { fallback: cur.length ? cur : undefined })
   }
 
   function addRole(targetLead?: string, at?: { x: number; y: number }, preset?: RolePreset) {
@@ -663,6 +694,83 @@
             />
           </label>
         </div>
+        <div class="role-fb">
+          <div class="role-fb-head">
+            <span class="label">Fallback chain <span class="muted small">(optional — overrides Settings for this role)</span></span>
+            {#if (sel.fallback?.length ?? 0) < 6}
+              <button type="button" class="linkish" onclick={() => addRoleFallback(sel)}>
+                <Icon name="plus" size={12} />Add backup
+              </button>
+            {/if}
+          </div>
+          {#if sel.fallback?.length}
+            <div class="role-fb-list">
+              {#each sel.fallback as step, idx (idx)}
+                <div class="role-fb-step">
+                  <div class="role-fb-top">
+                    <span class="role-fb-num mono">{idx + 1}</span>
+                    <AgentIcon kind={step.kind} size={13} />
+                    <select
+                      class="field role-fb-kind"
+                      aria-label="Role fallback provider"
+                      value={step.kind}
+                      onchange={(e) => patchRoleFallback(sel, idx, { kind: e.currentTarget.value }, true)}
+                    >
+                      {#each FALLBACK_KINDS as k (k)}
+                        <option value={k}>{kindLabel[k] ?? k}</option>
+                      {/each}
+                    </select>
+                    <span class="grow"></span>
+                    <button
+                      type="button"
+                      class="btn icon tiny"
+                      title="Move up"
+                      disabled={idx === 0}
+                      onclick={() => moveRoleFallback(sel, idx, -1)}
+                    >
+                      <Icon name="arrow-up" size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      class="btn icon tiny"
+                      title="Move down"
+                      disabled={idx === (sel.fallback?.length ?? 0) - 1}
+                      onclick={() => moveRoleFallback(sel, idx, 1)}
+                    >
+                      <Icon name="arrow-down" size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      class="btn icon tiny danger"
+                      title="Remove backup"
+                      onclick={() => removeRoleFallback(sel, idx)}
+                    >
+                      <Icon name="x" size={11} />
+                    </button>
+                  </div>
+                  <AgentSpec
+                    {dev}
+                    kind={step.kind}
+                    bind:model={
+                      () => step.model,
+                      (v) => patchRoleFallback(sel, idx, { model: v })
+                    }
+                    bind:effort={
+                      () => step.effort,
+                      (v) => patchRoleFallback(sel, idx, { effort: v })
+                    }
+                    bind:mode={
+                      () => step.mode,
+                      (v) => patchRoleFallback(sel, idx, { mode: v })
+                    }
+                  />
+                </div>
+              {/each}
+            </div>
+          {:else}
+            <p class="muted small role-fb-empty">Uses this device’s global fallback rules from Settings.</p>
+          {/if}
+        </div>
         {#if !top}
           <button class="linkish" aria-expanded={showBrief} onclick={() => (showBrief = !showBrief)}>
             <Icon name={showBrief ? 'chevron-down' : 'chevron-right'} size={12} /> What a new {sel.role} gets before its first task
@@ -709,6 +817,7 @@
     {#if m.worktree}<span class="flag" title="Runs in its own git worktree">wt</span>{/if}
     {#if m.fresh}<span class="flag" title="Clears context before each new task">fresh</span>{/if}
     {#if m.stop_pct}<span class="flag" title="Stops at {m.stop_pct}% of 5h window">≤{m.stop_pct}%</span>{/if}
+    {#if m.fallback?.length}<span class="flag" title={`Fallback: ${m.fallback.map((t) => formatTargetLabel(t)).join(' → ')}`}>relay ×{m.fallback.length}</span>{/if}
     {#if m.subagents}<span class="flag" title="May use subagents">+sub</span>{/if}
   </span>
   <span class="muted small sub">
@@ -1111,5 +1220,66 @@
   .rp-del:hover {
     color: var(--red);
     background: var(--bg-hover);
+  }
+  .role-fb {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+  }
+  .role-fb-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .role-fb-empty {
+    margin: 0;
+  }
+  .role-fb-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .role-fb-step {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 7px 9px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--bg);
+  }
+  .role-fb-top {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .role-fb-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 3px;
+    border: 1px solid var(--line-strong);
+    background: var(--bg-side);
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--fg-soft);
+    flex: none;
+  }
+  .role-fb-kind {
+    height: 28px;
+    padding: 0 7px;
+    width: auto;
+  }
+  .role-fb .tiny {
+    width: 22px;
+    height: 22px;
+  }
+  .role-fb .grow {
+    flex: 1;
   }
 </style>

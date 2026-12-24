@@ -34,6 +34,8 @@ import type {
   Project,
   Prompt,
   Recipe,
+  RelayOpts,
+  RelayResult,
   RelayUpdate,
   Roadmap,
   SecretChange,
@@ -487,6 +489,10 @@ export class Daemon {
   /** Continues an ended agent's conversation. */
   resumeAgent(session: string, agent: string) {
     return this.json<Agent>('POST', agentPath(session, agent) + '/resume')
+  }
+  /** Replaces an agent (capped, errored, ended, or idle) with a backup provider/model (ADR 0035). */
+  relayAgent(session: string, agent: string, opts: RelayOpts = {}) {
+    return this.json<RelayResult>('POST', agentPath(session, agent) + '/relay', opts)
   }
   /** A page of a conversation; with `after` and `wait` (s), a long poll. */
   transcript(session: string, agent: string, q: TranscriptQuery, signal?: AbortSignal) {

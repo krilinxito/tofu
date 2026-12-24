@@ -230,6 +230,7 @@ export interface Member {
   stop_pct?: number // optional 5h-window stop cap % for agents of this role
   brief?: string // what a new agent of the role is told before its first task
   device?: string // target device name or tag (ADR 0027); '' = local
+  fallback?: FallbackTarget[] // per-role fallback chain override (ADR 0035)
   x?: number // where it sits in the graph
   y?: number
 }
@@ -568,12 +569,50 @@ export interface NotifySettings {
   idle_after_minutes: number
 }
 
+export type FallbackMode = 'off' | 'factory' | 'both'
+
+export interface FallbackTarget {
+  kind: string
+  model?: string
+  effort?: string
+  mode?: string
+}
+
+export interface FallbackRule {
+  from_kind: string
+  from_model?: string
+  chain: FallbackTarget[]
+}
+
+export interface FallbackSettings {
+  mode: FallbackMode
+  on_quota: boolean
+  on_error: boolean
+  max_hops: number
+  rules: FallbackRule[]
+}
+
+export interface RelayOpts {
+  kind?: string
+  model?: string
+  effort?: string
+  mode?: string
+  reason?: string
+}
+
+export interface RelayResult {
+  agent: Agent
+  replaced: string
+  reason: string
+}
+
 /** What the user can change on a device (daemon/internal/settings). */
 export interface DeviceSettings {
   notify: NotifySettings
   power: { keep_awake: boolean; release_after_minutes: number }
   budget: Budget
   teams?: { auto_start: boolean }
+  fallback?: FallbackSettings
   status: { awake: boolean; awake_error?: string; notify_error?: string }
 }
 
@@ -582,6 +621,7 @@ export interface SettingsPatch {
   power?: { keep_awake?: boolean }
   budget?: Partial<Omit<Budget, 'custom'>>
   teams?: { auto_start?: boolean }
+  fallback?: Partial<FallbackSettings>
 }
 
 /** A secret file without its values (daemon/internal/files/secrets.go). */

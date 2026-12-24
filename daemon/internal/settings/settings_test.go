@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"testing"
 
@@ -44,7 +45,7 @@ func TestDefaultsAndChanges(t *testing.T) {
 	}
 	p = Patch{}
 	p.Notify.Topic, p.Notify.URL = ptr(""), ptr(" https://ntfy.example.com/ ")
-	if g, err := m.Update(ctx, p); err != nil || g.Notify.Topic == s.Notify.Topic || g.Notify.Topic == "" || g.Notify.URL != "https://ntfy.example.com" || m.Get() != g {
+	if g, err := m.Update(ctx, p); err != nil || g.Notify.Topic == s.Notify.Topic || g.Notify.Topic == "" || g.Notify.URL != "https://ntfy.example.com" || !reflect.DeepEqual(m.Get(), g) {
 		t.Fatalf("%+v %v", g, err)
 	}
 	before := m.Get()
@@ -54,7 +55,7 @@ func TestDefaultsAndChanges(t *testing.T) {
 			t.Error(bad, err)
 		}
 	}
-	if m.Get() != before {
+	if !reflect.DeepEqual(m.Get(), before) {
 		t.Fatal("a refused change must change nothing")
 	}
 }
@@ -77,5 +78,63 @@ func TestConfigGivesStartingValues(t *testing.T) {
 	c.Notify.Topic = "a/b"
 	if _, err := New(ctx, st, c); err == nil {
 		t.Fatal("a bad topic in config.toml must be reported")
+	}
+}
+
+func TestFallbackSettingsPersistenceAndValidation(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "tofu.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m, err := New(ctx, st, &config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	def := m.Get().Fallback
+	if def.Mode != FallbackModeBoth || !def.OnQuota || !def.OnError || def.MaxHops != 2 || len(def.Rules) != 0 {
+		t.Fatalf("unexpected fallback defaults: %+v", def)
+	}
+
+	var p Patch
+	rules := []FallbackRule{
+		{
+			FromKind:  "claude",
+			FromModel: "opus",
+			Chain:     []FallbackTarget{{Kind: "agy", Model: "gemini-4-carbon"}, {Kind: "codex"}},
+		},
+	}
+	p.Fallback.Mode = ptr(FallbackModeFactory)
+	p.Fallback.MaxHops = ptr(3)
+	p.Fallback.Rules = &rules
+	got, err := m.Update(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Fallback.Mode != FallbackModeFactory || got.Fallback.MaxHops != 3 || len(got.Fallback.Rules) != 1 || len(got.Fallback.Rules[0].Chain) != 2 {
+		t.Fatalf("unexpected saved fallback: %+v", got.Fallback)
+	}
+
+	// Reload from SQLite and verify persistence.
+	m2, err := New(ctx, st, &config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(m2.Get().Fallback, got.Fallback) {
+		t.Fatalf("fallback did not persist: %+v vs %+v", m2.Get().Fallback, got.Fallback)
+	}
+
+	// Invalid mode / empty chain / invalid agent kind must be refused.
+	badMode := Patch{}
+	badMode.Fallback.Mode = ptr("always")
+	if _, err := m.Update(ctx, badMode); !errors.Is(err, errs.BadRequest) {
+		t.Fatalf("expected BadRequest for invalid mode, got %v", err)
+	}
+	badRule := Patch{}
+	emptyChain := []FallbackRule{{FromKind: "claude", Chain: nil}}
+	badRule.Fallback.Rules = &emptyChain
+	if _, err := m.Update(ctx, badRule); !errors.Is(err, errs.BadRequest) {
+		t.Fatalf("expected BadRequest for empty chain, got %v", err)
 	}
 }

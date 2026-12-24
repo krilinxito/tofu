@@ -56,6 +56,14 @@ type Team struct {
 // Orchestrator is the role that leads a team.
 const Orchestrator = "orchestrator"
 
+// RoleFallback defines a per-role backup agent target (ADR 0035).
+type RoleFallback struct {
+	Kind   string `json:"kind"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	Mode   string `json:"mode,omitempty"`
+}
+
 // Member is one role in a team and how to start its agents.
 type Member struct {
 	Role   string `json:"role"` // "orchestrator", "reviewer", or the user's own ("frontend")
@@ -89,6 +97,8 @@ type Member struct {
 	// role (0 or nil = inherit device default).
 	WarnPct *float64 `json:"warn_pct,omitempty"`
 	StopPct *float64 `json:"stop_pct,omitempty"`
+	// Fallback optionally overrides global fallback chains for this role (ADR 0035).
+	Fallback []RoleFallback `json:"fallback,omitempty"`
 	// Brief is what a new agent of this role is told before its first
 	// task, in the same message (the orchestrator's is the session's task).
 	Brief string `json:"brief,omitempty"`

@@ -386,7 +386,10 @@ func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 		return err
 	}
 	if justStopped {
-		r.onProviderPausedLocked(ctx, a, fmt.Sprintf("5h budget %.0f%% reached", b.StopPct))
+		reason := fmt.Sprintf("5h budget %.0f%% reached", b.StopPct)
+		if !r.maybeAutoRelayLocked(ctx, a, "quota", reason) {
+			r.onProviderPausedLocked(ctx, a, reason)
+		}
 	}
 	return nil
 }

@@ -49,8 +49,13 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 		}
 		switch {
 		case !ok || p.Dead:
+			wasActive := a.State == StateWorking || a.State == StateNeedsInput || a.State == StateError || r.hasOpenHandoffLocked(a.ID)
+			prevAgent := a
 			if err := r.endAgent(ctx, &a); err != nil {
 				return err
+			}
+			if wasActive {
+				r.maybeAutoRelayLocked(ctx, prevAgent, "error", "agent process exited unexpectedly")
 			}
 			touched[a.SessionID] = true
 			continue

@@ -18,10 +18,44 @@ import (
 )
 
 type Settings struct {
-	Notify Notify `json:"notify"`
-	Power  Power  `json:"power"`
-	Budget Budget `json:"budget"`
-	Teams  Teams  `json:"teams"`
+	Notify   Notify   `json:"notify"`
+	Power    Power    `json:"power"`
+	Budget   Budget   `json:"budget"`
+	Teams    Teams    `json:"teams"`
+	Fallback Fallback `json:"fallback"`
+}
+
+const (
+	FallbackModeOff     = "off"
+	FallbackModeFactory = "factory"
+	FallbackModeBoth    = "both"
+)
+
+// FallbackTarget is one candidate replacement agent in a fallback chain (ADR 0035).
+type FallbackTarget struct {
+	Kind   string `json:"kind"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	Mode   string `json:"mode,omitempty"`
+}
+
+// FallbackRule maps a failing or capped agent (by kind + optional model match)
+// to an ordered chain of replacements. The first installed candidate with free
+// 5h quota takes over.
+type FallbackRule struct {
+	FromKind  string           `json:"from_kind"`
+	FromModel string           `json:"from_model,omitempty"`
+	Chain     []FallbackTarget `json:"chain"`
+}
+
+// Fallback configures automatic and manual agent relay when an agent hits its
+// 5h quota cap, stops with an error, or crashes mid-task (ADR 0035).
+type Fallback struct {
+	Mode    string         `json:"mode"`     // "off" | "factory" | "both"
+	OnQuota bool           `json:"on_quota"` // relay on 5h Sleep Safe / budget stop
+	OnError bool           `json:"on_error"` // relay on fatal CLI error or unexpected crash
+	MaxHops int            `json:"max_hops"` // max consecutive auto-relays per lineage (1..4)
+	Rules   []FallbackRule `json:"rules"`
 }
 
 // Teams configures skill-activated temporary teams (ADR 0029).
@@ -71,6 +105,13 @@ type Patch struct {
 	Teams struct {
 		AutoStart *bool `json:"auto_start,omitempty"`
 	} `json:"teams"`
+	Fallback struct {
+		Mode    *string         `json:"mode,omitempty"`
+		OnQuota *bool           `json:"on_quota,omitempty"`
+		OnError *bool           `json:"on_error,omitempty"`
+		MaxHops *int            `json:"max_hops,omitempty"`
+		Rules   *[]FallbackRule `json:"rules,omitempty"`
+	} `json:"fallback"`
 }
 
 const (
@@ -96,6 +137,13 @@ func defaults(c *config.Config) Settings {
 		Notify: Notify{On: c.Notify.Topic != "", URL: DefaultURL, Topic: c.Notify.Topic, IdleAfter: 3},
 		Power:  Power{KeepAwake: true, ReleaseAfter: 2},
 		Budget: Budget{WarnPct: 15, StopPct: 30, SubWarnPct: 5},
+		Fallback: Fallback{
+			Mode:    FallbackModeBoth,
+			OnQuota: true,
+			OnError: true,
+			MaxHops: 2,
+			Rules:   []FallbackRule{},
+		},
 	}
 	apply(&s.Budget.WarnPct, c.Budget.WarnPct)
 	apply(&s.Budget.StopPct, c.Budget.StopPct)
@@ -148,7 +196,28 @@ func (p Patch) over(s Settings) Settings {
 	apply(&s.Budget.StopPct, p.Budget.StopPct)
 	apply(&s.Budget.SubWarnPct, p.Budget.SubWarnPct)
 	apply(&s.Teams.AutoStart, p.Teams.AutoStart)
+	apply(&s.Fallback.Mode, p.Fallback.Mode)
+	apply(&s.Fallback.OnQuota, p.Fallback.OnQuota)
+	apply(&s.Fallback.OnError, p.Fallback.OnError)
+	apply(&s.Fallback.MaxHops, p.Fallback.MaxHops)
+	if p.Fallback.Rules != nil {
+		s.Fallback.Rules = cloneRules(*p.Fallback.Rules)
+	} else {
+		s.Fallback.Rules = cloneRules(s.Fallback.Rules)
+	}
 	return s
+}
+
+func cloneRules(in []FallbackRule) []FallbackRule {
+	out := make([]FallbackRule, len(in))
+	for i, r := range in {
+		out[i] = FallbackRule{
+			FromKind:  r.FromKind,
+			FromModel: r.FromModel,
+			Chain:     append([]FallbackTarget(nil), r.Chain...),
+		}
+	}
+	return out
 }
 
 func apply[T any](dst *T, v *T) {
@@ -177,6 +246,14 @@ func (m *Manager) Update(ctx context.Context, p Patch) (Settings, error) {
 	keep(&next.Budget.StopPct, p.Budget.StopPct)
 	keep(&next.Budget.SubWarnPct, p.Budget.SubWarnPct)
 	keep(&next.Teams.AutoStart, p.Teams.AutoStart)
+	keep(&next.Fallback.Mode, p.Fallback.Mode)
+	keep(&next.Fallback.OnQuota, p.Fallback.OnQuota)
+	keep(&next.Fallback.OnError, p.Fallback.OnError)
+	keep(&next.Fallback.MaxHops, p.Fallback.MaxHops)
+	if p.Fallback.Rules != nil {
+		cp := cloneRules(*p.Fallback.Rules)
+		next.Fallback.Rules = &cp
+	}
 	s := next.over(m.def)
 	if s.Notify.Topic == "" && (s.Notify.On || p.Notify.Topic != nil) {
 		t := newTopic()
@@ -188,6 +265,10 @@ func (m *Manager) Update(ctx context.Context, p Patch) (Settings, error) {
 	}
 	if next.Notify.URL != nil {
 		next.Notify.URL = &s.Notify.URL
+	}
+	if next.Fallback.Rules != nil {
+		cp := cloneRules(s.Fallback.Rules)
+		next.Fallback.Rules = &cp
 	}
 	b, err := json.Marshal(next)
 	if err != nil {
@@ -223,7 +304,73 @@ func (m *Manager) clean(s Settings) (Settings, error) {
 	if s.Notify.Topic != "" && !topicRe.MatchString(s.Notify.Topic) {
 		return s, fmt.Errorf("a topic has only letters, digits, - and _ (64 at most)")
 	}
+	s.Fallback, err = cleanFallback(s.Fallback)
+	if err != nil {
+		return s, err
+	}
 	return s, nil
+}
+
+func validAgentKind(k string) bool {
+	switch k {
+	case "claude", "agy", "codex", "opencode":
+		return true
+	}
+	return false
+}
+
+func cleanFallback(f Fallback) (Fallback, error) {
+	if f.Mode == "" {
+		f.Mode = FallbackModeBoth
+	}
+	switch f.Mode {
+	case FallbackModeOff, FallbackModeFactory, FallbackModeBoth:
+	default:
+		return f, fmt.Errorf("fallback mode must be off, factory, or both")
+	}
+	if f.MaxHops <= 0 {
+		f.MaxHops = 2
+	}
+	if f.MaxHops > 4 {
+		return f, fmt.Errorf("fallback max_hops must be between 1 and 4")
+	}
+	if len(f.Rules) > 20 {
+		return f, fmt.Errorf("at most 20 fallback rules are allowed")
+	}
+	cleaned := make([]FallbackRule, 0, len(f.Rules))
+	for _, r := range f.Rules {
+		fk := strings.ToLower(strings.TrimSpace(r.FromKind))
+		if !validAgentKind(fk) {
+			return f, fmt.Errorf("invalid fallback source kind %q", r.FromKind)
+		}
+		fm := strings.TrimSpace(r.FromModel)
+		if len(fm) > 80 {
+			return f, fmt.Errorf("fallback from_model is too long")
+		}
+		if len(r.Chain) == 0 {
+			return f, fmt.Errorf("fallback rule for %s needs at least one replacement", fk)
+		}
+		if len(r.Chain) > 6 {
+			return f, fmt.Errorf("at most 6 targets per fallback chain")
+		}
+		chain := make([]FallbackTarget, 0, len(r.Chain))
+		for _, t := range r.Chain {
+			tk := strings.ToLower(strings.TrimSpace(t.Kind))
+			if !validAgentKind(tk) {
+				return f, fmt.Errorf("invalid fallback target kind %q", t.Kind)
+			}
+			tm := strings.TrimSpace(t.Model)
+			te := strings.TrimSpace(t.Effort)
+			tmode := strings.TrimSpace(t.Mode)
+			if len(tm) > 80 || len(te) > 30 || len(tmode) > 30 {
+				return f, fmt.Errorf("fallback target field is too long")
+			}
+			chain = append(chain, FallbackTarget{Kind: tk, Model: tm, Effort: te, Mode: tmode})
+		}
+		cleaned = append(cleaned, FallbackRule{FromKind: fk, FromModel: fm, Chain: chain})
+	}
+	f.Rules = cleaned
+	return f, nil
 }
 
 // ValidPct reports whether v can be a budget. Above 100 % of a 5-hour

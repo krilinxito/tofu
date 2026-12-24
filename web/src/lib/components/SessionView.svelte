@@ -6,7 +6,9 @@
   import { app } from '../state.svelte'
   import { ROW } from '../keys'
   import { agentStateText, ago, hasReader, kindLabel, sessionTitle, since, waitingLabel } from '../sessions'
-  import type { Agent, Card, FactoryConfig, QuotaWindow, TeamMessage } from '../types'
+  import type { Agent, Card, FactoryConfig, FallbackSettings, FallbackTarget, QuotaWindow, TeamMessage } from '../types'
+  import { FALLBACK_KINDS, formatTargetLabel, nextFallbackTarget, normalizeFallback } from '../fallback'
+  import { modelsOf } from '../models.svelte'
   import { modelText } from '../usage'
   import { pct } from '../usage'
   import { pick, recall, remember, target } from '../tabs'
@@ -15,6 +17,7 @@
   import { messageQueue } from '../queue'
   import AddAgent from './AddAgent.svelte'
   import AgentIcon from './AgentIcon.svelte'
+  import AgentSpec from './AgentSpec.svelte'
   import BudgetMeter from './BudgetMeter.svelte'
   import Cat from './Cat.svelte'
   import ContextMeter from './ContextMeter.svelte'
@@ -82,6 +85,13 @@
   let factoryMessages = $state<TeamMessage[]>([])
   let factoryWindows = $state<QuotaWindow[]>([])
   let resumingId = $state('')
+  let fallbackCfg = $state<FallbackSettings | null>(null)
+  let relayingId = $state('')
+  let relayModalAgent = $state<Agent | null>(null)
+  let relayKind = $state('agy')
+  let relayModel = $state<string | undefined>(undefined)
+  let relayEffort = $state<string | undefined>(undefined)
+  let relayMode = $state<string | undefined>(undefined)
   let openFileTarget = $state<{ path: string; nonce: number } | null>(null)
   let addOpen = $state(false)
   let adding = $state('') // the kind in the Add agent dialog
@@ -296,6 +306,76 @@
       await dev!.api.resumeAgent(s!.id, a.id)
       tab = a.id
     })
+  }
+
+  // Load device fallback rules so 1-click Relay banners and toolbar know the next backup target.
+  $effect(() => {
+    const d = dev
+    void app.wake
+    if (!d || d.online === false) return
+    let live = true
+    d.api
+      .settings()
+      .then((res) => {
+        if (live) fallbackCfg = normalizeFallback(res.fallback)
+      })
+      .catch(() => {})
+    return () => {
+      live = false
+    }
+  })
+
+  function nextRelayFor(a: Agent): FallbackTarget | null {
+    if (a.kind === 'shell') return null
+    return nextFallbackTarget(a, s?.team, fallbackCfg ?? undefined, dev?.info?.agents)
+  }
+
+  function relayLabelFor(t: FallbackTarget): string {
+    const ms = dev && (t.kind === 'claude' || t.kind === 'agy') ? modelsOf(dev.api, dev.url, t.kind) : undefined
+    return formatTargetLabel(t, ms)
+  }
+
+  function openRelayModal(a: Agent) {
+    if (!dev || a.kind === 'shell') return
+    const next = nextRelayFor(a)
+    const installed = (dev.info?.agents ?? []).filter((k) => k !== 'shell')
+    const defaultKind = next?.kind ?? installed.find((k) => k !== a.kind) ?? installed[0] ?? 'agy'
+    relayModalAgent = a
+    relayKind = defaultKind
+    relayModel = next?.model
+    relayEffort = next?.effort
+    relayMode = next?.mode
+  }
+
+  async function relayAgentNow(a: Agent, explicit?: FallbackTarget) {
+    if (!dev || !s || relayingId) return
+    relayingId = a.id
+    error = ''
+    try {
+      const opts = explicit
+        ? {
+            kind: explicit.kind,
+            model: explicit.model || undefined,
+            effort: explicit.effort || undefined,
+            mode: explicit.mode || undefined,
+          }
+        : {}
+      const res = await dev.api.relayAgent(s.id, a.id, opts)
+      relayModalAgent = null
+      await app.refreshDev(dev)
+      if (splitTab === a.id) splitTab = res.agent.id
+      tab = res.agent.id
+      const lbl = relayLabelFor({
+        kind: res.agent.kind,
+        model: res.agent.model,
+        effort: res.agent.effort,
+      })
+      app.notify(`Relayed to ${lbl}`, 'happy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      relayingId = ''
+    }
   }
   // Refresh board card counts, failover mailbox notices, and quota windows for Factory / Morning Report.
   $effect(() => {
@@ -933,6 +1013,14 @@
                     <ContextMeter c={current.context} onclear={() => clearContext(current)} clearable={canClear(current)} />
                     <BudgetMeter api={dev.api} session={s.id} agent={current} />
                   {/if}
+                  <button
+                    class="btn icon small-btn"
+                    title="Relay this agent to a backup provider/model (keeps worktree & context)"
+                    disabled={!!relayingId || dev.online === false}
+                    onclick={() => openRelayModal(current)}
+                  >
+                    <Icon name="refresh-cw" size={13} />
+                  </button>
                 {/if}
                 {#if agents.length >= 2}
                   <button
@@ -982,12 +1070,55 @@
                   </div>
                 {/if}
                 {#if a.stopped && a.state !== 'ended'}
+                  {@const nextFb = nextRelayFor(a)}
                   <div class="stopped">
                     <span
                       >Stopped at its budget: it used ≈ {pct(a.usage?.share_5h ?? 0)} of your 5-hour window. Tofu sends it
-                      nothing until you raise it.</span
+                      nothing until you raise it or relay to a backup model.</span
                     >
-                    <button class="btn outline" onclick={() => raise(a)}>Raise to {Math.ceil((a.usage?.share_5h ?? 0) + 10)} %</button>
+                    <div class="banner-actions">
+                      {#if nextFb}
+                        <button
+                          class="btn primary"
+                          disabled={relayingId === a.id || dev.online === false}
+                          onclick={() => relayAgentNow(a)}
+                        >
+                          <Icon name="refresh-cw" size={13} />{relayingId === a.id ? 'Relaying…' : `Relay → ${relayLabelFor(nextFb)}`}
+                        </button>
+                      {:else if a.kind !== 'shell'}
+                        <button
+                          class="btn primary"
+                          disabled={relayingId === a.id || dev.online === false}
+                          onclick={() => openRelayModal(a)}
+                        >
+                          <Icon name="refresh-cw" size={13} />Relay to backup…
+                        </button>
+                      {/if}
+                      <button class="btn outline" onclick={() => raise(a)}>Raise to {Math.ceil((a.usage?.share_5h ?? 0) + 10)} %</button>
+                    </div>
+                  </div>
+                {:else if a.state === 'error' && !ended && a.kind !== 'shell'}
+                  {@const nextFb = nextRelayFor(a)}
+                  <div class="stopped errored" role="status">
+                    <span>Agent stopped with an error. Hand off its worktree and context to a backup model?</span>
+                    <div class="banner-actions">
+                      {#if nextFb}
+                        <button
+                          class="btn primary"
+                          disabled={relayingId === a.id || dev.online === false}
+                          onclick={() => relayAgentNow(a)}
+                        >
+                          <Icon name="refresh-cw" size={13} />{relayingId === a.id ? 'Relaying…' : `Relay → ${relayLabelFor(nextFb)}`}
+                        </button>
+                      {/if}
+                      <button
+                        class="btn outline"
+                        disabled={relayingId === a.id || dev.online === false}
+                        onclick={() => openRelayModal(a)}
+                      >
+                        Choose backup…
+                      </button>
+                    </div>
                   </div>
                 {:else if !ended && hasReader(a.kind) && !dismissedRot[a.id] && contextRatio(a) >= 0.6}
                   {@const ctxPct = Math.round(contextRatio(a) * 100)}
@@ -1140,6 +1271,93 @@
     </div>
     {#if s.team || s.team_request}
       <TeamAlertsFloat {dev} {s} />
+    {/if}
+    {#if relayModalAgent}
+      {@const src = relayModalAgent}
+      {@const installed = (dev.info?.agents ?? []).filter((k) => k !== 'shell')}
+      {@const relayKinds = installed.length ? installed : [...FALLBACK_KINDS]}
+      <div class="mode-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && (relayModalAgent = null)}>
+        <div class="mode-sheet surface" role="dialog" aria-modal="true" aria-label="Relay agent to backup">
+          <div class="mode-head">
+            <span class="mode-stamp">
+              <Icon name="refresh-cw" size={14} />
+            </span>
+            <div>
+              <h3 class="title">Relay {names[src.id] ?? kindLabel[src.kind] ?? src.kind}</h3>
+              <p class="muted small">
+                Launch a replacement agent in the same worktree and role with a compact context brief from the outgoing session.
+              </p>
+            </div>
+            <button class="btn icon" title="Close" onclick={() => (relayModalAgent = null)}><Icon name="x" size={15} /></button>
+          </div>
+
+          <div class="mode-fields">
+            <div class="relay-src">
+              <span class="mf-lbl">Outgoing</span>
+              <div class="relay-chip">
+                <AgentIcon kind={src.kind} size={14} />
+                <strong>{names[src.id] ?? kindLabel[src.kind] ?? src.kind}</strong>
+                {#if modelText(src)}<span class="muted small mono">{modelText(src)}</span>{/if}
+                {#if src.worktree}<span class="muted small mono"><Icon name="git-branch" size={11} />{src.worktree}</span>{/if}
+              </div>
+            </div>
+
+            <label class="mf">
+              <span class="mf-lbl">Replacement provider</span>
+              <select
+                class="field"
+                value={relayKind}
+                onchange={(e) => {
+                  relayKind = e.currentTarget.value
+                  relayModel = undefined
+                  relayEffort = undefined
+                  relayMode = undefined
+                }}
+              >
+                {#each relayKinds as k (k)}
+                  <option value={k}>{kindLabel[k] ?? k}</option>
+                {/each}
+              </select>
+            </label>
+
+            <AgentSpec
+              {dev}
+              kind={relayKind}
+              bind:model={relayModel}
+              bind:effort={relayEffort}
+              bind:mode={relayMode}
+            />
+          </div>
+
+          <div class="mode-foot">
+            <button
+              type="button"
+              class="btn"
+              onclick={() => {
+                relayModalAgent = null
+                app.route = { name: 'settings' }
+              }}
+            >
+              <Icon name="settings" size={13} />Auto-fallback rules
+            </button>
+            <span class="grow"></span>
+            <button
+              type="button"
+              class="btn primary"
+              disabled={!!relayingId || dev.online === false}
+              onclick={() =>
+                relayAgentNow(src, {
+                  kind: relayKind,
+                  model: relayModel,
+                  effort: relayEffort,
+                  mode: relayMode,
+                })}
+            >
+              <Icon name="refresh-cw" size={13} />{relayingId ? 'Relaying…' : 'Relay now'}
+            </button>
+          </div>
+        </div>
+      </div>
     {/if}
     {#if modeOpen}
       {@const inFactory = !!s.factory?.enabled}
@@ -1450,7 +1668,8 @@
   .stopped {
     display: flex;
     align-items: center;
-    gap: 12px;
+    flex-wrap: wrap;
+    gap: 8px 12px;
     padding: 8px 14px;
     font-size: 13px;
     color: var(--fg);
@@ -1458,11 +1677,35 @@
     border-bottom: 1px solid var(--line);
   }
   .stopped span {
-    flex: 1;
+    flex: 1 1 240px;
+  }
+  .banner-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    flex: none;
   }
   .stopped .btn {
     flex: none;
     height: 30px;
+  }
+  .relay-src {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .relay-chip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 6px 10px;
+    border: 1px solid var(--line);
+    border-bottom: 2px solid var(--line-strong);
+    border-radius: 5px;
+    background: var(--bg-side);
+    font-size: 12.5px;
   }
   .rot-guard {
     display: flex;

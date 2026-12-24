@@ -4,6 +4,7 @@
   import { pairError, parseLink } from '../pairing'
   import Alerts from './Alerts.svelte'
   import BrowserPush from './BrowserPush.svelte'
+  import FallbackSettings from './FallbackSettings.svelte'
   import Icon from './Icon.svelte'
   import PairAnother from './PairAnother.svelte'
   import Peers from './Peers.svelte'
@@ -93,6 +94,7 @@
       <BrowserPush />
     {/if}
     <Alerts />
+    <FallbackSettings />
     {#if inApp}<ThisApp />{/if}
 
     <section>

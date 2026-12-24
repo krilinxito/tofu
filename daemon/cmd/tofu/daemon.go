@@ -155,6 +155,7 @@ func runDaemon(args []string) error {
 			return store.Budget{WarnPct: b.WarnPct, StopPct: b.StopPct, SubWarnPct: b.SubWarnPct}
 		},
 		TeamAutoStart: func() bool { return set.Get().Teams.AutoStart },
+		Fallback:      func() settings.Fallback { return set.Get().Fallback },
 	})
 	if err := reg.Reconcile(ctx); err != nil {
 		slog.Warn("initial reconcile", "err", err)

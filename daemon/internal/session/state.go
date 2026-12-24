@@ -401,6 +401,9 @@ func (r *Registry) saveObserved(ctx context.Context, old, a store.Agent, t *trac
 	r.teamMoved(ctx, a)
 	r.publish(ctx, EventUpdated, a.SessionID)
 	r.giveTask(a)
+	if moved && a.State == StateError {
+		r.maybeAutoRelayLocked(ctx, a, "error", "agent stopped with an error")
+	}
 	return nil
 }
 

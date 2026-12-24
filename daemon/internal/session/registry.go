@@ -15,6 +15,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/files"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 	"github.com/krilinxito/tofu/daemon/internal/transcript"
 	"github.com/krilinxito/tofu/daemon/internal/usage"
@@ -55,6 +56,8 @@ type Deps struct {
 	// TeamAutoStart reports whether solo agents may activate saved blueprints
 	// without asking the user first (ADR 0029). Nil/false = ask first.
 	TeamAutoStart func() bool
+	// Fallback returns the user's configured agent replacement chains (ADR 0035).
+	Fallback func() settings.Fallback
 }
 
 type Registry struct {
@@ -97,6 +100,10 @@ type Registry struct {
 	// failoverNotified tracks "<sessionID>:<kind>" already broadcast for
 	// Factory provider failover during the current 5h window (ADR 0031); guarded by mu.
 	failoverNotified map[string]bool
+	// relayLineage tracks consecutive automatic fallback hops per agent lineage,
+	// and relayedFrom ensures an outgoing agent is never relayed twice (ADR 0035).
+	relayLineage map[string]*relayChain
+	relayedFrom  map[string]bool
 	// Goals and steps of the conversations being read.
 	progress transcript.Progress
 
@@ -133,7 +140,8 @@ func New(d Deps) *Registry {
 		d: d, tracks: map[string]*track{}, scanned: map[string]time.Time{},
 		outside: map[string]*usage.File{}, tasks: map[string]string{}, dispatching: map[string]bool{}, clearing: map[string]string{},
 		ended: map[string]time.Time{}, waits: map[string][]string{}, sessionSnaps: map[string]files.Snapshot{},
-		teamReqs: map[string]*teamReqEntry{}, failoverNotified: map[string]bool{}, hnotify: make(chan struct{}),
+		teamReqs: map[string]*teamReqEntry{}, failoverNotified: map[string]bool{},
+		relayLineage: map[string]*relayChain{}, relayedFrom: map[string]bool{}, hnotify: make(chan struct{}),
 	}
 }
 

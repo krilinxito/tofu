@@ -23,11 +23,14 @@ type AddOpts struct {
 	Mode       string   `json:"mode,omitempty"` // agy only
 	Role       string   `json:"-"`              // set by the team, never by the client
 	Brief      string   `json:"-"`              // the role's brief, typed before Task (ADR 0025)
-	Task       string   `json:"task,omitempty"`
-	Worktree   string   `json:"worktree,omitempty"`
-	WarnPct    *float64 `json:"warn_pct,omitempty"`
-	StopPct    *float64 `json:"stop_pct,omitempty"`
-	SubWarnPct *float64 `json:"sub_warn_pct,omitempty"`
+	Task             string   `json:"task,omitempty"`
+	Worktree         string   `json:"worktree,omitempty"`
+	ExistingCwd      string   `json:"-"` // reuse an existing directory/worktree (agent relay, ADR 0035)
+	ExistingWorktree string   `json:"-"`
+	ExistingBranch   string   `json:"-"`
+	WarnPct          *float64 `json:"warn_pct,omitempty"`
+	StopPct          *float64 `json:"stop_pct,omitempty"`
+	SubWarnPct       *float64 `json:"sub_warn_pct,omitempty"`
 }
 
 func (o *AddOpts) check() error {
@@ -99,7 +102,9 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 		Model: o.Model, Effort: o.Effort, Role: o.Role,
 		CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
 	}
-	if o.Worktree != "" {
+	if o.ExistingCwd != "" {
+		a.Cwd, a.Worktree, a.Branch = o.ExistingCwd, o.ExistingWorktree, o.ExistingBranch
+	} else if o.Worktree != "" {
 		w, err := project.AddWorktree(ctx, proj.Root, o.Worktree)
 		if err != nil {
 			return store.Agent{}, err

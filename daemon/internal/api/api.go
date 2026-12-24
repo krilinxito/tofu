@@ -219,6 +219,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET "+agentPath+"/prompt", s.prompt)
 	api.HandleFunc("POST "+agentPath+"/prompt", s.answer)
 	api.HandleFunc("POST "+agentPath+"/resume", s.resume)
+	api.HandleFunc("POST "+agentPath+"/relay", s.relayAgent)
 	api.HandleFunc("GET "+agentPath+"/pty", s.pty)
 
 	api.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

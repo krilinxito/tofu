@@ -1,6 +1,6 @@
 (() => {
   const REPO = 'krilinxito/tofu'
-  const FALLBACK_VERSION = '0.27.2'
+  const FALLBACK_VERSION = '0.28.0'
 
   // Bilingual copy (English + Spanish) so both global users and Spanish speakers feel at home.
   const ES = {
@@ -38,7 +38,7 @@
       'Cierra la app, actualiza Tofu, reinicia el daemon o pierde el Wi-Fi — tus agentes siguen vivos dentro de psmux o tmux.',
     'p3.t': 'Pensado para planes de $20 + $20',
     'p3.d':
-      'Memoria upsert FTS5 (<code>tofu mem --key</code> + índice compacto), contratos en <code>.tofu/specs/</code>, Context Rot Guard, topes Sleep Safe de 5h y Provider Failover para cuidar tus tokens.',
+      'Memoria upsert FTS5 (<code>tofu mem --key</code> + índice compacto), contratos en <code>.tofu/specs/</code>, Context Rot Guard, topes Sleep Safe de 5h y cadenas de relevo configurables (ej. Opus → Carbon → Neon) para cuidar tus tokens.',
     'p4.t': 'Privado sobre Tailscale',
     'p4.d':
       'El daemon solo escucha en <code>127.0.0.1</code> con tokens por dispositivo, validación de dueño y Web Push VAPID cifrado directo — sin nube de terceros.',
@@ -81,7 +81,7 @@
     'feat.fa3':
       '<strong>Sleep Safe y Quiet Night:</strong> topes automáticos de 5h (Claude ≤ 65%, Neon ≤ 80%) y silencio nocturno sin spam de notificaciones.',
     'feat.fa4':
-      '<strong>Provider Failover seguro:</strong> si Claude llega a su tope de 5h, Neon sigue completando tareas independientes; en la mañana el Morning Report te da un botón <strong>Resume</strong>.',
+      '<strong>Agent Relay y cadenas de relevo configurables:</strong> define reglas como <code>Opus → Carbon → Neon</code> (globales o por rol) para que, si un agente llega a su tope de 5h o falla, otro proveedor con cuota libre tome su worktree, rol y contexto — en Factory y Co-Pilot.',
     'tut.title': 'Tutorial rápido de 5 minutos',
     'tut.sub': 'De cero a agentes en paralelo en PC y celular — copia, pega y listo.',
     'tut.copy': 'Copiar',
@@ -90,7 +90,7 @@
     'tut.s1d':
       'Asegúrate de tener <a href="https://git-scm.com/download/win" target="_blank" rel="noopener">Git for Windows</a> y al menos un CLI de agente logueado (Claude Code, Antigravity <code>agy</code>, OpenCode o Codex). Luego instala <strong>psmux</strong> (el multiplexor que mantiene vivas tus sesiones) y ejecuta el instalador de Tofu:',
     'tut.s1tip':
-      'Luego ejecuta <code class="win-exe-name">Tofu_0.27.2_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
+      'Luego ejecuta <code class="win-exe-name">Tofu_0.28.0_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
     'tut.s2t': 'Conecta los hooks solo-lectura y el skill integrado',
     'tut.s2d':
       'Ejecuta <code>tofu integrate</code> una sola vez para que Claude Code y Antigravity reporten su estado en vivo, medidores de cuota y reciban el skill oficial <code>tofu</code>. Tus configs previos se respaldan en <code>*.tofu.bak</code>.',
