@@ -1231,6 +1231,9 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
   replace the browser's confirm and prompt. Subagents open into rows with their context window and tokens, and each agent has a context
   meter (`context` on agents and subagents, §18, ADR 0023).
 
+- **v0.32.2:** Fix New Session Modal Opening Crash (`state_unsafe_mutation`) & Direct Inline Agent/Model Selectors.
+  Removed synchronous `$state` write inside `modelsOf()` (fixing Svelte 5 `state_unsafe_mutation` when called from `$derived` in `NewSession.svelte` / `Home.svelte`, covered by `models.svelte.test.ts`), and replaced the nested floating popover in `NewSession.svelte` with direct native Agent and Model `<select>` controls plus an inline Effort/Permissions/Worktree bar (zero modal-over-modal clipping).
+
 - **v0.32.1:** Fixed New Session Agent/Model Popover Clipping & Dynamic CLI Model Detection.
   Moved `NewSession.svelte`'s Agent & Model popover to a viewport-clamped `position: fixed` overlay outside `.body.scroll` with direct clickable model, effort, and permission controls (no clipped native `<select>` or modal scrollbars). Upgraded `daemon/cmd/tofu/models.go` to probe live installed CLIs via `ext.Find` — detecting OpenCode models (`opencode models`), Antigravity models (`agy models`), and Claude Code aliases (`claude --help` + non-secret `settings.json` model) — and enabled `provider/model` IDs for OpenCode ACP sessions in `session/spec.go`, `Home.svelte`, `NewSession.svelte`, and `AgentSpec.svelte`.
 

@@ -33,11 +33,11 @@
   import ProjectDialog from './ProjectDialog.svelte'
   import TeamEditor from './TeamEditor.svelte'
 
-  // Chat-First New Session modal (v0.32.0, ADR 0040):
-  // Single compact top row (Project + New, Device if >1, installed Agent & Model
-  // popover, Night/Factory toggle), hero natural-language composer with file
-  // attachments and installed-only @mentions, primary Start button, and a
-  // discreet collapsed Advanced / Blueprints disclosure.
+  // Chat-First New Session modal (v0.32, ADR 0040):
+  // Single compact top row with direct native selects (Project + New, Device if >1,
+  // installed Agent, live-detected Model, inline tune bar for Effort/Permissions/Worktree,
+  // and Night/Factory toggle), hero natural-language composer with attachments and
+  // installed-only @mentions, primary Start button, and discreet Advanced disclosure.
 
   const preset = untrack(() => app.newIn)
   const initialOrchestra = preset?.mode === 'orchestra' && !!preset?.team
@@ -63,8 +63,8 @@
   let stagedFiles = $state<File[]>([])
   let dragOver = $state(false)
 
-  // Popover & discreet Advanced / Blueprints disclosure
-  let agentPopover = $state(false)
+  // Inline tune drawer (Effort / Permissions / Worktree) & discreet Advanced disclosure
+  let showTune = $state(false)
   let advancedOpen = $state(initialOrchestra)
   let useCustomTeam = $state(initialOrchestra)
   let selectedBlueprint = $state(preset?.team?.blueprint ?? '')
@@ -81,8 +81,6 @@
 
   let box = $state<HTMLTextAreaElement>()
   let fileInput = $state<HTMLInputElement>()
-  let agentBtn = $state<HTMLButtonElement>()
-  let popStyle = $state('')
   let mentionPalEl = $state<HTMLDivElement>()
   let promptCursor = $state(0)
   let mentionIdx = $state(0)
@@ -104,35 +102,21 @@
   const at = $derived(choiceOf(choices, model || undefined))
   const levels = $derived(at.choice?.efforts.length ? at.choice.efforts : (efforts[kind] ?? []))
   const modeList = $derived(modesFor(kind))
+  const hasTuneOptions = $derived(
+    kind !== 'shell' && (levels.length > 0 || modeList.length > 0 || isGit || kind === 'codex'),
+  )
+  const hasCustomTune = $derived(!!(effort || permMode || (isGit && useWorktree)))
 
-  function placePopover() {
-    if (!agentBtn || typeof window === 'undefined') return
-    const r = agentBtn.getBoundingClientRect()
-    const w = Math.min(340, window.innerWidth - 20)
-    const left = Math.max(10, Math.min(r.left, window.innerWidth - w - 10))
-    const spaceBelow = window.innerHeight - r.bottom - 14
-    const spaceAbove = r.top - 14
-    if (spaceBelow >= 260 || spaceBelow >= spaceAbove) {
-      const top = Math.min(r.bottom + 6, window.innerHeight - 180)
-      const maxH = Math.max(180, window.innerHeight - top - 12)
-      popStyle = `top:${Math.round(top)}px;left:${Math.round(left)}px;width:${Math.round(w)}px;max-height:${Math.round(maxH)}px;`
-    } else {
-      const bottom = window.innerHeight - r.top + 6
-      const maxH = Math.max(180, r.top - 18)
-      popStyle = `bottom:${Math.round(bottom)}px;left:${Math.round(left)}px;width:${Math.round(w)}px;max-height:${Math.round(maxH)}px;`
-    }
-  }
-
+  // Warm the model cache for all installed coding CLIs so switching agents is instant.
   $effect(() => {
-    if (!agentPopover) return
-    placePopover()
-    const sync = () => placePopover()
-    window.addEventListener('resize', sync)
-    window.addEventListener('scroll', sync, true)
-    return () => {
-      window.removeEventListener('resize', sync)
-      window.removeEventListener('scroll', sync, true)
-    }
+    const d = dev
+    const a = available
+    if (!d || d.online === false) return
+    untrack(() => {
+      for (const k of a) {
+        if (k && k !== 'shell') modelsOf(d.api, d.url, k)
+      }
+    })
   })
 
   $effect(() => {
@@ -256,12 +240,6 @@
     return ''
   })
 
-  const agentSummary = $derived.by(() => {
-    const base = kindLabel[kind] ?? (kind || 'Agent')
-    const spec = formatMentionSpec({ kind, model: model || undefined, effort: effort || undefined, mode: permMode || undefined })
-    return spec ? `${base} (${spec})` : base
-  })
-
   function defaultProject(d: Dev, ps: Project[]): string {
     if (preset?.device === d.url && ps.some((p) => p.id === preset.project)) return preset.project
     const recent = [...d.sessions].sort((a, b) => b.updated_at - a.updated_at)[0]?.project
@@ -277,7 +255,8 @@
     permMode = ''
   }
 
-  function selectModelKey(key: string) {
+  function pickModel(e: Event & { currentTarget: HTMLSelectElement }) {
+    const key = e.currentTarget.value
     if (!key) {
       model = ''
       return
@@ -287,7 +266,8 @@
     if (c?.efforts.length) effort = ''
   }
 
-  function selectEffortValue(lv: string) {
+  function pickEffort(e: Event & { currentTarget: HTMLSelectElement }) {
+    const lv = e.currentTarget.value
     if (at.fixed && at.choice) {
       if (lv) model = idFor(at.choice, lv) ?? model
     } else {
@@ -582,12 +562,8 @@
 
   function onWindowKey(e: KeyboardEvent) {
     if (e.defaultPrevented) return
-    if (e.key === 'Escape') {
-      if (agentPopover) {
-        agentPopover = false
-        return
-      }
-      if (!newProject) app.sheet = null
+    if (e.key === 'Escape' && !newProject) {
+      app.sheet = null
     }
   }
 
@@ -624,7 +600,7 @@
   </header>
 
   <div class="body scroll">
-    <!-- Single compact top row -->
+    <!-- Single compact top row: Project, Device (>1), Agent, live-detected Model, Tune, Factory -->
     <div class="top-row">
       <div class="proj-group">
         {#if !projects}
@@ -664,21 +640,58 @@
         </select>
       {/if}
 
-      <div class="agent-wrap">
-        <button
-          bind:this={agentBtn}
-          type="button"
-          class="ctl agent-btn"
-          class:on={agentPopover}
-          aria-expanded={agentPopover}
+      <!-- Direct installed-CLI picker -->
+      <div class="agent-select-wrap">
+        {#if kind}<span class="agent-ico"><AgentIcon {kind} size={14} /></span>{/if}
+        <select
+          class="ctl strong agent-select"
+          aria-label="Agent"
+          value={kind}
           disabled={!available.length}
-          onclick={() => (agentPopover = !agentPopover)}
+          onchange={(e) => pickKind(e.currentTarget.value)}
         >
-          {#if kind}<AgentIcon {kind} size={14} />{/if}
-          <span class="agent-lbl">{agentSummary}</span>
-          <Icon name="chevron-down" size={12} />
-        </button>
+          {#each available as k (k)}
+            <option value={k}>{kindLabel[k] ?? k}</option>
+          {/each}
+        </select>
       </div>
+
+      <!-- Direct live-detected Model picker (native select: never clipped) -->
+      {#if kind && kind !== 'shell' && kind !== 'codex'}
+        <select
+          class="ctl model-select"
+          aria-label="Model"
+          value={at.choice?.key ?? model}
+          disabled={loadingModels && !choices.length}
+          onchange={pickModel}
+        >
+          {#if loadingModels && !choices.length}
+            <option value="">Detecting models…</option>
+          {:else}
+            <option value="">Default model</option>
+            {#if model && !at.choice}
+              <option value={model}>{model}</option>
+            {/if}
+            {#each choices as c (c.key)}
+              <option value={c.key}>{c.name}</option>
+            {/each}
+          {/if}
+        </select>
+      {/if}
+
+      {#if hasTuneOptions}
+        <button
+          type="button"
+          class="ctl icon-btn"
+          class:on={showTune || hasCustomTune}
+          title="Effort, permissions and worktree"
+          aria-label="Effort, permissions and worktree"
+          aria-expanded={showTune}
+          onclick={() => (showTune = !showTune)}
+        >
+          <Icon name="settings" size={14} />
+        </button>
+      {/if}
 
       <button
         type="button"
@@ -692,6 +705,36 @@
         <span>Factory</span>
       </button>
     </div>
+
+    <!-- Inline Effort / Permissions / Worktree bar (zero overlays, zero clipping) -->
+    {#if showTune && hasTuneOptions}
+      <div class="tune-row">
+        {#if kind === 'codex'}
+          <input class="ctl codex-model" placeholder="Model (e.g. gpt-5-codex)" bind:value={model} />
+        {/if}
+        {#if levels.length}
+          <select class="ctl" aria-label="Effort" value={at.fixed ?? effort} onchange={pickEffort}>
+            {#if !at.fixed}<option value="">Default effort</option>{/if}
+            {#each levels as lv (lv)}
+              <option value={lv}>Effort: {lv}</option>
+            {/each}
+          </select>
+        {/if}
+        {#if modeList.length}
+          <select class="ctl" aria-label="Permissions" bind:value={permMode}>
+            {#each modeList as md (md.id)}
+              <option value={md.id}>{md.name}</option>
+            {/each}
+          </select>
+        {/if}
+        {#if isGit && kind !== 'shell'}
+          <label class="pop-chk">
+            <input type="checkbox" bind:checked={useWorktree} />
+            <span>Isolated git worktree</span>
+          </label>
+        {/if}
+      </div>
+    {/if}
 
     <!-- Hero natural-language composer -->
     <div
@@ -907,127 +950,6 @@
   </footer>
 </div>
 
-{#if agentPopover && dev}
-  <div class="pop-scrim" role="presentation" onclick={() => (agentPopover = false)}></div>
-  <div class="popover surface scroll" style={popStyle} role="dialog" aria-label="Agent and model">
-    <div class="pop-row">
-      <span class="pop-lbl">Agent</span>
-      <div class="pop-kinds">
-        {#each available as k (k)}
-          <button
-            type="button"
-            class="ctl"
-            class:on={kind === k}
-            onclick={() => pickKind(k)}
-          >
-            <AgentIcon kind={k} size={13} />
-            <span>{kindLabel[k] ?? k}</span>
-          </button>
-        {/each}
-      </div>
-    </div>
-
-    {#if kind && kind !== 'shell'}
-      <div class="pop-row">
-        <span class="pop-lbl">Model</span>
-        {#if kind === 'codex'}
-          <input class="field" placeholder="Default (e.g. gpt-5-codex)" bind:value={model} />
-        {:else if loadingModels && !choices.length}
-          <span class="muted small">Detecting models…</span>
-        {:else if choices.length}
-          <div class="model-list" role="listbox" aria-label="Available models">
-            <button
-              type="button"
-              class="model-opt"
-              class:sel={!model}
-              role="option"
-              aria-selected={!model}
-              onclick={() => selectModelKey('')}
-            >
-              <span>Default</span>
-              {#if !model}<Icon name="check" size={13} />{/if}
-            </button>
-            {#each choices as c (c.key)}
-              {@const selected = at.choice?.key === c.key}
-              <button
-                type="button"
-                class="model-opt"
-                class:sel={selected}
-                role="option"
-                aria-selected={selected}
-                onclick={() => selectModelKey(c.key)}
-              >
-                <span class="model-name">{c.name}</span>
-                {#if selected}<Icon name="check" size={13} />{/if}
-              </button>
-            {/each}
-          </div>
-        {:else}
-          <span class="muted small">Uses {kindLabel[kind] ?? kind}'s default model.</span>
-        {/if}
-      </div>
-
-      {#if levels.length}
-        <div class="pop-row">
-          <span class="pop-lbl">Effort</span>
-          <div class="pop-kinds">
-            {#if !at.fixed}
-              <button
-                type="button"
-                class="ctl compact"
-                class:on={!effort}
-                onclick={() => selectEffortValue('')}
-              >
-                Default
-              </button>
-            {/if}
-            {#each levels as lv (lv)}
-              {@const curEff = at.fixed ?? effort}
-              <button
-                type="button"
-                class="ctl compact"
-                class:on={curEff === lv}
-                onclick={() => selectEffortValue(lv)}
-              >
-                {lv}
-              </button>
-            {/each}
-          </div>
-        </div>
-      {/if}
-
-      {#if modeList.length}
-        <div class="pop-row">
-          <span class="pop-lbl">Permissions</span>
-          <div class="pop-kinds">
-            {#each modeList as md (md.id)}
-              <button
-                type="button"
-                class="ctl compact"
-                class:on={permMode === md.id}
-                onclick={() => (permMode = md.id)}
-              >
-                {md.name}
-              </button>
-            {/each}
-          </div>
-        </div>
-      {/if}
-    {/if}
-
-    {#if isGit && kind !== 'shell'}
-      <label class="pop-chk">
-        <input type="checkbox" bind:checked={useWorktree} />
-        <span>Start in isolated git worktree</span>
-      </label>
-    {/if}
-
-    <div class="pop-foot">
-      <button type="button" class="ctl" onclick={() => (agentPopover = false)}>Done</button>
-    </div>
-  </div>
-{/if}
-
 {#if newProject && dev}
   <ProjectDialog {dev} onclose={() => (newProject = false)} ondone={projectMade} />
 {/if}
@@ -1046,7 +968,7 @@
     top: 10vh;
     left: 50%;
     transform: translateX(-50%);
-    width: min(640px, calc(100vw - 24px));
+    width: min(680px, calc(100vw - 24px));
     max-height: 82vh;
     display: flex;
     flex-direction: column;
@@ -1082,7 +1004,7 @@
     padding: 2px 18px 8px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 10px;
   }
   .top-row {
     display: flex;
@@ -1130,89 +1052,39 @@
     padding: 0;
     justify-content: center;
   }
-  .agent-wrap {
+  .agent-select-wrap {
     position: relative;
+    display: inline-flex;
+    align-items: center;
   }
-  .agent-btn {
-    max-width: 240px;
+  .agent-ico {
+    position: absolute;
+    left: 9px;
+    display: inline-flex;
+    pointer-events: none;
   }
-  .agent-lbl {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+  .agent-select {
+    padding-left: 28px;
+  }
+  .model-select {
+    max-width: 210px;
   }
   .factory-btn {
     margin-left: auto;
   }
-  .pop-scrim {
-    position: fixed;
-    inset: 0;
-    z-index: calc(var(--z-sheet, 120) + 4);
-  }
-  .popover {
-    position: fixed;
-    z-index: calc(var(--z-sheet, 120) + 5);
-    padding: 12px;
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-    box-shadow: 0 12px 30px #0000002e;
-  }
-  .pop-row {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .pop-lbl {
-    font-size: 11.5px;
-    color: var(--muted);
-    font-weight: 600;
-  }
-  .pop-kinds {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .ctl.compact {
-    height: 28px;
-    padding: 0 9px;
-    font-size: 12px;
-  }
-  .model-list {
-    display: flex;
-    flex-direction: column;
-    max-height: 190px;
-    overflow-y: auto;
-    border-top: 1px solid var(--line);
-    border-bottom: 1px solid var(--line);
-    padding: 2px 0;
-  }
-  .model-opt {
+  .tune-row {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    width: 100%;
-    padding: 6px 8px;
-    border: 0;
-    border-radius: 4px;
-    background: none;
-    color: var(--fg-soft);
-    font-size: 12.5px;
-    text-align: left;
+    flex-wrap: wrap;
+    gap: 6px 10px;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--bg-side);
   }
-  .model-opt:hover {
-    background: var(--bg-hover);
+  .codex-model {
+    min-width: 170px;
     color: var(--fg);
-  }
-  .model-opt.sel {
-    background: var(--bg-hover);
-    color: var(--fg);
-  }
-  .model-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+    background: var(--bg);
   }
   .pop-chk {
     display: inline-flex;
@@ -1221,10 +1093,6 @@
     font-size: 12.5px;
     color: var(--fg-soft);
     cursor: pointer;
-  }
-  .pop-foot {
-    display: flex;
-    justify-content: flex-end;
   }
   .composer {
     position: relative;
