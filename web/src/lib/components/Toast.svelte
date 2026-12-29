@@ -15,7 +15,7 @@
 <style>
   .toast {
     position: fixed;
-    z-index: 40;
+    z-index: var(--z-toast, 220);
     left: 50%;
     bottom: calc(24px + env(safe-area-inset-bottom));
     transform: translateX(-50%);

@@ -32,7 +32,41 @@
   const isSnoozed = $derived(!!s.snoozed_until && s.snoozed_until > Math.floor(Date.now() / 1000))
 
   let snoozeOpen = $state(false)
+  let snoozeBtn = $state<HTMLButtonElement>()
+  let snoozeStyle = $state('')
   let busy = $state(false)
+
+  function placeSnoozeMenu() {
+    if (!snoozeBtn) return
+    const r = snoozeBtn.getBoundingClientRect()
+    const w = 140
+    const menuH = isSnoozed ? 148 : 112
+    const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))
+    const openUp = r.bottom + 4 + menuH > window.innerHeight - 8 && r.top - 4 - menuH > 8
+    const top = openUp ? r.top - 4 - menuH : Math.min(r.bottom + 4, window.innerHeight - menuH - 8)
+    snoozeStyle = `top:${Math.round(top)}px;left:${Math.round(left)}px;min-width:${w}px;`
+  }
+
+  $effect(() => {
+    if (!snoozeOpen) return
+    placeSnoozeMenu()
+    const sync = () => placeSnoozeMenu()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.defaultPrevented) {
+        e.preventDefault()
+        e.stopPropagation()
+        snoozeOpen = false
+      }
+    }
+    window.addEventListener('resize', sync)
+    window.addEventListener('scroll', sync, true)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('resize', sync)
+      window.removeEventListener('scroll', sync, true)
+      window.removeEventListener('keydown', onKey)
+    }
+  })
 
   const open = () => {
     snoozeOpen = false
@@ -57,7 +91,7 @@
   }
 </script>
 
-<div class="row-wrap" class:menu-open={snoozeOpen}>
+<div class="row-wrap" class:can-triage={canTriage} class:menu-open={snoozeOpen}>
   <button class="row" class:active class:ended={!!s.ended_at} class:settled={!!s.settled} onclick={open}>
     <Dot state={s.state} attention={s.agents.some((a) => a.attention)} waiting={sessionWaitingLabel(s)} {away} />
     <span class="main">
@@ -105,6 +139,7 @@
         <Icon name="pin" size={12} />
       </button>
       <button
+        bind:this={snoozeBtn}
         type="button"
         class="qbtn"
         class:on={isSnoozed}
@@ -136,7 +171,7 @@
         aria-label="Close snooze menu"
         onclick={(e) => (e.stopPropagation(), (snoozeOpen = false))}
       ></button>
-      <div class="snz-menu surface" role="menu">
+      <div class="snz-menu surface" role="menu" style={snoozeStyle}>
         <button type="button" role="menuitem" onclick={() => snooze('15m')}>15 min</button>
         <button type="button" role="menuitem" onclick={() => snooze('1h')}>1 hour</button>
         <button type="button" role="menuitem" onclick={() => snooze('tomorrow9')}>Tomorrow 9:00</button>
@@ -252,9 +287,9 @@
   .row-wrap.menu-open .quick {
     display: flex;
   }
-  .row-wrap:hover .right-meta,
-  .row-wrap:focus-within .right-meta,
-  .row-wrap.menu-open .right-meta {
+  .row-wrap.can-triage:hover .right-meta,
+  .row-wrap.can-triage:focus-within .right-meta,
+  .row-wrap.can-triage.menu-open .right-meta {
     visibility: hidden;
   }
   .row.active + .quick {
@@ -280,16 +315,14 @@
   .snz-scrim {
     position: fixed;
     inset: 0;
-    z-index: 29;
+    z-index: calc(var(--z-popover, 110) - 1);
     border: 0;
     background: transparent;
   }
   .snz-menu {
-    position: absolute;
-    right: 6px;
-    top: calc(100% - 2px);
-    z-index: 30;
-    min-width: 132px;
+    position: fixed;
+    z-index: var(--z-popover, 110);
+    min-width: 140px;
     padding: 4px;
     display: flex;
     flex-direction: column;

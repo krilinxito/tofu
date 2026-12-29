@@ -160,6 +160,8 @@
   function choose(it: SwitchItem | undefined) {
     if (!it) return
     onclose()
+    // Dismiss any open sheet (like NewSession) before running the chosen jump.
+    app.sheet = null
     it.run()
   }
 
@@ -183,7 +185,15 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && (e.preventDefault(), onclose())} />
+<svelte:window
+  onkeydowncapture={(e) => {
+    if (e.key === 'Escape' && !e.defaultPrevented) {
+      e.preventDefault()
+      e.stopPropagation()
+      onclose()
+    }
+  }}
+/>
 
 <div class="scrim" role="presentation" onclick={onclose}></div>
 <div class="box surface" role="dialog" aria-label="Quick switcher" tabindex="-1" {onkeydown}>
@@ -227,13 +237,13 @@
   .scrim {
     position: fixed;
     inset: 0;
-    z-index: 40;
+    z-index: var(--z-switcher, 160);
     background: #2623222e;
     backdrop-filter: blur(1.5px);
   }
   .box {
     position: fixed;
-    z-index: 41;
+    z-index: calc(var(--z-switcher, 160) + 1);
     top: 12vh;
     left: 50%;
     transform: translateX(-50%);

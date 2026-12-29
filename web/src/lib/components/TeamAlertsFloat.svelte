@@ -286,7 +286,7 @@
 <style>
   .float-alerts {
     position: fixed;
-    z-index: 35;
+    z-index: var(--z-float, 40);
     right: 18px;
     bottom: 78px;
     width: min(410px, calc(100vw - 24px));

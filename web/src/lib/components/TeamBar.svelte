@@ -53,7 +53,30 @@
   let boardPref = $state<boolean | null>(null)
   const boardVisible = $derived(boardPref ?? notes.length > 0)
   let menuOpen = $state(false)
+  let menuBtn = $state<HTMLButtonElement>()
+  let menuStyle = $state('')
   let noteDraft = $state('')
+
+  function placeTeamMenu() {
+    if (!menuBtn) return
+    const r = menuBtn.getBoundingClientRect()
+    const w = 220
+    const left = Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8))
+    const top = Math.min(r.bottom + 4, Math.max(8, window.innerHeight - 240))
+    menuStyle = `top:${Math.round(top)}px;left:${Math.round(left)}px;min-width:${w}px;`
+  }
+
+  $effect(() => {
+    if (!menuOpen) return
+    placeTeamMenu()
+    const sync = () => placeTeamMenu()
+    window.addEventListener('resize', sync)
+    window.addEventListener('scroll', sync, true)
+    return () => {
+      window.removeEventListener('resize', sync)
+      window.removeEventListener('scroll', sync, true)
+    }
+  })
   let noteBusy = $state(false)
   let pausing = $state(false)
   let mobileOpen = $state(false)
@@ -470,7 +493,23 @@
   function focusAlerts() {
     teamLayout.alertsCollapsed = false
   }
+
+  function onTeamKey(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.key !== 'Escape') return
+    if (menuOpen) {
+      e.preventDefault()
+      menuOpen = false
+    } else if (quickRole) {
+      e.preventDefault()
+      quickRole = null
+    } else if (editOpen) {
+      e.preventDefault()
+      editOpen = false
+    }
+  }
 </script>
+
+<svelte:window onkeydown={onTeamKey} />
 
 <div
   class="team"
@@ -534,6 +573,7 @@
 
     <div class="more-wrap">
       <button
+        bind:this={menuBtn}
         class="ghost-btn icon-only"
         class:active={menuOpen || boardVisible}
         title="Team options, shared board & layout"
@@ -542,82 +582,6 @@
       >
         <Icon name="ellipsis" size={14} />
       </button>
-      {#if menuOpen}
-        <button class="menu-backdrop" aria-label="Close team menu" onclick={() => (menuOpen = false)}></button>
-        <div class="tmenu surface" role="menu">
-          <button
-            role="menuitem"
-            onclick={() => {
-              menuOpen = false
-              const next = !boardVisible
-              if (next) {
-                if (app.narrow) mobileOpen = true
-                else teamLayout.open = true
-              }
-              boardPref = next
-            }}
-          >
-            <Icon name="list-checks" size={13} />
-            <span>{boardVisible ? 'Hide shared board' : 'Shared board'}{#if notes.length} ({notes.length}){/if}</span>
-          </button>
-          <button
-            role="menuitem"
-            disabled={dev.online === false}
-            onclick={() => {
-              menuOpen = false
-              openEditTeam()
-            }}
-          >
-            <Icon name="pencil" size={13} />
-            <span>Edit team &amp; roles</span>
-          </button>
-          <button
-            role="menuitem"
-            disabled={dev.online === false || savingBlueprint}
-            onclick={() => {
-              menuOpen = false
-              saveSessionBlueprint()
-            }}
-          >
-            <Icon name="workflow" size={13} />
-            <span>Save as blueprint</span>
-          </button>
-          {#if team.temporary}
-            <button
-              role="menuitem"
-              class="danger-item"
-              disabled={dev.online === false || disbanding}
-              onclick={() => {
-                menuOpen = false
-                disbandTeam()
-              }}
-            >
-              <Icon name="x" size={13} />
-              <span>{disbanding ? 'Disbanding…' : 'Disband temporary team'}</span>
-            </button>
-          {/if}
-          {#if !app.narrow}
-            <div class="tmenu-sep"></div>
-            <div class="tmenu-dock">
-              <span class="muted small">Dock</span>
-              <div class="dock-seg" role="group" aria-label="Team panel position">
-                <button class:on={dock === 'top'} title="Dock at top" onclick={() => ((teamLayout.dock = 'top'), (menuOpen = false))}>
-                  <Icon name="panel-top" size={12} />
-                </button>
-                <button class:on={dock === 'left'} title="Dock on left" onclick={() => ((teamLayout.dock = 'left'), (menuOpen = false))}>
-                  <Icon name="panel-left" size={12} />
-                </button>
-                <button class:on={dock === 'right'} title="Dock on right" onclick={() => ((teamLayout.dock = 'right'), (menuOpen = false))}>
-                  <Icon name="panel-right" size={12} />
-                </button>
-                <button class:on={dock === 'float'} title="Pop out as movable floating panel" onclick={() => ((teamLayout.dock = 'float'), (menuOpen = false))}>
-                  <Icon name="picture-in-picture-2" size={12} />
-                </button>
-              </div>
-            </div>
-          {/if}
-        </div>
-      {/if}
     </div>
   </div>
 
@@ -755,6 +719,83 @@
     <div class="fresize" role="presentation" title="Drag corner to resize" onpointerdown={startFloatResize}></div>
   {/if}
 </div>
+
+{#if menuOpen}
+  <button class="menu-backdrop" aria-label="Close team menu" onclick={() => (menuOpen = false)}></button>
+  <div class="tmenu surface" role="menu" style={menuStyle}>
+    <button
+      role="menuitem"
+      onclick={() => {
+        menuOpen = false
+        const next = !boardVisible
+        if (next) {
+          if (app.narrow) mobileOpen = true
+          else teamLayout.open = true
+        }
+        boardPref = next
+      }}
+    >
+      <Icon name="list-checks" size={13} />
+      <span>{boardVisible ? 'Hide shared board' : 'Shared board'}{#if notes.length} ({notes.length}){/if}</span>
+    </button>
+    <button
+      role="menuitem"
+      disabled={dev.online === false}
+      onclick={() => {
+        menuOpen = false
+        openEditTeam()
+      }}
+    >
+      <Icon name="pencil" size={13} />
+      <span>Edit team &amp; roles</span>
+    </button>
+    <button
+      role="menuitem"
+      disabled={dev.online === false || savingBlueprint}
+      onclick={() => {
+        menuOpen = false
+        saveSessionBlueprint()
+      }}
+    >
+      <Icon name="workflow" size={13} />
+      <span>Save as blueprint</span>
+    </button>
+    {#if team.temporary}
+      <button
+        role="menuitem"
+        class="danger-item"
+        disabled={dev.online === false || disbanding}
+        onclick={() => {
+          menuOpen = false
+          disbandTeam()
+        }}
+      >
+        <Icon name="x" size={13} />
+        <span>{disbanding ? 'Disbanding…' : 'Disband temporary team'}</span>
+      </button>
+    {/if}
+    {#if !app.narrow}
+      <div class="tmenu-sep"></div>
+      <div class="tmenu-dock">
+        <span class="muted small">Dock</span>
+        <div class="dock-seg" role="group" aria-label="Team panel position">
+          <button class:on={dock === 'top'} title="Dock at top" onclick={() => ((teamLayout.dock = 'top'), (menuOpen = false))}>
+            <Icon name="panel-top" size={12} />
+          </button>
+          <button class:on={dock === 'left'} title="Dock on left" onclick={() => ((teamLayout.dock = 'left'), (menuOpen = false))}>
+            <Icon name="panel-left" size={12} />
+          </button>
+          <button class:on={dock === 'right'} title="Dock on right" onclick={() => ((teamLayout.dock = 'right'), (menuOpen = false))}>
+            <Icon name="panel-right" size={12} />
+          </button>
+          <button class:on={dock === 'float'} title="Pop out as movable floating panel" onclick={() => ((teamLayout.dock = 'float'), (menuOpen = false))}>
+            <Icon name="picture-in-picture-2" size={12} />
+          </button>
+        </div>
+      </div>
+    {/if}
+  </div>
+{/if}
 
 {#if quickRole}
   {@const top = quickRole.role === ORCHESTRATOR}
@@ -927,7 +968,7 @@
   }
   .team.floating {
     position: fixed;
-    z-index: 28;
+    z-index: 38;
     border: var(--stroke) solid var(--line);
     border-radius: 16px;
     box-shadow: 0 12px 32px #00000028;
@@ -987,17 +1028,17 @@
   .menu-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 30;
+    z-index: calc(var(--z-popover, 110) - 1);
     border: 0;
     background: transparent;
     cursor: default;
   }
   .tmenu {
-    position: absolute;
-    right: 0;
-    top: 30px;
-    z-index: 31;
+    position: fixed;
+    z-index: var(--z-popover, 110);
     min-width: 210px;
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
     padding: 6px;
     border-radius: 14px;
     display: flex;
@@ -1331,13 +1372,13 @@
   .edit-scrim {
     position: fixed;
     inset: 0;
-    z-index: 120;
+    z-index: var(--z-sheet, 120);
     background: #2623222e;
     backdrop-filter: blur(1.5px);
   }
   .edit-sheet {
     position: fixed;
-    z-index: 121;
+    z-index: calc(var(--z-sheet, 120) + 1);
     top: 4vh;
     left: 50%;
     transform: translateX(-50%);
@@ -1348,7 +1389,7 @@
   }
   .quick-drawer {
     position: fixed;
-    z-index: 121;
+    z-index: calc(var(--z-sheet, 120) + 1);
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);

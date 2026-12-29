@@ -949,7 +949,23 @@
     panes[tab]?.send(seq)
     panes[tab]?.focus()
   }
+
+  function onSessionKey(e: KeyboardEvent) {
+    if (e.defaultPrevented || e.key !== 'Escape') return
+    if (acpCfgOpen) {
+      e.preventDefault()
+      acpCfgOpen = false
+    } else if (relayModalAgent) {
+      e.preventDefault()
+      relayModalAgent = null
+    } else if (modeOpen) {
+      e.preventDefault()
+      modeOpen = false
+    }
+  }
 </script>
+
+<svelte:window onkeydown={onSessionKey} />
 
 {#if !dev || !s}
   <div class="gone">
@@ -2388,7 +2404,7 @@
   .mode-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 120;
+    z-index: var(--z-sheet, 120);
     background: rgba(20, 24, 32, 0.42);
     display: flex;
     align-items: center;
@@ -2398,6 +2414,8 @@
   .mode-sheet {
     width: 100%;
     max-width: 480px;
+    max-height: 88vh;
+    overflow-y: auto;
     padding: 18px;
     display: flex;
     flex-direction: column;
@@ -2542,6 +2560,8 @@
   }
   .acp-cfg-sheet {
     width: min(360px, calc(100vw - 24px));
+    max-height: 88vh;
+    overflow-y: auto;
     padding: 16px;
     display: flex;
     flex-direction: column;

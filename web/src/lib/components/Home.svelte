@@ -1205,7 +1205,7 @@
     left: 10px;
     right: 10px;
     bottom: calc(100% + 6px);
-    z-index: 45;
+    z-index: 35;
     padding: 6px;
     border-radius: 10px;
     display: flex;

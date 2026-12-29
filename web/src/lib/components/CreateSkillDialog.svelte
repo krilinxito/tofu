@@ -177,6 +177,7 @@
   }
 
   function onkey(e: KeyboardEvent) {
+    if (e.defaultPrevented) return
     if (e.key === 'Escape') onclose()
   }
 </script>
@@ -319,13 +320,13 @@
   .scrim {
     position: fixed;
     inset: 0;
-    z-index: 30;
+    z-index: var(--z-sheet, 120);
     background: #2623222e;
     backdrop-filter: blur(1.5px);
   }
   .sheet {
     position: fixed;
-    z-index: 31;
+    z-index: calc(var(--z-sheet, 120) + 1);
     top: 8vh;
     left: 50%;
     transform: translateX(-50%);

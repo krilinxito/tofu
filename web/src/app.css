@@ -33,6 +33,16 @@
   --r-lg: 12px;
   --stroke: 1.5px;
   --side-w: 260px;
+
+  /* Layered overlay scale: keeps nested sheets, popovers, switcher, dialogs & toasts ordered. */
+  --z-float: 40;
+  --z-popover: 110;
+  --z-sheet: 120;
+  --z-subsheet: 140;
+  --z-switcher: 160;
+  --z-dialog: 200;
+  --z-toast: 220;
+
   color-scheme: light;
 }
 

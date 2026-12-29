@@ -438,6 +438,7 @@
   }
 
   function onKey(e: KeyboardEvent) {
+    if (e.defaultPrevented) return
     if (e.key === 'Escape' && cronModal) cronModal = null
   }
 </script>
@@ -1142,11 +1143,11 @@
     inset: 0;
     background: #2623222e;
     backdrop-filter: blur(1.5px);
-    z-index: 30;
+    z-index: var(--z-sheet, 120);
   }
   .sheet {
     position: fixed;
-    z-index: 31;
+    z-index: calc(var(--z-sheet, 120) + 1);
     top: 8vh;
     left: 50%;
     transform: translateX(-50%);

@@ -152,7 +152,7 @@
     })
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
+<svelte:window onkeydown={(e) => !e.defaultPrevented && e.key === 'Escape' && onclose()} />
 
 <div class="scrim" role="presentation" onclick={onclose}></div>
 <div class="sheet surface" role="dialog" aria-label={card ? 'Card' : 'New card'}>
@@ -277,11 +277,11 @@
     inset: 0;
     background: #2623222e;
     backdrop-filter: blur(1.5px);
-    z-index: 30;
+    z-index: var(--z-sheet, 120);
   }
   .sheet {
     position: fixed;
-    z-index: 31;
+    z-index: calc(var(--z-sheet, 120) + 1);
     top: 8vh;
     left: 50%;
     transform: translateX(-50%);

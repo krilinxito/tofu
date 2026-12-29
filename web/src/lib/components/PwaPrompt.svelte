@@ -220,7 +220,7 @@
     left: 10px;
     right: 10px;
     bottom: calc(10px + env(safe-area-inset-bottom));
-    z-index: 40;
+    z-index: var(--z-float, 40);
     display: flex;
     align-items: center;
     gap: 10px;

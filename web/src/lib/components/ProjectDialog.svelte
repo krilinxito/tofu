@@ -72,12 +72,17 @@
       busy = false
     }
   }
-  const create = () => parent && run(() => dev.api.createProject(parent, name.trim(), git))
-  const addCurrent = () => listing && run(() => dev.api.addProject(listing!.abs))
-  const addPasted = () => run(() => dev.api.addProject(pasted.trim()))
+  const create = () => !busy && parent && name.trim() && run(() => dev.api.createProject(parent, name.trim(), git))
+  const addCurrent = () => !busy && listing && !listing.top && run(() => dev.api.addProject(listing!.abs))
+  const addPasted = () => !busy && pasted.trim() && run(() => dev.api.addProject(pasted.trim()))
 
   function onkey(e: KeyboardEvent) {
-    if (e.key === 'Escape') onclose()
+    if (e.defaultPrevented) return
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      onclose()
+    }
   }
 </script>
 
@@ -87,13 +92,13 @@
 <div class="sheet surface" role="dialog" aria-label="Project">
   <header>
     <div class="tabs">
-      <button class:sel={mode === 'new'} onclick={() => (mode = 'new')}>New project</button>
-      <button class:sel={mode === 'existing'} onclick={() => (mode = 'existing')}>Existing folder</button>
+      <button type="button" class:sel={mode === 'new'} onclick={() => (mode = 'new')}>New project</button>
+      <button type="button" class:sel={mode === 'existing'} onclick={() => (mode = 'existing')}>Existing folder</button>
     </div>
-    <button class="btn icon" title="Close" onclick={onclose}><Icon name="x" /></button>
+    <button type="button" class="btn icon" title="Close" onclick={onclose}><Icon name="x" /></button>
   </header>
 
-  <div class="body">
+  <div class="body scroll">
     {#if mode === 'new'}
       <!-- svelte-ignore a11y_autofocus -->
       <input
@@ -110,13 +115,13 @@
 
     {#if picker}
       <div class="pick">
-        <button class="btn outline" disabled={busy} onclick={choose}>
+        <button type="button" class="btn outline" disabled={busy} onclick={choose}>
           <Icon name="folder-open" size={15} />
           {mode === 'new' ? 'Choose where…' : 'Choose a folder…'}
         </button>
         {#if chosen && mode === 'new'}
           <span class="mono muted small chosen" title={chosen}>{chosen}</span>
-          <button class="linkish small" onclick={() => (chosen = '')}>Use the list</button>
+          <button type="button" class="linkish small" onclick={() => (chosen = '')}>Use the list</button>
         {:else}
           <span class="muted small">{mode === 'new' ? 'or pick a place below' : 'with the system’s picker, or pick one below'}</span>
         {/if}
@@ -146,11 +151,11 @@
 
   <footer>
     {#if mode === 'new'}
-      <button class="btn primary" disabled={busy || !name.trim() || !parent} onclick={create}>
+      <button type="button" class="btn primary" disabled={busy || !name.trim() || !parent} onclick={create}>
         {busy ? 'Creating…' : 'Create'}
       </button>
     {:else}
-      <button class="btn primary" disabled={busy || !listing || listing.top} onclick={addCurrent}>
+      <button type="button" class="btn primary" disabled={busy || !listing || listing.top} onclick={addCurrent}>
         {listing && !listing.top ? `Use “${listing.path.split('/').pop()}”` : 'Open a folder'}
       </button>
     {/if}
@@ -191,15 +196,16 @@
     inset: 0;
     background: #2623222e;
     backdrop-filter: blur(1.5px);
-    z-index: 30;
+    z-index: var(--z-subsheet, 140);
   }
   .sheet {
     position: fixed;
-    z-index: 31;
-    top: 9vh;
+    z-index: calc(var(--z-subsheet, 140) + 1);
+    top: 7vh;
     left: 50%;
     transform: translateX(-50%);
     width: min(500px, calc(100vw - 24px));
+    max-height: 86vh;
     display: flex;
     flex-direction: column;
   }
@@ -215,6 +221,7 @@
     }
   }
   header {
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -242,6 +249,8 @@
     box-shadow: 0 0 0 1px var(--ink);
   }
   .body {
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -302,6 +311,7 @@
     font-size: 13px;
   }
   footer {
+    flex: none;
     display: flex;
     justify-content: flex-end;
     padding: 12px 20px 18px;

@@ -203,11 +203,11 @@
   .scrim {
     position: fixed;
     inset: 0;
-    z-index: 109;
+    z-index: calc(var(--z-popover, 110) - 1);
   }
   .pop {
     position: fixed;
-    z-index: 110;
+    z-index: var(--z-popover, 110);
     width: min(330px, calc(100vw - 24px));
     max-height: calc(100vh - 24px);
     overflow-y: auto;

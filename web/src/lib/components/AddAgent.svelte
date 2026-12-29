@@ -80,7 +80,7 @@
   }
 </script>
 
-<svelte:window onkeydown={(e) => e.key === 'Escape' && onclose()} />
+<svelte:window onkeydown={(e) => !e.defaultPrevented && e.key === 'Escape' && onclose()} />
 
 <div class="scrim" role="presentation" onclick={onclose}></div>
 <div class="sheet surface" role="dialog" aria-label="Add agent">
@@ -93,7 +93,7 @@
     <button class="btn icon" title="Close" onclick={onclose}><Icon name="x" /></button>
   </header>
 
-  <div class="body">
+  <div class="body scroll">
     <!-- svelte-ignore a11y_autofocus -->
     <textarea
       class="field"
@@ -160,15 +160,16 @@
     inset: 0;
     background: #2623222e;
     backdrop-filter: blur(1.5px);
-    z-index: 30;
+    z-index: var(--z-sheet, 120);
   }
   .sheet {
     position: fixed;
-    z-index: 31;
-    top: 9vh;
+    z-index: calc(var(--z-sheet, 120) + 1);
+    top: 7vh;
     left: 50%;
     transform: translateX(-50%);
     width: min(500px, calc(100vw - 24px));
+    max-height: 86vh;
     display: flex;
     flex-direction: column;
   }
@@ -178,13 +179,13 @@
       bottom: 0;
       width: 100vw;
       max-height: 94dvh;
-      overflow-y: auto;
       border-radius: var(--r-lg) var(--r-lg) 0 0;
       border-bottom: 0;
       padding-bottom: env(safe-area-inset-bottom);
     }
   }
   header {
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -218,6 +219,8 @@
     box-shadow: 0 0 0 1px var(--ink);
   }
   .body {
+    flex: 1;
+    min-height: 0;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -308,6 +311,7 @@
     font-size: 13px;
   }
   footer {
+    flex: none;
     display: flex;
     justify-content: flex-end;
     padding: 12px 20px 18px;
