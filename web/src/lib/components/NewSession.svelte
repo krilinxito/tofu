@@ -22,7 +22,7 @@
     type AgentMentionOption,
     type ParsedMention,
   } from '../mentions'
-  import { efforts, modelsOf, modesFor } from '../models.svelte'
+  import { efforts, modelsLoading, modelsOf, modesFor } from '../models.svelte'
   import { allRolePresets } from '../roles'
   import { kindLabel } from '../sessions'
   import { brief, fromTemplate, ORCHESTRATOR, roleSlug, teamProblem, templates, withBriefs } from '../team'
@@ -81,6 +81,8 @@
 
   let box = $state<HTMLTextAreaElement>()
   let fileInput = $state<HTMLInputElement>()
+  let agentBtn = $state<HTMLButtonElement>()
+  let popStyle = $state('')
   let mentionPalEl = $state<HTMLDivElement>()
   let promptCursor = $state(0)
   let mentionIdx = $state(0)
@@ -97,10 +99,41 @@
   )
 
   const models = $derived(dev && kind ? modelsOf(dev.api, dev.url, kind) : [])
+  const loadingModels = $derived(dev && kind ? modelsLoading(dev.url, kind) : false)
   const choices = $derived(groupModels(models))
   const at = $derived(choiceOf(choices, model || undefined))
   const levels = $derived(at.choice?.efforts.length ? at.choice.efforts : (efforts[kind] ?? []))
   const modeList = $derived(modesFor(kind))
+
+  function placePopover() {
+    if (!agentBtn || typeof window === 'undefined') return
+    const r = agentBtn.getBoundingClientRect()
+    const w = Math.min(340, window.innerWidth - 20)
+    const left = Math.max(10, Math.min(r.left, window.innerWidth - w - 10))
+    const spaceBelow = window.innerHeight - r.bottom - 14
+    const spaceAbove = r.top - 14
+    if (spaceBelow >= 260 || spaceBelow >= spaceAbove) {
+      const top = Math.min(r.bottom + 6, window.innerHeight - 180)
+      const maxH = Math.max(180, window.innerHeight - top - 12)
+      popStyle = `top:${Math.round(top)}px;left:${Math.round(left)}px;width:${Math.round(w)}px;max-height:${Math.round(maxH)}px;`
+    } else {
+      const bottom = window.innerHeight - r.top + 6
+      const maxH = Math.max(180, r.top - 18)
+      popStyle = `bottom:${Math.round(bottom)}px;left:${Math.round(left)}px;width:${Math.round(w)}px;max-height:${Math.round(maxH)}px;`
+    }
+  }
+
+  $effect(() => {
+    if (!agentPopover) return
+    placePopover()
+    const sync = () => placePopover()
+    window.addEventListener('resize', sync)
+    window.addEventListener('scroll', sync, true)
+    return () => {
+      window.removeEventListener('resize', sync)
+      window.removeEventListener('scroll', sync, true)
+    }
+  })
 
   $effect(() => {
     if (effort && (at.fixed || !(efforts[kind] ?? []).includes(effort))) effort = ''
@@ -244,15 +277,22 @@
     permMode = ''
   }
 
-  function pickModel(e: Event & { currentTarget: HTMLSelectElement }) {
-    const c = choices.find((x) => x.key === e.currentTarget.value)
-    model = c ? (idFor(c, at.fixed ?? (effort || undefined)) ?? '') : ''
+  function selectModelKey(key: string) {
+    if (!key) {
+      model = ''
+      return
+    }
+    const c = choices.find((x) => x.key === key)
+    model = c ? (idFor(c, at.fixed ?? (effort || undefined)) ?? '') : key
     if (c?.efforts.length) effort = ''
   }
 
-  function pickEffort(e: Event & { currentTarget: HTMLSelectElement }) {
-    if (at.fixed && at.choice) model = idFor(at.choice, e.currentTarget.value) ?? ''
-    else effort = e.currentTarget.value
+  function selectEffortValue(lv: string) {
+    if (at.fixed && at.choice) {
+      if (lv) model = idFor(at.choice, lv) ?? model
+    } else {
+      effort = lv
+    }
   }
 
   function applyBlueprint(bpId: string) {
@@ -492,7 +532,7 @@
         ;({ session } = await dev.api.createSession({
           project: projectID,
           agent: effKind,
-          model: effKind === 'shell' || effKind === 'opencode' ? undefined : effModel || undefined,
+          model: effKind === 'shell' ? undefined : effModel || undefined,
           effort: effKind === 'shell' || effKind === 'opencode' ? undefined : effEffort || undefined,
           mode: effMode,
           worktree: wt,
@@ -626,6 +666,7 @@
 
       <div class="agent-wrap">
         <button
+          bind:this={agentBtn}
           type="button"
           class="ctl agent-btn"
           class:on={agentPopover}
@@ -637,80 +678,6 @@
           <span class="agent-lbl">{agentSummary}</span>
           <Icon name="chevron-down" size={12} />
         </button>
-
-        {#if agentPopover && dev}
-          <div class="popover surface" role="dialog" aria-label="Agent and model">
-            <div class="pop-row">
-              <span class="pop-lbl">Agent</span>
-              <div class="pop-kinds">
-                {#each available as k (k)}
-                  <button
-                    type="button"
-                    class="ctl"
-                    class:on={kind === k}
-                    onclick={() => pickKind(k)}
-                  >
-                    <AgentIcon kind={k} size={13} />
-                    <span>{kindLabel[k] ?? k}</span>
-                  </button>
-                {/each}
-              </div>
-            </div>
-
-            {#if kind && kind !== 'shell' && kind !== 'opencode'}
-              {#if kind === 'codex'}
-                <label class="pop-field">
-                  <span class="pop-lbl">Model</span>
-                  <input class="field" placeholder="Default (e.g. gpt-5-codex)" bind:value={model} />
-                </label>
-              {:else if choices.length}
-                <label class="pop-field">
-                  <span class="pop-lbl">Model</span>
-                  <select class="field" value={at.choice?.key ?? model} onchange={pickModel}>
-                    <option value="">Default</option>
-                    {#each choices as c (c.key)}
-                      <option value={c.key}>{c.name}</option>
-                    {/each}
-                  </select>
-                </label>
-              {/if}
-
-              {#if levels.length}
-                <label class="pop-field">
-                  <span class="pop-lbl">Effort</span>
-                  <select class="field" value={at.fixed ?? effort} onchange={pickEffort}>
-                    {#if !at.fixed}<option value="">Default</option>{/if}
-                    {#each levels as lv (lv)}
-                      <option value={lv}>{lv}</option>
-                    {/each}
-                  </select>
-                </label>
-              {/if}
-
-              {#if modeList.length}
-                <label class="pop-field">
-                  <span class="pop-lbl">Permissions</span>
-                  <select class="field" bind:value={permMode}>
-                    {#each modeList as md (md.id)}
-                      <option value={md.id}>{md.name}</option>
-                    {/each}
-                  </select>
-                </label>
-              {/if}
-            {/if}
-
-            {#if isGit && kind !== 'shell'}
-              <label class="pop-chk">
-                <input type="checkbox" bind:checked={useWorktree} />
-                <span>Start in isolated git worktree</span>
-              </label>
-            {/if}
-
-            <div class="pop-foot">
-              <button type="button" class="ctl" onclick={() => (agentPopover = false)}>Done</button>
-            </div>
-          </div>
-        {/if}
       </div>
 
       <button
@@ -940,6 +907,127 @@
   </footer>
 </div>
 
+{#if agentPopover && dev}
+  <div class="pop-scrim" role="presentation" onclick={() => (agentPopover = false)}></div>
+  <div class="popover surface scroll" style={popStyle} role="dialog" aria-label="Agent and model">
+    <div class="pop-row">
+      <span class="pop-lbl">Agent</span>
+      <div class="pop-kinds">
+        {#each available as k (k)}
+          <button
+            type="button"
+            class="ctl"
+            class:on={kind === k}
+            onclick={() => pickKind(k)}
+          >
+            <AgentIcon kind={k} size={13} />
+            <span>{kindLabel[k] ?? k}</span>
+          </button>
+        {/each}
+      </div>
+    </div>
+
+    {#if kind && kind !== 'shell'}
+      <div class="pop-row">
+        <span class="pop-lbl">Model</span>
+        {#if kind === 'codex'}
+          <input class="field" placeholder="Default (e.g. gpt-5-codex)" bind:value={model} />
+        {:else if loadingModels && !choices.length}
+          <span class="muted small">Detecting models…</span>
+        {:else if choices.length}
+          <div class="model-list" role="listbox" aria-label="Available models">
+            <button
+              type="button"
+              class="model-opt"
+              class:sel={!model}
+              role="option"
+              aria-selected={!model}
+              onclick={() => selectModelKey('')}
+            >
+              <span>Default</span>
+              {#if !model}<Icon name="check" size={13} />{/if}
+            </button>
+            {#each choices as c (c.key)}
+              {@const selected = at.choice?.key === c.key}
+              <button
+                type="button"
+                class="model-opt"
+                class:sel={selected}
+                role="option"
+                aria-selected={selected}
+                onclick={() => selectModelKey(c.key)}
+              >
+                <span class="model-name">{c.name}</span>
+                {#if selected}<Icon name="check" size={13} />{/if}
+              </button>
+            {/each}
+          </div>
+        {:else}
+          <span class="muted small">Uses {kindLabel[kind] ?? kind}'s default model.</span>
+        {/if}
+      </div>
+
+      {#if levels.length}
+        <div class="pop-row">
+          <span class="pop-lbl">Effort</span>
+          <div class="pop-kinds">
+            {#if !at.fixed}
+              <button
+                type="button"
+                class="ctl compact"
+                class:on={!effort}
+                onclick={() => selectEffortValue('')}
+              >
+                Default
+              </button>
+            {/if}
+            {#each levels as lv (lv)}
+              {@const curEff = at.fixed ?? effort}
+              <button
+                type="button"
+                class="ctl compact"
+                class:on={curEff === lv}
+                onclick={() => selectEffortValue(lv)}
+              >
+                {lv}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+
+      {#if modeList.length}
+        <div class="pop-row">
+          <span class="pop-lbl">Permissions</span>
+          <div class="pop-kinds">
+            {#each modeList as md (md.id)}
+              <button
+                type="button"
+                class="ctl compact"
+                class:on={permMode === md.id}
+                onclick={() => (permMode = md.id)}
+              >
+                {md.name}
+              </button>
+            {/each}
+          </div>
+        </div>
+      {/if}
+    {/if}
+
+    {#if isGit && kind !== 'shell'}
+      <label class="pop-chk">
+        <input type="checkbox" bind:checked={useWorktree} />
+        <span>Start in isolated git worktree</span>
+      </label>
+    {/if}
+
+    <div class="pop-foot">
+      <button type="button" class="ctl" onclick={() => (agentPopover = false)}>Done</button>
+    </div>
+  </div>
+{/if}
+
 {#if newProject && dev}
   <ProjectDialog {dev} onclose={() => (newProject = false)} ondone={projectMade} />
 {/if}
@@ -1056,23 +1144,24 @@
   .factory-btn {
     margin-left: auto;
   }
+  .pop-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: calc(var(--z-sheet, 120) + 4);
+  }
   .popover {
-    position: absolute;
-    top: calc(100% + 6px);
-    left: 0;
+    position: fixed;
     z-index: calc(var(--z-sheet, 120) + 5);
-    width: min(300px, calc(100vw - 48px));
     padding: 12px;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    box-shadow: 0 10px 26px #00000024;
+    gap: 12px;
+    box-shadow: 0 12px 30px #0000002e;
   }
-  .pop-row,
-  .pop-field {
+  .pop-row {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 6px;
   }
   .pop-lbl {
     font-size: 11.5px;
@@ -1083,6 +1172,47 @@
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
+  }
+  .ctl.compact {
+    height: 28px;
+    padding: 0 9px;
+    font-size: 12px;
+  }
+  .model-list {
+    display: flex;
+    flex-direction: column;
+    max-height: 190px;
+    overflow-y: auto;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+    padding: 2px 0;
+  }
+  .model-opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    color: var(--fg-soft);
+    font-size: 12.5px;
+    text-align: left;
+  }
+  .model-opt:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .model-opt.sel {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .model-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .pop-chk {
     display: inline-flex;

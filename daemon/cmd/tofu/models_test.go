@@ -48,3 +48,19 @@ func TestAgyModelEfforts(t *testing.T) {
 		t.Fatalf("%+v", m)
 	}
 }
+
+func TestParseClaudeAndOpenCodeModels(t *testing.T) {
+	withFable := parseClaudeHelpModels("--model <model> Use an alias (e.g. 'fable', 'opus', or 'sonnet')")
+	if len(withFable) != 4 || withFable[1].ID != "fable" {
+		t.Fatalf("with fable: %+v", withFable)
+	}
+	standard := parseClaudeHelpModels("--model <model> Use an alias (e.g. 'opus' or 'sonnet')")
+	if len(standard) != 3 || standard[1].ID != "sonnet" {
+		t.Fatalf("standard: %+v", standard)
+	}
+
+	oc := parseOpenCodeModels("opencode/big-pickle\nanthropic/claude-sonnet-4-5\nnot a model\n../bad\nopencode/big-pickle\n")
+	if len(oc) != 2 || oc[0].ID != "opencode/big-pickle" || oc[0].Name != "big-pickle" || oc[1].Name != "anthropic/claude-sonnet-4-5" {
+		t.Fatalf("opencode models: %+v", oc)
+	}
+}

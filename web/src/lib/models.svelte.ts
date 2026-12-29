@@ -32,21 +32,36 @@ export function modesFor(kind: string): { id: string; name: string }[] {
 }
 
 const cache = $state<Record<string, Model[]>>({})
+const pending = $state<Record<string, boolean>>({})
 const asked = new Set<string>()
 
 /** The models a device offers for an agent kind; [] until they arrive. */
 export function modelsOf(api: Daemon, base: string, kind: string): Model[] {
   const key = `${base} ${kind}`
-  if (!asked.has(key) && kind !== 'shell') {
+  if (!asked.has(key) && kind && kind !== 'shell') {
     asked.add(key)
+    pending[key] = true
     api
       .models(kind)
       .then((ms) => {
         cache[key] = ms
+        // Do not permanently freeze an empty response (e.g. CLI slow on first boot).
+        if (ms.length === 0) {
+          setTimeout(() => asked.delete(key), 15_000)
+        }
       })
       .catch(() => asked.delete(key))
+      .finally(() => {
+        delete pending[key]
+      })
   }
   return cache[key] ?? []
+}
+
+/** True while GET /models/{kind} is in flight for this device and agent kind. */
+export function modelsLoading(base: string, kind: string): boolean {
+  if (!kind || kind === 'shell') return false
+  return !!pending[`${base} ${kind}`]
 }
 
 /** A model's name for a chip: its list name, else the id itself. */

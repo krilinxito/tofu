@@ -658,7 +658,7 @@
         ;({ session } = await dev.api.createSession({
           project: projectID,
           agent: effKind,
-          model: effKind === 'shell' || effKind === 'opencode' ? undefined : effModel || undefined,
+          model: effKind === 'shell' ? undefined : effModel || undefined,
           effort: effKind === 'shell' || effKind === 'opencode' ? undefined : effEffort || undefined,
           mode: effectiveMode,
           worktree: wt,
@@ -1094,7 +1094,7 @@
             </select>
 
             {#if preset === 'solo'}
-              {#if kind && kind !== 'shell' && kind !== 'opencode' && choices.length}
+              {#if kind && kind !== 'shell' && choices.length}
                 <select class="ctl" title="Model" value={at.choice?.key ?? model} onchange={pickModel}>
                   <option value="">Default model</option>
                   {#each choices as c (c.key)}

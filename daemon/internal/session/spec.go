@@ -15,7 +15,7 @@ import (
 // become the agents' own flags (--model, --effort, --mode / --permission-mode),
 // so they are checked strictly before reaching a command line (ADR 0031).
 var (
-	modelName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,79}$`)
+	modelName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,119}$`)
 	roleName   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,23}$`)
 	agentFlagRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	deviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
@@ -60,10 +60,10 @@ func checkSpec(kind, model, effort, mode string) error {
 	if kind == "shell" && model+effort+mode != "" {
 		return fmt.Errorf("%w: a shell has no model", errs.BadRequest)
 	}
-	if kind == "opencode" && model+effort+mode != "" {
-		return fmt.Errorf("%w: opencode selects its model inside the session", errs.BadRequest)
+	if kind == "opencode" && effort+mode != "" {
+		return fmt.Errorf("%w: opencode does not take effort or permission mode flags", errs.BadRequest)
 	}
-	if model != "" && !modelName.MatchString(model) {
+	if model != "" && (!modelName.MatchString(model) || strings.Contains(model, "..")) {
 		return fmt.Errorf("%w: %q is not a model name", errs.BadRequest, model)
 	}
 	if effort != "" && !slices.Contains(efforts[kind], effort) {
@@ -110,6 +110,9 @@ func specEffort(kind, model, effort string) string {
 // flags are the command-line flags for a model, effort and permission mode,
 // quoted for the shell the command runs in. An effort the model fixes isn't sent.
 func flags(kind, model, effort, mode string) string {
+	if kind == "opencode" {
+		return ""
+	}
 	effort = specEffort(kind, model, effort)
 	var b strings.Builder
 	for _, f := range [][2]string{{"--model", model}, {"--effort", effort}} {

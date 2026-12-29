@@ -37,14 +37,13 @@
   // Effort the agent doesn't take is dropped when the kind changes, and so
   // is one next to a model that fixes its own.
   $effect(() => {
-    if (model && kind === 'opencode') model = undefined
     if (effort && (at.fixed || !(efforts[kind] ?? []).includes(effort))) effort = undefined
     if (mode && !modeList.some((m) => m.id === mode)) mode = undefined
   })
 </script>
 
-{#if kind === 'opencode'}
-  <p class="muted hint">OpenCode runs in terminal view. Switch models inside it with <span class="mono">/models</span>.</p>
+{#if kind === 'opencode' && !choices.length}
+  <p class="muted hint">OpenCode uses its default model, or switch inside the session with <span class="mono">/models</span>.</p>
 {:else if kind === 'codex'}
   <div class="spec">
     <label>
