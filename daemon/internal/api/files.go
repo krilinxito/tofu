@@ -110,6 +110,32 @@ func (s *Server) uploadAttachment(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, map[string]string{"path": rel, "mention": "@" + rel})
 }
 
+// uploadProjectAttachment saves an attached image, audio, or document directly
+// into a registered project's .tofu/attachments/ folder before a session starts.
+func (s *Server) uploadProjectAttachment(w http.ResponseWriter, r *http.Request) {
+	p, err := s.Projects.Get(r.Context(), r.PathValue("p"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, files.MaxAttachment))
+	if err != nil {
+		var big *http.MaxBytesError
+		if errors.As(err, &big) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "too_large", "file is too large (25 MB max)")
+		} else {
+			writeErr(w, http.StatusBadRequest, "bad_request", "the file didn't arrive whole")
+		}
+		return
+	}
+	rel, err := files.SaveAttachment(p.Root, p.Root, r.URL.Query().Get("name"), body)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]string{"path": rel, "mention": "@" + rel})
+}
+
 func (s *Server) file(w http.ResponseWriter, r *http.Request) {
 	p, err := s.Projects.Get(r.Context(), r.PathValue("p"))
 	if err == nil {

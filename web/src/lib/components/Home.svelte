@@ -1,7 +1,17 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte'
   import { app } from '../state.svelte'
+  import { blueprintRunnable } from '../composer'
   import { homeMood } from '../mood'
+  import {
+    ACCEPT_ATTACHMENTS,
+    composeWithImages,
+    extractAttachments,
+    formatFileSize,
+    isSupportedAttachment,
+    MAX_ATTACHMENT_BYTES,
+    shouldInterceptAttachmentPaste,
+  } from '../images'
   import { pairError, parseLink } from '../pairing'
   import { kindLabel } from '../sessions'
   import { choiceOf, groupModels, idFor } from '../efforts'
@@ -24,6 +34,7 @@
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import CatLounge from './CatLounge.svelte'
+  import CliBanner from './CliBanner.svelte'
   import Icon from './Icon.svelte'
   import { inApp, onPhone } from '../native'
   import ScanButton from './ScanButton.svelte'
@@ -42,7 +53,6 @@
     effort?: string
     mode?: string
     worktree?: boolean
-    planFirst?: boolean
     factory?: boolean
     verifyCmd?: string
     quietNight?: boolean
@@ -70,7 +80,6 @@
   let effort = $state(saved.effort ?? '')
   let mode = $state(saved.mode ?? '')
   let useWorktree = $state(!!saved.worktree)
-  let planFirst = $state(!!saved.planFirst)
   let factoryOn = $state(!!saved.factory)
   let factoryMode = $state<'bypass' | 'auto' | 'accept-edits'>('bypass')
   let showOpts = $state(false)
@@ -79,6 +88,8 @@
   let claudeCap = $state(saved.claudeCap ?? 65)
   let agyCap = $state(saved.agyCap ?? 80)
   let prompt = $state('')
+  let stagedFiles = $state<File[]>([])
+  let dragOver = $state(false)
   let busy = $state(false)
   let startError = $state('')
   let projects = $state<Project[]>([])
@@ -88,6 +99,7 @@
   let homeMentionIdx = $state(0)
   let homeMentionDismissed = $state(false)
   let box: HTMLTextAreaElement | undefined = $state()
+  let fileInput: HTMLInputElement | undefined = $state()
   let mentionPalEl: HTMLDivElement | undefined = $state()
 
   const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
@@ -116,15 +128,15 @@
   const dev = $derived(app.dev(deviceURL) ?? app.devices.find((d) => d.online !== false) ?? app.devices[0])
   const available = $derived(dev?.info?.agents ?? [])
   const hasSquadAgents = $derived(available.includes('claude') && available.includes('agy'))
+  const runnableBlueprints = $derived(
+    blueprints.filter((bp) => blueprintRunnable(bp, available, dev?.info?.name ?? dev?.name, dev?.info?.tags)),
+  )
   const selectedProject = $derived(projects.find((p) => p.id === projectID))
   const isGit = $derived(selectedProject ? selectedProject.vcs === 'git' : false)
   const hasCustomOpts = $derived(
     factoryOn
       ? !!(verifyCmd.trim() || !quietNight || claudeCap !== 65 || agyCap !== 80 || (preset === 'solo' && effort))
-      : !!(
-          (preset === 'solo' && (effort || mode || (isGit && useWorktree))) ||
-          (preset !== 'solo' && planFirst)
-        ),
+      : !!(preset === 'solo' && (effort || mode || (isGit && useWorktree))),
   )
 
   $effect(() => {
@@ -311,6 +323,7 @@
         kind = a.includes('claude') ? 'claude' : a[0]
       }
       if ((preset === 'design-code' || preset === 'claude-neon-helium') && !hasSquadAgents) preset = 'solo'
+      if (preset.startsWith('bp:') && !runnableBlueprints.some((b) => `bp:${b.id}` === preset)) preset = 'solo'
     })
   })
 
@@ -338,7 +351,6 @@
         effort: effort || undefined,
         mode: mode || undefined,
         worktree: useWorktree || undefined,
-        planFirst: planFirst || undefined,
         factory: factoryOn || undefined,
         verifyCmd: verifyCmd || undefined,
         quietNight,
@@ -467,7 +479,7 @@
         device: dev.url,
         project: projectID,
         mode: 'orchestra',
-        team: { members: sq.members, plan_first: planFirst || undefined, blueprint: sq.blueprint },
+        team: { members: sq.members, blueprint: sq.blueprint },
       }
       app.sheet = 'new'
       return
@@ -508,11 +520,59 @@
     return lines.filter((x, i) => i > 0 || x).join('\n')
   }
 
+  function addFiles(list: File[]) {
+    const next = [...stagedFiles]
+    const seen = new Set(next.map((f) => `${f.name}:${f.size}`))
+    for (const f of list) {
+      if (!isSupportedAttachment(f)) {
+        startError = `Unsupported file type: ${f.name}`
+        continue
+      }
+      if (f.size > MAX_ATTACHMENT_BYTES) {
+        startError = `${f.name} is larger than 25 MB.`
+        continue
+      }
+      const key = `${f.name}:${f.size}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        next.push(f)
+      }
+    }
+    stagedFiles = next
+  }
+
+  function removeFile(idx: number) {
+    stagedFiles = stagedFiles.filter((_, i) => i !== idx)
+  }
+
+  function onPaste(e: ClipboardEvent) {
+    if (!shouldInterceptAttachmentPaste(e.clipboardData)) return
+    e.preventDefault()
+    addFiles(extractAttachments(e.clipboardData))
+  }
+
+  function onDrop(e: DragEvent) {
+    dragOver = false
+    if (!e.dataTransfer) return
+    const files = extractAttachments(e.dataTransfer)
+    if (files.length > 0) {
+      e.preventDefault()
+      addFiles(files)
+    }
+  }
+
   async function quickStart() {
     if (!dev || !projectID || busy || dev.online === false) return
     busy = true
     startError = ''
     try {
+      const uploadedMentions: string[] = []
+      for (const f of stagedFiles) {
+        const res = await dev.api.uploadProjectAttachment(projectID, f)
+        uploadedMentions.push(res.mention)
+      }
+      const composedPrompt = composeWithImages(prompt, uploadedMentions)
+
       // Persist any `@... guárdalo como rol <slug>` roles into .tofu/roles/<slug>.md first.
       const toSave = resolvedMentions.filter((m) => m.saveAsRole)
       for (const m of toSave) {
@@ -561,12 +621,11 @@
           {
             members: teamMembers,
             claude_auto: factory ? true : undefined,
-            plan_first: factory ? false : planFirst || undefined,
             blueprint: 'blueprint' in sq && typeof sq.blueprint === 'string' ? sq.blueprint : undefined,
           },
           isGit,
         )
-        const goal = factoryDirective(prompt, factory)
+        const goal = factoryDirective(composedPrompt, factory)
         ;({ session } = await dev.api.createSession({
           project: projectID,
           team,
@@ -595,7 +654,7 @@
           effKind === 'claude' || effKind === 'agy' || effKind === 'codex'
             ? soloHit?.mode || (factory ? soloFactoryMode : effKind === kind ? mode : '') || undefined
             : undefined
-        const taskText = effKind === 'shell' ? undefined : factoryDirective(prompt, factory) || undefined
+        const taskText = effKind === 'shell' ? undefined : factoryDirective(composedPrompt, factory) || undefined
         ;({ session } = await dev.api.createSession({
           project: projectID,
           agent: effKind,
@@ -608,6 +667,7 @@
         }))
       }
       prompt = ''
+      stagedFiles = []
       mentionOverrides = {}
       editingMention = ''
       await app.refreshDev(dev)
@@ -713,6 +773,8 @@
         ontogglenight={() => (factoryOn = !factoryOn)}
       />
 
+      <CliBanner {dev} />
+
       <!-- Axis 1: Clear 2-mode switch — Co-Pilot (with you) vs Factory (overnight) -->
       <div class="mode-row">
         <div class="seg" role="tablist" aria-label="Workflow mode">
@@ -748,7 +810,18 @@
       </div>
 
       <!-- Axis 2: Single uncluttered composer -->
-      <form class="composer" class:factory={factoryOn} onsubmit={(e) => (e.preventDefault(), quickStart())}>
+      <form
+        class="composer"
+        class:factory={factoryOn}
+        class:drag={dragOver}
+        onsubmit={(e) => (e.preventDefault(), quickStart())}
+        ondragover={(e) => {
+          e.preventDefault()
+          dragOver = true
+        }}
+        ondragleave={() => (dragOver = false)}
+        ondrop={onDrop}
+      >
         {#if homeMentionSpan && homeMentionMatches.length}
           <div bind:this={mentionPalEl} class="mention-pal surface" role="listbox" aria-label="Mention agents or roles">
             <div class="mp-head">
@@ -778,14 +851,29 @@
           placeholder={factoryOn
             ? 'Describe the batch to run overnight…'
             : preset === 'solo'
-              ? 'What are we working on?'
+              ? 'Describe what you want to build, plan, or delegate…'
               : 'Describe the goal for the squad…'}
           disabled={busy || !dev || dev.online === false}
           onkeydown={onPromptKey}
           oninput={onHomeInput}
           onclick={onHomeCursor}
           onkeyup={onHomeCursor}
+          onpaste={onPaste}
         ></textarea>
+        {#if stagedFiles.length > 0}
+          <div class="files-strip">
+            {#each stagedFiles as f, idx (`${f.name}-${idx}`)}
+              <span class="file-item">
+                <Icon name="paperclip" size={12} />
+                <span class="file-name">{f.name}</span>
+                <span class="muted small mono">{formatFileSize(f.size)}</span>
+                <button type="button" class="file-rm" title="Remove attachment" onclick={() => removeFile(idx)}>
+                  <Icon name="x" size={12} />
+                </button>
+              </span>
+            {/each}
+          </div>
+        {/if}
         {#if resolvedMentions.length > 0}
           <div class="mention-strip">
             <span class="ms-lbl">{resolvedMentions.length >= 2 ? 'Squad' : 'Target'}</span>
@@ -962,16 +1050,6 @@
                       <Icon name="git-branch" size={12} />Worktree
                     </button>
                   {/if}
-                {:else}
-                  <button
-                    type="button"
-                    class="ctl toggle"
-                    class:on={planFirst}
-                    title="Lead aligns on the plan with you before delegating"
-                    onclick={() => (planFirst = !planFirst)}
-                  >
-                    <Icon name="list-checks" size={12} />Plan first
-                  </button>
                 {/if}
                 <button type="button" class="ctl opt-link" onclick={openCustom}>Advanced…</button>
               </div>
@@ -991,23 +1069,27 @@
               {/if}
             </select>
 
-            <!-- Unified Who selector: Solo agents + Squads & Blueprints -->
+            <!-- Unified Who selector: Solo agents + Squads & Blueprints (installed CLIs only) -->
             <select class="ctl strong" title="Agent or squad" value={whoValue} onchange={pickWho}>
-              <optgroup label="Solo">
-                {#each available as k (k)}
-                  <option value={`solo:${k}`}>{kindLabel[k] ?? k}</option>
-                {/each}
-              </optgroup>
-              {#if hasSquadAgents || blueprints.length > 0}
+              {#if hasSquadAgents || runnableBlueprints.length > 0}
+                <optgroup label="Solo">
+                  {#each available as k (k)}
+                    <option value={`solo:${k}`}>{kindLabel[k] ?? k}</option>
+                  {/each}
+                </optgroup>
                 <optgroup label="Squads">
                   {#if hasSquadAgents}
                     <option value="claude-neon-helium">Claude + Neon + Helium ×3</option>
                     <option value="design-code">Design + Code</option>
                   {/if}
-                  {#each blueprints as bp (bp.id)}
+                  {#each runnableBlueprints as bp (bp.id)}
                     <option value={`bp:${bp.id}`}>{bp.name}</option>
                   {/each}
                 </optgroup>
+              {:else}
+                {#each available as k (k)}
+                  <option value={`solo:${k}`}>{kindLabel[k] ?? k}</option>
+                {/each}
               {/if}
             </select>
 
@@ -1046,6 +1128,29 @@
               </select>
             {/if}
           </div>
+
+          <input
+            bind:this={fileInput}
+            type="file"
+            accept={ACCEPT_ATTACHMENTS}
+            multiple
+            hidden
+            onchange={(e) => {
+              const list = Array.from(e.currentTarget.files ?? [])
+              if (list.length) addFiles(list)
+              e.currentTarget.value = ''
+            }}
+          />
+          <button
+            type="button"
+            class="ctl icon-only"
+            title="Attach images, audio, or files"
+            aria-label="Attach files"
+            disabled={busy || !projectID || !dev || dev.online === false}
+            onclick={() => fileInput?.click()}
+          >
+            <Icon name="paperclip" size={14} />
+          </button>
 
           <button
             type="button"
@@ -1185,6 +1290,42 @@
   }
   .composer.factory {
     border-color: color-mix(in srgb, var(--blue) 45%, var(--line));
+  }
+  .composer.drag {
+    border-color: var(--ink);
+    background: var(--bg-hover);
+  }
+  .files-strip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 14px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .file-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--fg);
+  }
+  .file-name {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .file-rm {
+    display: inline-flex;
+    padding: 2px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .file-rm:hover {
+    color: var(--fg);
   }
   .composer textarea {
     width: 100%;

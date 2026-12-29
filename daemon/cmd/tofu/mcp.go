@@ -42,6 +42,45 @@ type rpcErr struct {
 
 var mcpTools = []map[string]any{
 	{
+		"name":        "workspace_info",
+		"description": "Environment truth: mode, project, self, installed_agents, models, skills, roles.",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+	},
+	{
+		"name":        "team_compose",
+		"description": "Propose custom team roles (or add roles) with skills & instructions; user confirms.",
+		"inputSchema": map[string]any{
+			"type":     "object",
+			"required": []string{"roles"},
+			"properties": map[string]any{
+				"name":             map[string]any{"type": "string"},
+				"reason":           map[string]any{"type": "string"},
+				"max_review_loops": map[string]any{"type": "integer"},
+				"roles": map[string]any{
+					"type": "array",
+					"items": map[string]any{
+						"type":     "object",
+						"required": []string{"role"},
+						"properties": map[string]any{
+							"role":         map[string]any{"type": "string"},
+							"kind":         map[string]any{"type": "string"},
+							"model":        map[string]any{"type": "string"},
+							"effort":       map[string]any{"type": "string"},
+							"mode":         map[string]any{"type": "string"},
+							"device":       map[string]any{"type": "string"},
+							"owns":         map[string]any{"type": "string"},
+							"worktree":     map[string]any{"type": "boolean"},
+							"skills":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+							"fresh":        map[string]any{"type": "boolean"},
+							"note":         map[string]any{"type": "string"},
+							"instructions": map[string]any{"type": "string"},
+						},
+					},
+				},
+			},
+		},
+	},
+	{
 		"name":        "mem_search",
 		"description": "Search project memory (compact index).",
 		"inputSchema": map[string]any{
@@ -275,6 +314,60 @@ func serveMCP(in io.Reader, out io.Writer, call func(name string, args json.RawM
 
 func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) {
 	switch name {
+	case "workspace_info":
+		var info map[string]any
+		if err := t.do("GET", "/internal/workspace", nil, &info); err != nil {
+			return err.Error(), true
+		}
+		b, err := json.MarshalIndent(info, "", "  ")
+		if err != nil {
+			return err.Error(), true
+		}
+		return string(b), false
+
+	case "team_compose":
+		var p struct {
+			Name           string                `json:"name"`
+			Reason         string                `json:"reason"`
+			Roles          []session.ComposeRole `json:"roles"`
+			MaxReviewLoops *int                  `json:"max_review_loops"`
+			Timeout        int                   `json:"timeout"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil || len(p.Roles) == 0 {
+			return "roles (non-empty array with role names) is required", true
+		}
+		secs := p.Timeout
+		if secs <= 0 {
+			secs = 300
+		}
+		if secs > 540 {
+			secs = 540
+		}
+		p.Timeout = secs
+		t.timeout = time.Duration(secs+30) * time.Second
+		var res session.StartTeamResult
+		if err := t.do("POST", "/internal/team/compose", p, &res); err != nil {
+			return err.Error(), true
+		}
+		switch res.State {
+		case session.TeamReqApproved:
+			var roles []string
+			for _, m := range res.Team.Members {
+				if m.Role != store.Orchestrator {
+					spec := m.Kind
+					if m.Model != "" {
+						spec += " " + m.Model
+					}
+					roles = append(roles, fmt.Sprintf("%s (%s)", m.Role, spec))
+				}
+			}
+			return fmt.Sprintf("Team approved and active (%s). You are now orchestrator. Roles: %s. Delegate with team_ask and collect with team_wait.", res.Blueprint, strings.Join(roles, ", ")), false
+		case session.TeamReqRefused:
+			return "The user declined the team proposal. Continue in your current mode.", false
+		default:
+			return "Team proposal was canceled or timed out before approval.", false
+		}
+
 	case "mem_search":
 		var p struct {
 			Query string `json:"query"`

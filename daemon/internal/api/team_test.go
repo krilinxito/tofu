@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/krilinxito/tofu/daemon/internal/integrate"
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
@@ -163,5 +164,124 @@ func TestTeamRoutes(t *testing.T) {
 	var resumedView session.View
 	if code := e.do(t, "POST", "/sessions/"+created.Session.ID+"/team/pause", map[string]any{"paused": false}, &resumedView); code != 200 || resumedView.Team == nil || resumedView.Team.Paused {
 		t.Fatalf("resume team: %d %+v", code, resumedView.Team)
+	}
+}
+
+func TestCLIStatusWorkspaceInfoAndComposeAPI(t *testing.T) {
+	e := newEnv(t)
+	e.api.DeviceAgents = func() []string { return []string{"claude", "shell"} }
+	e.api.Models = func(_ context.Context, kind string) ([]Model, error) {
+		if kind == "claude" {
+			return []Model{{ID: "opus", Name: "Opus"}, {ID: "sonnet", Name: "Sonnet"}}, nil
+		}
+		return nil, nil
+	}
+	connected := false
+	e.api.CLIStatus = func(_ context.Context, _ bool) []integrate.CLIStatus {
+		return []integrate.CLIStatus{{
+			Agent: "claude", Installed: true, BinaryPath: "/bin/claude", Version: "2.1.348",
+			HooksSupported: true, HooksConnected: connected, MCPConnected: connected,
+		}}
+	}
+	e.api.CLIConnect = func(_ context.Context, agents []string) []integrate.CLIStatus {
+		connected = true
+		return []integrate.CLIStatus{{
+			Agent: "claude", Installed: true, BinaryPath: "/bin/claude", Version: "2.1.348",
+			HooksSupported: true, HooksConnected: true, MCPConnected: true,
+		}}
+	}
+
+	// GET /api/v1/device reflects dynamic installed agents only.
+	var dev DeviceInfo
+	if code := e.do(t, "GET", "/device", nil, &dev); code != 200 || len(dev.Agents) != 2 || dev.Agents[0] != "claude" {
+		t.Fatalf("device: %d %+v", code, dev)
+	}
+
+	// GET /api/v1/cli/status and POST /api/v1/cli/connect.
+	var cliRes struct{ Agents []integrate.CLIStatus }
+	if code := e.do(t, "GET", "/cli/status", nil, &cliRes); code != 200 || len(cliRes.Agents) != 1 || cliRes.Agents[0].HooksConnected {
+		t.Fatalf("cli status before: %d %+v", code, cliRes)
+	}
+	if code := e.do(t, "POST", "/cli/connect", map[string]any{"agent": "claude"}, &cliRes); code != 200 || !cliRes.Agents[0].HooksConnected || !cliRes.Agents[0].MCPConnected {
+		t.Fatalf("cli connect: %d %+v", code, cliRes)
+	}
+
+	// Start a Solo session and call GET /internal/workspace + POST /internal/team/compose.
+	var created struct{ Session session.View }
+	if code := e.do(t, "POST", "/sessions", map[string]any{"project": "scratch", "agent": "claude"}, &created); code != 201 {
+		t.Fatalf("create solo: %d", code)
+	}
+	solo := created.Session.Agents[0]
+	p, _ := e.fake.Get(solo.MuxSession)
+	key := p.Opts.Env["TOFU_TEAM_KEY"]
+
+	internal := func(method, path string, body any) (*http.Response, error) {
+		var rdr *bytes.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			rdr = bytes.NewReader(b)
+		} else {
+			rdr = bytes.NewReader(nil)
+		}
+		req, _ := http.NewRequest(method, e.srv.URL+path, rdr)
+		req.Header.Set(HeaderAgent, solo.ID)
+		req.Header.Set(HeaderKey, key)
+		return http.DefaultClient.Do(req)
+	}
+
+	res, err := internal("GET", "/internal/workspace", nil)
+	if err != nil || res.StatusCode != 200 {
+		t.Fatalf("workspace: %v %d", err, res.StatusCode)
+	}
+	var ws WorkspaceInfo
+	json.NewDecoder(res.Body).Decode(&ws)
+	res.Body.Close()
+	if ws.Mode != "solo" || ws.Self.Kind != "claude" || len(ws.InstalledAgents) != 1 || ws.InstalledAgents[0].Kind != "claude" || len(ws.InstalledAgents[0].Models) != 2 {
+		t.Fatalf("unexpected workspace_info: %+v", ws)
+	}
+
+	// Compose a team and approve via /api/v1/sessions/{s}/team/approve.
+	composeDone := make(chan int, 1)
+	go func() {
+		r2, err := internal("POST", "/internal/team/compose", map[string]any{
+			"name":    "Solo Upgrade",
+			"reason":  "Delegate backend",
+			"timeout": 5,
+			"roles": []map[string]any{{
+				"role":         "backend",
+				"kind":         "claude",
+				"model":        "sonnet",
+				"instructions": "Write clean Go tests.",
+			}},
+		})
+		if err != nil {
+			composeDone <- 0
+			return
+		}
+		r2.Body.Close()
+		composeDone <- r2.StatusCode
+	}()
+
+	var cur session.View
+	for range 100 {
+		if code := e.do(t, "GET", "/sessions/"+created.Session.ID, nil, &cur); code == 200 && cur.TeamRequest != nil {
+			break
+		}
+		// poll briefly for goroutine
+		<-func() <-chan struct{} {
+			ch := make(chan struct{})
+			go func() { close(ch) }()
+			return ch
+		}()
+	}
+	if cur.TeamRequest == nil {
+		t.Fatal("pending compose team_request did not appear")
+	}
+	var approved session.View
+	if code := e.do(t, "POST", "/sessions/"+created.Session.ID+"/team/approve", map[string]any{"approve": true}, &approved); code != 200 || approved.Team == nil {
+		t.Fatalf("approve compose: %d %+v", code, approved)
+	}
+	if status := <-composeDone; status != 200 {
+		t.Fatalf("compose HTTP status = %d, want 200", status)
 	}
 }

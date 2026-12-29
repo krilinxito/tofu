@@ -226,7 +226,7 @@ func (r *Registry) pickRelayCandidateLocked(ctx context.Context, x store.Session
 		if cand.Kind == "" || cand.Kind == "shell" {
 			continue
 		}
-		if _, installed := r.d.Commands[cand.Kind]; !installed {
+		if _, installed := r.commandFor(cand.Kind); !installed {
 			continue
 		}
 		if err := checkSpec(cand.Kind, cand.Model, cand.Effort, cand.Mode); err != nil {

@@ -1,128 +1,232 @@
 <script lang="ts">
-  import Loading from './Loading.svelte'
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { app, type Dev } from '../state.svelte'
+  import { blueprintRunnable } from '../composer'
+  import { choiceOf, groupModels, idFor } from '../efforts'
+  import {
+    ACCEPT_ATTACHMENTS,
+    composeWithImages,
+    extractAttachments,
+    formatFileSize,
+    isSupportedAttachment,
+    MAX_ATTACHMENT_BYTES,
+    shouldInterceptAttachmentPaste,
+  } from '../images'
+  import {
+    activeMention,
+    buildAgentMentions,
+    extractAllMentions,
+    filterAgentMentions,
+    formatMentionSpec,
+    insertMention,
+    type AgentMentionOption,
+    type ParsedMention,
+  } from '../mentions'
+  import { efforts, modelsOf, modesFor } from '../models.svelte'
+  import { allRolePresets } from '../roles'
   import { kindLabel } from '../sessions'
-  import type { FactoryConfig, Member, Project } from '../types'
-  import { brief, fromTemplate, teamProblem, templates, withBriefs } from '../team'
+  import { brief, fromTemplate, ORCHESTRATOR, roleSlug, teamProblem, templates, withBriefs } from '../team'
+  import type { Blueprint, FactoryConfig, Member, Project, RoleFile } from '../types'
   import AgentIcon from './AgentIcon.svelte'
-  import AgentSpec from './AgentSpec.svelte'
-  import DeviceResources from './DeviceResources.svelte'
   import Icon from './Icon.svelte'
+  import Loading from './Loading.svelte'
   import ProjectDialog from './ProjectDialog.svelte'
   import TeamEditor from './TeamEditor.svelte'
-  import type { IconName } from '../icons'
 
-  // New session: device → project → solo (agents with their model and
-  // effort) or orchestra (an org chart) → title (DESIGN §13.1). The session
-  // runs on the chosen device; any paired client can open it.
+  // Chat-First New Session modal (v0.32.0, ADR 0040):
+  // Single compact top row (Project + New, Device if >1, installed Agent & Model
+  // popover, Night/Factory toggle), hero natural-language composer with file
+  // attachments and installed-only @mentions, primary Start button, and a
+  // discreet collapsed Advanced / Blueprints disclosure.
 
-  // Opened from a project's + in the sidebar, or cloned from an existing session.
   const preset = untrack(() => app.newIn)
+  const initialOrchestra = preset?.mode === 'orchestra' && !!preset?.team
+
   let deviceURL = $state(
     (preset && app.dev(preset.device)?.url) || (app.devices.find((d) => d.online)?.url ?? app.devices[0]?.url ?? ''),
   )
   let projectID = $state('')
-  let kinds = $state<string[]>(preset?.agents?.map((a) => a.kind) ?? [])
-  type Spec = { model: string; effort: string; mode: string }
-  let specs = $state<Record<string, Spec>>(
-    Object.fromEntries((preset?.agents ?? []).map((a) => [a.kind, { model: a.model ?? '', effort: a.effort ?? '', mode: '' }])),
-  )
-  let mode = $state<'solo' | 'orchestra'>(preset?.mode ?? 'solo')
+  let kind = $state(preset?.agents?.[0]?.kind ?? '')
+  let model = $state(preset?.agents?.[0]?.model ?? '')
+  let effort = $state(preset?.agents?.[0]?.effort ?? '')
+  let permMode = $state('')
+  let useWorktree = $state(false)
+
   let factoryOn = $state(false)
   let factoryMode = $state<'bypass' | 'auto' | 'accept-edits'>('bypass')
   let verifyCmd = $state('')
   let quietNight = $state(true)
   let claudeCap = $state(65)
   let agyCap = $state(80)
-  let task = $state('')
-  const defaultTpl = templates.find((t) => t.id === 'design-code') ?? templates[0]
-  let members = $state<Member[]>(preset?.team ? preset.team.members.map((m) => ({ ...m })) : fromTemplate(defaultTpl))
-  let userPickedTeam = !!preset?.team
+
+  let prompt = $state('')
+  let stagedFiles = $state<File[]>([])
+  let dragOver = $state(false)
+
+  // Popover & discreet Advanced / Blueprints disclosure
+  let agentPopover = $state(false)
+  let advancedOpen = $state(initialOrchestra)
+  let useCustomTeam = $state(initialOrchestra)
+  let selectedBlueprint = $state(preset?.team?.blueprint ?? '')
+  let members = $state<Member[]>(preset?.team ? preset.team.members.map((m) => ({ ...m })) : [])
   let claudeAuto = $state(!!preset?.team?.claude_auto)
-  let planFirst = $state(!!preset?.team?.plan_first)
-  let blueprint = $state(preset?.team?.blueprint ?? '')
   let maxReviewLoops = $state<number | undefined>(preset?.team?.max_review_loops)
-  let showBrief = $state(false)
-  let title = $state('')
+
   let projects = $state<Project[] | null>(null)
+  let blueprints = $state<Blueprint[]>([])
+  let roleFiles = $state<RoleFile[]>([])
   let busy = $state(false)
   let error = $state('')
   let newProject = $state(false)
 
+  let box = $state<HTMLTextAreaElement>()
+  let fileInput = $state<HTMLInputElement>()
+  let mentionPalEl = $state<HTMLDivElement>()
+  let promptCursor = $state(0)
+  let mentionIdx = $state(0)
+  let mentionDismissed = $state(false)
+
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
   const dev = $derived(app.dev(deviceURL))
   const available = $derived(dev?.info?.agents ?? [])
   const selectedProject = $derived(projects?.find((p) => p.id === projectID))
-  const isGit = $derived(selectedProject ? selectedProject.vcs === 'git' : true)
-  const specOf = (k: string): Spec => specs[k] ?? { model: '', effort: '', mode: '' }
-  $effect(() => {
-    for (const k of kinds) if (!untrack(() => specs[k])) specs[k] = { model: '', effort: '', mode: '' }
-  })
-  // Local team roles must use an agent this device has; remote roles run on their target device.
-  const isLocalRole = (m: Member) => {
-    if (!m.device || !dev) return true
-    const t = m.device.toLowerCase()
-    if (dev.name?.toLowerCase() === t || dev.info?.name?.toLowerCase() === t) return true
-    return (dev.info?.tags ?? []).some((tag) => tag.toLowerCase() === t)
-  }
-  const missing = $derived(mode === 'orchestra' ? members.filter((m) => isLocalRole(m) && !available.includes(m.kind)).map((m) => m.kind) : [])
-  const problem = $derived(
-    mode === 'solo'
-      ? kinds.length
-        ? ''
-        : 'Pick an agent.'
-      : missing.length
-        ? `This device has no ${kindLabel[missing[0]] ?? missing[0]}.`
-        : !isGit && members.some((m) => m.worktree)
-          ? 'A role has “Own git worktree” enabled, which needs local git (initialize git or turn it off).'
-          : teamProblem(members),
-  )
-  // Each role's brief goes with the team: the daemon types it before the
-  // role's first task (ADR 0025).
-  const team = $derived(
-    withBriefs(
-      {
-        members,
-        claude_auto: claudeAuto || undefined,
-        plan_first: planFirst || undefined,
-        blueprint: blueprint || undefined,
-        max_review_loops: maxReviewLoops,
-      },
-      isGit,
-    ),
+  const isGit = $derived(selectedProject ? selectedProject.vcs === 'git' : false)
+
+  const runnableBlueprints = $derived(
+    blueprints.filter((bp) => blueprintRunnable(bp, available, dev?.info?.name ?? dev?.name, dev?.info?.tags)),
   )
 
+  const models = $derived(dev && kind ? modelsOf(dev.api, dev.url, kind) : [])
+  const choices = $derived(groupModels(models))
+  const at = $derived(choiceOf(choices, model || undefined))
+  const levels = $derived(at.choice?.efforts.length ? at.choice.efforts : (efforts[kind] ?? []))
+  const modeList = $derived(modesFor(kind))
+
+  $effect(() => {
+    if (effort && (at.fixed || !(efforts[kind] ?? []).includes(effort))) effort = ''
+    if (permMode && !modeList.some((x) => x.id === permMode)) permMode = ''
+  })
+
+  // Auto-focus hero textarea on open.
+  $effect(() => {
+    const el = box
+    if (el) {
+      tick().then(() => el.focus())
+    }
+  })
+
+  // Auto-grow textarea.
+  $effect(() => {
+    void prompt
+    if (!box) return
+    box.style.height = 'auto'
+    box.style.height = `${Math.max(112, Math.min(box.scrollHeight, 260))}px`
+  })
+
+  // Load projects and device blueprints when device changes.
   $effect(() => {
     const d = dev
     const online = d?.online
     void app.wake
     projects = null
+    blueprints = []
     error = ''
     if (!d || online === false) return
     untrack(() => app.loadProjects(d, true))
       .then((ps) => {
         if (dev !== d) return
-        // Archived projects are put away, unless this sheet was opened for one.
         projects = ps.filter((p) => !p.archived || (preset?.device === d.url && preset.project === p.id))
         projectID = defaultProject(d, projects)
       })
       .catch((e) => {
         if (dev === d) error = e instanceof Error ? e.message : String(e)
       })
+    d.api
+      .blueprints()
+      .then((bps) => {
+        if (dev === d) blueprints = bps
+      })
+      .catch(() => {})
   })
-  // Default agent: Claude Code if the device has it; default orchestra template
-  // falls back to templates[0] if device doesn't have both claude & agy.
+
+  // Load project roles for @mentions.
+  $effect(() => {
+    const d = dev
+    const p = projectID
+    if (!d || !p || d.online === false) {
+      roleFiles = []
+      return
+    }
+    let alive = true
+    d.api
+      .roles(p)
+      .then((list) => {
+        if (alive) roleFiles = list
+      })
+      .catch(() => {
+        if (alive) roleFiles = []
+      })
+    return () => {
+      alive = false
+    }
+  })
+
+  // Keep selected agent valid against actually installed CLIs.
   $effect(() => {
     const a = available
     untrack(() => {
-      const keep = kinds.filter((k) => a.includes(k))
-      if (!keep.length && a.length) kinds = [a.includes('claude') ? 'claude' : a[0]]
-      else if (keep.length !== kinds.length) kinds = keep
-      if (!userPickedTeam && a.length && !(a.includes('claude') && a.includes('agy'))) {
-        members = fromTemplate(templates[0])
-        userPickedTeam = true
+      if (!a.length) return
+      if (!kind || !a.includes(kind)) {
+        kind = a.includes('claude') ? 'claude' : a[0]
+        model = ''
+        effort = ''
+        permMode = ''
       }
     })
+  })
+
+  const mentions = $derived(
+    buildAgentMentions({
+      roleFiles,
+      presets: allRolePresets(),
+      availableKinds: available,
+    }),
+  )
+  const mentionSpan = $derived(!mentionDismissed ? activeMention(prompt, promptCursor) : null)
+  const mentionMatches = $derived(mentionSpan ? filterAgentMentions(mentions, mentionSpan.query, 6) : [])
+  const mentionedAgents = $derived(extractAllMentions(prompt, mentions))
+
+  $effect(() => {
+    void mentionIdx
+    void mentionMatches.length
+    mentionPalEl?.querySelector<HTMLElement>('.mp-row.sel')?.scrollIntoView({ block: 'nearest' })
+  })
+
+  const isLocalRole = (m: Member) => {
+    if (!m.device || !dev) return true
+    const t = m.device.toLowerCase()
+    if (dev.name?.toLowerCase() === t || dev.info?.name?.toLowerCase() === t) return true
+    return (dev.info?.tags ?? []).some((tag) => tag.toLowerCase() === t)
+  }
+
+  const teamMissing = $derived(
+    useCustomTeam ? members.filter((m) => isLocalRole(m) && !available.includes(m.kind)).map((m) => m.kind) : [],
+  )
+
+  const problem = $derived.by(() => {
+    if (useCustomTeam) {
+      if (teamMissing.length) return `This device has no ${kindLabel[teamMissing[0]] ?? teamMissing[0]}.`
+      if (!isGit && members.some((m) => m.worktree)) return 'Turn off worktree or initialize git first.'
+      return teamProblem(members)
+    }
+    if (!kind) return 'No installed agent available.'
+    return ''
+  })
+
+  const agentSummary = $derived.by(() => {
+    const base = kindLabel[kind] ?? (kind || 'Agent')
+    const spec = formatMentionSpec({ kind, model: model || undefined, effort: effort || undefined, mode: permMode || undefined })
+    return spec ? `${base} (${spec})` : base
   })
 
   function defaultProject(d: Dev, ps: Project[]): string {
@@ -132,62 +236,271 @@
     return ps.find((p) => p.id !== 'scratch')?.id ?? ps[0]?.id ?? ''
   }
 
-  function toggle(k: string) {
-    kinds = kinds.includes(k) ? kinds.filter((x) => x !== k) : [...kinds, k]
+  function pickKind(next: string) {
+    if (next === kind) return
+    kind = next
+    model = ''
+    effort = ''
+    permMode = ''
   }
 
-  function osIcon(d: Dev): IconName {
-    const tags = d.info?.tags ?? []
-    if (tags.includes('laptop') || d.info?.os === 'darwin') return 'laptop'
-    if (tags.includes('phone')) return 'smartphone'
-    return 'monitor'
+  function pickModel(e: Event & { currentTarget: HTMLSelectElement }) {
+    const c = choices.find((x) => x.key === e.currentTarget.value)
+    model = c ? (idFor(c, at.fixed ?? (effort || undefined)) ?? '') : ''
+    if (c?.efforts.length) effort = ''
+  }
+
+  function pickEffort(e: Event & { currentTarget: HTMLSelectElement }) {
+    if (at.fixed && at.choice) model = idFor(at.choice, e.currentTarget.value) ?? ''
+    else effort = e.currentTarget.value
+  }
+
+  function applyBlueprint(bpId: string) {
+    if (!bpId) {
+      useCustomTeam = false
+      selectedBlueprint = ''
+      members = []
+      return
+    }
+    const bp = runnableBlueprints.find((b) => b.id === bpId)
+    if (!bp) return
+    useCustomTeam = true
+    selectedBlueprint = bp.name
+    members = bp.team.members.map((m) => ({ ...m }))
+    claudeAuto = !!bp.team.claude_auto
+    maxReviewLoops = bp.team.max_review_loops
+  }
+
+  function enableManualTeam() {
+    if (useCustomTeam) {
+      useCustomTeam = false
+      selectedBlueprint = ''
+      return
+    }
+    useCustomTeam = true
+    if (members.length < 2) {
+      const hasBoth = available.includes('claude') && available.includes('agy')
+      const tpl = (hasBoth ? templates.find((t) => t.id === 'design-code') : null) ?? templates[0]
+      const base = fromTemplate(tpl)
+      const fallbackKind = available.includes('claude') ? 'claude' : (available.find((k) => k !== 'shell') ?? 'claude')
+      members = base.map((m) => ({
+        ...m,
+        kind: available.includes(m.kind) ? m.kind : fallbackKind,
+        model: available.includes(m.kind) ? m.model : undefined,
+      }))
+    }
+  }
+
+  function addFiles(list: File[]) {
+    const next = [...stagedFiles]
+    const seen = new Set(next.map((f) => `${f.name}:${f.size}`))
+    for (const f of list) {
+      if (!isSupportedAttachment(f)) {
+        error = `Unsupported file type: ${f.name}`
+        continue
+      }
+      if (f.size > MAX_ATTACHMENT_BYTES) {
+        error = `${f.name} is larger than 25 MB.`
+        continue
+      }
+      const key = `${f.name}:${f.size}`
+      if (!seen.has(key)) {
+        seen.add(key)
+        next.push(f)
+      }
+    }
+    stagedFiles = next
+  }
+
+  function removeFile(idx: number) {
+    stagedFiles = stagedFiles.filter((_, i) => i !== idx)
+  }
+
+  function onPaste(e: ClipboardEvent) {
+    if (!shouldInterceptAttachmentPaste(e.clipboardData)) return
+    e.preventDefault()
+    addFiles(extractAttachments(e.clipboardData))
+  }
+
+  function onDrop(e: DragEvent) {
+    dragOver = false
+    if (!e.dataTransfer) return
+    const files = extractAttachments(e.dataTransfer)
+    if (files.length > 0) {
+      e.preventDefault()
+      addFiles(files)
+    }
+  }
+
+  function onPromptInput() {
+    mentionDismissed = false
+    promptCursor = box?.selectionStart ?? prompt.length
+    mentionIdx = 0
+  }
+
+  function onPromptCursor(e?: Event) {
+    if (
+      e instanceof KeyboardEvent &&
+      (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Escape' || e.key === 'Enter' || e.key === 'Tab')
+    ) {
+      return
+    }
+    const next = box?.selectionStart ?? prompt.length
+    if (next !== promptCursor) {
+      mentionDismissed = false
+      promptCursor = next
+      mentionIdx = 0
+    }
+  }
+
+  async function pickMention(opt: AgentMentionOption) {
+    if (!mentionSpan) return
+    const res = insertMention(prompt, mentionSpan, opt.handle)
+    prompt = res.text
+    promptCursor = res.cursor
+    mentionDismissed = true
+    await tick()
+    if (box) {
+      box.focus()
+      box.selectionStart = box.selectionEnd = res.cursor
+    }
+  }
+
+  function membersFromMentions(list: ParsedMention[]): Member[] {
+    const used = new Set<string>([ORCHESTRATOR])
+    return list.map((opt, idx) => {
+      let role = ORCHESTRATOR
+      if (idx > 0) {
+        const base = roleSlug(opt.saveAsRole || opt.role || opt.handle) || `worker-${idx}`
+        role = base
+        let n = 2
+        while (used.has(role)) role = `${base}-${n++}`
+        used.add(role)
+      }
+      return {
+        role,
+        kind: opt.kind,
+        model: opt.model,
+        effort: opt.effort,
+        mode: opt.mode,
+        max: opt.max,
+        stop_pct: opt.stopPct,
+        owns: opt.owns,
+        skills: opt.skills,
+        worktree: idx > 0 && isGit ? opt.worktree : undefined,
+        fresh: idx > 0 ? opt.fresh : undefined,
+        native_agent: opt.native_agent,
+        note: opt.note || opt.detail,
+        context: opt.context,
+      }
+    })
+  }
+
+  function makeWorktreeSlug(text: string): string {
+    const clean = text
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 22)
+    const suffix = Math.random().toString(36).slice(2, 6)
+    return clean ? `${clean}-${suffix}` : `work-${suffix}`
+  }
+
+  function modeForFactory(k: string): string | undefined {
+    if (k === 'codex') return factoryMode === 'accept-edits' ? 'auto' : factoryMode
+    if (k === 'claude' || k === 'agy') return factoryMode
+    return undefined
+  }
+
+  function factoryDirective(base: string, fc?: FactoryConfig): string {
+    if (!fc?.enabled) return base
+    const lines = [
+      base.trim(),
+      '',
+      '[Factory mode: work autonomously on `.tofu/cards` via `tofu tasks ready` / `claim` / `done` (or `tofu mcp`), save key decisions to `tofu mem`, and call `tofu tasks block <id> "<reason>"` if verification fails 3 times rather than looping.]',
+    ]
+    if (fc.verify_cmd) lines.push(`[Verification gate: \`${fc.verify_cmd}\`]`)
+    return lines.filter((x, i) => i > 0 || x).join('\n')
   }
 
   async function start() {
-    if (!dev || !projectID || problem) return
+    if (!dev || !projectID || problem || busy || dev.online === false) return
     busy = true
     error = ''
     try {
+      const uploadedMentions: string[] = []
+      for (const f of stagedFiles) {
+        const res = await dev.api.uploadProjectAttachment(projectID, f)
+        uploadedMentions.push(res.mention)
+      }
+      const composedPrompt = composeWithImages(prompt, uploadedMentions)
+
       const factory: FactoryConfig | undefined = factoryOn
         ? {
             enabled: true,
             verify_cmd: verifyCmd.trim() || undefined,
+            max_attempts: 3,
             quiet_night: quietNight,
             claude_cap_pct: Math.max(0, Math.min(100, Number(claudeCap) || 0)) || undefined,
             agy_cap_pct: Math.max(0, Math.min(100, Number(agyCap) || 0)) || undefined,
           }
         : undefined
-      const modeForFactory = (k: string) =>
-        k === 'codex'
-          ? factoryMode === 'accept-edits'
-            ? 'auto'
-            : factoryMode
-          : k === 'claude' || k === 'agy'
-            ? factoryMode
-            : undefined
+
+      const mentionSquad = !useCustomTeam && mentionedAgents.length >= 2 ? membersFromMentions(mentionedAgents) : null
       let session
-      if (mode === 'orchestra') {
-        const effectiveTeam = factoryOn
-          ? {
-              ...team,
-              claude_auto: true,
-              members: team.members.map((m) => ({
-                ...m,
-                mode: modeForFactory(m.kind) ?? m.mode,
-              })),
-            }
-          : team
-        ;({ session } = await dev.api.createSession({ project: projectID, title: title.trim(), team: effectiveTeam, task: brief(task, effectiveTeam, isGit), factory }))
+
+      if (useCustomTeam || mentionSquad) {
+        const rawMembers = useCustomTeam ? members : mentionSquad!
+        const effectiveMembers = factoryOn
+          ? rawMembers.map((m) => ({
+              ...m,
+              mode: m.mode || modeForFactory(m.kind),
+            }))
+          : rawMembers
+        const effectiveTeam = withBriefs(
+          {
+            members: effectiveMembers,
+            claude_auto: factoryOn || claudeAuto || undefined,
+            blueprint: selectedBlueprint || undefined,
+            max_review_loops: maxReviewLoops,
+          },
+          isGit,
+        )
+        const goal = factoryDirective(composedPrompt, factory)
+        ;({ session } = await dev.api.createSession({
+          project: projectID,
+          team: effectiveTeam,
+          task: brief(goal, effectiveTeam, isGit),
+          factory,
+        }))
       } else {
-        const [first, ...rest] = kinds
-        const s = (k: string) => ({
-          model: specOf(k).model || undefined,
-          effort: specOf(k).effort || undefined,
-          mode: factoryOn ? (modeForFactory(k) ?? (specOf(k).mode || undefined)) : specOf(k).mode || undefined,
-        })
-        ;({ session } = await dev.api.createSession({ project: projectID, title: title.trim(), agent: first, ...s(first), task: task.trim() || undefined, factory }))
-        for (const k of rest) await dev.api.addAgent(session.id, { kind: k, ...s(k) })
+        const soloHit = mentionedAgents.length === 1 ? mentionedAgents[0] : null
+        const effKind = soloHit?.kind || kind
+        const effModel = soloHit?.model || (effKind === kind ? model : '')
+        const effEffort = soloHit?.effort || (effKind === kind ? effort : '')
+        const effMode =
+          effKind === 'claude' || effKind === 'agy' || effKind === 'codex'
+            ? soloHit?.mode || (factoryOn ? modeForFactory(effKind) : effKind === kind ? permMode : '') || undefined
+            : undefined
+        const wt =
+          (useWorktree || factoryOn || soloHit?.worktree) && isGit && effKind !== 'shell'
+            ? makeWorktreeSlug(prompt || 'work')
+            : undefined
+        const taskText = effKind === 'shell' ? undefined : factoryDirective(composedPrompt, factory) || undefined
+        ;({ session } = await dev.api.createSession({
+          project: projectID,
+          agent: effKind,
+          model: effKind === 'shell' || effKind === 'opencode' ? undefined : effModel || undefined,
+          effort: effKind === 'shell' || effKind === 'opencode' ? undefined : effEffort || undefined,
+          mode: effMode,
+          worktree: wt,
+          task: taskText,
+          factory,
+        }))
       }
+
       await app.refreshDev(dev)
       app.route = { name: 'session', device: dev.url, id: session.id }
       app.sheet = null
@@ -198,9 +511,44 @@
     }
   }
 
-  function onkey(e: KeyboardEvent) {
+  function onPromptKey(e: KeyboardEvent) {
+    if (mentionSpan && mentionMatches.length) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        mentionIdx = (mentionIdx + 1) % mentionMatches.length
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        mentionIdx = (mentionIdx - 1 + mentionMatches.length) % mentionMatches.length
+        return
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch)) {
+        e.preventDefault()
+        pickMention(mentionMatches[mentionIdx] ?? mentionMatches[0])
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        mentionDismissed = true
+        return
+      }
+    }
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) {
+      e.preventDefault()
+      start()
+    }
+  }
+
+  function onWindowKey(e: KeyboardEvent) {
     if (e.defaultPrevented) return
-    if (e.key === 'Escape' && !newProject) app.sheet = null
+    if (e.key === 'Escape') {
+      if (agentPopover) {
+        agentPopover = false
+        return
+      }
+      if (!newProject) app.sheet = null
+    }
   }
 
   async function projectMade(p: Project) {
@@ -215,171 +563,379 @@
     const { project: updated, result } = await dev.api.initProjectGit(projectID)
     projects = (projects ?? []).map((p) => (p.id === updated.id ? updated : p))
     await app.loadProjects(dev, true)
-    const skipped = result.skipped_large?.length
-      ? ` · ${result.skipped_large.length} heavy file(s) (> 5 MB) kept local only`
-      : ''
-    app.notify(`Local git ready on ${result.branch}: ${result.committed_files} file(s) versioned${skipped}`, 'happy')
+    app.notify(`Local git ready on ${result.branch}: ${result.committed_files} file(s) versioned`, 'happy')
   }
 </script>
 
-<svelte:window onkeydown={onkey} />
+<svelte:window onkeydown={onWindowKey} />
 
 <div class="scrim" role="presentation" onclick={() => (app.sheet = null)}></div>
-<div class="sheet surface" class:wide={mode === 'orchestra'} role="dialog" aria-label="New session">
+<div
+  class="sheet surface"
+  class:wide={advancedOpen && useCustomTeam}
+  role="dialog"
+  aria-label="New session"
+>
   <header>
     <h2 class="title">New session</h2>
-    <button class="btn icon" title="Close" onclick={() => (app.sheet = null)}><Icon name="x" /></button>
+    <button type="button" class="btn icon" title="Close" onclick={() => (app.sheet = null)}>
+      <Icon name="x" size={16} />
+    </button>
   </header>
 
   <div class="body scroll">
-    <section>
-      <span class="label">Runs on</span>
-      <div class="options">
-        {#each app.devices as d (d.url)}
-          <button
-            class="opt"
-            class:sel={d.url === deviceURL}
-            disabled={d.online === false}
-            onclick={() => (deviceURL = d.url)}
-          >
-            <Icon name={osIcon(d)} size={17} />
-            <span class="opt-main">
-              <span>{d.name || d.url}</span>
-              <span class="muted small">
-                {d.online === false ? d.error : [app.isLocal(d.url) ? 'this device' : '', ...(d.info?.tags ?? [])].filter(Boolean).join(' · ') || d.info?.os || ''}
-              </span>
-              {#if d.online !== false}
-                <DeviceResources dev={d} compact />
-              {/if}
-            </span>
-            {#if d.url === deviceURL}<Icon name="check" size={16} />{/if}
-          </button>
-        {/each}
-      </div>
-    </section>
-
-    <section>
-      <span class="label">Project</span>
-      {#if !projects}
-        {#if dev?.online === false}<p class="muted small">Device offline</p>{:else}<Loading size={32} />{/if}
-      {:else}
-        <div class="options">
-          {#each projects as p (p.id)}
-            <button class="opt" class:sel={p.id === projectID} onclick={() => (projectID = p.id)}>
-              <Icon name={p.vcs ? 'git-branch' : 'folder'} size={16} />
-              <span class="opt-main">
-                <span>{p.name}</span>
-                <span class="muted small mono path">{p.root}</span>
-              </span>
-              {#if p.id === projectID}<Icon name="check" size={16} />{/if}
-            </button>
-          {/each}
-          <button class="opt add" onclick={() => (newProject = true)}>
-            <Icon name="plus" size={16} />
-            <span class="opt-main">New project…</span>
-          </button>
-        </div>
-      {/if}
-    </section>
-
-    <section>
-      <span class="label">How it works</span>
-      <div class="modes" role="radiogroup" aria-label="How it works">
-        <button class="mode" class:sel={mode === 'solo'} role="radio" aria-checked={mode === 'solo'} onclick={() => (mode = 'solo')}>
-          <Icon name="message-circle" size={18} />
-          <span class="opt-main"><span>Solo</span><span class="muted small">You talk to each agent yourself</span></span>
-        </button>
-        <button class="mode" class:sel={mode === 'orchestra'} role="radio" aria-checked={mode === 'orchestra'} onclick={() => (mode = 'orchestra')}>
-          <Icon name="network" size={18} />
-          <span class="opt-main"><span>Orchestra</span><span class="muted small">Best for parallel or multi-model work; Solo is faster for small linear tasks</span></span>
-        </button>
-      </div>
-    </section>
-
-    {#if mode === 'solo'}
-      <section>
-        <span class="label">Agents</span>
-        <div class="chips">
-          {#each available as k (k)}
-            <button class="chip" class:sel={kinds.includes(k)} onclick={() => toggle(k)}>
-              <AgentIcon kind={k} size={16} />{kindLabel[k] ?? k}
-            </button>
-          {/each}
-        </div>
-        {#if dev}
-          {#each kinds.filter((k) => k !== 'shell' && specs[k]) as k (k)}
-            <div class="spec">
-              {#if kinds.filter((k) => k !== 'shell').length > 1}<span class="muted small spec-head"><AgentIcon kind={k} size={13} />{kindLabel[k] ?? k}</span>{/if}
-              <AgentSpec {dev} kind={k} bind:model={specs[k].model} bind:effort={specs[k].effort} bind:mode={specs[k].mode} />
-            </div>
-          {/each}
+    <!-- Single compact top row -->
+    <div class="top-row">
+      <div class="proj-group">
+        {#if !projects}
+          {#if dev?.online === false}
+            <span class="muted small">Device offline</span>
+          {:else}
+            <Loading size={20} />
+          {/if}
+        {:else}
+          <select class="ctl strong" aria-label="Project" bind:value={projectID} disabled={!projects.length}>
+            {#if !projects.length}
+              <option value="">No projects</option>
+            {:else}
+              {#each projects as p (p.id)}
+                <option value={p.id}>{p.name}</option>
+              {/each}
+            {/if}
+          </select>
         {/if}
-      </section>
-      {#if kinds[0] && kinds[0] !== 'shell'}
-        <section>
-          <textarea class="field" rows="2" placeholder="First message (optional)" bind:value={task}></textarea>
-        </section>
-      {/if}
-    {:else if dev}
-      <section>
-        <span class="label">Team</span>
-        {#key dev.url}
-          <TeamEditor {dev} project={projectID} {isGit} oninitgit={initLocalGit} bind:members bind:claudeAuto bind:planFirst bind:blueprint bind:maxReviewLoops />
-        {/key}
-      </section>
-      <section>
-        <span class="label">Goal <span class="muted small">(optional)</span></span>
-        <textarea
-          class="field"
-          rows="3"
-          placeholder={planFirst ? 'What should the team build? Or leave it empty: the orchestrator asks you.' : 'What should the team get done? Or leave it empty: the orchestrator asks you.'}
-          bind:value={task}
-        ></textarea>
-        <button class="linkish" aria-expanded={showBrief} onclick={() => (showBrief = !showBrief)}>
-          <Icon name={showBrief ? 'chevron-down' : 'chevron-right'} size={12} /> What the orchestrator gets
+        <button
+          type="button"
+          class="ctl icon-btn"
+          title="New project"
+          aria-label="New project"
+          disabled={!dev || dev.online === false}
+          onclick={() => (newProject = true)}
+        >
+          <Icon name="plus" size={14} />
         </button>
-        {#if showBrief}<pre class="brief">{brief(task, team, isGit)}</pre>{/if}
-      </section>
-    {/if}
+      </div>
 
-    <section>
-      <label class="factory-toggle">
-        <input type="checkbox" bind:checked={factoryOn} />
-        <Icon name="moon" size={14} />
-        <span><strong>Factory mode</strong> <span class="muted small">— overnight autonomous run with Sleep Safe 5h caps &amp; verify gate</span></span>
-      </label>
-      {#if factoryOn}
-        <div class="factory-opts">
-          <div class="caps-row">
-            <label>Permissions
-              <select class="field" bind:value={factoryMode}>
-                <option value="bypass">Turbo (Full Auto)</option>
-                <option value="auto">Auto</option>
-                <option value="accept-edits">Accept edits</option>
-              </select>
-            </label>
+      {#if app.devices.length > 1}
+        <select class="ctl" aria-label="Device" bind:value={deviceURL}>
+          {#each app.devices as d (d.url)}
+            <option value={d.url} disabled={d.online === false}>{d.name || d.url}</option>
+          {/each}
+        </select>
+      {/if}
+
+      <div class="agent-wrap">
+        <button
+          type="button"
+          class="ctl agent-btn"
+          class:on={agentPopover}
+          aria-expanded={agentPopover}
+          disabled={!available.length}
+          onclick={() => (agentPopover = !agentPopover)}
+        >
+          {#if kind}<AgentIcon {kind} size={14} />{/if}
+          <span class="agent-lbl">{agentSummary}</span>
+          <Icon name="chevron-down" size={12} />
+        </button>
+
+        {#if agentPopover && dev}
+          <div class="popover surface" role="dialog" aria-label="Agent and model">
+            <div class="pop-row">
+              <span class="pop-lbl">Agent</span>
+              <div class="pop-kinds">
+                {#each available as k (k)}
+                  <button
+                    type="button"
+                    class="ctl"
+                    class:on={kind === k}
+                    onclick={() => pickKind(k)}
+                  >
+                    <AgentIcon kind={k} size={13} />
+                    <span>{kindLabel[k] ?? k}</span>
+                  </button>
+                {/each}
+              </div>
+            </div>
+
+            {#if kind && kind !== 'shell' && kind !== 'opencode'}
+              {#if kind === 'codex'}
+                <label class="pop-field">
+                  <span class="pop-lbl">Model</span>
+                  <input class="field" placeholder="Default (e.g. gpt-5-codex)" bind:value={model} />
+                </label>
+              {:else if choices.length}
+                <label class="pop-field">
+                  <span class="pop-lbl">Model</span>
+                  <select class="field" value={at.choice?.key ?? model} onchange={pickModel}>
+                    <option value="">Default</option>
+                    {#each choices as c (c.key)}
+                      <option value={c.key}>{c.name}</option>
+                    {/each}
+                  </select>
+                </label>
+              {/if}
+
+              {#if levels.length}
+                <label class="pop-field">
+                  <span class="pop-lbl">Effort</span>
+                  <select class="field" value={at.fixed ?? effort} onchange={pickEffort}>
+                    {#if !at.fixed}<option value="">Default</option>{/if}
+                    {#each levels as lv (lv)}
+                      <option value={lv}>{lv}</option>
+                    {/each}
+                  </select>
+                </label>
+              {/if}
+
+              {#if modeList.length}
+                <label class="pop-field">
+                  <span class="pop-lbl">Permissions</span>
+                  <select class="field" bind:value={permMode}>
+                    {#each modeList as md (md.id)}
+                      <option value={md.id}>{md.name}</option>
+                    {/each}
+                  </select>
+                </label>
+              {/if}
+            {/if}
+
+            {#if isGit && kind !== 'shell'}
+              <label class="pop-chk">
+                <input type="checkbox" bind:checked={useWorktree} />
+                <span>Start in isolated git worktree</span>
+              </label>
+            {/if}
+
+            <div class="pop-foot">
+              <button type="button" class="ctl" onclick={() => (agentPopover = false)}>Done</button>
+            </div>
           </div>
-          <input class="field mono" placeholder="Verify command (optional, e.g. pnpm test)" bind:value={verifyCmd} />
-          <div class="caps-row">
-            <label>Claude cap <input class="field mono num" type="number" min="0" max="100" bind:value={claudeCap} />%</label>
-            <label>Agy cap <input class="field mono num" type="number" min="0" max="100" bind:value={agyCap} />%</label>
-            <label class="qn"><input type="checkbox" bind:checked={quietNight} /> Quiet night</label>
-          </div>
+        {/if}
+      </div>
+
+      <button
+        type="button"
+        class="ctl factory-btn"
+        class:on={factoryOn}
+        title="Overnight Factory mode with Sleep Safe 5h caps"
+        aria-pressed={factoryOn}
+        onclick={() => (factoryOn = !factoryOn)}
+      >
+        <Icon name="moon" size={13} />
+        <span>Factory</span>
+      </button>
+    </div>
+
+    <!-- Hero natural-language composer -->
+    <div
+      class="composer"
+      class:drag={dragOver}
+      role="region"
+      aria-label="Prompt composer"
+      ondragover={(e) => {
+        e.preventDefault()
+        dragOver = true
+      }}
+      ondragleave={() => (dragOver = false)}
+      ondrop={onDrop}
+    >
+      {#if mentionSpan && mentionMatches.length}
+        <div bind:this={mentionPalEl} class="mention-pal surface" role="listbox" aria-label="Mention agents or roles">
+          {#each mentionMatches as opt, idx (opt.handle)}
+            {@const spec = formatMentionSpec(opt)}
+            <button
+              type="button"
+              class="mp-row"
+              class:sel={idx === mentionIdx}
+              onpointerdown={(e) => e.preventDefault()}
+              onclick={() => pickMention(opt)}
+            >
+              <AgentIcon kind={opt.kind} size={13} />
+              <span class="mono mp-handle">{opt.label}</span>
+              <span class="muted small mp-detail">{opt.detail}</span>
+              {#if spec}<span class="mono muted mp-spec">{spec}</span>{/if}
+            </button>
+          {/each}
         </div>
       {/if}
-    </section>
 
-    <section>
-      <input class="field" placeholder="Title (optional)" bind:value={title} onkeydown={(e) => e.key === 'Enter' && start()} />
-    </section>
+      <textarea
+        bind:this={box}
+        bind:value={prompt}
+        rows="4"
+        disabled={busy || !dev || dev.online === false || (kind === 'shell' && !useCustomTeam)}
+        placeholder={factoryOn
+          ? 'Describe the batch to run overnight…'
+          : kind === 'shell' && !useCustomTeam
+            ? 'Shell opens directly in the terminal.'
+            : 'Describe what you want to build, plan, or delegate…'}
+        onkeydown={onPromptKey}
+        oninput={onPromptInput}
+        onclick={onPromptCursor}
+        onkeyup={onPromptCursor}
+        onpaste={onPaste}
+      ></textarea>
 
-    {#if error}<p class="error">{error}</p>{/if}
+      {#if mentionedAgents.length > 0 && !useCustomTeam}
+        <div class="mention-line">
+          <span class="muted small">{mentionedAgents.length >= 2 ? 'Mentions' : 'Target'}</span>
+          {#each mentionedAgents as ma, idx (ma.handle)}
+            <span class="mention-item">
+              <AgentIcon kind={ma.kind} size={12} />
+              <span class="mono">{ma.label}</span>
+              {#if mentionedAgents.length >= 2 && idx === 0}<span class="muted small">(lead)</span>{/if}
+            </span>
+          {/each}
+        </div>
+      {/if}
+
+      {#if stagedFiles.length > 0}
+        <div class="files-line">
+          {#each stagedFiles as f, idx (`${f.name}-${idx}`)}
+            <span class="file-item">
+              <Icon name="paperclip" size={12} />
+              <span class="file-name">{f.name}</span>
+              <span class="muted small mono">{formatFileSize(f.size)}</span>
+              <button type="button" class="file-rm" title="Remove attachment" onclick={() => removeFile(idx)}>
+                <Icon name="x" size={12} />
+              </button>
+            </span>
+          {/each}
+        </div>
+      {/if}
+    </div>
+
+    <!-- Discreet collapsed Advanced / Blueprints disclosure -->
+    <div class="adv-wrap">
+      <button
+        type="button"
+        class="adv-toggle"
+        aria-expanded={advancedOpen}
+        onclick={() => (advancedOpen = !advancedOpen)}
+      >
+        <Icon name={advancedOpen ? 'chevron-down' : 'chevron-right'} size={13} />
+        <span>Advanced</span>
+        {#if useCustomTeam && selectedBlueprint}
+          <span class="muted small">{selectedBlueprint}</span>
+        {:else if useCustomTeam}
+          <span class="muted small">Custom org chart ({members.length} roles)</span>
+        {:else if factoryOn}
+          <span class="muted small">Sleep Safe caps</span>
+        {/if}
+      </button>
+
+      {#if advancedOpen}
+        <div class="adv-body">
+          {#if factoryOn}
+            <div class="adv-row">
+              <label class="adv-field">
+                <span class="muted small">Permissions</span>
+                <select class="field" bind:value={factoryMode}>
+                  <option value="bypass">Turbo (Full Auto)</option>
+                  <option value="auto">Auto</option>
+                  <option value="accept-edits">Accept edits</option>
+                </select>
+              </label>
+              <label class="adv-field grow">
+                <span class="muted small">Verify command</span>
+                <input class="field mono" placeholder="e.g. pnpm test" bind:value={verifyCmd} />
+              </label>
+            </div>
+            <div class="adv-row caps">
+              {#if available.includes('claude')}
+                <label class="cap-in">
+                  <span class="muted small">Claude 5h cap</span>
+                  <input class="field mono num" type="number" min="0" max="100" bind:value={claudeCap} />%
+                </label>
+              {/if}
+              {#if available.includes('agy')}
+                <label class="cap-in">
+                  <span class="muted small">Agy 5h cap</span>
+                  <input class="field mono num" type="number" min="0" max="100" bind:value={agyCap} />%
+                </label>
+              {/if}
+              <label class="pop-chk">
+                <input type="checkbox" bind:checked={quietNight} />
+                <span>Quiet night</span>
+              </label>
+            </div>
+          {/if}
+
+          <div class="adv-row bp-row">
+            {#if runnableBlueprints.length > 0}
+              <label class="adv-field grow">
+                <span class="muted small">Saved blueprint</span>
+                <select
+                  class="field"
+                  value={runnableBlueprints.find((b) => b.name === selectedBlueprint)?.id ?? ''}
+                  onchange={(e) => applyBlueprint(e.currentTarget.value)}
+                >
+                  <option value="">None (compose naturally in chat)</option>
+                  {#each runnableBlueprints as bp (bp.id)}
+                    <option value={bp.id}>{bp.name}</option>
+                  {/each}
+                </select>
+              </label>
+            {/if}
+            <button type="button" class="ctl" class:on={useCustomTeam} onclick={enableManualTeam}>
+              <Icon name="network" size={13} />
+              <span>{useCustomTeam ? 'Use single chat' : 'Manual org chart'}</span>
+            </button>
+          </div>
+
+          {#if useCustomTeam && dev}
+            {#key dev.url}
+              <TeamEditor
+                {dev}
+                project={projectID}
+                {isGit}
+                oninitgit={initLocalGit}
+                bind:members
+                bind:claudeAuto
+                bind:blueprint={selectedBlueprint}
+                bind:maxReviewLoops
+              />
+            {/key}
+          {/if}
+        </div>
+      {/if}
+    </div>
+
+    {#if error}<p class="error small">{error}</p>{/if}
   </div>
 
   <footer>
-    {#if problem && (mode === 'orchestra' || !kinds.length)}<span class="muted small why">{problem}</span>{/if}
-    <button class="btn primary" disabled={busy || !projectID || !!problem || !dev} onclick={start}>
-      {busy ? 'Starting…' : mode === 'orchestra' ? 'Start the team' : 'Start'}
+    <input
+      bind:this={fileInput}
+      type="file"
+      accept={ACCEPT_ATTACHMENTS}
+      multiple
+      hidden
+      onchange={(e) => {
+        const list = Array.from(e.currentTarget.files ?? [])
+        if (list.length) addFiles(list)
+        e.currentTarget.value = ''
+      }}
+    />
+    <button
+      type="button"
+      class="ctl icon-btn"
+      title="Attach images, audio, or files"
+      aria-label="Attach files"
+      disabled={busy || !projectID || !dev || dev.online === false}
+      onclick={() => fileInput?.click()}
+    >
+      <Icon name="paperclip" size={14} />
+    </button>
+    {#if problem}<span class="muted small why">{problem}</span>{/if}
+    <span class="grow"></span>
+    <button
+      type="button"
+      class="btn primary"
+      disabled={busy || !projectID || !!problem || !dev || dev.online === false}
+      onclick={start}
+    >
+      {busy ? 'Starting…' : factoryOn ? 'Start Factory' : useCustomTeam ? 'Start team' : 'Start'}
     </button>
   </footer>
 </div>
@@ -399,18 +955,17 @@
   .sheet {
     position: fixed;
     z-index: calc(var(--z-sheet, 120) + 1);
-    top: 8vh;
+    top: 10vh;
     left: 50%;
     transform: translateX(-50%);
-    width: min(620px, calc(100vw - 24px));
-    max-height: 84vh;
+    width: min(640px, calc(100vw - 24px));
+    max-height: 82vh;
     display: flex;
     flex-direction: column;
-    transition: width 0.16s ease;
   }
   .sheet.wide {
     top: 4vh;
-    width: min(1040px, calc(100vw - 28px));
+    width: min(980px, calc(100vw - 28px));
     max-height: 92vh;
   }
   @media (max-width: 760px) {
@@ -428,205 +983,294 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 14px 12px 4px 20px;
+    padding: 14px 12px 8px 18px;
   }
   h2 {
     margin: 0;
-    font-size: 22px;
-    font-weight: 800;
+    font-size: 18px;
+    font-weight: 700;
   }
   .body {
-    padding: 4px 20px 8px;
-  }
-  section {
+    padding: 2px 18px 8px;
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    margin-top: 16px;
+    gap: 12px;
   }
-  .options {
-    display: flex;
-    flex-direction: column;
-  }
-  .opt {
+  .top-row {
     display: flex;
     align-items: center;
-    gap: 12px;
-    padding: 9px 12px;
-    border: 0;
-    border-radius: 14px;
-    background: none;
-    text-align: left;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .proj-group {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .ctl {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg-raise);
     color: var(--fg-soft);
-    font-weight: 650;
+    font-size: 12.5px;
+    font-weight: 550;
   }
-  .opt:hover:not(:disabled) {
+  .ctl:hover:not(:disabled) {
     background: var(--bg-hover);
+    color: var(--fg);
   }
-  .opt.sel {
+  .ctl.strong {
+    color: var(--fg);
+    font-weight: 600;
+  }
+  .ctl.on {
+    border-color: var(--ink);
     color: var(--fg);
     background: var(--bg-hover);
   }
-  .opt.add {
-    color: var(--muted);
-  }
-  .opt:disabled {
+  .ctl:disabled {
     opacity: 0.45;
     cursor: default;
   }
-  .opt-main {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
+  .icon-btn {
+    width: 32px;
+    padding: 0;
+    justify-content: center;
   }
-  .small {
-    font-size: 12px;
+  .agent-wrap {
+    position: relative;
   }
-  .path {
+  .agent-btn {
+    max-width: 240px;
+  }
+  .agent-lbl {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .chips {
+  .factory-btn {
+    margin-left: auto;
+  }
+  .popover {
+    position: absolute;
+    top: calc(100% + 6px);
+    left: 0;
+    z-index: calc(var(--z-sheet, 120) + 5);
+    width: min(300px, calc(100vw - 48px));
+    padding: 12px;
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .chip {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    height: 36px;
-    padding: 0 14px;
-    border: 1px solid var(--line);
-    border-bottom: 2px solid var(--line-strong, var(--line));
-    border-radius: 6px;
-    background: var(--bg-raise);
-    color: var(--fg-soft);
-    font-weight: 650;
-  }
-  .chip.sel {
-    border-color: var(--ink);
-    border-bottom-color: var(--ink);
-    color: var(--fg);
-  }
-  .error {
-    color: var(--red);
-    font-size: 13px;
-  }
-  .modes {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 6px;
-  }
-  .mode {
-    display: flex;
-    align-items: center;
+    flex-direction: column;
     gap: 10px;
-    padding: 10px 12px;
-    border: var(--stroke) solid var(--line);
-    border-radius: 14px;
-    background: var(--bg-raise);
-    text-align: left;
-    color: var(--fg-soft);
-    font-weight: 700;
+    box-shadow: 0 10px 26px #00000024;
   }
-  .mode.sel {
-    border-color: var(--ink);
-    color: var(--fg);
-  }
-  .spec {
+  .pop-row,
+  .pop-field {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    margin-top: 4px;
   }
-  .spec-head {
+  .pop-lbl {
+    font-size: 11.5px;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  .pop-kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .pop-chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12.5px;
+    color: var(--fg-soft);
+    cursor: pointer;
+  }
+  .pop-foot {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .composer {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--line-strong, var(--line));
+    border-radius: 6px;
+    background: var(--bg);
+  }
+  .composer:focus-within {
+    border-color: var(--ink);
+  }
+  .composer.drag {
+    border-color: var(--ink);
+    background: var(--bg-hover);
+  }
+  textarea {
+    width: 100%;
+    min-height: 112px;
+    padding: 12px 14px;
+    border: 0;
+    background: transparent;
+    color: var(--fg);
+    font-size: 14px;
+    line-height: 1.5;
+    resize: none;
+    outline: none;
+  }
+  .mention-pal {
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    bottom: calc(100% + 4px);
+    z-index: calc(var(--z-sheet, 120) + 4);
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 4px;
+    box-shadow: 0 8px 22px #00000020;
+  }
+  .mp-row {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 8px;
+    border: 0;
+    border-radius: 4px;
+    background: none;
+    text-align: left;
+    color: var(--fg);
+    font-size: 12.5px;
+  }
+  .mp-row:hover,
+  .mp-row.sel {
+    background: var(--bg-hover);
+  }
+  .mp-handle {
+    font-weight: 650;
+  }
+  .mp-detail {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mp-spec {
+    font-size: 11.5px;
+  }
+  .mention-line,
+  .files-line {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 12px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
+  }
+  .mention-item,
+  .file-item {
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    color: var(--fg);
   }
-  textarea.field {
-    resize: vertical;
-    padding: 8px 12px;
+  .file-name {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .linkish {
+  .file-rm {
+    display: inline-flex;
+    padding: 2px;
+    border: 0;
+    background: none;
+    color: var(--muted);
+  }
+  .file-rm:hover {
+    color: var(--fg);
+  }
+  .adv-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .adv-toggle {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
     align-self: flex-start;
     padding: 2px 0;
     border: 0;
     background: none;
     color: var(--fg-soft);
     font-size: 12.5px;
-    font-weight: 650;
+    font-weight: 600;
   }
-  .brief {
-    margin: 0;
-    padding: 10px 12px;
-    max-height: 240px;
-    overflow: auto;
-    border-radius: 12px;
-    background: var(--bg-hover);
-    font-size: 11.5px;
-    white-space: pre-wrap;
+  .adv-toggle:hover {
+    color: var(--fg);
   }
-  .why {
-    margin-right: auto;
-    align-self: center;
-  }
-  .factory-toggle {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 8px 10px;
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    background: var(--bg-side);
-    cursor: pointer;
-    font-size: 13px;
-  }
-  .factory-opts {
+  .adv-body {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-    margin-top: 8px;
-    padding: 10px;
-    border: 1px solid var(--line);
-    border-bottom: 2px solid var(--ink);
-    border-radius: 6px;
-    background: var(--bg-raise);
+    gap: 10px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
   }
-  .caps-row {
+  .adv-row {
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     flex-wrap: wrap;
-    gap: 12px;
-    font-size: 12.5px;
-    color: var(--fg-soft);
+    gap: 10px;
   }
-  .caps-row label {
+  .adv-row.caps {
+    align-items: center;
+  }
+  .adv-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 140px;
+  }
+  .cap-in {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
+    font-size: 12.5px;
   }
-  .caps-row .num {
+  .num {
     width: 58px;
-    height: 28px;
+    height: 30px;
     text-align: right;
   }
-  .caps-row .qn {
-    cursor: pointer;
+  .grow {
+    flex: 1;
+  }
+  .small {
+    font-size: 12px;
+  }
+  .why {
+    margin-left: 6px;
+  }
+  .error {
+    margin: 0;
+    color: var(--red);
   }
   footer {
     display: flex;
-    justify-content: flex-end;
-    padding: 12px 20px 18px;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 18px 16px;
+    border-top: 1px solid var(--line);
   }
-  footer .btn {
+  footer .btn.primary {
     height: 34px;
-    padding: 0 20px;
+    padding: 0 18px;
   }
 </style>

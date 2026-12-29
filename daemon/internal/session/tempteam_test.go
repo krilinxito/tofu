@@ -187,3 +187,171 @@ func TestTempTeamDeclinedAndAutoStart(t *testing.T) {
 		t.Fatalf("permanent DisbandTeam err = %v, want Forbidden", err)
 	}
 }
+
+func TestComposeTeamValidationApprovalDeclineAutoStartAndAddRoles(t *testing.T) {
+	r, f, _, _ := setup(t)
+	// Simulate a machine with only claude installed (no agy/codex/opencode).
+	r.d.Commands = map[string]string{"claude": "claude", "shell": ""}
+
+	v, err := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	solo := v.Agents[0]
+	key := keyOf(t, f, solo)
+
+	// 1. Strictly refuse uninstalled local kind with helpful installed list.
+	_, err = r.ComposeTeam(ctx, solo.ID, key, ComposeTeamOpts{
+		Reason: "Try agy",
+		Roles:  []ComposeRole{{Role: "frontend", Kind: "agy"}},
+	})
+	if !errors.Is(err, errs.BadRequest) {
+		t.Fatalf("expected BadRequest for uninstalled kind, got %v", err)
+	}
+
+	// 2. Decline keeps session Solo.
+	decCh := make(chan StartTeamResult, 1)
+	go func() {
+		res, _ := r.ComposeTeam(ctx, solo.ID, key, ComposeTeamOpts{
+			Name:   "UI + API",
+			Reason: "Split frontend and backend",
+			Roles: []ComposeRole{{
+				Role:         "frontend",
+				Kind:         "claude",
+				Model:        "sonnet",
+				Owns:         "web/",
+				Skills:       []string{"unslop-ui"},
+				Instructions: "Minimalist Hobonichi design, no pill soup.",
+			}},
+			Timeout: 5 * time.Second,
+		})
+		decCh <- res
+	}()
+	for range 100 {
+		cur, _ := r.Get(ctx, v.ID)
+		if cur.TeamRequest != nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if _, err := r.ApproveTeamStart(ctx, v.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if res := <-decCh; res.State != TeamReqRefused {
+		t.Fatalf("declined state = %q, want refused", res.State)
+	}
+	if cur, _ := r.Get(ctx, v.ID); cur.Team != nil {
+		t.Fatalf("expected solo after decline, got %+v", cur.Team)
+	}
+
+	// 3. Approve upgrades Solo -> Orchestra with skills & natural instructions in brief.
+	maxLoops := 2
+	appCh := make(chan StartTeamResult, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		res, err := r.ComposeTeam(ctx, solo.ID, key, ComposeTeamOpts{
+			Name:           "Split Build",
+			Reason:         "Parallel frontend and backend",
+			MaxReviewLoops: &maxLoops,
+			Roles: []ComposeRole{
+				{
+					Role:         "Frontend UI",
+					Model:        "sonnet",
+					Owns:         "web/",
+					Skills:       []string{"unslop-ui"},
+					Instructions: "Minimalist Hobonichi UI.\nKeep components tiny.",
+				},
+				{
+					Role:         "backend",
+					Model:        "opus",
+					Effort:       "high",
+					Owns:         "daemon/",
+					Fresh:        true,
+					Note:         "Strict Go API and tests",
+					Instructions: "Write table-driven tests for every handler.",
+				},
+			},
+			Timeout: 5 * time.Second,
+		})
+		if err != nil {
+			errCh <- err
+			return
+		}
+		appCh <- res
+	}()
+	var pending *TeamRequest
+	for range 100 {
+		cur, _ := r.Get(ctx, v.ID)
+		if cur.TeamRequest != nil && cur.TeamRequest.State == TeamReqPending {
+			pending = cur.TeamRequest
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if pending == nil {
+		t.Fatal("pending compose team request never appeared")
+	}
+	approvedView, err := r.ApproveTeamStart(ctx, v.ID, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-errCh:
+		t.Fatal(err)
+	case res := <-appCh:
+		if res.State != TeamReqApproved {
+			t.Fatalf("state = %q, want approved", res.State)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ComposeTeam did not unblock")
+	}
+	if approvedView.Team == nil || !approvedView.Team.Temporary || approvedView.Team.EffectiveMaxReviewLoops() != 2 {
+		t.Fatalf("unexpected team: %+v", approvedView.Team)
+	}
+	fe, ok := approvedView.Team.Member("frontend-ui")
+	if !ok {
+		t.Fatalf("expected sanitized role frontend-ui, members=%+v", approvedView.Team.Members)
+	}
+	if fe.Kind != "claude" || len(fe.Skills) != 1 || fe.Skills[0] != "unslop-ui" {
+		t.Fatalf("unexpected frontend-ui member: %+v", fe)
+	}
+	if fe.Note != "Minimalist Hobonichi UI." {
+		t.Fatalf("derived note = %q, want first line of instructions", fe.Note)
+	}
+	if !containsAll(fe.Brief, "unslop-ui", "web/", "Keep components tiny.") {
+		t.Fatalf("brief missing skills/owns/instructions: %q", fe.Brief)
+	}
+
+	// 4. Auto-start + adding a role mid-session to an existing Orchestra.
+	r.d.TeamAutoStart = func() bool { return true }
+	added, err := r.ComposeTeam(ctx, solo.ID, key, ComposeTeamOpts{
+		Reason: "Add QA reviewer",
+		Roles:  []ComposeRole{{Role: "qa", Model: "haiku", Instructions: "Verify edge cases."}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if added.State != TeamReqApproved {
+		t.Fatalf("auto-start add role state = %q, want approved", added.State)
+	}
+	after, _ := r.Get(ctx, v.ID)
+	if _, ok := after.Team.Member("qa"); !ok {
+		t.Fatalf("expected qa role added, members=%+v", after.Team.Members)
+	}
+}
+
+func containsAll(s string, subs ...string) bool {
+	for _, sub := range subs {
+		found := false
+		for i := 0; i+len(sub) <= len(s); i++ {
+			if s[i:i+len(sub)] == sub {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}

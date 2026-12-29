@@ -1,11 +1,11 @@
 ---
 name: tofu
-description: Explains the Tofu workspace environment when running inside a Tofu session, including safe CLI commands (tofu usage, tofu mem, tofu spec, tofu check, tofu tasks, tofu team, tofu mcp, temporary blueprint teams, worktrees), project layout (.tofu/), and operational boundaries.
+description: Explains the Tofu workspace environment when running inside a Tofu session, including workspace_info, natural-language team_compose, safe CLI/MCP commands (tofu usage, tofu mem, tofu spec, tofu check, tofu tasks, tofu team, tofu mcp, worktrees), project layout (.tofu/), and operational boundaries.
 ---
 
 # Tofu Workspace Guide
 
-You are running inside **Tofu**, a personal local workspace that keeps coding agents (`claude`, `agy`, `opencode`, `codex`) alive in a terminal multiplexer (`psmux` on Windows, `tmux` on Unix) so the user can control them from desktop and phone.
+You are running inside **Tofu**, a personal local workspace that keeps coding agents (`claude`, `agy`, `opencode`, `codex`) alive in a terminal multiplexer (`psmux` on Windows, `tmux` on Unix) or ACP runtime so the user can control them from desktop and phone.
 
 Tofu is a **window**, not a harness: you run as your unmodified CLI, and Tofu's hooks/statusline are observe-only.
 
@@ -18,7 +18,28 @@ When started by Tofu, these environment variables are set in your shell:
 - `TOFU_PROJECT` — registered project slug
 - `TOFU_DEVICE` — name of this host computer
 - `TOFU_API` — loopback daemon URL (`http://127.0.0.1:...`)
-- `TOFU_TEAM_KEY` — per-start secret used automatically by `tofu team` (never print or expose it)
+- `TOFU_TEAM_KEY` — per-start secret used automatically by `tofu team` / `tofu mcp` (never print or expose it)
+
+## Environment Awareness & Natural-Language Teams (`workspace_info` & `team_compose`)
+
+- **Check ground truth first:** Call MCP `workspace_info` whenever you need to know your current mode (`solo` vs `orchestra`), whether the project uses git, which CLIs and models are actually installed on this machine (`installed_agents`), which local `skills` exist (e.g. `unslop-ui`), and which project `.tofu/roles/` exist.
+- **Never hallucinate other providers or models:** You only run as your own CLI. Other providers (e.g., Antigravity/Gemini Neon, Claude Code, Codex, OpenCode) are **separate agents** that Tofu can launch via `team_compose` **only when listed in `installed_agents`**. Never claim direct access to an uninstalled CLI or provider.
+- **Plan first naturally:** When the user asks to plan first, or before composing a multi-worker team for a large feature, discuss and agree on the file structure, ownership boundaries, and contracts directly in chat first. Once aligned (or immediately when the user asks you to spin up workers), call `team_compose`.
+- **Natural-language team composition (`team_compose`):** Works from a **Solo** session (upgrading you to `orchestrator` in place) and also lets an existing `orchestrator` add new roles mid-session.
+  - Specify each role with `role` (short slug), `kind` (must be in `installed_agents`, defaults to your own CLI), optional `model`, `effort`, `owns` (assigned paths), `worktree` (true for parallel git workers), `skills` (local skill slugs from `workspace_info`), `fresh`, `note` (1-line focus), and free-form natural-language `instructions` (coding style, soft skills, rigor, tone, review standards).
+  - Tofu displays a 1-click confirmation card right inside the user's chat (**Approve & start** / **Always auto-start** / **Decline**) and returns once the user approves (or immediately if auto-start is enabled). Then coordinate your workers with `team_ask` and `team_wait`.
+
+## Compact Native MCP Server (`tofu mcp` — Preferred)
+
+When the `tofu` MCP server is available in your tool list, **always prefer its native MCP tools over Bash `tofu ...` commands** (zero shell quoting issues, faster, and cleaner output):
+
+- Environment & Composition: `workspace_info`, `team_compose`
+- Memory: `mem_search`, `mem_get`, `mem_save`
+- Specs & Checks: `spec_read`, `project_check`
+- Tasks: `task_ready`, `task_claim`, `task_done`
+- Team, Orchestra & Roles: `team_status`, `team_ask`, `team_wait`, `team_note`, `team_msg`, `team_role`
+
+Fall back to the Bash CLI commands below only if `tofu` MCP tools are not present or for commands without an MCP wrapper (`tofu team diff`, `tofu team merge`, `tofu team clear`, `tofu team disband`, `tofu spec write`).
 
 ## Useful Commands Inside Tofu
 
@@ -69,35 +90,25 @@ Coordinate parallel work over `.tofu/cards/` with dependency locking, determinis
 
 ### Orchestra Mode & Async Mailbox (`tofu team`)
 
-When your session is an **Orchestra** (or a temporary team), use `tofu team` in your shell (or `tofu mcp` if configured):
+When your session is an **Orchestra** (or a composed/temporary team), use `tofu mcp` (preferred) or `tofu team` in your shell:
 
-- `tofu team` — read-only overview of roles, live agents (context %, tokens, worktree/branch), shared board notes, and handoffs with files changed. Available to **all** roles.
-- `tofu team msg <role|all> "<text>"` — send a non-blocking async mailbox message to another role without freezing in `wait`.
+- `tofu team` / `team_status` — read-only overview of roles, live agents (context %, tokens, worktree/branch), shared board notes, and handoffs with files changed. Available to **all** roles.
+- `tofu team msg <role|all> "<text>"` / `team_msg` — send a non-blocking async mailbox message to another role without freezing in `wait`.
 - `tofu team inbox [--all]` — read unread (or all) mailbox messages addressed to your role.
-- `tofu team note "<text>"` — pin a short shared contract, interface, asset path, or decision on the session board so every role and the user can see it.
+- `tofu team note "<text>"` / `team_note` — pin a short shared contract, interface, asset path, or decision on the session board so every role and the user can see it.
 - `tofu team note rm <id>` — remove a note you (or your report) pinned.
 - `tofu team diff [id|agent|wt] [path] [--full]` — prints a compact `--stat` summary by default to protect your context window; pass `--full` or an explicit `[path]` when you need the unified patch.
 
 If you are the **orchestrator** or a **lead** (roles report to you):
 
-- `tofu team ask [--fresh] [--worktree <name>] [--file <path|->] <role|agent> "<task>"` — hand a concise, file-targeted task to a direct report. Prefer `--fresh` for unrelated tasks so context stays crisp. Tasks for Claude roles may wait for user approval.
+- `tofu team ask [--fresh] [--worktree <name>] [--file <path|->] <role|agent> "<task>"` / `team_ask` — hand a concise, file-targeted task to a direct report. Prefer `--fresh` for unrelated tasks so context stays crisp. Tasks for Claude roles may wait for user approval.
 - **Review loop cap (`max_review_loops`):** Teams default to `max_review_loops = 3` (configurable `0` = unlimited, `1..10`). After N automated review/bounce rounds since the last user message, round N+1 is held in `approval` with reason `review_cap` so the user can approve another round or decide to merge. Do not work around the cap by spawning extra roles — summarize the remaining disagreements and wait for the user's decision.
-- `tofu team wait <id> [<id>...] [--any] [--timeout SECONDS] [--full]` — wait for one or more handoffs to finish and read their files changed, mechanical diff/scope gate alerts, and answer.
+- `tofu team wait <id> [<id>...] [--any] [--timeout SECONDS] [--full]` / `team_wait` — wait for one or more handoffs to finish and read their files changed, mechanical diff/scope gate alerts, and answer.
 - `tofu team merge <id|agent|wt> [--remove]` — merge a worker's committed worktree branch back into the main checkout.
 - `tofu team clear <agent>` — send `/clear` to an idle direct report before an unrelated task.
 - `tofu team cancel <id>` — cancel an open handoff (pending approval or stuck).
 - `tofu team stop <agent>` — stop a direct report that is no longer needed.
-
-### Compact Native MCP Server (`tofu mcp` — Preferred)
-
-When the `tofu` MCP server is available in your tool list, **always prefer its native MCP tools over Bash `tofu ...` commands** (zero shell quoting issues, faster, and cleaner output):
-
-- Memory: `mem_search`, `mem_get`, `mem_save`
-- Specs & Checks: `spec_read`, `project_check`
-- Tasks: `task_ready`, `task_claim`, `task_done`
-- Team, Orchestra & Roles: `team_status`, `team_ask`, `team_wait`, `team_note`, `team_msg`, `team_role`
-
-Fall back to the Bash CLI commands above only if `tofu` MCP tools are not present or for commands without an MCP wrapper (`tofu team diff`, `tofu team merge`, `tofu team clear`, `tofu spec write`).
+- `tofu team disband` — stop temporary workers and return the session to solo mode when team work is finished.
 
 #### When the Team Is Paused by the User
 
@@ -108,18 +119,16 @@ The user can activate **Soft Pause** in the Tofu UI to intervene and talk direct
 - `tofu team wait` holds until the user resumes so their back-and-forth with a worker is not cut off.
 - `tofu team clear`, `stop`, and `merge` are refused while paused. Do not retry aggressively or try to kill/restart workers around the pause.
 
-### Temporary Blueprint Teams (From a Solo Session)
+### Temporary Saved Blueprint Teams (From a Solo Session)
 
-If you are in a **Solo** session and a complex task would benefit from one of the user's saved team blueprints:
+If the user explicitly asks to activate one of their saved team blueprints:
 
-- `tofu team start "<blueprint>" [--reason "..."]` — asks the user to activate that saved blueprint as a temporary team on this session (auto-approved only if the user enabled auto-start). Once approved, you become the orchestrator and can use `tofu team ask` / `wait` / `note`.
-- `tofu team disband` — stop the temporary workers and return the session to solo mode when the team work is finished.
-
-Only invoke `tofu team start` when the user asks for it or when a skill/workflow explicitly calls for a saved blueprint.
+- `tofu team start "<blueprint>" [--reason "..."]` — asks the user to activate that saved blueprint as a temporary team on this session (auto-approved only if auto-start is enabled).
+- For custom roles described in natural language, prefer MCP `team_compose`.
 
 ## Project `.tofu/` Conventions
 
-- `.tofu/attachments/` — images and documents pasted or attached by the user from Tofu's chat or terminal (referenced as `@.tofu/attachments/...`).
+- `.tofu/attachments/` — images, audio, and documents pasted or attached by the user from Tofu's chat or terminal (referenced as `@.tofu/attachments/...`).
 - `.tofu/specs/` — lightweight spec-driven contracts (`<slug>.md`, the WHAT) managed via `tofu spec`.
 - `.tofu/checks/` — deterministic verification scripts (`*.sh`, `*.ps1`, `*.py`, `*.js`) run automatically at 0 tokens on `task_done`, `team merge`, and `tofu check`.
 - `.tofu/roles/` — lightweight reusable agent roles (`<slug>.md`) managed via `team_role` MCP tool (and `@<slug>` in Tofu chat).
@@ -133,4 +142,4 @@ Only invoke `tofu team start` when the user asks for it or when a skill/workflow
 - **Do not** kill `psmux`/`tmux` sessions or run `tofu stop` / `tofu end` unless the user explicitly asks you to.
 - Respect role ownership (`owns`) and git worktrees in team sessions; commit your worktree changes cleanly before finishing a worktree handoff.
 
-<!-- tofu-bundled-skill: v6 -->
+<!-- tofu-bundled-skill: v7 -->

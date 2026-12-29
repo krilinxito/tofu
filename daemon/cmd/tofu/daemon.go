@@ -8,10 +8,8 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -34,39 +32,22 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/transcript"
 )
 
-// defaultCommands are the launch commands per agent ("" = pane shell).
-var (
-	agentOrder      = []string{"claude", "agy", "opencode", "codex", "shell"}
-	defaultCommands = map[string]string{
-		"claude":   "claude",
-		"agy":      "agy",
-		"opencode": "opencode",
-		"codex":    "codex",
-		"shell":    "",
-	}
-)
+var agentOrder = []string{"claude", "agy", "opencode", "codex", "shell"}
 
-// resolveAgentCommand returns the command to launch an agent in its pane.
-// If not overridden in config.toml and not on PATH, it falls back to known
-// installer paths (e.g. OpenCode Desktop's bundled opencode-cli.exe).
-func resolveAgentCommand(cfg *config.Config, name, def string) string {
-	if a, ok := cfg.Agents[name]; ok && a.Command != "" {
-		return a.Command
-	}
-	if def == "" {
-		return ""
-	}
-	if _, err := exec.LookPath(def); err == nil {
-		return def
-	}
-	if p, err := ext.Find(name); err == nil {
-		slash := filepath.ToSlash(p)
-		if strings.ContainsAny(slash, " \t'\"") {
-			return "'" + strings.ReplaceAll(slash, "'", `'\''`) + "'"
+func newCLIProbe(cfg *config.Config, g integrate.Integrator) *integrate.CLIProbe {
+	overrides := make(map[string]string, len(agentOrder))
+	enabled := make(map[string]bool, len(agentOrder))
+	for _, name := range agentOrder {
+		enabled[name] = cfg.AgentEnabled(name)
+		if a, ok := cfg.Agents[name]; ok && a.Command != "" {
+			overrides[name] = a.Command
 		}
-		return slash
 	}
-	return def
+	return &integrate.CLIProbe{
+		Integrator: g,
+		Overrides:  overrides,
+		Enabled:    enabled,
+	}
 }
 
 type env struct {
@@ -130,14 +111,11 @@ func runDaemon(args []string) error {
 		return err
 	}
 
-	cmds := map[string]string{}
-	var agents []string
-	for _, name := range agentOrder {
-		if e.cfg.AgentEnabled(name) {
-			cmds[name] = resolveAgentCommand(e.cfg, name, defaultCommands[name])
-			agents = append(agents, name)
-		}
-	}
+	exePath, _ := os.Executable()
+	mcpIntegrator := integrate.Integrator{Home: userHome(), Exe: exePath, ClaudeDir: os.Getenv("CLAUDE_CONFIG_DIR")}
+	cliProbe := newCLIProbe(e.cfg, mcpIntegrator)
+	agents := cliProbe.InstalledAgents(true)
+	cmds := cliProbe.Commands(false)
 	if installed := integrate.EnsureDefaultSkills(userHome(), os.Getenv("CLAUDE_CONFIG_DIR"), agents); len(installed) > 0 {
 		for _, ch := range installed {
 			slog.Info("installed default tofu skill", "path", ch.Path)
@@ -147,10 +125,11 @@ func runDaemon(args []string) error {
 	if err != nil {
 		return err
 	}
-	exePath, _ := os.Executable()
 	tDirs := append(transcript.DefaultDirs(userHome(), os.Getenv("CLAUDE_CONFIG_DIR")), filepath.Join(e.dataDir, "acp-transcripts"))
 	reg := session.New(session.Deps{
-		Store: st, Mux: mx, Device: e.cfg.Device.Name, Tags: e.cfg.Device.Tags, APIURL: e.cfg.APIURL(), Commands: cmds,
+		Store: st, Mux: mx, Device: e.cfg.Device.Name, Tags: e.cfg.Device.Tags, APIURL: e.cfg.APIURL(),
+		Commands:        cmds,
+		DynamicCommands: func() map[string]string { return cliProbe.Commands(false) },
 		Transcripts: tDirs,
 		DataDir:     e.dataDir,
 		TofuExe:     exePath,
@@ -217,7 +196,6 @@ func runDaemon(args []string) error {
 	if vapid != nil {
 		vapidPub = vapid.PublicKey
 	}
-	mcpIntegrator := integrate.Integrator{Home: userHome(), Exe: exePath, ClaudeDir: os.Getenv("CLAUDE_CONFIG_DIR")}
 	srv := &api.Server{
 		Settings: set, Notifier: notifier, Phones: phones, VAPIDPublic: vapidPub, Power: keeper,
 		Registry: reg, Projects: projects, Auth: e.auth, Paired: devices,
@@ -228,6 +206,11 @@ func runDaemon(args []string) error {
 		Cron:      sched,
 		Resources: sysinfo.NewSampler(),
 		Models:    (&modelList{}).get,
+		DeviceAgents: func() []string {
+			return cliProbe.InstalledAgents(false)
+		},
+		CLIStatus:  cliProbe.Status,
+		CLIConnect: cliProbe.Connect,
 		MCPStatus: func(c context.Context) []integrate.MCPStatus {
 			out := make([]integrate.MCPStatus, 0, len(integrate.MCPAgents))
 			for _, k := range integrate.MCPAgents {

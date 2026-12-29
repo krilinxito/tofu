@@ -1,11 +1,15 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/krilinxito/tofu/daemon/internal/board"
+	"github.com/krilinxito/tofu/daemon/internal/ext"
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
@@ -377,4 +381,167 @@ func (s *Server) listModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"models": ms})
+}
+
+// WorkspaceSelf describes the calling agent for MCP `workspace_info`.
+type WorkspaceSelf struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
+	Role   string `json:"role,omitempty"`
+}
+
+// WorkspaceInstalledAgent lists an actually installed coding CLI and its models.
+type WorkspaceInstalledAgent struct {
+	Kind   string   `json:"kind"`
+	Models []string `json:"models,omitempty"`
+}
+
+// WorkspaceRole summarizes one project role from .tofu/roles/*.md.
+type WorkspaceRole struct {
+	Slug string `json:"slug"`
+	Kind string `json:"kind,omitempty"`
+	Note string `json:"note,omitempty"`
+}
+
+// WorkspaceInfo is the ground-truth environment report returned by
+// GET /internal/workspace (and MCP tool `workspace_info`, ADR 0040).
+type WorkspaceInfo struct {
+	Mode            string                    `json:"mode"`
+	Project         string                    `json:"project"`
+	ProjectName     string                    `json:"project_name,omitempty"`
+	Device          string                    `json:"device"`
+	IsGit           bool                      `json:"is_git"`
+	Self            WorkspaceSelf             `json:"self"`
+	InstalledAgents []WorkspaceInstalledAgent `json:"installed_agents"`
+	Skills          []string                  `json:"skills,omitempty"`
+	Roles           []WorkspaceRole           `json:"roles,omitempty"`
+	Note            string                    `json:"note"`
+}
+
+func (s *Server) installedCodingKinds() []string {
+	var raw []string
+	if s.DeviceAgents != nil {
+		raw = s.DeviceAgents()
+	} else if len(s.Device.Agents) > 0 {
+		raw = s.Device.Agents
+	} else if s.Registry != nil {
+		raw = s.Registry.InstalledCodingAgents()
+	}
+	out := make([]string, 0, len(raw))
+	for _, k := range raw {
+		if k != "" && k != "shell" && !slices.Contains(out, k) {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
+// internalWorkspace answers GET /internal/workspace for both Solo and Orchestra
+// sessions so agents know the exact local CLIs, models, skills, and roles.
+func (s *Server) internalWorkspace(w http.ResponseWriter, r *http.Request) {
+	id, key := caller(r)
+	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	mode := "solo"
+	if ci.Session.Team != nil {
+		mode = "orchestra"
+	}
+
+	kinds := s.installedCodingKinds()
+	installed := make([]WorkspaceInstalledAgent, 0, len(kinds))
+	for _, kind := range kinds {
+		wa := WorkspaceInstalledAgent{Kind: kind}
+		if s.Models != nil {
+			if ms, err := s.Models(r.Context(), kind); err == nil {
+				for _, m := range ms {
+					if m.ID != "" {
+						wa.Models = append(wa.Models, m.ID)
+					}
+				}
+			}
+		}
+		installed = append(installed, wa)
+	}
+
+	var skillNames []string
+	if s.Ext != nil {
+		if items, err := s.Ext.List(r.Context(), nil); err == nil {
+			seen := map[string]bool{}
+			for _, it := range items {
+				if it.Type == ext.Skill && it.Name != "" && !seen[it.Name] {
+					seen[it.Name] = true
+					skillNames = append(skillNames, it.Name)
+				}
+			}
+			slices.Sort(skillNames)
+		}
+	}
+
+	var roleList []WorkspaceRole
+	if ci.Project.Root != "" {
+		if rfs, err := board.ListRoles(ci.Project.Root); err == nil {
+			for _, rf := range rfs {
+				roleList = append(roleList, WorkspaceRole{Slug: rf.Slug, Kind: rf.Kind, Note: rf.Note})
+			}
+		}
+	}
+
+	info := WorkspaceInfo{
+		Mode:        mode,
+		Project:     ci.Project.ID,
+		ProjectName: ci.Project.Name,
+		Device:      s.Device.Name,
+		IsGit:       ci.Project.VCS == "git",
+		Self: WorkspaceSelf{
+			ID:     ci.Agent.ID,
+			Kind:   ci.Agent.Kind,
+			Model:  ci.Agent.Model,
+			Effort: ci.Agent.Effort,
+			Role:   ci.Agent.Role,
+		},
+		InstalledAgents: installed,
+		Skills:          skillNames,
+		Roles:           roleList,
+		Note: fmt.Sprintf(
+			"You only run as your own CLI (%s). Other providers (e.g. Antigravity/Gemini Neon, Claude Code, Codex, OpenCode) are separate agents that Tofu can launch via team_compose only when listed in installed_agents.",
+			ci.Agent.Kind,
+		),
+	}
+	writeJSON(w, http.StatusOK, info)
+}
+
+// teamCompose handles POST /internal/team/compose for MCP tool `team_compose` (ADR 0040).
+func (s *Server) teamCompose(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Name           string                `json:"name"`
+		Reason         string                `json:"reason"`
+		Roles          []session.ComposeRole `json:"roles"`
+		MaxReviewLoops *int                  `json:"max_review_loops"`
+		Timeout        int                   `json:"timeout"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	timeout := 5 * time.Minute
+	if body.Timeout > 0 {
+		timeout = time.Duration(body.Timeout) * time.Second
+	}
+	id, key := caller(r)
+	res, err := s.Registry.ComposeTeam(r.Context(), id, key, session.ComposeTeamOpts{
+		Name:           body.Name,
+		Reason:         body.Reason,
+		Roles:          body.Roles,
+		MaxReviewLoops: body.MaxReviewLoops,
+		Timeout:        timeout,
+	})
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

@@ -4,6 +4,7 @@
   import { pairError, parseLink } from '../pairing'
   import Alerts from './Alerts.svelte'
   import BrowserPush from './BrowserPush.svelte'
+  import CliBanner from './CliBanner.svelte'
   import FallbackSettings from './FallbackSettings.svelte'
   import Icon from './Icon.svelte'
   import PairAnother from './PairAnother.svelte'
@@ -95,6 +96,7 @@
       <BrowserPush />
     {/if}
     <Alerts />
+    <CliBanner dev={app.devices.find((d) => d.online !== false) ?? app.devices[0]} showAll />
     <RuntimeSettings />
     <FallbackSettings />
     {#if inApp}<ThisApp />{/if}

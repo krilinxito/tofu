@@ -147,7 +147,8 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 			slog.Warn("acp start failed, falling back to pty", "kind", o.Kind, "agent", a.ID, "err", err)
 		}
 	}
-	return r.startLocked(ctx, a, proj, r.d.Commands[o.Kind]+flags(o.Kind, o.Model, o.Effort, o.Mode)+agentFlag(o.Kind, nativeName))
+	cmd, _ := r.commandFor(o.Kind)
+	return r.startLocked(ctx, a, proj, cmd+flags(o.Kind, o.Model, o.Effort, o.Mode)+agentFlag(o.Kind, nativeName))
 }
 
 // startLocked runs an agent's command in its own multiplexer session.
@@ -255,7 +256,8 @@ func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (sto
 		return a, err
 	}
 	a.Runtime = settings.RuntimePTY
-	a, err = r.startLocked(ctx, a, proj, r.d.Commands[a.Kind]+flags(a.Kind, a.Model, a.Effort, mode)+" "+resumeFlag[a.Kind]+" "+a.Conversation)
+	cmd, _ := r.commandFor(a.Kind)
+	a, err = r.startLocked(ctx, a, proj, cmd+flags(a.Kind, a.Model, a.Effort, mode)+" "+resumeFlag[a.Kind]+" "+a.Conversation)
 	if err == nil {
 		err = r.touchSession(ctx, a.SessionID, now)
 	}

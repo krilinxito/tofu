@@ -39,13 +39,13 @@ func TestServeMCPProtocol(t *testing.T) {
 	if !strings.Contains(lines[0], `"protocolVersion"`) {
 		t.Fatalf("init: %s", lines[0])
 	}
-	for _, want := range []string{"mem_search", "mem_get", "mem_save", "spec_read", "task_ready", "task_claim", "task_done", "team_msg", "team_status", "team_ask", "team_wait", "team_note", "team_role"} {
+	for _, want := range []string{"workspace_info", "team_compose", "mem_search", "mem_get", "mem_save", "spec_read", "task_ready", "task_claim", "task_done", "team_msg", "team_status", "team_ask", "team_wait", "team_note", "team_role"} {
 		if !strings.Contains(lines[1], `"`+want+`"`) {
 			t.Fatalf("tools/list missing %s: %s", want, lines[1])
 		}
 	}
-	// Keep tools/list compact (< 800 tokens ~ < 3200 chars JSON).
-	if len(lines[1]) > 3200 {
+	// Keep tools/list compact (< 1100 tokens ~ < 4400 chars JSON).
+	if len(lines[1]) > 4400 {
 		t.Fatalf("tools/list too verbose (%d chars)", len(lines[1]))
 	}
 	if !strings.Contains(lines[2], `Jump physics`) || !strings.Contains(lines[2], `"isError":false`) {
@@ -165,5 +165,59 @@ func TestMCPRoleTools(t *testing.T) {
 	out, isErr = execMCPTool(tc, "team_role", json.RawMessage(`{"slug":"arquitecto","delete":true}`))
 	if isErr || !strings.Contains(out, "Deleted role @arquitecto") {
 		t.Fatalf("team_role delete: err=%v out=%q", isErr, out)
+	}
+}
+
+func TestMCPWorkspaceInfoAndTeamCompose(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/internal/workspace":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"mode":    "solo",
+				"project": "tofu",
+				"device":  "pc",
+				"is_git":  true,
+				"self":    map[string]any{"id": "a1", "kind": "claude", "model": "opus"},
+				"installed_agents": []map[string]any{
+					{"kind": "claude", "models": []string{"opus", "sonnet"}},
+				},
+				"skills": []string{"tofu", "unslop-ui"},
+				"note":   "You only run as your own CLI (claude).",
+			})
+		case r.Method == "POST" && r.URL.Path == "/internal/team/compose":
+			var body struct {
+				Name  string                `json:"name"`
+				Roles []session.ComposeRole `json:"roles"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if len(body.Roles) != 1 || body.Roles[0].Role != "frontend" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(session.StartTeamResult{
+				State:     session.TeamReqApproved,
+				Blueprint: "Web Squad",
+				Team: store.Team{Members: []store.Member{
+					{Role: store.Orchestrator, Kind: "claude"},
+					{Role: "frontend", Kind: "claude", Model: "sonnet"},
+				}},
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	tc := teamClient{base: srv.URL, id: "a1", key: "k1"}
+
+	out, isErr := execMCPTool(tc, "workspace_info", json.RawMessage(`{}`))
+	if isErr || !strings.Contains(out, `"installed_agents"`) || !strings.Contains(out, "unslop-ui") || !strings.Contains(out, "You only run as your own CLI") {
+		t.Fatalf("workspace_info: err=%v out=%q", isErr, out)
+	}
+
+	out, isErr = execMCPTool(tc, "team_compose", json.RawMessage(`{"name":"Web Squad","reason":"UI polish","roles":[{"role":"frontend","kind":"claude","model":"sonnet","skills":["unslop-ui"],"instructions":"Keep it minimal."}]}`))
+	if isErr || !strings.Contains(out, "Team approved and active (Web Squad)") || !strings.Contains(out, "frontend (claude sonnet)") {
+		t.Fatalf("team_compose: err=%v out=%q", isErr, out)
 	}
 }

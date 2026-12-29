@@ -5,7 +5,6 @@
   import { ORCHESTRATOR } from '../team'
   import { clampPos, teamLayout } from '../teamLayout.svelte'
   import type { Handoff, Session } from '../types'
-  import AgentIcon from './AgentIcon.svelte'
   import Icon from './Icon.svelte'
 
   // Floating, draggable card for actionable orchestra notifications on this
@@ -17,8 +16,7 @@
   const handoffs = $derived(s.handoffs ?? [])
   const waiting = $derived(handoffs.filter((h) => h.state === 'approval'))
   const remoteOpen = $derived(handoffs.filter(isActionableRemote))
-  const teamReq = $derived(s.team_request?.state === 'pending' ? s.team_request : null)
-  const total = $derived(waiting.length + remoteOpen.length + (teamReq ? 1 : 0))
+  const total = $derived(waiting.length + remoteOpen.length)
 
   const memberOf = (role: string) => s.team?.members.find((m) => m.role === role)
   const roleName = (r: string) => (r ? r[0].toUpperCase() + r.slice(1) : '')
@@ -129,28 +127,6 @@
       delete busyMap[h.id]
     }
   }
-
-  async function decideTeamStart(approve: boolean, alwaysAuto = false) {
-    if (!teamReq || busyMap.team_req) return
-    busyMap.team_req = true
-    error = ''
-    try {
-      await dev.api.approveTeamStart(s.id, approve, alwaysAuto)
-      await app.refreshDev(dev)
-      app.notify(
-        approve
-          ? alwaysAuto
-            ? `Activated “${teamReq.blueprint}” and enabled auto-start`
-            : `Activated temporary team “${teamReq.blueprint}”`
-          : 'Declined temporary team',
-        approve ? 'happy' : 'loaf',
-      )
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
-    } finally {
-      delete busyMap.team_req
-    }
-  }
 </script>
 
 {#if total > 0}
@@ -192,27 +168,6 @@
 
     {#if !teamLayout.alertsCollapsed}
       <div class="fbody scroll">
-        {#if teamReq}
-          <div class="item amber">
-            <div class="ahead">
-              <Icon name="network" size={14} />
-              <span>Activate <b>“{teamReq.blueprint}”</b>?</span>
-              <span class="muted small">{ago(teamReq.at)}</span>
-            </div>
-            {#if teamReq.reason}<p class="text">{teamReq.reason}</p>{/if}
-            <div class="roles muted small">
-              {#each teamReq.team.members.filter((m) => m.role !== 'orchestrator') as m (m.role)}
-                <span class="rchip"><AgentIcon kind={m.kind} size={12} /> {m.role}</span>
-              {/each}
-            </div>
-            <div class="actions">
-              <button class="btn primary" disabled={!!busyMap.team_req} onclick={() => decideTeamStart(true)}>Approve</button>
-              <button class="btn" disabled={!!busyMap.team_req} onclick={() => decideTeamStart(true, true)}>Always allow</button>
-              <button class="btn" disabled={!!busyMap.team_req} onclick={() => decideTeamStart(false)}>Decline</button>
-            </div>
-          </div>
-        {/if}
-
         {#each waiting as h (h.id)}
           <div class="item amber">
             <div class="ahead">
@@ -412,22 +367,6 @@
     margin: 6px 0;
     padding: 7px 9px;
     resize: vertical;
-  }
-  .roles {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 5px;
-    margin: 6px 0;
-  }
-  .rchip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 1px 7px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    background: var(--bg-raise);
-    color: var(--fg);
   }
   .linkish {
     display: inline-flex;

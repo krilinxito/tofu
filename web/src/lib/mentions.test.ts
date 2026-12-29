@@ -90,4 +90,31 @@ describe('file & agent @mentions', () => {
     const lead = extractLeadingMention('@opus:max en auto revisa src/app.ts', opts)
     expect(lead?.option).toMatchObject({ handle: 'opus', effort: 'max', mode: 'auto' })
   })
+
+  it('never leaks uninstalled providers (@neon, @carbon, @codex, @opencode) when only claude is installed', () => {
+    const opts = buildAgentMentions({
+      roleFiles: [
+        { slug: 'frontend', kind: 'agy', note: 'UI', body: '' },
+        { slug: 'reviewer', kind: 'claude', note: 'Review', body: '' },
+        { slug: 'generic', kind: '', note: 'Any', body: '' },
+      ],
+      availableKinds: ['claude', 'shell'],
+    })
+    const handles = opts.map((o) => o.handle)
+    expect(handles).toContain('opus')
+    expect(handles).toContain('sonnet')
+    expect(handles).toContain('claude')
+    expect(handles).toContain('reviewer')
+    expect(handles).toContain('generic')
+    expect(handles).not.toContain('frontend')
+    expect(handles).not.toContain('neon')
+    expect(handles).not.toContain('carbon')
+    expect(handles).not.toContain('agy')
+    expect(handles).not.toContain('codex')
+    expect(handles).not.toContain('opencode')
+
+    // Empty availableKinds (e.g. only shell or none installed) must also leak nothing.
+    const none = buildAgentMentions({ availableKinds: [] })
+    expect(none).toEqual([])
+  })
 })

@@ -174,6 +174,17 @@ func buildRoleBrief(t store.Team, m store.Member, hasGit bool) string {
 		}
 		lines = append(lines, "", "Your role: "+note)
 	}
+	if len(m.Skills) > 0 {
+		var sk []string
+		for _, s := range m.Skills {
+			if s = strings.TrimSpace(s); s != "" {
+				sk = append(sk, s)
+			}
+		}
+		if len(sk) > 0 {
+			lines = append(lines, "", "Follow these installed skills: "+strings.Join(sk, ", ")+".")
+		}
+	}
 	if ctxText := strings.TrimSpace(m.Context); ctxText != "" {
 		lines = append(lines, "", "My instructions for you:", ctxText)
 	}
@@ -203,9 +214,12 @@ func (r *Registry) activateTempTeamLocked(ctx context.Context, x *store.Session,
 	if err := r.d.Store.UpdateSession(ctx, *x); err != nil {
 		return err
 	}
-	caller.Role = store.Orchestrator
-	caller.UpdatedAt = now
-	return r.d.Store.UpdateAgent(ctx, *caller)
+	if caller.Role != store.Orchestrator {
+		caller.Role = store.Orchestrator
+		caller.UpdatedAt = now
+		return r.d.Store.UpdateAgent(ctx, *caller)
+	}
+	return nil
 }
 
 // StartTeam lets a live solo agent request activation of a saved blueprint as

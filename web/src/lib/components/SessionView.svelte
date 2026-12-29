@@ -26,6 +26,7 @@
   import ContextMeter from './ContextMeter.svelte'
   import TeamAlertsFloat from './TeamAlertsFloat.svelte'
   import TeamBar from './TeamBar.svelte'
+  import TeamProposalCard from './TeamProposalCard.svelte'
   import Dot from './Dot.svelte'
   import DesignCanvas from './DesignCanvas.svelte'
   import Files from './Files.svelte'
@@ -1394,6 +1395,11 @@
               </div>
             {/if}
           </div>
+          {#if s.team_request?.state === 'pending'}
+            <div class="proposal-slot">
+              <TeamProposalCard {dev} session={s} request={s.team_request} />
+            </div>
+          {/if}
           <div class="panes" class:splitting>
             {#each agents as a (a.id)}
               {@const isPrimary = tab === a.id}
@@ -1629,7 +1635,7 @@
         </aside>
       {/if}
     </div>
-    {#if s.team || s.team_request}
+    {#if s.team}
       <TeamAlertsFloat {dev} {s} />
     {/if}
     {#if acpCfgOpen && current && current.runtime === 'acp' && !ended}
@@ -2587,5 +2593,9 @@
     justify-content: flex-end;
     gap: 8px;
     padding-top: 4px;
+  }
+  .proposal-slot {
+    padding: 10px 16px 0;
+    flex: none;
   }
 </style>

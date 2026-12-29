@@ -10,6 +10,7 @@ import type {
   ChangesReport,
   CheckInfo,
   CheckSuiteReport,
+  CLIStatus,
   CreateSessionOpts,
   DeviceInfo,
   DeviceSettings,
@@ -161,6 +162,12 @@ export class Daemon {
   }
   async reconnectMCP() {
     return (await this.json<{ agents: MCPAgentStatus[] }>('POST', '/mcp/reconnect')).agents
+  }
+  async cliStatus(refresh = false) {
+    return (await this.json<{ agents: CLIStatus[] }>('GET', refresh ? '/cli/status?refresh=1' : '/cli/status')).agents
+  }
+  async connectCLI(agents?: string[]) {
+    return (await this.json<{ agents: CLIStatus[] }>('POST', '/cli/connect', agents?.length ? { agents } : {})).agents
   }
   testNotify() {
     return this.json<void>('POST', '/notify/test')
@@ -569,6 +576,11 @@ export class Daemon {
   uploadAttachment(session: string, agent: string, file: File) {
     const q = file.name ? `?name=${enc(file.name)}` : ''
     return this.json<{ path: string; mention: string }>('POST', `${agentPath(session, agent)}/attachments${q}`, file)
+  }
+  /** Saves an attached image, audio, or document into a project before a session starts. */
+  uploadProjectAttachment(project: string, file: File) {
+    const q = file.name ? `?name=${enc(file.name)}` : ''
+    return this.json<{ path: string; mention: string }>('POST', `/projects/${enc(project)}/attachments${q}`, file)
   }
   keys(session: string, agent: string, ...keys: string[]) {
     return this.json<void>('POST', agentPath(session, agent) + '/keys', { keys })

@@ -1835,3 +1835,320 @@ func (r *Registry) handoffsOf(session string) []Handoff {
 	}
 	return out
 }
+
+// ComposeRole is one worker role proposed in natural language by an agent via
+// MCP `team_compose` (ADR 0040).
+type ComposeRole struct {
+	Role         string   `json:"role"`
+	Kind         string   `json:"kind,omitempty"`
+	Model        string   `json:"model,omitempty"`
+	Effort       string   `json:"effort,omitempty"`
+	Mode         string   `json:"mode,omitempty"`
+	Device       string   `json:"device,omitempty"`
+	Owns         string   `json:"owns,omitempty"`
+	Worktree     bool     `json:"worktree,omitempty"`
+	Skills       []string `json:"skills,omitempty"`
+	Fresh        bool     `json:"fresh,omitempty"`
+	NativeAgent  bool     `json:"native_agent,omitempty"`
+	Max          int      `json:"max,omitempty"`
+	ReportsTo    string   `json:"reports_to,omitempty"`
+	Note         string   `json:"note,omitempty"`
+	Instructions string   `json:"instructions,omitempty"`
+}
+
+// ComposeTeamOpts is the payload accepted by Registry.ComposeTeam.
+type ComposeTeamOpts struct {
+	Name           string        `json:"name,omitempty"`
+	Reason         string        `json:"reason,omitempty"`
+	Roles          []ComposeRole `json:"roles"`
+	MaxReviewLoops *int          `json:"max_review_loops,omitempty"`
+	Timeout        time.Duration `json:"-"`
+}
+
+func sanitizeComposedRole(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	s = strings.TrimPrefix(s, "@")
+	var b strings.Builder
+	prevDash := false
+	for _, r := range s {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
+			b.WriteRune(r)
+			prevDash = false
+		case r == '-' || r == '_' || r == ' ':
+			if b.Len() > 0 && !prevDash {
+				b.WriteByte('-')
+				prevDash = true
+			}
+		}
+		if b.Len() >= 24 {
+			break
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+func deriveRoleNote(note, instructions string) string {
+	if s := strings.TrimSpace(note); s != "" {
+		return clip(s, maxNote)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(instructions), "\n") {
+		line = strings.TrimSpace(strings.TrimLeft(line, "-*•# "))
+		if line != "" {
+			return clip(line, 140)
+		}
+	}
+	return ""
+}
+
+func cleanRoleSkills(in []string) []string {
+	if len(in) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, raw := range in {
+		s := strings.TrimSpace(raw)
+		if s == "" || len(s) > 64 || strings.ContainsAny(s, "/\\\x00 \t\r\n") {
+			continue
+		}
+		key := strings.ToLower(s)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+// ComposeTeam lets a live Solo agent (or an existing Orchestra orchestrator
+// adding roles mid-session) propose a custom team in natural language. Local
+// roles are validated strictly against installed CLIs; by default Tofu creates
+// a pending TeamRequest for 1-click user approval in chat/Inbox (or activates
+// immediately if TeamAutoStart is enabled).
+func (r *Registry) ComposeTeam(ctx context.Context, agentID, key string, opts ComposeTeamOpts) (StartTeamResult, error) {
+	if len(opts.Roles) == 0 {
+		return StartTeamResult{}, fmt.Errorf("%w: roles must contain at least one worker role", errs.BadRequest)
+	}
+	reason := strings.TrimSpace(opts.Reason)
+	if len(reason) > maxTeamReason {
+		reason = clip(reason, maxTeamReason)
+	}
+	timeout := opts.Timeout
+	if timeout <= 0 || timeout > maxWait {
+		timeout = 5 * time.Minute
+	}
+
+	r.mu.Lock()
+	caller, x, err := r.agentCallerLocked(ctx, agentID, key)
+	if err != nil {
+		r.mu.Unlock()
+		return StartTeamResult{}, err
+	}
+	if x.Team != nil && caller.Role != store.Orchestrator {
+		r.mu.Unlock()
+		return StartTeamResult{}, fmt.Errorf("%w: only the orchestrator can compose additional team roles", errs.Forbidden)
+	}
+	r.teamReqMu.RLock()
+	hasPending := r.teamReqs[x.ID] != nil && r.teamReqs[x.ID].req.State == TeamReqPending
+	r.teamReqMu.RUnlock()
+	if hasPending {
+		r.mu.Unlock()
+		return StartTeamResult{}, fmt.Errorf("%w: a team proposal is already waiting for approval", errs.Conflict)
+	}
+	proj, err := r.d.Store.GetProject(ctx, x.ProjectID)
+	if err != nil {
+		r.mu.Unlock()
+		return StartTeamResult{}, err
+	}
+	hasGit := proj.VCS == "git"
+	installed := r.InstalledCodingAgents()
+
+	var team store.Team
+	existingRoles := map[string]bool{}
+	if x.Team == nil {
+		name := strings.TrimSpace(opts.Name)
+		if name == "" {
+			name = "Custom team"
+		}
+		if len(name) > maxBlueprintName {
+			name = clip(name, maxBlueprintName)
+		}
+		team = store.Team{
+			Members: []store.Member{{
+				Role:   store.Orchestrator,
+				Kind:   caller.Kind,
+				Model:  caller.Model,
+				Effort: caller.Effort,
+			}},
+			ClaudeAuto:     false,
+			PlanFirst:      false,
+			Blueprint:      name,
+			Temporary:      true,
+			MaxReviewLoops: opts.MaxReviewLoops,
+		}
+		existingRoles[store.Orchestrator] = true
+	} else {
+		team = *x.Team
+		team.Members = append([]store.Member(nil), x.Team.Members...)
+		if opts.MaxReviewLoops != nil {
+			team.MaxReviewLoops = opts.MaxReviewLoops
+		}
+		for _, m := range team.Members {
+			existingRoles[m.Role] = true
+		}
+	}
+
+	newStart := len(team.Members)
+	for _, cr := range opts.Roles {
+		slug := sanitizeComposedRole(cr.Role)
+		if slug == "" || !roleName.MatchString(slug) {
+			r.mu.Unlock()
+			return StartTeamResult{}, fmt.Errorf("%w: invalid role name %q", errs.BadRequest, cr.Role)
+		}
+		if slug == store.Orchestrator {
+			r.mu.Unlock()
+			return StartTeamResult{}, fmt.Errorf("%w: role %q is reserved for the calling agent", errs.BadRequest, store.Orchestrator)
+		}
+		if existingRoles[slug] {
+			r.mu.Unlock()
+			return StartTeamResult{}, fmt.Errorf("%w: role %q already exists in this team", errs.BadRequest, slug)
+		}
+		existingRoles[slug] = true
+
+		kind := strings.ToLower(strings.TrimSpace(cr.Kind))
+		if kind == "" {
+			kind = caller.Kind
+		}
+		if kind == "shell" || !isCodingAgent(kind) {
+			r.mu.Unlock()
+			return StartTeamResult{}, fmt.Errorf("%w: unsupported agent kind %q (installed: %s)", errs.BadRequest, kind, strings.Join(installed, ", "))
+		}
+		device := strings.ToLower(strings.TrimSpace(cr.Device))
+		if r.isLocalDevice(device) {
+			if _, ok := r.commandFor(kind); !ok {
+				r.mu.Unlock()
+				avail := "none"
+				if len(installed) > 0 {
+					avail = strings.Join(installed, ", ")
+				}
+				return StartTeamResult{}, fmt.Errorf("%w: agent %q is not installed on this device (installed: %s)", errs.BadRequest, kind, avail)
+			}
+		}
+
+		reportsTo := sanitizeComposedRole(cr.ReportsTo)
+		if reportsTo == store.Orchestrator {
+			reportsTo = ""
+		}
+		instr := strings.TrimSpace(cr.Instructions)
+		if len(instr) > maxContext {
+			instr = clip(instr, maxContext)
+		}
+		m := store.Member{
+			Role:        slug,
+			Kind:        kind,
+			Model:       strings.TrimSpace(cr.Model),
+			Effort:      strings.TrimSpace(cr.Effort),
+			Mode:        strings.TrimSpace(cr.Mode),
+			Device:      device,
+			Owns:        strings.TrimSpace(cr.Owns),
+			Worktree:    hasGit && cr.Worktree,
+			Skills:      cleanRoleSkills(cr.Skills),
+			Fresh:       cr.Fresh,
+			NativeAgent: cr.NativeAgent,
+			Max:         cr.Max,
+			ReportsTo:   reportsTo,
+			Note:        deriveRoleNote(cr.Note, instr),
+			Context:     instr,
+		}
+		team.Members = append(team.Members, m)
+	}
+
+	// Build briefs after all members are in team.Members so Reports(role) sees sub-reports.
+	for i := newStart; i < len(team.Members); i++ {
+		team.Members[i].Brief = buildRoleBrief(team, team.Members[i], hasGit)
+	}
+
+	if err := r.checkTeam(&team); err != nil {
+		r.mu.Unlock()
+		return StartTeamResult{}, err
+	}
+
+	proposalName := strings.TrimSpace(opts.Name)
+	if proposalName == "" {
+		if x.Team == nil {
+			proposalName = team.Blueprint
+		} else {
+			proposalName = "Add roles to team"
+		}
+	}
+
+	if r.d.TeamAutoStart != nil && r.d.TeamAutoStart() {
+		if err := r.activateTempTeamLocked(ctx, &x, &caller, team); err != nil {
+			r.mu.Unlock()
+			return StartTeamResult{}, err
+		}
+		r.publish(ctx, EventUpdated, x.ID)
+		r.mu.Unlock()
+		return StartTeamResult{State: TeamReqApproved, Blueprint: proposalName, Team: team}, nil
+	}
+
+	now := r.d.Now()
+	entry := &teamReqEntry{
+		req: TeamRequest{
+			ID:        NewULID(now),
+			Session:   x.ID,
+			Agent:     caller.ID,
+			Blueprint: proposalName,
+			Reason:    reason,
+			Team:      team,
+			State:     TeamReqPending,
+			At:        now.Unix(),
+		},
+		done: make(chan struct{}),
+	}
+	r.teamReqMu.Lock()
+	r.teamReqs[x.ID] = entry
+	r.teamReqMu.Unlock()
+	r.publish(ctx, EventUpdated, x.ID)
+	r.mu.Unlock()
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-entry.done:
+		r.teamReqMu.RLock()
+		res := StartTeamResult{State: entry.req.State, Blueprint: entry.req.Blueprint, Team: entry.req.Team}
+		r.teamReqMu.RUnlock()
+		return res, nil
+	case <-timer.C:
+		r.mu.Lock()
+		r.teamReqMu.Lock()
+		canceled := r.teamReqs[x.ID] == entry && entry.req.State == TeamReqPending
+		if canceled {
+			entry.req.State, entry.req.DoneAt = TeamReqCanceled, r.d.Now().Unix()
+			delete(r.teamReqs, x.ID)
+		}
+		r.teamReqMu.Unlock()
+		if canceled {
+			r.publish(ctx, EventUpdated, x.ID)
+		}
+		r.mu.Unlock()
+		return StartTeamResult{State: TeamReqCanceled, Blueprint: proposalName, Team: team}, nil
+	case <-ctx.Done():
+		r.mu.Lock()
+		r.teamReqMu.Lock()
+		canceled := r.teamReqs[x.ID] == entry && entry.req.State == TeamReqPending
+		if canceled {
+			entry.req.State, entry.req.DoneAt = TeamReqCanceled, r.d.Now().Unix()
+			delete(r.teamReqs, x.ID)
+		}
+		r.teamReqMu.Unlock()
+		if canceled {
+			r.publish(ctx, EventUpdated, x.ID)
+		}
+		r.mu.Unlock()
+		return StartTeamResult{}, ctx.Err()
+	}
+}

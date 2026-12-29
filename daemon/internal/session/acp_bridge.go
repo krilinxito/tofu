@@ -98,7 +98,8 @@ func (r *Registry) ensureACPDriver(ctx context.Context, kind string) (acp.Driver
 }
 
 func (r *Registry) spawnACPDriver(ctx context.Context, kind string) (acp.Driver, error) {
-	cmdStr := strings.TrimSpace(r.d.Commands[kind])
+	rawCmd, _ := r.commandFor(kind)
+	cmdStr := strings.TrimSpace(rawCmd)
 	if cmdStr == "" {
 		return nil, fmt.Errorf("no command configured for %s", kind)
 	}
@@ -929,7 +930,8 @@ func (r *Registry) maybeRefreshAgyUsage(agentID string) {
 	r.lastAgyUsage = now
 	r.agyUsageMu.Unlock()
 
-	cmdStr := strings.TrimSpace(r.d.Commands["agy"])
+	rawCmd, _ := r.commandFor("agy")
+	cmdStr := strings.TrimSpace(rawCmd)
 	if cmdStr == "" && r.d.FetchAgyUsage == nil {
 		return
 	}

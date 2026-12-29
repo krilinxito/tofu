@@ -49,7 +49,10 @@ type Deps struct {
 	// Commands maps an enabled agent kind to its launch command
 	// ("" = the pane's default shell).
 	Commands map[string]string
-	Now      func() time.Time
+	// DynamicCommands optionally resolves the currently installed & enabled
+	// agent command map on demand (taking precedence over static Commands).
+	DynamicCommands func() map[string]string
+	Now             func() time.Time
 	// Transcripts are the folders agents' conversation logs may be read from.
 	Transcripts transcript.Dirs
 	// Budget is the default budget of every agent (DESIGN §18).
@@ -268,9 +271,37 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 	return r.view(ctx, x.ID)
 }
 
+func (r *Registry) commands() map[string]string {
+	if r.d.DynamicCommands != nil {
+		if m := r.d.DynamicCommands(); m != nil {
+			return m
+		}
+	}
+	return r.d.Commands
+}
+
+func (r *Registry) commandFor(kind string) (string, bool) {
+	cmd, ok := r.commands()[kind]
+	return cmd, ok
+}
+
+// InstalledCodingAgents returns the sorted list of coding agent CLIs currently
+// available to start on this device (excluding "shell").
+func (r *Registry) InstalledCodingAgents() []string {
+	cmds := r.commands()
+	order := []string{"claude", "agy", "opencode", "codex"}
+	out := make([]string, 0, len(order))
+	for _, k := range order {
+		if _, ok := cmds[k]; ok {
+			out = append(out, k)
+		}
+	}
+	return out
+}
+
 func (r *Registry) checkKind(kind string) error {
-	if _, ok := r.d.Commands[kind]; !ok {
-		return fmt.Errorf("%w: unknown or disabled agent %q", errs.BadRequest, kind)
+	if _, ok := r.commandFor(kind); !ok {
+		return fmt.Errorf("%w: unknown or uninstalled agent %q", errs.BadRequest, kind)
 	}
 	return nil
 }

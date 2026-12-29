@@ -798,6 +798,19 @@ export interface MCPAgentStatus {
   error?: string
 }
 
+export interface CLIStatus {
+  agent: string
+  installed: boolean
+  binary_path?: string
+  version?: string
+  hooks_supported?: boolean
+  hooks_connected: boolean
+  mcp_connected: boolean
+  outdated_warning?: string
+  update_hint?: string
+  error?: string
+}
+
 export interface SettingsPatch {
   notify?: Partial<Pick<NotifySettings, 'on' | 'url' | 'topic' | 'details'>>
   power?: { keep_awake?: boolean }

@@ -247,3 +247,53 @@ func TestProjectChangesAndImageUpload(t *testing.T) {
 		t.Fatalf("reset changes: %d %+v", c, rep)
 	}
 }
+
+func TestProjectAttachmentUploadPathSafety(t *testing.T) {
+	e := newEnv(t)
+	root, at := e.project(t)
+
+	// Valid text attachment uploaded before a session exists stays inside .tofu/attachments/.
+	req, _ := http.NewRequest("POST", e.srv.URL+"/api/v1"+at+"/attachments?name=notes.md", strings.NewReader("# Spec\nhello"))
+	req.Header.Set("Authorization", "Bearer "+e.token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var up struct {
+		Path    string `json:"path"`
+		Mention string `json:"mention"`
+	}
+	json.NewDecoder(res.Body).Decode(&up)
+	res.Body.Close()
+	if res.StatusCode != 201 || !strings.HasPrefix(up.Path, ".tofu/attachments/notes-") || !strings.HasSuffix(up.Path, ".md") || up.Mention != "@"+up.Path {
+		t.Fatalf("upload: %d %+v", res.StatusCode, up)
+	}
+	saved := filepath.Join(root, filepath.FromSlash(up.Path))
+	rel, err := filepath.Rel(root, saved)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		t.Fatalf("attachment escaped project root: %s", saved)
+	}
+
+	// Traversal filename is sanitized into .tofu/attachments/ (never escapes project root).
+	req2, _ := http.NewRequest("POST", e.srv.URL+"/api/v1"+at+"/attachments?name=../../evil.txt", strings.NewReader("safe"))
+	req2.Header.Set("Authorization", "Bearer "+e.token)
+	res2, err := http.DefaultClient.Do(req2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var up2 struct{ Path string }
+	json.NewDecoder(res2.Body).Decode(&up2)
+	res2.Body.Close()
+	if res2.StatusCode != 201 || !strings.HasPrefix(up2.Path, ".tofu/attachments/") || strings.Contains(up2.Path, "..") {
+		t.Fatalf("traversal upload: %d %+v", res2.StatusCode, up2)
+	}
+
+	// Unsupported executable extension is refused.
+	req3, _ := http.NewRequest("POST", e.srv.URL+"/api/v1"+at+"/attachments?name=run.exe", strings.NewReader("MZ"))
+	req3.Header.Set("Authorization", "Bearer "+e.token)
+	res3, _ := http.DefaultClient.Do(req3)
+	res3.Body.Close()
+	if res3.StatusCode != 400 {
+		t.Fatalf("expected 400 for .exe upload, got %d", res3.StatusCode)
+	}
+}

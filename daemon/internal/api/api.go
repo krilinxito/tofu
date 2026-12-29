@@ -71,6 +71,12 @@ type Server struct {
 	// MCPStatus and MCPReconnect inspect or re-register `tofu mcp` via official CLIs (ADR 0036).
 	MCPStatus    func(ctx context.Context) []integrate.MCPStatus
 	MCPReconnect func(ctx context.Context) []integrate.MCPStatus
+	// DeviceAgents returns the live list of installed & enabled agents for GET /device.
+	DeviceAgents func() []string
+	// CLIStatus and CLIConnect inspect installed CLIs (binary, version, hooks, MCP)
+	// and perform 1-click onboarding (ADR 0040).
+	CLIStatus  func(ctx context.Context, refresh bool) []integrate.CLIStatus
+	CLIConnect func(ctx context.Context, agents []string) []integrate.CLIStatus
 	// Ctx ends PTY bridges when the daemon shuts down.
 	Ctx context.Context
 	// Attach serves a PTY bridge; replaced in tests.
@@ -120,6 +126,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PATCH "+v1+"/settings", s.patchSettings)
 	api.HandleFunc("GET "+v1+"/mcp/status", s.mcpStatus)
 	api.HandleFunc("POST "+v1+"/mcp/reconnect", s.mcpReconnect)
+	api.HandleFunc("GET "+v1+"/cli/status", s.cliStatus)
+	api.HandleFunc("POST "+v1+"/cli/connect", s.cliConnect)
 	api.HandleFunc("POST "+v1+"/notify/test", s.testNotify)
 	api.HandleFunc("POST "+v1+"/pair/codes", s.newPairCode)
 	api.HandleFunc("GET "+v1+"/devices", s.listDevices)
@@ -205,6 +213,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET "+v1+"/projects/{p}/file", s.file)
 	api.HandleFunc("PUT "+v1+"/projects/{p}/file", s.writeFile)
 	api.HandleFunc("POST "+v1+"/projects/{p}/file/link", s.linkFile)
+	api.HandleFunc("POST "+v1+"/projects/{p}/attachments", s.uploadProjectAttachment)
 	api.HandleFunc("GET "+v1+"/projects/{p}/secrets", s.secrets)
 	api.HandleFunc("PATCH "+v1+"/projects/{p}/secrets", s.changeSecret)
 	api.HandleFunc("POST "+v1+"/projects/{p}/secrets/reveal", s.revealSecret)
@@ -248,7 +257,9 @@ func (s *Server) Handler() http.Handler {
 	internal.HandleFunc("POST /internal/hook/{kind}", s.report(agent.SourceHook))
 	internal.HandleFunc("POST /internal/statusline/{kind}", s.report(agent.SourceStatusline))
 	internal.HandleFunc("GET /internal/usage", s.agentUsage)
+	internal.HandleFunc("GET /internal/workspace", s.internalWorkspace)
 	internal.HandleFunc("GET /internal/team", s.teamList)
+	internal.HandleFunc("POST /internal/team/compose", s.teamCompose)
 	internal.HandleFunc("POST /internal/team/ask", s.teamAsk)
 	internal.HandleFunc("GET /internal/team/wait", s.teamWait)
 	internal.HandleFunc("POST /internal/team/clear", s.teamClear)
@@ -339,6 +350,9 @@ func securityHeaders(next http.Handler) http.Handler {
 
 func (s *Server) device(w http.ResponseWriter, r *http.Request) {
 	d := s.Device
+	if s.DeviceAgents != nil {
+		d.Agents = nonNil(s.DeviceAgents())
+	}
 	if d.URL == "" && s.URLFunc != nil {
 		d.URL = s.URLFunc()
 	}

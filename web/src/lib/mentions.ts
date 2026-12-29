@@ -129,11 +129,11 @@ export function formatMentionSpec(m: {
 }
 
 export const PROVIDER_SHORTCUTS: Omit<AgentMentionOption, 'label' | 'group'>[] = [
-  { handle: 'opus', kind: 'claude', model: 'opus', effort: 'high', detail: 'Claude Opus · architect & review' },
-  { handle: 'sonnet', kind: 'claude', model: 'sonnet', effort: 'medium', detail: 'Claude Sonnet · balanced' },
+  { handle: 'opus', kind: 'claude', model: 'opus', effort: 'high', detail: 'Claude Opus' },
+  { handle: 'sonnet', kind: 'claude', model: 'sonnet', effort: 'medium', detail: 'Claude Sonnet' },
   { handle: 'claude', kind: 'claude', detail: 'Claude Code' },
-  { handle: 'neon', kind: 'agy', model: 'gemini-4-neon-high', detail: 'Gemini Neon · fast builder' },
-  { handle: 'carbon', kind: 'agy', model: 'gemini-4-carbon', detail: 'Gemini Carbon · lightweight' },
+  { handle: 'neon', kind: 'agy', model: 'gemini-4-neon-high', detail: 'Gemini Neon' },
+  { handle: 'carbon', kind: 'agy', model: 'gemini-4-carbon', detail: 'Gemini Carbon' },
   { handle: 'agy', kind: 'agy', detail: 'Antigravity CLI' },
   { handle: 'codex', kind: 'codex', detail: 'OpenAI Codex CLI' },
   { handle: 'opencode', kind: 'opencode', detail: 'OpenCode CLI' },
@@ -171,7 +171,7 @@ export function buildAgentMentions(opts: {
 }): AgentMentionOption[] {
   const out: AgentMentionOption[] = []
   const seen = new Set<string>()
-  const avail = opts.availableKinds?.length ? new Set(opts.availableKinds) : null
+  const avail = opts.availableKinds !== undefined ? new Set(opts.availableKinds) : null
 
   const push = (opt: AgentMentionOption) => {
     const key = opt.handle.toLowerCase()
@@ -222,14 +222,15 @@ export function buildAgentMentions(opts: {
   }
 
   // 3. Project .tofu/roles/*.md files.
+  const defaultRoleKind = avail ? (avail.has('claude') ? 'claude' : ([...avail].find((k) => k !== 'shell') ?? '')) : 'agy'
   for (const rf of opts.roleFiles ?? []) {
-    const kind = rf.kind || 'agy'
-    if (avail && !avail.has(kind)) continue
+    const kind = rf.kind || defaultRoleKind
+    if (!kind || (avail && !avail.has(kind))) continue
     const handle = rf.slug.toLowerCase()
     push({
       handle,
       label: `@${handle}`,
-      detail: `.tofu/roles · ${kindLabel[kind] ?? kind}${rf.note ? ` · ${rf.note}` : ''}`,
+      detail: `${kindLabel[kind] ?? kind}${rf.note ? ` — ${rf.note}` : ''}`,
       kind,
       model: rf.model,
       effort: rf.effort,
