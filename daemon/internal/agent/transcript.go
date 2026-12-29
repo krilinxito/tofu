@@ -72,6 +72,9 @@ type LineOpts struct {
 // ParseLine turns one transcript line into items. The formats are
 // undocumented, so anything unknown is skipped, never an error.
 func ParseLine(kind string, line []byte, o LineOpts) []Item {
+	if isACPLine(line) {
+		return parseACPLine(line)
+	}
 	f, err := parseFields(line)
 	if err != nil {
 		return nil

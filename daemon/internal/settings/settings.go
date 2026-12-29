@@ -18,12 +18,50 @@ import (
 )
 
 type Settings struct {
-	Notify            Notify   `json:"notify"`
-	Power             Power    `json:"power"`
-	Budget            Budget   `json:"budget"`
-	Teams             Teams    `json:"teams"`
-	Fallback          Fallback `json:"fallback"`
-	AutoTrustProjects bool     `json:"auto_trust_projects"`
+	Notify            Notify          `json:"notify"`
+	Power             Power           `json:"power"`
+	Budget            Budget          `json:"budget"`
+	Teams             Teams           `json:"teams"`
+	Fallback          Fallback        `json:"fallback"`
+	Runtime           RuntimeSettings `json:"runtime"`
+	AutoTrustProjects bool            `json:"auto_trust_projects"`
+}
+
+// RuntimeSettings selects whether each non-Claude agent runs via structured
+// ACP ("acp", default) or interactive terminal multiplexer ("pty") (ADR 0037).
+// Claude Code always runs in psmux/tmux PTY.
+type RuntimeSettings struct {
+	Agy      string `json:"agy"`
+	OpenCode string `json:"opencode"`
+	Codex    string `json:"codex"`
+}
+
+const (
+	RuntimeACP = "acp"
+	RuntimePTY = "pty"
+)
+
+// ForKind returns the configured runtime ("acp" or "pty") for an agent kind.
+func (r RuntimeSettings) ForKind(kind string) string {
+	switch kind {
+	case "agy":
+		if r.Agy == RuntimePTY {
+			return RuntimePTY
+		}
+		return RuntimeACP
+	case "opencode":
+		if r.OpenCode == RuntimePTY {
+			return RuntimePTY
+		}
+		return RuntimeACP
+	case "codex":
+		if r.Codex == RuntimePTY {
+			return RuntimePTY
+		}
+		return RuntimeACP
+	default:
+		return RuntimePTY
+	}
 }
 
 const (
@@ -113,6 +151,11 @@ type Patch struct {
 		MaxHops *int            `json:"max_hops,omitempty"`
 		Rules   *[]FallbackRule `json:"rules,omitempty"`
 	} `json:"fallback"`
+	Runtime struct {
+		Agy      *string `json:"agy,omitempty"`
+		OpenCode *string `json:"opencode,omitempty"`
+		Codex    *string `json:"codex,omitempty"`
+	} `json:"runtime"`
 	AutoTrustProjects *bool `json:"auto_trust_projects,omitempty"`
 }
 
@@ -145,6 +188,11 @@ func defaults(c *config.Config) Settings {
 			OnError: true,
 			MaxHops: 2,
 			Rules:   []FallbackRule{},
+		},
+		Runtime: RuntimeSettings{
+			Agy:      RuntimeACP,
+			OpenCode: RuntimeACP,
+			Codex:    RuntimeACP,
 		},
 		AutoTrustProjects: true,
 	}
@@ -203,6 +251,9 @@ func (p Patch) over(s Settings) Settings {
 	apply(&s.Fallback.OnQuota, p.Fallback.OnQuota)
 	apply(&s.Fallback.OnError, p.Fallback.OnError)
 	apply(&s.Fallback.MaxHops, p.Fallback.MaxHops)
+	apply(&s.Runtime.Agy, p.Runtime.Agy)
+	apply(&s.Runtime.OpenCode, p.Runtime.OpenCode)
+	apply(&s.Runtime.Codex, p.Runtime.Codex)
 	apply(&s.AutoTrustProjects, p.AutoTrustProjects)
 	if p.Fallback.Rules != nil {
 		s.Fallback.Rules = cloneRules(*p.Fallback.Rules)
@@ -254,6 +305,9 @@ func (m *Manager) Update(ctx context.Context, p Patch) (Settings, error) {
 	keep(&next.Fallback.OnQuota, p.Fallback.OnQuota)
 	keep(&next.Fallback.OnError, p.Fallback.OnError)
 	keep(&next.Fallback.MaxHops, p.Fallback.MaxHops)
+	keep(&next.Runtime.Agy, p.Runtime.Agy)
+	keep(&next.Runtime.OpenCode, p.Runtime.OpenCode)
+	keep(&next.Runtime.Codex, p.Runtime.Codex)
 	keep(&next.AutoTrustProjects, p.AutoTrustProjects)
 	if p.Fallback.Rules != nil {
 		cp := cloneRules(*p.Fallback.Rules)
@@ -313,7 +367,35 @@ func (m *Manager) clean(s Settings) (Settings, error) {
 	if err != nil {
 		return s, err
 	}
+	s.Runtime, err = cleanRuntime(s.Runtime)
+	if err != nil {
+		return s, err
+	}
 	return s, nil
+}
+
+func cleanRuntime(r RuntimeSettings) (RuntimeSettings, error) {
+	cleanOne := func(name, v string) (string, error) {
+		v = strings.ToLower(strings.TrimSpace(v))
+		if v == "" {
+			return RuntimeACP, nil
+		}
+		if v != RuntimeACP && v != RuntimePTY {
+			return "", fmt.Errorf("runtime for %s must be acp or pty", name)
+		}
+		return v, nil
+	}
+	var err error
+	if r.Agy, err = cleanOne("agy", r.Agy); err != nil {
+		return r, err
+	}
+	if r.OpenCode, err = cleanOne("opencode", r.OpenCode); err != nil {
+		return r, err
+	}
+	if r.Codex, err = cleanOne("codex", r.Codex); err != nil {
+		return r, err
+	}
+	return r, nil
 }
 
 func validAgentKind(k string) bool {

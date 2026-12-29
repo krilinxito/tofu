@@ -1231,6 +1231,10 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
   replace the browser's confirm and prompt. Subagents open into rows with their context window and tokens, and each agent has a context
   meter (`context` on agents and subagents, §18, ADR 0023).
 
+- **v0.30.0:** Hybrid ACP Runtime & Multiplexed Swarms (ADR 0037) + Deterministic Checks & 0-Token Wake-Gate Crons (ADR 0038).
+  Claude Code stays 100% in interactive `psmux`/`tmux` PTY, while Antigravity (`agy acp --stdio`), OpenCode (`opencode acp`), and Codex (`codex-acp` / `codex app-server`) run over a zero-dependency Go ACP client (`daemon/internal/acp`) with multiplexed 50 ms worker startup, per-session `tofu mcp` injection, `_meta.antigravity.systemPrompt.append`, per-session Turbo vs interactive permissions, live model/effort/mode switching (`PATCH /agents/{a}`), throttled `agy usage --json` refresh, and transparent PTY fallback (`settings.runtime`).
+  Projects gain `.tofu/checks/` (`*.sh`, `*.ps1`, `*.py`, `*.js`, `*.mjs`) enforced automatically on `task_done` and `tofu team merge` (with `--skip-checks`), CLI `tofu check`, REST `/projects/{p}/checks`, MCP `project_check`, and `MemoryPanel` Checks tab. Crons add `wake_gate` (0-token script first, wakes AI with pre-digested output only on trigger) and `script` (0-token only) modes plus `bypass`/Turbo permission support. Bundled `tofu` skill bumped to `v5`. Scrubbed live `agy acp` fixtures captured in `docs/samples/acp/`.
+
 - **v0.18:** A session's agents are tabs instead of side-by-side splits; the sidebar lists the last 5 sessions, then every project with its
   sessions and a + to start one there (§13.1). Sessions in which nothing happened are not kept when they end (§10.0, ADR 0021); `POST /sessions` whose first agent fails
   to start now answers with the error and keeps nothing, instead of `201` with a `warning`.

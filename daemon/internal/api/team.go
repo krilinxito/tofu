@@ -130,17 +130,18 @@ func (s *Server) teamDiff(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// teamMerge is `tofu team merge <handoff|agent|worktree> [--remove]`.
+// teamMerge is `tofu team merge <handoff|agent|worktree> [--remove] [--skip-checks]`.
 func (s *Server) teamMerge(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Target string `json:"target"`
-		Remove bool   `json:"remove"`
+		Target     string `json:"target"`
+		Remove     bool   `json:"remove"`
+		SkipChecks bool   `json:"skip_checks"`
 	}
 	if !readJSON(w, r, &body) {
 		return
 	}
 	id, key := caller(r)
-	res, err := s.Registry.TeamMerge(r.Context(), id, key, body.Target, body.Remove)
+	res, err := s.Registry.TeamMergeWithOpts(r.Context(), id, key, body.Target, body.Remove, body.SkipChecks)
 	if err != nil {
 		writeFail(w, err)
 		return

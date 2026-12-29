@@ -16,6 +16,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/files"
 	"github.com/krilinxito/tofu/daemon/internal/project"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 	"github.com/krilinxito/tofu/daemon/internal/transcript"
 )
@@ -546,6 +547,26 @@ func (r *Registry) deliverLocked(ctx context.Context, x store.Session, h *Handof
 		r.ensureSessionSnap(x.ID, startSnap)
 	}
 	if h.Fresh {
+		if a.Runtime == settings.RuntimeACP {
+			if freshA, ferr := r.freshACPLocked(ctx, a); ferr != nil {
+				return ferr
+			} else {
+				a = freshA
+			}
+			msg := h.Text
+			if s := r.acpSessions[a.ID]; s == nil || s.systemAppend == "" {
+				msg = FirstMessage(m, h.Text)
+			}
+			if len(msg) > maxMessage {
+				return fmt.Errorf("%w: the task and %s's brief together are longer than %d characters", errs.BadRequest, m.Role, maxMessage)
+			}
+			r.tasks[a.ID] = msg
+			r.hset(func() {
+				h.State, h.Worktree, h.Branch, h.startTokens, h.startSnap = HandSent, a.Worktree, a.Branch, startToks, startSnap
+			})
+			r.giveTask(a)
+			return nil
+		}
 		if !supportsClear(a.Kind) {
 			return fmt.Errorf("%w: %s does not support --fresh (only claude and agy)", errs.BadRequest, a.Kind)
 		}
@@ -1078,9 +1099,15 @@ func snapshotDiffResult(root string, base files.Snapshot, relPath string) (proje
 }
 
 // TeamMerge merges a team worker's git worktree branch back into the main
-// checkout. Only the orchestrator or the role's direct lead may merge, and
-// uncommitted changes inside the worktree are refused so work isn't lost.
+// checkout, running deterministic `.tofu/checks/` inside the worktree first.
 func (r *Registry) TeamMerge(ctx context.Context, agentID, key, target string, removeAfter bool) (project.MergeResult, error) {
+	return r.TeamMergeWithOpts(ctx, agentID, key, target, removeAfter, false)
+}
+
+// TeamMergeWithOpts merges a team worker's git worktree branch back into the
+// main checkout. Unless skipChecks is explicitly set, `.tofu/checks/` runs
+// automatically inside the worktree before merging (ADR 0038).
+func (r *Registry) TeamMergeWithOpts(ctx context.Context, agentID, key, target string, removeAfter, skipChecks bool) (project.MergeResult, error) {
 	r.loadHandoffs(ctx)
 	r.mu.Lock()
 	from, x, err := r.teamCaller(ctx, agentID, key)
@@ -1134,6 +1161,18 @@ func (r *Registry) TeamMerge(ctx context.Context, agentID, key, target string, r
 			who = "worker"
 		}
 		return project.MergeResult{}, fmt.Errorf("%w: worktree %s has %d uncommitted file(s); ask the %s to commit its changes first", errs.Conflict, wt, info.Dirty, who)
+	}
+	if !skipChecks {
+		if wtPath, werr := project.WorktreePath(proj.Root, wt); werr == nil {
+			rep, cerr := board.RunChecks(ctx, proj.Root, wtPath, "")
+			if cerr != nil {
+				return project.MergeResult{}, cerr
+			}
+			if !rep.Passed {
+				_, tail := rep.FailureSummary()
+				return project.MergeResult{}, fmt.Errorf("%w: merge blocked by .tofu/checks/ in worktree %s (fix or pass --skip-checks):\n%s", errs.Conflict, wt, tail)
+			}
+		}
 	}
 	return project.MergeWorktree(ctx, proj.Root, wt, removeAfter)
 }

@@ -50,6 +50,10 @@ var (
 // Read takes in one transcript line. What is finished stays until the user
 // says something else.
 func (p *Progress) Read(kind string, line []byte, o LineOpts) {
+	if isACPLine(line) {
+		p.readACP(line)
+		return
+	}
 	if (p.stepsDone() || p.goalOver()) && bytes.Contains(line, userMarks[kind]) && saidByUser(ParseLine(kind, line, o)) {
 		if p.stepsDone() {
 			p.Steps = nil

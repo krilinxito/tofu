@@ -51,6 +51,16 @@ export const templates: Template[] = [
       { role: 'coder', kind: 'agy', model: 'gemini-4-neon-medium', mode: 'accept-edits', max: 2, fresh: true, note: 'Implements, builds and runs tests' },
     ],
   },
+  {
+    id: 'claude-neon-helium',
+    name: 'Claude Visual + Neon Reviewer + Helium ×3',
+    hint: 'Claude leads visual UX in psmux; Neon reviews; 3 Helium ACP workers build in parallel.',
+    members: [
+      { role: ORCHESTRATOR, kind: 'claude', model: 'sonnet', effort: 'high', note: 'Visual design, architecture, and final sign-off' },
+      { role: 'reviewer', kind: 'agy', model: 'gemini-4-neon-high', mode: 'accept-edits', max: 1, fresh: true, note: 'Reviews diffs, edge cases, and architecture' },
+      { role: 'helium', kind: 'agy', model: 'gemini-helium-medium', mode: 'accept-edits', max: 3, fresh: true, worktree: true, note: 'Fast parallel implementation workers in isolated worktrees' },
+    ],
+  },
 ]
 
 /** A copy of a template's members, safe to edit. */

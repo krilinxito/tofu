@@ -180,12 +180,12 @@ func runTeam(args []string) error {
 		printDiff(os.Stdout, res, fullDiff)
 		return nil
 	case args[0] == "merge":
-		target, remove, err := parseMergeArgs(args[1:])
+		target, remove, skipChecks, err := parseMergeArgs(args[1:])
 		if err != nil {
 			return err
 		}
 		var res project.MergeResult
-		if err := t.do("POST", "/internal/team/merge", map[string]any{"target": target, "remove": remove}, &res); err != nil {
+		if err := t.do("POST", "/internal/team/merge", map[string]any{"target": target, "remove": remove, "skip_checks": skipChecks}, &res); err != nil {
 			return err
 		}
 		fmt.Printf("Merged %s into %s.\n", res.Branch, res.Into)
@@ -472,23 +472,25 @@ func parseWaitArgs(args []string) (waitArgs, error) {
 	return w, nil
 }
 
-func parseMergeArgs(args []string) (target string, remove bool, err error) {
+func parseMergeArgs(args []string) (target string, remove bool, skipChecks bool, err error) {
 	for _, a := range args {
 		switch {
 		case a == "--remove":
 			remove = true
+		case a == "--skip-checks":
+			skipChecks = true
 		case strings.HasPrefix(a, "-"):
-			return "", false, fmt.Errorf("unknown flag %q\n\n%s", a, teamHelp)
+			return "", false, false, fmt.Errorf("unknown flag %q\n\n%s", a, teamHelp)
 		case target == "":
 			target = a
 		default:
-			return "", false, errors.New(teamHelp)
+			return "", false, false, errors.New(teamHelp)
 		}
 	}
 	if target == "" {
-		return "", false, errors.New(teamHelp)
+		return "", false, false, errors.New(teamHelp)
 	}
-	return target, remove, nil
+	return target, remove, skipChecks, nil
 }
 
 type teamClient struct {

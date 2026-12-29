@@ -9,17 +9,38 @@ import (
 
 // CronRun statuses.
 const (
-	CronStatusStarted = "started"
-	CronStatusError   = "error"
+	CronStatusStarted      = "started"
+	CronStatusError        = "error"
+	CronStatusSkippedClean = "skipped_clean" // wake_gate check passed at 0 tokens (ADR 0038)
+	CronStatusScriptOK     = "script_ok"     // script-only cron passed at 0 tokens
+	CronStatusScriptFailed = "script_failed" // script-only cron failed at 0 tokens
 )
 
-// Cron is a scheduled task that starts a session on a 5-field cron schedule.
+// Cron run modes (ADR 0038).
+const (
+	CronRunModeWakeGate = "wake_gate" // default: run script/checks first, wake AI only on condition
+	CronRunModeScript   = "script"    // 0-token script only, never wakes an LLM
+	CronRunModeAgent    = "agent"     // legacy: wake AI directly
+)
+
+// Wake-gate trigger conditions (ADR 0038).
+const (
+	CronWakeOnNonZero = "nonzero" // wake AI only when check/script exits non-zero (default)
+	CronWakeOnOutput  = "output"  // wake AI only when stdout/output is non-empty
+	CronWakeOnAlways  = "always"  // run script to pre-digest output, then always wake AI
+)
+
+// Cron is a scheduled task that runs on a 5-field cron schedule.
 type Cron struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
 	ProjectID     string   `json:"project"`
 	Schedule      string   `json:"schedule"`
 	Enabled       bool     `json:"enabled"`
+	RunMode       string   `json:"run_mode,omitempty"`      // wake_gate | script | agent (ADR 0038)
+	ScriptCmd     string   `json:"script_cmd,omitempty"`    // optional shell command; empty = run .tofu/checks/
+	WakeOn        string   `json:"wake_on,omitempty"`       // nonzero | output | always
+	NotifyAlways  bool     `json:"notify_always,omitempty"` // script mode: notify even on exit 0
 	Kind          string   `json:"kind,omitempty"`
 	Model         string   `json:"model,omitempty"`
 	Effort        string   `json:"effort,omitempty"`
@@ -38,12 +59,15 @@ type Cron struct {
 
 // CronRun records one firing of a cron job.
 type CronRun struct {
-	ID        string `json:"id"`
-	CronID    string `json:"cron_id"`
-	SessionID string `json:"session_id,omitempty"`
-	Status    string `json:"status"`
-	Error     string `json:"error,omitempty"`
-	StartedAt int64  `json:"started_at"`
+	ID         string `json:"id"`
+	CronID     string `json:"cron_id"`
+	SessionID  string `json:"session_id,omitempty"`
+	Status     string `json:"status"`
+	Error      string `json:"error,omitempty"`
+	ExitCode   int    `json:"exit_code,omitempty"`
+	DurationMs int64  `json:"duration_ms,omitempty"`
+	OutputTail string `json:"output_tail,omitempty"`
+	StartedAt  int64  `json:"started_at"`
 }
 
 // Recipe is a reusable session launch template (solo agent or team).
@@ -63,7 +87,7 @@ type Recipe struct {
 	UpdatedAt   int64    `json:"updated_at"`
 }
 
-const cronCols = `id, name, project_id, schedule, enabled, kind, model, effort, mode, team, prompt, worktree, stop_pct,
+const cronCols = `id, name, project_id, schedule, enabled, COALESCE(run_mode,'agent'), COALESCE(script_cmd,''), COALESCE(wake_on,'nonzero'), COALESCE(notify_always,0), kind, model, effort, mode, team, prompt, worktree, stop_pct,
 last_run_at, last_session_id, last_status, last_error, created_at, updated_at`
 
 func scanCron(sc interface{ Scan(...any) error }) (Cron, error) {
@@ -71,9 +95,16 @@ func scanCron(sc interface{ Scan(...any) error }) (Cron, error) {
 	var team string
 	err := sc.Scan(
 		&c.ID, &c.Name, &c.ProjectID, &c.Schedule, &c.Enabled,
+		&c.RunMode, &c.ScriptCmd, &c.WakeOn, &c.NotifyAlways,
 		&c.Kind, &c.Model, &c.Effort, &c.Mode, &team, &c.Prompt, &c.Worktree, &c.StopPct,
 		&c.LastRunAt, &c.LastSessionID, &c.LastStatus, &c.LastError, &c.CreatedAt, &c.UpdatedAt,
 	)
+	if c.RunMode == "" {
+		c.RunMode = CronRunModeAgent
+	}
+	if c.WakeOn == "" {
+		c.WakeOn = CronWakeOnNonZero
+	}
 	if err == nil && team != "" {
 		var t Team
 		if json.Unmarshal([]byte(team), &t) == nil {
@@ -114,15 +145,27 @@ func (s *Store) GetCron(ctx context.Context, id string) (Cron, error) {
 
 // PutCron inserts or updates a cron job.
 func (s *Store) PutCron(ctx context.Context, c Cron) error {
+	rm := c.RunMode
+	if rm == "" {
+		rm = CronRunModeAgent
+	}
+	wo := c.WakeOn
+	if wo == "" {
+		wo = CronWakeOnNonZero
+	}
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO crons (id, name, project_id, schedule, enabled, kind, model, effort, mode, team, prompt, worktree, stop_pct,
+INSERT INTO crons (id, name, project_id, schedule, enabled, run_mode, script_cmd, wake_on, notify_always, kind, model, effort, mode, team, prompt, worktree, stop_pct,
   last_run_at, last_session_id, last_status, last_error, created_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   name = excluded.name,
   project_id = excluded.project_id,
   schedule = excluded.schedule,
   enabled = excluded.enabled,
+  run_mode = excluded.run_mode,
+  script_cmd = excluded.script_cmd,
+  wake_on = excluded.wake_on,
+  notify_always = excluded.notify_always,
   kind = excluded.kind,
   model = excluded.model,
   effort = excluded.effort,
@@ -136,7 +179,7 @@ ON CONFLICT(id) DO UPDATE SET
   last_status = excluded.last_status,
   last_error = excluded.last_error,
   updated_at = excluded.updated_at`,
-		c.ID, c.Name, c.ProjectID, c.Schedule, c.Enabled,
+		c.ID, c.Name, c.ProjectID, c.Schedule, c.Enabled, rm, c.ScriptCmd, wo, c.NotifyAlways,
 		c.Kind, c.Model, c.Effort, c.Mode, teamJSON(c.Team), c.Prompt, c.Worktree, c.StopPct,
 		c.LastRunAt, c.LastSessionID, c.LastStatus, c.LastError, c.CreatedAt, c.UpdatedAt)
 	return err
@@ -150,15 +193,15 @@ func (s *Store) DeleteCron(ctx context.Context, id string) error {
 // InsertCronRun appends one run record for a cron job.
 func (s *Store) InsertCronRun(ctx context.Context, r CronRun) error {
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO cron_runs (id, cron_id, session_id, status, error, started_at)
-VALUES (?, ?, ?, ?, ?, ?)`,
-		r.ID, r.CronID, r.SessionID, r.Status, r.Error, r.StartedAt)
+INSERT INTO cron_runs (id, cron_id, session_id, status, error, exit_code, duration_ms, output_tail, started_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ID, r.CronID, r.SessionID, r.Status, r.Error, r.ExitCode, r.DurationMs, r.OutputTail, r.StartedAt)
 	return err
 }
 
 // ListCronRuns returns runs for cronID newest first. A limit <= 0 returns all runs.
 func (s *Store) ListCronRuns(ctx context.Context, cronID string, limit int) ([]CronRun, error) {
-	q := `SELECT id, cron_id, session_id, status, error, started_at FROM cron_runs WHERE cron_id = ? ORDER BY started_at DESC, rowid DESC`
+	q := `SELECT id, cron_id, session_id, status, error, COALESCE(exit_code,0), COALESCE(duration_ms,0), COALESCE(output_tail,''), started_at FROM cron_runs WHERE cron_id = ? ORDER BY started_at DESC, rowid DESC`
 	var (
 		rows *sql.Rows
 		err  error
@@ -175,7 +218,7 @@ func (s *Store) ListCronRuns(ctx context.Context, cronID string, limit int) ([]C
 	out := []CronRun{}
 	for rows.Next() {
 		var r CronRun
-		if err := rows.Scan(&r.ID, &r.CronID, &r.SessionID, &r.Status, &r.Error, &r.StartedAt); err != nil {
+		if err := rows.Scan(&r.ID, &r.CronID, &r.SessionID, &r.Status, &r.Error, &r.ExitCode, &r.DurationMs, &r.OutputTail, &r.StartedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, r)

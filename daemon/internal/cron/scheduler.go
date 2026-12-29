@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/krilinxito/tofu/daemon/internal/board"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/session"
@@ -23,6 +24,7 @@ const (
 	maxNameRunes   = 80
 	maxDescRunes   = 400
 	maxPromptBytes = 16 << 10
+	maxScriptBytes = 2048
 )
 
 var (
@@ -31,16 +33,21 @@ var (
 		"claude": {"low", "medium", "high", "xhigh", "max"},
 		"agy":    {"none", "low", "medium", "high", "xhigh", "max"},
 	}
-	modes = []string{"accept-edits", "auto", "plan"}
+	modesByKind = map[string][]string{
+		"agy":    {"default", "accept-edits", "auto", "plan", "bypass"},
+		"claude": {"default", "accept-edits", "auto", "plan", "bypass"},
+		"codex":  {"default", "auto", "bypass"},
+	}
 )
 
-// Scheduler evaluates stored cron jobs against the local clock and launches
-// sessions through the session registry. Each trigger starts at most one
-// session; failed runs are recorded and never automatically retried.
+// Scheduler evaluates stored cron jobs against the local clock and runs
+// script-only checks, 0-token wake-gate scripts, or sessions through the
+// session registry (ADR 0027, ADR 0038). Failed runs are never auto-retried.
 type Scheduler struct {
 	Store    *store.Store
 	Registry *session.Registry
 	Now      func() time.Time
+	Notify   func(ctx context.Context, title, body string)
 
 	mu        sync.Mutex
 	lastFired map[string]int64 // cron id -> unix minute (unix / 60)
@@ -87,8 +94,32 @@ func ValidateCron(c *store.Cron) error {
 	if len(c.Prompt) > maxPromptBytes {
 		return fmt.Errorf("%w: prompt is too long (%d bytes max)", errs.BadRequest, maxPromptBytes)
 	}
-	if err := validateAgentOrTeam(&c.Kind, &c.Model, &c.Effort, &c.Mode, c.Team); err != nil {
-		return err
+	c.ScriptCmd = strings.TrimSpace(c.ScriptCmd)
+	if len(c.ScriptCmd) > maxScriptBytes {
+		return fmt.Errorf("%w: script_cmd is too long (%d bytes max)", errs.BadRequest, maxScriptBytes)
+	}
+	c.RunMode = strings.ToLower(strings.TrimSpace(c.RunMode))
+	if c.RunMode == "" {
+		c.RunMode = store.CronRunModeAgent
+	}
+	switch c.RunMode {
+	case store.CronRunModeScript, store.CronRunModeWakeGate, store.CronRunModeAgent:
+	default:
+		return fmt.Errorf("%w: run_mode must be script, wake_gate, or agent", errs.BadRequest)
+	}
+	c.WakeOn = strings.ToLower(strings.TrimSpace(c.WakeOn))
+	if c.WakeOn == "" {
+		c.WakeOn = store.CronWakeOnNonZero
+	}
+	switch c.WakeOn {
+	case store.CronWakeOnNonZero, store.CronWakeOnOutput, store.CronWakeOnAlways:
+	default:
+		return fmt.Errorf("%w: wake_on must be nonzero, output, or always", errs.BadRequest)
+	}
+	if c.RunMode != store.CronRunModeScript {
+		if err := validateAgentOrTeam(&c.Kind, &c.Model, &c.Effort, &c.Mode, c.Team); err != nil {
+			return err
+		}
 	}
 	if err := validateStopPct(c.StopPct); err != nil {
 		return err
@@ -147,8 +178,14 @@ func validateAgentOrTeam(kind, model, effort, mode *string, team *store.Team) er
 		}
 		return fmt.Errorf("%w: %s takes effort %s", errs.BadRequest, *kind, strings.Join(efforts[*kind], ", "))
 	}
-	if *mode != "" && (*kind != "agy" || !slices.Contains(modes, *mode)) {
-		return fmt.Errorf("%w: only agy has a mode (%s)", errs.BadRequest, strings.Join(modes, ", "))
+	if *mode != "" {
+		allowed := modesByKind[*kind]
+		if len(allowed) == 0 {
+			return fmt.Errorf("%w: %s does not take a permission mode", errs.BadRequest, *kind)
+		}
+		if !slices.Contains(allowed, *mode) {
+			return fmt.Errorf("%w: %s takes mode %s", errs.BadRequest, *kind, strings.Join(allowed, ", "))
+		}
 	}
 	if session.FixedEffort(*kind, *model) != "" {
 		*effort = ""
@@ -254,9 +291,91 @@ func (s *Scheduler) pruneLastFired(curMin int64) {
 	}
 }
 
-// fire executes one cron trigger, starting at most one session and recording
-// the outcome. It never retries on failure.
+// fire executes one cron trigger (script-only, 0-token wake-gate, or direct
+// agent session) and records the outcome. Never retries on failure (ADR 0038).
 func (s *Scheduler) fire(ctx context.Context, c store.Cron, now time.Time) (store.CronRun, error) {
+	runMode := c.RunMode
+	if runMode == "" {
+		runMode = store.CronRunModeAgent
+	}
+	run := store.CronRun{
+		ID:        session.NewULID(now),
+		CronID:    c.ID,
+		StartedAt: now.Unix(),
+	}
+
+	var (
+		err    error
+		prompt = c.Prompt
+	)
+
+	if runMode == store.CronRunModeScript || runMode == store.CronRunModeWakeGate {
+		proj, perr := s.Store.GetProject(ctx, c.ProjectID)
+		if perr != nil {
+			run.Status = store.CronStatusError
+			run.Error = perr.Error()
+			s.recordRun(ctx, c, run, now)
+			return run, perr
+		}
+		exitCode, durMs, tail, runErr := runCronScript(ctx, proj.Root, c.ScriptCmd)
+		run.ExitCode = exitCode
+		run.DurationMs = durMs
+		run.OutputTail = tail
+
+		if runMode == store.CronRunModeScript {
+			if exitCode == 0 && runErr == nil {
+				run.Status = store.CronStatusScriptOK
+				if c.NotifyAlways && s.Notify != nil {
+					s.Notify(ctx, "Cron passed: "+c.Name, firstLineOr(tail, "Script exited 0 (0 tokens)."))
+				}
+			} else {
+				run.Status = store.CronStatusScriptFailed
+				if runErr != nil {
+					run.Error = fmt.Sprintf("exit %d", exitCode)
+				}
+				if s.Notify != nil {
+					s.Notify(ctx, "Cron failed: "+c.Name, firstLineOr(tail, fmt.Sprintf("Script exited %d (0 tokens).", exitCode)))
+				}
+			}
+			s.recordRun(ctx, c, run, now)
+			return run, nil
+		}
+
+		// wake_gate mode: wake AI only when WakeOn condition matches!
+		wakeOn := c.WakeOn
+		if wakeOn == "" {
+			wakeOn = store.CronWakeOnNonZero
+		}
+		shouldWake := false
+		switch wakeOn {
+		case store.CronWakeOnAlways:
+			shouldWake = true
+		case store.CronWakeOnOutput:
+			shouldWake = strings.TrimSpace(tail) != ""
+		default: // nonzero
+			shouldWake = exitCode != 0 || runErr != nil
+		}
+		if !shouldWake {
+			run.Status = store.CronStatusSkippedClean
+			s.recordRun(ctx, c, run, now)
+			return run, nil
+		}
+		prompt = digestWakePrompt(c, exitCode, tail)
+	}
+
+	v, err := s.launchSession(ctx, c, prompt)
+	if err != nil {
+		run.Status = store.CronStatusError
+		run.Error = err.Error()
+	} else {
+		run.SessionID = v.ID
+		run.Status = store.CronStatusStarted
+	}
+	s.recordRun(ctx, c, run, now)
+	return run, err
+}
+
+func (s *Scheduler) launchSession(ctx context.Context, c store.Cron, prompt string) (session.View, error) {
 	var (
 		v   session.View
 		err error
@@ -267,7 +386,7 @@ func (s *Scheduler) fire(ctx context.Context, c store.Cron, now time.Time) (stor
 			Project: c.ProjectID,
 			Title:   c.Name,
 			Team:    c.Team,
-			Task:    c.Prompt,
+			Task:    prompt,
 		})
 		if err == nil && c.StopPct != nil && len(v.Agents) > 0 {
 			if _, berr := s.Registry.SetBudget(ctx, v.ID, v.Agents[0].ID, session.BudgetPatch{StopPct: c.StopPct}); berr != nil {
@@ -285,7 +404,7 @@ func (s *Scheduler) fire(ctx context.Context, c store.Cron, now time.Time) (stor
 				Model:   c.Model,
 				Effort:  c.Effort,
 				Mode:    c.Mode,
-				Task:    c.Prompt,
+				Task:    prompt,
 				StopPct: c.StopPct,
 			}
 			if c.Worktree {
@@ -306,23 +425,13 @@ func (s *Scheduler) fire(ctx context.Context, c store.Cron, now time.Time) (stor
 			Model:   c.Model,
 			Effort:  c.Effort,
 			Mode:    c.Mode,
-			Task:    c.Prompt,
+			Task:    prompt,
 		})
 	}
+	return v, err
+}
 
-	run := store.CronRun{
-		ID:        session.NewULID(now),
-		CronID:    c.ID,
-		StartedAt: now.Unix(),
-	}
-	if err != nil {
-		run.Status = store.CronStatusError
-		run.Error = err.Error()
-	} else {
-		run.SessionID = v.ID
-		run.Status = store.CronStatusStarted
-	}
-
+func (s *Scheduler) recordRun(ctx context.Context, c store.Cron, run store.CronRun, now time.Time) {
 	if rerr := s.Store.InsertCronRun(ctx, run); rerr != nil {
 		slog.Warn("record cron run", "cron", c.ID, "err", rerr)
 	}
@@ -335,7 +444,68 @@ func (s *Scheduler) fire(ctx context.Context, c store.Cron, now time.Time) (stor
 			slog.Warn("update cron last run", "cron", c.ID, "err", perr)
 		}
 	}
-	return run, err
+}
+
+func runCronScript(ctx context.Context, projectRoot, scriptCmd string) (exitCode int, durMs int64, tail string, err error) {
+	if strings.TrimSpace(scriptCmd) == "" {
+		rep, rerr := board.RunChecks(ctx, projectRoot, projectRoot, "")
+		if rerr != nil {
+			return 1, rep.DurationMs, rerr.Error(), rerr
+		}
+		var lines []string
+		for _, ch := range rep.Checks {
+			if !ch.Passed {
+				exitCode = ch.ExitCode
+				if exitCode == 0 {
+					exitCode = 1
+				}
+				lines = append(lines, fmt.Sprintf("[FAIL exit %d] %s\n%s", ch.ExitCode, ch.Name, ch.Tail))
+			} else if ch.Tail != "" {
+				lines = append(lines, fmt.Sprintf("[PASS] %s\n%s", ch.Name, ch.Tail))
+			}
+		}
+		if !rep.Passed {
+			return exitCode, rep.DurationMs, strings.TrimSpace(strings.Join(lines, "\n\n")), fmt.Errorf("checks failed")
+		}
+		return 0, rep.DurationMs, strings.TrimSpace(strings.Join(lines, "\n\n")), nil
+	}
+	return board.RunShellCommand(ctx, projectRoot, scriptCmd, 3*time.Minute)
+}
+
+func digestWakePrompt(c store.Cron, exitCode int, tail string) string {
+	src := c.ScriptCmd
+	if src == "" {
+		src = ".tofu/checks/"
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "[Wake-Gate Cron: %s]\nCommand: %s\nExit code: %d\n", c.Name, src, exitCode)
+	if t := strings.TrimSpace(tail); t != "" {
+		fmt.Fprintf(&b, "\nPre-digested output:\n```\n%s\n```\n", t)
+	}
+	if p := strings.TrimSpace(c.Prompt); p != "" {
+		fmt.Fprintf(&b, "\nInstructions:\n%s", p)
+	} else {
+		b.WriteString("\nInstructions:\nDiagnose and fix the issue reported above, then verify cleanly.")
+	}
+	out := b.String()
+	if len(out) > maxPromptBytes {
+		out = out[:maxPromptBytes]
+	}
+	return out
+}
+
+func firstLineOr(s, fallback string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return fallback
+	}
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	if len(s) > 160 {
+		s = s[:160] + "..."
+	}
+	return s
 }
 
 func cronWorktreeSlug(c store.Cron) string {

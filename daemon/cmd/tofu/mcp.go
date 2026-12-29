@@ -117,6 +117,14 @@ var mcpTools = []map[string]any{
 		},
 	},
 	{
+		"name":        "project_check",
+		"description": "Run deterministic .tofu/checks/ scripts at 0 tokens (optional single name).",
+		"inputSchema": map[string]any{
+			"type":       "object",
+			"properties": map[string]any{"name": map[string]any{"type": "string"}},
+		},
+	},
+	{
 		"name":        "team_msg",
 		"description": "Send mailbox msg (body) or read inbox.",
 		"inputSchema": map[string]any{
@@ -707,6 +715,32 @@ func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) 
 			fmt.Fprintf(&b, "\n\n%s", rf.Body)
 		}
 		return strings.TrimSpace(b.String()), false
+
+	case "project_check":
+		var p struct {
+			Name string `json:"name"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		t.timeout = 5 * time.Minute
+		var rep board.CheckSuiteReport
+		if err := t.do("POST", "/internal/checks/run", map[string]string{"name": strings.TrimSpace(p.Name)}, &rep); err != nil {
+			return err.Error(), true
+		}
+		if len(rep.Checks) == 0 {
+			return "No scripts in .tofu/checks/.", false
+		}
+		var b strings.Builder
+		for _, c := range rep.Checks {
+			st := "PASS"
+			if !c.Passed {
+				st = fmt.Sprintf("FAIL(exit %d)", c.ExitCode)
+			}
+			fmt.Fprintf(&b, "[%s] %s (%dms)\n", st, c.Name, c.DurationMs)
+			if !c.Passed && c.Tail != "" {
+				fmt.Fprintf(&b, "%s\n", c.Tail)
+			}
+		}
+		return strings.TrimSpace(b.String()), !rep.Passed
 
 	default:
 		return errors.New("unknown tool: " + name).Error(), true

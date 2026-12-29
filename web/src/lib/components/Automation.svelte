@@ -4,7 +4,7 @@
   import { dialog } from '../dialog.svelte'
   import { kindLabel, since } from '../sessions'
   import { brief, withBriefs } from '../team'
-  import type { Blueprint, Cron, CronRun, Project, Team } from '../types'
+  import type { Blueprint, Cron, CronRun, CronRunMode, CronWakeOn, Project, Team } from '../types'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
@@ -50,6 +50,7 @@
   let toggling = $state<Record<string, boolean>>({})
   let runningCron = $state<Record<string, boolean>>({})
   let openHistory = $state<Record<string, boolean>>({})
+  let openRunLog = $state<Record<string, boolean>>({})
   let runsByCron = $state<Record<string, CronRun[]>>({})
   let loadingRuns = $state<Record<string, boolean>>({})
 
@@ -120,13 +121,43 @@
     return kindLabel[kind ?? ''] ?? kind ?? 'Agent'
   }
 
-  function modeSummary(item: { kind?: string; team?: Team }): string {
+  function modeSummary(item: Cron): string {
+    const rm = item.run_mode || 'agent'
+    if (rm === 'script') {
+      return item.script_cmd ? `Script (0 tok)` : `.tofu/checks/ (0 tok)`
+    }
+    const prefix = rm === 'wake_gate' ? 'Wake-gate → ' : ''
     if (item.team) {
       const n = item.team.members?.length ?? 0
-      const bp = item.team.blueprint ? ` · ${item.team.blueprint}` : ''
-      return `Team · ${n} role${n === 1 ? '' : 's'}${bp}`
+      const bp = item.team.blueprint ? ` (${item.team.blueprint})` : ''
+      return `${prefix}Team ${n} roles${bp}`
     }
-    return `Solo · ${agentShort(item.kind)}`
+    return `${prefix}${agentShort(item.kind)}`
+  }
+
+  function runStatusText(status?: string): string {
+    switch (status) {
+      case 'skipped_clean':
+        return 'Clean (0 tok)'
+      case 'script_ok':
+        return 'Passed (0 tok)'
+      case 'script_failed':
+        return 'Failed (0 tok)'
+      case 'started':
+        return 'Woke agent'
+      case 'error':
+        return 'Error'
+      default:
+        return status || 'Ran'
+    }
+  }
+
+  function runIsOk(status?: string): boolean {
+    return status === 'skipped_clean' || status === 'script_ok' || status === 'started'
+  }
+
+  function runIsBad(status?: string): boolean {
+    return status === 'error' || status === 'script_failed'
   }
 
   function scheduleLabel(expr: string): string {
@@ -169,6 +200,10 @@
           project: c.project,
           schedule: c.schedule,
           enabled: on,
+          run_mode: c.run_mode,
+          script_cmd: c.script_cmd,
+          wake_on: c.wake_on,
+          notify_always: c.notify_always,
           kind: c.team ? undefined : c.kind,
           model: c.team ? undefined : c.model,
           effort: c.team ? undefined : c.effort,
@@ -194,8 +229,10 @@
     runningCron[c.id] = true
     try {
       const run = await dev.api.runCron(c.id)
-      if (run.status === 'error') {
+      if (run.status === 'error' || run.status === 'script_failed') {
         app.notify(run.error || `Cron "${c.name}" failed`, 'grumpy')
+      } else if (run.status === 'skipped_clean' || run.status === 'script_ok') {
+        app.notify(`"${c.name}" clean (0 tokens)`, 'happy')
       } else {
         app.notify(`Started "${c.name}"`, 'happy')
       }
@@ -257,6 +294,10 @@
     name: string
     project: string
     schedule: string
+    runMode: CronRunMode
+    scriptCmd: string
+    wakeOn: CronWakeOn
+    notifyAlways: boolean
     mode: 'solo' | 'blueprint'
     kind: string
     agentModel?: string
@@ -288,8 +329,13 @@
       name: prefill?.name ?? '',
       project: prefill?.project ?? defaultProjectID(),
       schedule: prefill?.schedule ?? '@daily',
+      runMode: prefill?.runMode ?? 'wake_gate',
+      scriptCmd: prefill?.scriptCmd ?? '',
+      wakeOn: prefill?.wakeOn ?? 'nonzero',
+      notifyAlways: prefill?.notifyAlways ?? false,
       mode: prefill?.mode ?? 'solo',
       kind: defaultAgentKind(prefill?.kind),
+      agentMode: prefill?.agentMode ?? 'bypass',
       blueprintId: prefill?.blueprintId ?? (blueprints[0]?.id ?? ''),
       existingTeam: prefill?.existingTeam ?? null,
       prompt: prefill?.prompt ?? '',
@@ -307,11 +353,15 @@
       name: c.name,
       project: c.project,
       schedule: c.schedule,
+      runMode: c.run_mode ?? 'agent',
+      scriptCmd: c.script_cmd ?? '',
+      wakeOn: c.wake_on ?? 'nonzero',
+      notifyAlways: !!c.notify_always,
       mode: c.team ? 'blueprint' : 'solo',
       kind: defaultAgentKind(c.kind),
       agentModel: c.model,
       agentEffort: c.effort,
-      agentMode: c.mode,
+      agentMode: c.mode ?? '',
       blueprintId: matched.blueprintId,
       existingTeam: matched.existingTeam,
       prompt: c.prompt ?? '',
@@ -344,7 +394,8 @@
       cronErr = 'Schedule is required.'
       return
     }
-    const { team, error: teamErr } = resolveTeam(f.mode, f.blueprintId, f.existingTeam)
+    const isScriptOnly = f.runMode === 'script'
+    const { team, error: teamErr } = isScriptOnly ? { team: undefined, error: '' } : resolveTeam(f.mode, f.blueprintId, f.existingTeam)
     if (teamErr) {
       cronErr = teamErr
       return
@@ -362,14 +413,18 @@
         project: f.project,
         schedule: f.schedule.trim(),
         enabled: f.enabled,
-        kind: team ? undefined : f.kind,
-        model: team ? undefined : f.agentModel || undefined,
-        effort: team ? undefined : f.agentEffort || undefined,
-        mode: team ? undefined : f.agentMode || undefined,
+        run_mode: f.runMode,
+        script_cmd: f.runMode === 'agent' ? undefined : f.scriptCmd.trim() || undefined,
+        wake_on: f.runMode === 'wake_gate' ? f.wakeOn : undefined,
+        notify_always: f.runMode === 'script' ? f.notifyAlways || undefined : undefined,
+        kind: isScriptOnly || team ? undefined : f.kind,
+        model: isScriptOnly || team ? undefined : f.agentModel || undefined,
+        effort: isScriptOnly || team ? undefined : f.agentEffort || undefined,
+        mode: isScriptOnly || team ? undefined : f.agentMode || undefined,
         team,
-        prompt: f.prompt.trim() || undefined,
-        worktree: team ? false : f.worktree || undefined,
-        stop_pct,
+        prompt: isScriptOnly ? undefined : f.prompt.trim() || undefined,
+        worktree: isScriptOnly || team ? false : f.worktree || undefined,
+        stop_pct: isScriptOnly ? undefined : stop_pct,
       }
       const saved = await dev.api.saveCron(payload, f.id || undefined)
       crons = f.id ? crons.map((x) => (x.id === saved.id ? saved : x)) : [saved, ...crons]
@@ -434,7 +489,7 @@
 
       <p class="info muted">
         <Icon name="clock" size={15} />
-        <span>Crons run only while this machine is powered on. Each run starts one session; Tofu never auto-retries. For reusable on-demand workflows, create a Skill in Extensions.</span>
+        <span>Crons run while this computer is on and never auto-retry. Wake-gate runs scripts or .tofu/checks/ at 0 tokens and wakes an agent only when needed.</span>
       </p>
 
       {#if loading && !crons.length}
@@ -443,10 +498,35 @@
         <div class="none">
           <Cat mood="night" size={64} />
           <span class="muted">No scheduled crons yet</span>
-          <button class="btn outline" onclick={() => openNewCron()}>
-            <Icon name="plus" size={15} />
-            <span>Create a cron</span>
-          </button>
+          <div class="quick-presets">
+            <button
+              class="btn outline"
+              onclick={() =>
+                openNewCron({
+                  name: 'Checks & fix failures',
+                  schedule: '0 3 * * *',
+                  runMode: 'wake_gate',
+                  wakeOn: 'nonzero',
+                  scriptCmd: '',
+                  worktree: true,
+                  prompt: 'Fix the failing checks reported above and verify with `tofu check`.',
+                })}
+            >
+              Run .tofu/checks/ &amp; fix failures
+            </button>
+            <button
+              class="btn"
+              onclick={() =>
+                openNewCron({
+                  name: 'Nightly build check',
+                  schedule: '0 3 * * *',
+                  runMode: 'script',
+                  scriptCmd: '',
+                })}
+            >
+              Nightly check (0 tokens)
+            </button>
+          </div>
         </div>
       {:else}
         <div class="cards">
@@ -501,7 +581,7 @@
                 <div class="card-foot">
                   <div class="last-run">
                     {#if c.last_run_at}
-                      <span class="status-dot" class:ok={c.last_status === 'started'} class:bad={c.last_status === 'error'}></span>
+                      <span class="status-dot" class:ok={runIsOk(c.last_status)} class:bad={runIsBad(c.last_status)}></span>
                       {#if c.last_session_id}
                         <button
                           type="button"
@@ -509,15 +589,15 @@
                           title="Open last session ({formatTime(c.last_run_at)})"
                           onclick={() => openSession(c.last_session_id!)}
                         >
-                          <span>{c.last_status === 'error' ? 'Failed' : 'Ran'} {since(c.last_run_at)}</span>
+                          <span>{runStatusText(c.last_status)} {since(c.last_run_at)}</span>
                         </button>
                       {:else}
                         <span class="small muted" title={c.last_error || formatTime(c.last_run_at)}>
-                          {c.last_status === 'error' ? 'Failed' : 'Ran'} {since(c.last_run_at)}
+                          {runStatusText(c.last_status)} {since(c.last_run_at)}
                         </span>
                       {/if}
                       {#if c.last_error}
-                        <span class="small err-inline" title={c.last_error}>— {c.last_error}</span>
+                        <span class="small err-inline" title={c.last_error}>{c.last_error}</span>
                       {/if}
                     {:else}
                       <span class="small muted">Never run</span>
@@ -556,18 +636,35 @@
                     {:else}
                       <ul class="run-list">
                         {#each runsByCron[c.id] as run (run.id)}
-                          <li class="run-row">
-                            <span class="status-dot" class:ok={run.status === 'started'} class:bad={run.status === 'error'}></span>
-                            <span class="run-status">{run.status}</span>
-                            <span class="small muted" title={formatTime(run.started_at)}>{since(run.started_at)} · {formatTime(run.started_at)}</span>
-                            {#if run.error}
-                              <span class="small err-inline" title={run.error}>{run.error}</span>
-                            {/if}
-                            <span class="grow"></span>
-                            {#if run.session_id}
-                              <button type="button" class="link-btn mono small" onclick={() => openSession(run.session_id!)}>
-                                Open session
-                              </button>
+                          <li class="run-item">
+                            <div class="run-row">
+                              <span class="status-dot" class:ok={runIsOk(run.status)} class:bad={runIsBad(run.status)}></span>
+                              <span class="run-status">{runStatusText(run.status)}</span>
+                              <span class="small muted" title={formatTime(run.started_at)}>{since(run.started_at)}</span>
+                              {#if run.duration_ms}
+                                <span class="small muted mono">{run.duration_ms}ms</span>
+                              {/if}
+                              {#if run.error}
+                                <span class="small err-inline" title={run.error}>{run.error}</span>
+                              {/if}
+                              <span class="grow"></span>
+                              {#if run.output_tail}
+                                <button
+                                  type="button"
+                                  class="link-btn mono small"
+                                  onclick={() => (openRunLog[run.id] = !openRunLog[run.id])}
+                                >
+                                  {openRunLog[run.id] ? 'Hide log' : 'Log'}
+                                </button>
+                              {/if}
+                              {#if run.session_id}
+                                <button type="button" class="link-btn mono small" onclick={() => openSession(run.session_id!)}>
+                                  Open session
+                                </button>
+                              {/if}
+                            </div>
+                            {#if openRunLog[run.id] && run.output_tail}
+                              <pre class="run-log">{run.output_tail}</pre>
                             {/if}
                           </li>
                         {/each}
@@ -631,7 +728,66 @@
       </div>
 
       <div class="form-row">
-        <span class="label">Mode</span>
+        <span class="label">Execution</span>
+        <div class="seg mode-seg exec-seg">
+          <button
+            type="button"
+            class:sel={cronModal.runMode === 'wake_gate'}
+            onclick={() => {
+              if (cronModal) cronModal.runMode = 'wake_gate'
+            }}
+          >
+            Wake-gate
+          </button>
+          <button
+            type="button"
+            class:sel={cronModal.runMode === 'script'}
+            onclick={() => {
+              if (cronModal) cronModal.runMode = 'script'
+            }}
+          >
+            Script (0 tok)
+          </button>
+          <button
+            type="button"
+            class:sel={cronModal.runMode === 'agent'}
+            onclick={() => {
+              if (cronModal) cronModal.runMode = 'agent'
+            }}
+          >
+            AI direct
+          </button>
+        </div>
+      </div>
+
+      {#if cronModal.runMode !== 'agent'}
+        <label class="form-row">
+          <span class="label">Script command</span>
+          <input class="field mono" placeholder="Leave blank to run .tofu/checks/" bind:value={cronModal.scriptCmd} />
+        </label>
+      {/if}
+
+      {#if cronModal.runMode === 'wake_gate'}
+        <label class="form-row">
+          <span class="label">Wake AI when</span>
+          <select class="field" bind:value={cronModal.wakeOn}>
+            <option value="nonzero">Script or check fails (exit non-zero)</option>
+            <option value="output">Script prints any output</option>
+            <option value="always">Always (pass pre-digested output to AI)</option>
+          </select>
+        </label>
+      {/if}
+
+      {#if cronModal.runMode === 'script'}
+        <label class="check-row">
+          <input type="checkbox" bind:checked={cronModal.notifyAlways} />
+          <span>Notify even when script passes</span>
+        </label>
+      {/if}
+
+      {#if cronModal.runMode !== 'script'}
+      <div class="form-row">
+        <span class="label">Agent or blueprint</span>
         <div class="seg mode-seg">
           <button
             type="button"
@@ -664,6 +820,14 @@
               <option value={k}>{kindLabel[k] ?? k}</option>
             {/each}
           </select>
+          {#if cronModal.kind === 'claude' || cronModal.kind === 'agy' || cronModal.kind === 'codex'}
+            <select class="field" aria-label="Permissions" bind:value={cronModal.agentMode}>
+              <option value="">Default permissions</option>
+              <option value="bypass">Turbo (Full Auto)</option>
+              <option value="auto">Auto</option>
+              {#if cronModal.kind !== 'codex'}<option value="accept-edits">Accept edits</option>{/if}
+            </select>
+          {/if}
         {:else if blueprints.length || cronModal.existingTeam}
           <select class="field" aria-label="Blueprint" bind:value={cronModal.blueprintId}>
             {#if cronModal.existingTeam && !blueprints.some((b) => b.name === cronModal?.existingTeam?.blueprint)}
@@ -680,7 +844,7 @@
 
       <label class="form-row">
         <span class="label">Prompt</span>
-        <textarea class="field area" rows="4" placeholder="What should this run do?" bind:value={cronModal.prompt}></textarea>
+        <textarea class="field area" rows="4" placeholder={cronModal.runMode === 'wake_gate' ? 'What should the agent do with the pre-digested script output?' : 'What should this run do?'} bind:value={cronModal.prompt}></textarea>
       </label>
 
       {#if cronModal.mode === 'solo'}
@@ -694,6 +858,7 @@
         <span class="label">Stop budget (%)</span>
         <input class="field" type="number" min="0" max="1000" step="1" placeholder="Optional (uses default)" bind:value={cronModal.stopPct} />
       </label>
+      {/if}
 
       <Switch
         label="Enabled"
@@ -1060,6 +1225,8 @@
   .mode-seg {
     align-self: flex-start;
     margin-bottom: 4px;
+    flex-wrap: wrap;
+    max-width: 100%;
   }
   .mode-seg button {
     font-size: 13px;
@@ -1079,6 +1246,31 @@
     height: 16px;
     accent-color: var(--ink);
     cursor: pointer;
+  }
+  .quick-presets {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: center;
+    margin-top: 6px;
+  }
+  .run-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .run-log {
+    margin: 2px 0 6px;
+    padding: 8px 10px;
+    border-radius: var(--radius);
+    background: var(--bg-side);
+    font-family: var(--font-mono);
+    font-size: 11.5px;
+    line-height: 1.4;
+    white-space: pre-wrap;
+    word-break: break-word;
+    max-height: 200px;
+    overflow: auto;
   }
 
   @media (max-width: 760px) {

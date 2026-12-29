@@ -12,6 +12,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/agent"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/files"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
@@ -460,6 +461,10 @@ var screenPrompt = wait{"", "screen"}
 // folder" on startup, and the questions agy asks with its ask_question tool
 // (its statusline only says it is using a tool).
 func (r *Registry) watchScreen(ctx context.Context, a store.Agent, t *track) {
+	if a.Runtime == settings.RuntimeACP {
+		delete(t.waits, screenPrompt)
+		return
+	}
 	recent := r.d.Now().Unix()-a.UpdatedAt <= int64(startWatch/time.Second)
 	starting := t.base == StateStarting && (recent || t.waits[screenPrompt])
 	if !starting && !(a.Kind == "agy" && t.base == StateWorking) {

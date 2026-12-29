@@ -8,6 +8,7 @@ import (
 
 	"github.com/krilinxito/tofu/daemon/internal/agent"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 	"github.com/krilinxito/tofu/daemon/internal/usage"
 )
@@ -256,7 +257,7 @@ func (r *Registry) settle(ctx context.Context, l *ledger) error {
 // scan reads the new part of an agent's transcripts and its subagents'.
 func (r *Registry) scan(ctx context.Context, l *ledger, a store.Agent, now time.Time) error {
 	r.scanned[a.ID] = now
-	if a.Kind != "claude" && a.Kind != "agy" || a.Transcript == "" {
+	if (a.Kind != "claude" && a.Kind != "agy" && a.Runtime != settings.RuntimeACP) || a.Transcript == "" {
 		return nil
 	}
 	type source struct{ owner, path string }
@@ -355,7 +356,11 @@ func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 		a.Stopped = true
 		justStopped = true
 		if a.State == StateWorking || a.State == StateNeedsInput {
-			if err := r.d.Mux.SendKeys(ctx, a.MuxSession, "Escape"); err != nil {
+			if a.Runtime == settings.RuntimeACP {
+				if err := r.cancelACP(ctx, a); err != nil {
+					slog.Warn("stopping an acp agent at its budget", "agent", a.ID, "err", err)
+				}
+			} else if err := r.d.Mux.SendKeys(ctx, a.MuxSession, "Escape"); err != nil {
 				slog.Warn("stopping an agent at its budget", "agent", a.ID, "err", err)
 			}
 		}
@@ -394,13 +399,16 @@ func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 	return nil
 }
 
-// BudgetPatch changes an agent's task or budget; nil fields stay.
+// BudgetPatch changes an agent's task, budget, or live ACP config; nil fields stay.
 type BudgetPatch struct {
 	Task       *string  `json:"task"`
 	WarnPct    *float64 `json:"warn_pct"`
 	StopPct    *float64 `json:"stop_pct"`
 	SubWarnPct *float64 `json:"sub_warn_pct"`
 	Default    bool     `json:"default"` // go back to the default budget first
+	Model      *string  `json:"model,omitempty"`
+	Effort     *string  `json:"effort,omitempty"`
+	Mode       *string  `json:"mode,omitempty"`
 }
 
 // SetBudget changes an agent's budget while it runs. Raising it past what
@@ -426,6 +434,17 @@ func (r *Registry) SetBudget(ctx context.Context, sessionRef, agentRef string, p
 	}
 	if p.Task != nil {
 		a.Task = *p.Task
+	}
+	if p.Model != nil || p.Effort != nil || p.Mode != nil {
+		if a.EndedAt != 0 {
+			return a, fmt.Errorf("%w: cannot change model or mode of an ended agent", errs.Conflict)
+		}
+		if a.Runtime != settings.RuntimeACP {
+			return a, fmt.Errorf("%w: live model/mode switching requires ACP runtime", errs.BadRequest)
+		}
+		if err := r.setACPConfigLocked(ctx, &a, p.Model, p.Effort, p.Mode); err != nil {
+			return a, err
+		}
 	}
 	for _, f := range []struct{ dst, v **float64 }{{&a.WarnPct, &p.WarnPct}, {&a.StopPct, &p.StopPct}, {&a.SubWarnPct, &p.SubWarnPct}} {
 		if *f.v != nil {
@@ -506,6 +525,25 @@ func (r *Registry) fill(ctx context.Context, a store.Agent) (store.Agent, error)
 		byOwner[u.Owner] = u
 	}
 	a.Context = r.contextOf(a, byOwner[""], false)
+	if a.Runtime == settings.RuntimeACP && a.EndedAt == 0 {
+		if s := r.acpSessions[a.ID]; s != nil {
+			s.mu.Lock()
+			if s.ctxUsed > 0 {
+				sz := s.ctxSize
+				if sz <= 0 {
+					sz = usualWindow[a.Kind]
+				}
+				if sz < s.ctxUsed {
+					sz = max(1_000_000, s.ctxUsed)
+				}
+				a.Context = &store.Context{Used: s.ctxUsed, Size: sz}
+			}
+			if len(s.commands) > 0 {
+				a.AvailableCommands = append([]store.AgentCommand(nil), s.commands...)
+			}
+			s.mu.Unlock()
+		}
+	}
 	if x, ok := r.running.Load(a.ID); ok && a.EndedAt == 0 {
 		run := x.(store.Running)
 		a.Running = &run

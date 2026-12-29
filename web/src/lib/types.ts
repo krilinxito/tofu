@@ -90,6 +90,9 @@ export interface BudgetPatch {
   stop_pct?: number
   sub_warn_pct?: number
   default?: boolean
+  model?: string
+  effort?: string
+  mode?: string
 }
 
 export interface AddAgentOpts {
@@ -172,11 +175,13 @@ export interface Agent {
   effort?: string
   mode?: string // permission mode launched with (bypass | auto | accept-edits | plan)
   role?: string // its part in the session's team
+  runtime?: 'pty' | 'acp' // psmux/tmux terminal or multiplexed ACP (ADR 0037)
   running?: { model?: string; effort?: string } // what it reports using
   approvals?: number // its handoffs waiting for the user
   waiting?: string[] // roles whose answers it waits for in `tofu team wait`
   waiting_cmd?: string // command/tool running while not spending model tokens
   turn_tokens?: Tokens // tokens spent in the current turn while working
+  available_commands?: { name: string; description?: string }[] // live ACP commands/skills
 }
 
 /** A model an agent can start with (GET /models/{kind}). */
@@ -285,13 +290,20 @@ export interface RelayUpdate {
   reply?: string
 }
 
-/** User-scheduled cron job (ADR 0027). */
+export type CronRunMode = 'wake_gate' | 'script' | 'agent'
+export type CronWakeOn = 'nonzero' | 'output' | 'always'
+
+/** User-scheduled cron job (ADR 0027, ADR 0038). */
 export interface Cron {
   id: string
   name: string
   project: string
   schedule: string
   enabled: boolean
+  run_mode?: CronRunMode
+  script_cmd?: string
+  wake_on?: CronWakeOn
+  notify_always?: boolean
   kind?: string
   model?: string
   effort?: string
@@ -312,8 +324,11 @@ export interface CronRun {
   id: string
   cron_id: string
   session_id?: string
-  status: 'started' | 'error' | string
+  status: 'started' | 'error' | 'skipped_clean' | 'script_ok' | 'script_failed' | string
   error?: string
+  exit_code?: number
+  duration_ms?: number
+  output_tail?: string
   started_at: number
 }
 
@@ -413,6 +428,27 @@ export interface Spec {
   status: 'draft' | 'approved' | 'done' | string
   updated?: string
   body: string
+}
+
+export interface CheckInfo {
+  name: string
+  ext: string
+  timeout_sec: number
+  body?: string
+}
+
+export interface CheckResult {
+  name: string
+  passed: boolean
+  exit_code: number
+  duration_ms: number
+  tail?: string
+}
+
+export interface CheckSuiteReport {
+  passed: boolean
+  duration_ms: number
+  checks: CheckResult[]
 }
 
 export interface RoleFile {
@@ -625,6 +661,14 @@ export interface RelayResult {
   reason: string
 }
 
+export type AgentRuntime = 'acp' | 'pty'
+
+export interface RuntimeSettings {
+  agy: AgentRuntime
+  opencode: AgentRuntime
+  codex: AgentRuntime
+}
+
 /** What the user can change on a device (daemon/internal/settings). */
 export interface DeviceSettings {
   notify: NotifySettings
@@ -632,6 +676,7 @@ export interface DeviceSettings {
   budget: Budget
   teams?: { auto_start: boolean }
   fallback?: FallbackSettings
+  runtime?: RuntimeSettings
   auto_trust_projects?: boolean
   status: { awake: boolean; awake_error?: string; notify_error?: string }
 }
@@ -650,6 +695,7 @@ export interface SettingsPatch {
   budget?: Partial<Omit<Budget, 'custom'>>
   teams?: { auto_start?: boolean }
   fallback?: Partial<FallbackSettings>
+  runtime?: Partial<RuntimeSettings>
   auto_trust_projects?: boolean
 }
 

@@ -30,10 +30,11 @@ type Agent struct {
 	Branch   string `json:"branch,omitempty"`
 	// Model and Effort it was started with ("" = the agent's own default);
 	// Role is its part in the session's team (DESIGN §9.7), "" for none.
-	Model  string `json:"model,omitempty"`
-	Effort string `json:"effort,omitempty"`
-	Mode   string `json:"mode,omitempty"` // permission mode launched with (e.g. bypass, auto, accept-edits)
-	Role   string `json:"role,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Effort  string `json:"effort,omitempty"`
+	Mode    string `json:"mode,omitempty"`    // permission mode launched with (e.g. bypass, auto, accept-edits)
+	Role    string `json:"role,omitempty"`
+	Runtime string `json:"runtime,omitempty"` // "pty" (default) | "acp" (ADR 0037)
 	// TeamKey is the SHA-256 of the key the agent was started with
 	// (TOFU_TEAM_KEY), which `tofu team` sends back (ADR 0024).
 	TeamKey string `json:"-"`
@@ -65,6 +66,14 @@ type Agent struct {
 	WaitingCmd string `json:"waiting_cmd,omitempty"`
 	// TurnTokens is the tokens spent in the current turn while working.
 	TurnTokens *agent.Tokens `json:"turn_tokens,omitempty"`
+	// AvailableCommands lists slash commands/skills advertised live via ACP (ADR 0037).
+	AvailableCommands []AgentCommand `json:"available_commands,omitempty"`
+}
+
+// AgentCommand is one slash command or skill announced by an ACP agent.
+type AgentCommand struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
 }
 
 // Running is the model and effort an agent's statusline last reported.
@@ -93,36 +102,47 @@ const agentCols = `id, session_id, kind, state, COALESCE(attention,0),
 COALESCE(mux_session,''), COALESCE(mux_window,''), COALESCE(mux_pane,''), COALESCE(cwd,''),
 COALESCE(agent_session_id,''), COALESCE(transcript_path,''), COALESCE(task,''), COALESCE(worktree,''), COALESCE(branch,''),
 warn_pct, stop_pct, sub_warn_pct, stopped, alert, COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0),
-model, effort, role, team_key`
+model, effort, role, team_key, COALESCE(runtime,'pty')`
 
 func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 	var a Agent
 	err := sc.Scan(&a.ID, &a.SessionID, &a.Kind, &a.State, &a.Attention,
 		&a.MuxSession, &a.MuxWindow, &a.MuxPane, &a.Cwd, &a.Conversation, &a.Transcript,
 		&a.Task, &a.Worktree, &a.Branch, &a.WarnPct, &a.StopPct, &a.SubWarnPct, &a.Stopped, &a.Alert,
-		&a.CreatedAt, &a.UpdatedAt, &a.EndedAt, &a.Model, &a.Effort, &a.Role, &a.TeamKey)
+		&a.CreatedAt, &a.UpdatedAt, &a.EndedAt, &a.Model, &a.Effort, &a.Role, &a.TeamKey, &a.Runtime)
+	if a.Runtime == "" {
+		a.Runtime = "pty"
+	}
 	return a, err
 }
 
 func (s *Store) InsertAgent(ctx context.Context, a Agent) error {
+	rt := a.Runtime
+	if rt == "" {
+		rt = "pty"
+	}
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO agents (id, session_id, kind, state, attention, mux_session, mux_window, mux_pane, cwd,
-  task, worktree, branch, warn_pct, stop_pct, sub_warn_pct, created_at, updated_at, ended_at, model, effort, role)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?)`,
+  task, worktree, branch, warn_pct, stop_pct, sub_warn_pct, created_at, updated_at, ended_at, model, effort, role, runtime)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?)`,
 		a.ID, a.SessionID, a.Kind, a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Cwd,
 		a.Task, a.Worktree, a.Branch, a.WarnPct, a.StopPct, a.SubWarnPct, a.CreatedAt, a.UpdatedAt, a.EndedAt,
-		a.Model, a.Effort, a.Role)
+		a.Model, a.Effort, a.Role, rt)
 	return err
 }
 
 // UpdateAgent writes the mutable fields of a.
 func (s *Store) UpdateAgent(ctx context.Context, a Agent) error {
+	rt := a.Runtime
+	if rt == "" {
+		rt = "pty"
+	}
 	res, err := s.db.ExecContext(ctx, `
 UPDATE agents SET state = ?, attention = ?, mux_session = ?, mux_window = ?, mux_pane = ?,
   agent_session_id = ?, transcript_path = ?, task = NULLIF(?, ''), warn_pct = ?, stop_pct = ?, sub_warn_pct = ?,
-  stopped = ?, alert = ?, updated_at = ?, ended_at = NULLIF(?, 0), role = ?, team_key = ? WHERE id = ?`,
+  stopped = ?, alert = ?, updated_at = ?, ended_at = NULLIF(?, 0), model = ?, effort = ?, role = ?, team_key = ?, runtime = ? WHERE id = ?`,
 		a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Conversation, a.Transcript,
-		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.Role, a.TeamKey, a.ID)
+		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.Model, a.Effort, a.Role, a.TeamKey, rt, a.ID)
 	if err != nil {
 		return err
 	}

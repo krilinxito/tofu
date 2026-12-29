@@ -191,7 +191,36 @@ func CompleteWithScope(ctx context.Context, root, cwd, id, fallbackVerifyCmd str
 		}, nil
 	}
 
-	// 2. Deterministic Verification Command Gate.
+	// 2. Deterministic .tofu/checks/ Suite (enabled automatically by default, ADR 0038).
+	if suite, cerr := RunChecks(ctx, root, workDir, ""); cerr != nil {
+		return VerifyResult{}, cerr
+	} else if !suite.Passed {
+		failedName, failedTail := suite.FailureSummary()
+		taskMu.Lock()
+		defer taskMu.Unlock()
+		saved, err := Update(root, id, "", func(fresh *Card) {
+			fresh.Attempts++
+			fresh.MaxAttempts = maxAtt
+			if fresh.Attempts >= maxAtt {
+				fresh.Status = Blocked
+				fresh.BlockedReason = fmt.Sprintf("Failed check %s (%d/%d attempts)", failedName, fresh.Attempts, maxAtt)
+			}
+		})
+		if err != nil {
+			return VerifyResult{}, err
+		}
+		return VerifyResult{
+			Passed:      false,
+			Card:        saved,
+			Command:     ".tofu/checks/" + failedName,
+			Attempts:    saved.Attempts,
+			MaxAttempts: maxAtt,
+			Tail:        failedTail,
+			Gate:        gatePtr,
+		}, nil
+	}
+
+	// 3. Card or Factory Verification Command Gate.
 	if cmdStr != "" {
 		ok, tail := runVerify(ctx, workDir, cmdStr)
 		if !ok {

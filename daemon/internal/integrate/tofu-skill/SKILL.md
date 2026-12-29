@@ -1,6 +1,6 @@
 ---
 name: tofu
-description: Explains the Tofu workspace environment when running inside a Tofu session, including safe CLI commands (tofu usage, tofu mem, tofu spec, tofu tasks, tofu team, tofu mcp, temporary blueprint teams, worktrees), project layout (.tofu/), and operational boundaries.
+description: Explains the Tofu workspace environment when running inside a Tofu session, including safe CLI commands (tofu usage, tofu mem, tofu spec, tofu check, tofu tasks, tofu team, tofu mcp, temporary blueprint teams, worktrees), project layout (.tofu/), and operational boundaries.
 ---
 
 # Tofu Workspace Guide
@@ -42,11 +42,19 @@ Save tokens across turns, `/clear`, and multiple agents by storing crisp decisio
 
 ### Lightweight Spec-Driven Contracts (`.tofu/specs/`)
 
-For non-trivial features, agree on a short contract in `.tofu/specs/<slug>.md` (Goal, Out of Scope, Contracts & Files, Verification Criteria) before writing code so coders and reviewers share the exact bar:
+Use `.tofu/specs/<slug>.md` **only for the WHAT** (Goal, Out of Scope, Contracts & Files, Verification Criteria). Never bloat specs with prose rules that a script can enforce deterministically.
 
 - `tofu spec list` — list project specs (`slug`, `status`, `title`).
 - `tofu spec get <slug>` — read a spec's full markdown contract.
 - `tofu spec write <slug> "<markdown>"` (or `--file <path|->`) — create or update `.tofu/specs/<slug>.md`.
+
+### Deterministic Checks (`.tofu/checks/` — 0-Token Guardrails)
+
+Follow **"Deterministic Shell, Probabilistic Core"**: anything binary, repeatable, or machine-checkable (types, tests, lint, bundle size, asset naming, architecture boundaries) belongs in a script under `.tofu/checks/` (`*.sh`, `*.ps1`, `*.py`, `*.js`/`*.mjs`) — never as extra prose in a spec or prompt.
+
+- **Automatic by default:** whenever `.tofu/checks/` contains scripts, Tofu runs them automatically on `tofu tasks done` / MCP `task_done` and before `tofu team merge` (unless `--skip-checks` is passed).
+- `tofu check [name]` or MCP `project_check` — run all checks (or one check) at 0 tokens before finishing a task.
+- When you encounter a recurring build, lint, asset, or architecture mistake, propose adding a focused script to `.tofu/checks/` instead of lengthening prose instructions.
 
 ### Executable Task Graph, Scope & Anti-Slop Gates (`tofu tasks`)
 
@@ -84,7 +92,7 @@ If you are the **orchestrator** or a **lead** (roles report to you):
 When the `tofu` MCP server is available in your tool list, **always prefer its native MCP tools over Bash `tofu ...` commands** (zero shell quoting issues, faster, and cleaner output):
 
 - Memory: `mem_search`, `mem_get`, `mem_save`
-- Specs: `spec_read`
+- Specs & Checks: `spec_read`, `project_check`
 - Tasks: `task_ready`, `task_claim`, `task_done`
 - Team, Orchestra & Roles: `team_status`, `team_ask`, `team_wait`, `team_note`, `team_msg`, `team_role`
 
@@ -111,7 +119,8 @@ Only invoke `tofu team start` when the user asks for it or when a skill/workflow
 ## Project `.tofu/` Conventions
 
 - `.tofu/attachments/` — images and documents pasted or attached by the user from Tofu's chat or terminal (referenced as `@.tofu/attachments/...`).
-- `.tofu/specs/` — lightweight spec-driven contracts (`<slug>.md`) managed via `tofu spec`.
+- `.tofu/specs/` — lightweight spec-driven contracts (`<slug>.md`, the WHAT) managed via `tofu spec`.
+- `.tofu/checks/` — deterministic verification scripts (`*.sh`, `*.ps1`, `*.py`, `*.js`) run automatically at 0 tokens on `task_done`, `team merge`, and `tofu check`.
 - `.tofu/roles/` — lightweight reusable agent roles (`<slug>.md`) managed via `team_role` MCP tool (and `@<slug>` in Tofu chat).
 - `.tofu/blueprints/` — project-scoped saved team blueprints (`<slug>.json`).
 - `.tofu/cards/` & `.tofu/roadmap.md` — project task cards and roadmap managed by Tofu.
@@ -123,4 +132,4 @@ Only invoke `tofu team start` when the user asks for it or when a skill/workflow
 - **Do not** kill `psmux`/`tmux` sessions or run `tofu stop` / `tofu end` unless the user explicitly asks you to.
 - Respect role ownership (`owns`) and git worktrees in team sessions; commit your worktree changes cleanly before finishing a worktree handoff.
 
-<!-- tofu-bundled-skill: v4 -->
+<!-- tofu-bundled-skill: v5 -->

@@ -96,8 +96,14 @@ export const kindShort: Record<string, string> = {
   shell: 'sh',
 }
 
-/** Agents with a structured transcript reader (others run directly in terminal view). */
-export const hasReader = (kind: string): boolean => kind === 'claude' || kind === 'agy'
+/** Agents with a structured transcript reader (claude, agy, or any ACP agent). */
+export const hasReader = (a: string | { kind: string; runtime?: string }): boolean => {
+  if (typeof a !== 'string') {
+    if (a.runtime === 'acp') return true
+    return a.kind === 'claude' || a.kind === 'agy'
+  }
+  return a === 'claude' || a === 'agy'
+}
 
 export const stateLabel: Record<AgentState | 'empty', string> = {
   starting: 'Starting',

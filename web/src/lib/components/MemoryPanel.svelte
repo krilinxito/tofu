@@ -3,7 +3,7 @@
   import type { Daemon } from '../api'
   import { dialog } from '../dialog.svelte'
   import { roleSlug } from '../team'
-  import type { Memory, Spec, TeamMessage } from '../types'
+  import type { CheckInfo, CheckResult, CheckSuiteReport, Memory, Spec, TeamMessage } from '../types'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
 
@@ -37,11 +37,19 @@
     return `# ${title}\n\nStatus: draft\n\n## Goal\n- \n\n## Out of Scope\n- \n\n## Contracts & Files\n- \n\n## Verification Criteria\n- \n`
   }
 
-  let tab = $state<'memory' | 'specs' | 'mailbox'>('memory')
+  let tab = $state<'memory' | 'specs' | 'checks' | 'mailbox'>('memory')
   let q = $state('')
   let topic = $state('')
   let memories = $state<Memory[]>([])
   let specs = $state<Spec[]>([])
+  let checks = $state<CheckInfo[]>([])
+  let checkReport = $state<CheckSuiteReport | null>(null)
+  let runningChecks = $state(false)
+  let openCheckTail = $state<Record<string, boolean>>({})
+  let editingCheck = $state(false)
+  let checkName = $state('')
+  let checkBody = $state('')
+  let checkExisting = $state(false)
   let messages = $state<TeamMessage[]>([])
   let loading = $state(false)
   let error = $state('')
@@ -66,6 +74,7 @@
 
   let memSeq = 0
   let specSeq = 0
+  let checkSeq = 0
   let msgSeq = 0
 
   async function loadMemories(silent = false) {
@@ -98,6 +107,98 @@
     }
   }
 
+  async function loadChecks(silent = false) {
+    const seq = ++checkSeq
+    const p = project
+    if (!silent) loading = true
+    error = ''
+    try {
+      const rows = await api.checks(p)
+      if (seq === checkSeq && p === project) checks = rows
+    } catch (e) {
+      if (seq === checkSeq && !silent) error = e instanceof Error ? e.message : String(e)
+    } finally {
+      if (seq === checkSeq && !silent) loading = false
+    }
+  }
+
+  async function runProjectChecks(onlyName?: string) {
+    if (runningChecks) return
+    runningChecks = true
+    error = ''
+    try {
+      const rep = await api.runChecks(project, onlyName)
+      if (onlyName && checkReport) {
+        const merged = checkReport.checks.filter((x) => x.name !== onlyName)
+        merged.push(...rep.checks)
+        checkReport = { passed: merged.every((x) => x.passed), duration_ms: rep.duration_ms, checks: merged }
+      } else {
+        checkReport = rep
+      }
+      for (const r of rep.checks) {
+        if (!r.passed && r.tail) openCheckTail[r.name] = true
+      }
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      runningChecks = false
+    }
+  }
+
+  function startNewCheck() {
+    checkName = '01-test.sh'
+    checkBody = '#!/usr/bin/env bash\nset -euo pipefail\n\n# Add your deterministic test or lint command here\n'
+    checkExisting = false
+    editingCheck = true
+  }
+
+  async function startEditCheck(name: string) {
+    error = ''
+    try {
+      const full = await api.check(project, name)
+      checkName = full.name
+      checkBody = full.body ?? ''
+      checkExisting = true
+      editingCheck = true
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  async function saveCheck() {
+    const n = checkName.trim()
+    if (!n || !checkBody.trim()) return
+    error = ''
+    try {
+      await api.saveCheck(project, n, checkBody)
+      editingCheck = false
+      await loadChecks()
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  async function removeCheck(name: string) {
+    const ok = await dialog.confirm({
+      title: `Delete check "${name}"?`,
+      body: `Removes .tofu/checks/${name} from this project.`,
+      ok: 'Delete',
+      danger: true,
+    })
+    if (!ok) return
+    error = ''
+    try {
+      await api.deleteCheck(project, name)
+      checks = checks.filter((c) => c.name !== name)
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  function checkResultFor(name: string): CheckResult | undefined {
+    return checkReport?.checks.find((r) => r.name === name)
+  }
+
   async function loadMessages(silent = false) {
     const seq = ++msgSeq
     const s = session
@@ -113,10 +214,14 @@
     }
   }
 
-  // Pre-load counts for Specs & Mailbox on open / project or session change.
+  // Pre-load counts for Specs, Checks & Mailbox on open / project or session change.
   $effect(() => {
     void project
-    untrack(() => loadSpecs(true))
+    checkReport = null
+    untrack(() => {
+      loadSpecs(true)
+      loadChecks(true)
+    })
   })
   $effect(() => {
     void session
@@ -136,6 +241,7 @@
   $effect(() => {
     void project
     if (tab === 'specs') untrack(() => loadSpecs())
+    if (tab === 'checks') untrack(() => loadChecks())
   })
 
   $effect(() => {
@@ -250,6 +356,9 @@
       <button class:on={tab === 'specs'} onclick={() => (tab = 'specs')}>
         <Icon name="file-text" size={14} />Specs {#if specs.length}<span class="cnt">{specs.length}</span>{/if}
       </button>
+      <button class:on={tab === 'checks'} onclick={() => (tab = 'checks')}>
+        <Icon name="check" size={14} />Checks {#if checks.length}<span class="cnt">{checks.length}</span>{/if}
+      </button>
       <button class:on={tab === 'mailbox'} onclick={() => (tab = 'mailbox')}>
         <Icon name="inbox" size={14} />Mailbox {#if messages.length}<span class="cnt">{messages.length}</span>{/if}
       </button>
@@ -359,7 +468,7 @@
         <div class="empty-cat">
           <Cat mood="reading" size={64} />
           <p class="muted empty">
-            No specs in <code>.tofu/specs/</code> yet. Write short contracts (Goal, Out of Scope, Contracts &amp; Files, Verification Criteria) here or via <code>tofu spec write</code>.
+            Specs define what to build (.tofu/specs/). Put binary pass/fail guardrails in Checks.
           </p>
         </div>
       {:else}
@@ -377,6 +486,87 @@
             <span class="muted meta mono">.tofu/specs/{sp.slug}.md</span>
             {#if expanded}
               <pre class="spec-body">{sp.body}</pre>
+            {/if}
+          </article>
+        {/each}
+      {/if}
+    </div>
+  {:else if tab === 'checks'}
+    <div class="controls">
+      <div class="actions">
+        <button class="btn primary small-btn" disabled={runningChecks || !checks.length} onclick={() => runProjectChecks()}>
+          <Icon name="play" size={12} />{runningChecks ? 'Running…' : 'Run checks'}
+        </button>
+        <button class="btn small-btn" onclick={() => (editingCheck ? (editingCheck = false) : startNewCheck())}>
+          <Icon name={editingCheck ? 'minus' : 'plus'} size={13} />{editingCheck ? 'Cancel' : 'Add check'}
+        </button>
+        <span class="muted small-hint mono">.tofu/checks/</span>
+      </div>
+    </div>
+
+    {#if editingCheck}
+      <form class="add-form" onsubmit={(e) => (e.preventDefault(), saveCheck())}>
+        <input
+          class="field mono"
+          placeholder="01-tests.sh (.sh, .ps1, .py, .js)"
+          disabled={checkExisting}
+          bind:value={checkName}
+        />
+        <textarea class="field mono spec-ta" rows="8" bind:value={checkBody}></textarea>
+        <button class="btn primary small-btn" type="submit" disabled={!checkName.trim() || !checkBody.trim()}>
+          {checkExisting ? 'Update check' : 'Save check'}
+        </button>
+      </form>
+    {/if}
+
+    <div class="list scroll">
+      {#if loading && !checks.length}
+        <p class="muted empty">Loading checks…</p>
+      {:else if !checks.length}
+        <div class="empty-cat">
+          <Cat mood="coding" size={64} />
+          <p class="muted empty">
+            No scripts in <code>.tofu/checks/</code> yet. Scripts here run at 0 tokens automatically on <code>task_done</code>, <code>team merge</code>, and wake-gate crons.
+          </p>
+        </div>
+      {:else}
+        {#each checks as ch (ch.name)}
+          {@const res = checkResultFor(ch.name)}
+          <article class="card">
+            <div class="chead">
+              {#if res}
+                <span class="chk-dot" class:ok={res.passed} class:bad={!res.passed}></span>
+              {/if}
+              <strong class="ctitle mono">{ch.name}</strong>
+              <span class="muted meta mono">{res ? `${res.duration_ms}ms` : `${ch.timeout_sec}s max`}</span>
+              <button class="del" title="Run this check (0 tokens)" disabled={runningChecks} onclick={() => runProjectChecks(ch.name)}>
+                <Icon name="play" size={12} />
+              </button>
+              <button class="del" title="Edit script" onclick={() => startEditCheck(ch.name)}>
+                <Icon name="pencil" size={12} />
+              </button>
+              <button class="del" title="Delete check" onclick={() => removeCheck(ch.name)}>
+                <Icon name="trash-2" size={12} />
+              </button>
+            </div>
+            {#if res}
+              <div class="chk-res-row">
+                <span class="meta" class:chk-ok={res.passed} class:chk-bad={!res.passed}>
+                  {res.passed ? 'Passed' : `Failed (exit ${res.exit_code})`}
+                </span>
+                {#if res.tail}
+                  <button
+                    type="button"
+                    class="spec-toggle meta mono muted"
+                    onclick={() => (openCheckTail[ch.name] = !openCheckTail[ch.name])}
+                  >
+                    {openCheckTail[ch.name] ? 'Hide output' : 'Show output'}
+                  </button>
+                {/if}
+              </div>
+              {#if openCheckTail[ch.name] && res.tail}
+                <pre class="spec-body">{res.tail}</pre>
+              {/if}
             {/if}
           </article>
         {/each}
@@ -457,7 +647,7 @@
     font-weight: 750;
     white-space: nowrap;
   }
-  @container (max-width: 310px) {
+  @container (max-width: 370px) {
     .tabs button :global(svg) {
       display: none;
     }
@@ -690,6 +880,30 @@
     margin: 0;
     padding: 6px 12px;
     font-size: 12px;
+    color: var(--red);
+  }
+  .chk-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex: none;
+  }
+  .chk-dot.ok {
+    background: var(--green);
+  }
+  .chk-dot.bad {
+    background: var(--red);
+  }
+  .chk-res-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .chk-ok {
+    color: var(--green);
+  }
+  .chk-bad {
     color: var(--red);
   }
 </style>

@@ -6,6 +6,8 @@ import type {
   Card,
   CardChange,
   ChangesReport,
+  CheckInfo,
+  CheckSuiteReport,
   CreateSessionOpts,
   DeviceInfo,
   DeviceSettings,
@@ -319,6 +321,22 @@ export class Daemon {
   }
   deleteSpec(project: string, slug: string) {
     return this.json<void>('DELETE', `/projects/${enc(project)}/specs/${enc(slug)}`)
+  }
+  /** Deterministic project verification scripts in .tofu/checks/ (ADR 0038). */
+  async checks(project: string) {
+    return (await this.json<{ checks: CheckInfo[] }>('GET', `/projects/${enc(project)}/checks`)).checks
+  }
+  check(project: string, name: string) {
+    return this.json<CheckInfo>('GET', `/projects/${enc(project)}/checks/${enc(name)}`)
+  }
+  saveCheck(project: string, name: string, body: string) {
+    return this.json<CheckInfo>('PUT', `/projects/${enc(project)}/checks/${enc(name)}`, { body })
+  }
+  deleteCheck(project: string, name: string) {
+    return this.json<void>('DELETE', `/projects/${enc(project)}/checks/${enc(name)}`)
+  }
+  runChecks(project: string, name?: string) {
+    return this.json<CheckSuiteReport>('POST', `/projects/${enc(project)}/checks/run`, name ? { name } : {})
   }
   async roles(project: string) {
     return (await this.json<{ roles: RoleFile[] }>('GET', `/projects/${enc(project)}/roles`)).roles

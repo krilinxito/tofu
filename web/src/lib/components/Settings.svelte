@@ -9,6 +9,7 @@
   import PairAnother from './PairAnother.svelte'
   import Peers from './Peers.svelte'
   import PinLockSettings from './PinLockSettings.svelte'
+  import RuntimeSettings from './RuntimeSettings.svelte'
   import ThisApp from './ThisApp.svelte'
   import ThisPhone from './ThisPhone.svelte'
   import ScanButton from './ScanButton.svelte'
@@ -94,6 +95,7 @@
       <BrowserPush />
     {/if}
     <Alerts />
+    <RuntimeSettings />
     <FallbackSettings />
     {#if inApp}<ThisApp />{/if}
 

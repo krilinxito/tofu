@@ -11,6 +11,7 @@ import (
 
 	"github.com/krilinxito/tofu/daemon/internal/agent"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 	"github.com/krilinxito/tofu/daemon/internal/transcript"
 )
@@ -202,6 +203,9 @@ func (r *Registry) Input(ctx context.Context, sessionRef, agentRef, text string,
 	if err := refused(a); err != nil {
 		return err
 	}
+	if a.Runtime == settings.RuntimeACP {
+		return r.inputACP(ctx, a, text, submit)
+	}
 	defer r.typingLock(a.ID)()
 	newline := "Enter"
 	if a.Kind != "shell" {
@@ -260,6 +264,10 @@ func (r *Registry) prompt(ctx context.Context, a store.Agent) (agent.Prompt, boo
 	if a.Kind == "shell" {
 		return agent.Prompt{}, false, nil
 	}
+	if a.Runtime == settings.RuntimeACP {
+		p, ok := r.promptACP(a)
+		return p, ok, nil
+	}
 	screen, err := r.d.Mux.Capture(ctx, a.MuxSession, 0)
 	if err != nil {
 		return agent.Prompt{}, false, err
@@ -303,6 +311,9 @@ func (r *Registry) Answer(ctx context.Context, sessionRef, agentRef string, ans 
 	}
 	if err := refused(a); err != nil && !ans.Cancel {
 		return nil, err
+	}
+	if a.Runtime == settings.RuntimeACP {
+		return r.answerACP(ctx, a, ans)
 	}
 	defer r.typingLock(a.ID)()
 	p, ok, err := r.prompt(ctx, a)

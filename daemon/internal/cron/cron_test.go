@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -273,7 +274,10 @@ func TestValidateCronAndRecipe(t *testing.T) {
 		{Name: "x", ProjectID: "proj", Schedule: "bad", Kind: "claude"},
 		{Name: "x", ProjectID: "proj", Schedule: "@daily", Kind: "shell"},
 		{Name: "x", ProjectID: "proj", Schedule: "@daily", Kind: "vim"},
-		{Name: "x", ProjectID: "proj", Schedule: "@daily", Kind: "claude", Mode: "auto"},
+		{Name: "x", ProjectID: "proj", Schedule: "@daily", Kind: "claude", Mode: "bogus"},
+		{Name: "x", ProjectID: "proj", Schedule: "@daily", Kind: "opencode", Mode: "auto"},
+		{Name: "x", ProjectID: "proj", Schedule: "@daily", RunMode: "invalid", Kind: "claude"},
+		{Name: "x", ProjectID: "proj", Schedule: "@daily", RunMode: "wake_gate", WakeOn: "bogus", Kind: "claude"},
 		{Name: "x", ProjectID: "proj", Schedule: "@daily", Kind: "claude", StopPct: ptrFloat(-1)},
 		{Name: "x", ProjectID: "proj", Schedule: "@daily", Kind: "claude", StopPct: ptrFloat(1001)},
 		{Name: "x", ProjectID: "proj", Schedule: "@daily", Kind: "claude", StopPct: ptrFloat(math.NaN())},
@@ -650,5 +654,119 @@ func TestRunNowWorktree(t *testing.T) {
 	a := v.Agents[0]
 	if a.Worktree != "cron-nightly-refactor" || a.Branch != "tofu/cron-nightly-refactor" || a.StopPct == nil || *a.StopPct != 20 {
 		t.Fatalf("unexpected worktree agent: %+v", a)
+	}
+}
+
+func TestCronBypassModesAndScriptWakeGate(t *testing.T) {
+	sc, reg, _, st, _ := setupScheduler(t, time.Date(2026, 6, 1, 9, 0, 0, 0, time.UTC))
+
+	// Validate bypass/Turbo across claude, agy, codex and 0-token script cron without Kind.
+	for _, c := range []store.Cron{
+		{Name: "Claude Turbo", ProjectID: "proj", Schedule: "@daily", Kind: "claude", Mode: "bypass"},
+		{Name: "Agy Turbo", ProjectID: "proj", Schedule: "@daily", Kind: "agy", Mode: "bypass"},
+		{Name: "Codex Turbo", ProjectID: "proj", Schedule: "@daily", Kind: "codex", Mode: "bypass"},
+		{Name: "Script Only", ProjectID: "proj", Schedule: "@hourly", RunMode: store.CronRunModeScript, ScriptCmd: "echo ok"},
+	} {
+		if err := ValidateCron(&c); err != nil {
+			t.Fatalf("expected valid cron %q, got %v", c.Name, err)
+		}
+	}
+
+	// 1. Script-only mode (0 tokens): exit 0 and exit 1 create 0 sessions.
+	var notified []string
+	sc.Notify = func(_ context.Context, title, body string) {
+		notified = append(notified, title+"|"+body)
+	}
+	cScriptOK := store.Cron{
+		ID: "C-SCR-OK", Name: "Script Pass", ProjectID: "proj", Schedule: "@hourly",
+		RunMode: store.CronRunModeScript, ScriptCmd: "echo all-good", CreatedAt: 1, UpdatedAt: 1,
+	}
+	cScriptFail := store.Cron{
+		ID: "C-SCR-FAIL", Name: "Script Fail", ProjectID: "proj", Schedule: "@hourly",
+		RunMode: store.CronRunModeScript, ScriptCmd: "echo broken-test >&2; exit 3", CreatedAt: 1, UpdatedAt: 1,
+	}
+	_ = st.PutCron(ctx, cScriptOK)
+	_ = st.PutCron(ctx, cScriptFail)
+
+	rOK, err := sc.RunNow(ctx, cScriptOK.ID)
+	if err != nil || rOK.Status != store.CronStatusScriptOK || rOK.SessionID != "" || rOK.ExitCode != 0 || !strings.Contains(rOK.OutputTail, "all-good") {
+		t.Fatalf("script OK run unexpected: %+v %v", rOK, err)
+	}
+	if len(notified) != 0 {
+		t.Fatalf("expected no notification on clean script run, got %v", notified)
+	}
+
+	rFail, err := sc.RunNow(ctx, cScriptFail.ID)
+	if err != nil || rFail.Status != store.CronStatusScriptFailed || rFail.SessionID != "" || rFail.ExitCode != 3 || !strings.Contains(rFail.OutputTail, "broken-test") {
+		t.Fatalf("script fail run unexpected: %+v %v", rFail, err)
+	}
+	if len(notified) != 1 || !strings.Contains(notified[0], "Script Fail") {
+		t.Fatalf("expected push notification on failed script cron, got %v", notified)
+	}
+	if sessions, _ := reg.List(ctx, "proj", true); len(sessions) != 0 {
+		t.Fatalf("script-only crons must create 0 sessions, got %d", len(sessions))
+	}
+
+	// 2. Wake-gate (nonzero): clean check -> skipped_clean, 0 sessions!
+	cGateClean := store.Cron{
+		ID: "C-WG-CLEAN", Name: "Gate Clean", ProjectID: "proj", Schedule: "@hourly",
+		RunMode: store.CronRunModeWakeGate, WakeOn: store.CronWakeOnNonZero,
+		ScriptCmd: "echo clean", Kind: "agy", Mode: "bypass", Prompt: "Fix failures",
+		CreatedAt: 1, UpdatedAt: 1,
+	}
+	_ = st.PutCron(ctx, cGateClean)
+	rClean, err := sc.RunNow(ctx, cGateClean.ID)
+	if err != nil || rClean.Status != store.CronStatusSkippedClean || rClean.SessionID != "" {
+		t.Fatalf("wake_gate clean should skip at 0 tokens: %+v %v", rClean, err)
+	}
+	if sessions, _ := reg.List(ctx, "proj", true); len(sessions) != 0 {
+		t.Fatalf("clean wake_gate must create 0 sessions, got %d", len(sessions))
+	}
+
+	// 3. Wake-gate (nonzero): failing check -> wakes AI with pre-digested output!
+	cGateFail := store.Cron{
+		ID: "C-WG-FAIL", Name: "Gate Fail", ProjectID: "proj", Schedule: "@hourly",
+		RunMode: store.CronRunModeWakeGate, WakeOn: store.CronWakeOnNonZero,
+		ScriptCmd: "echo 'FAIL: TestLogin' >&2; exit 1", Kind: "agy", Mode: "bypass", Prompt: "Fix TestLogin",
+		CreatedAt: 1, UpdatedAt: 1,
+	}
+	_ = st.PutCron(ctx, cGateFail)
+	rWoke, err := sc.RunNow(ctx, cGateFail.ID)
+	if err != nil || rWoke.Status != store.CronStatusStarted || rWoke.SessionID == "" || rWoke.ExitCode != 1 {
+		t.Fatalf("wake_gate fail should wake agent: %+v %v", rWoke, err)
+	}
+	v, err := reg.Get(ctx, rWoke.SessionID)
+	if err != nil || len(v.Agents) != 1 {
+		t.Fatalf("expected woken session with 1 agent: %+v %v", v, err)
+	}
+	if !strings.Contains(v.Agents[0].Task, "FAIL: TestLogin") || !strings.Contains(v.Agents[0].Task, "Fix TestLogin") {
+		t.Fatalf("expected pre-digested output in woken agent prompt, got %q", v.Agents[0].Task)
+	}
+
+	// 4. Wake-gate (output): empty stdout -> skip; non-empty stdout -> wake!
+	cOutEmpty := store.Cron{
+		ID: "C-WG-OUT0", Name: "Out Empty", ProjectID: "proj", Schedule: "@hourly",
+		RunMode: store.CronRunModeWakeGate, WakeOn: store.CronWakeOnOutput,
+		ScriptCmd: "true", Kind: "claude", Prompt: "Handle diff", CreatedAt: 1, UpdatedAt: 1,
+	}
+	cOutNonEmpty := store.Cron{
+		ID: "C-WG-OUT1", Name: "Out Changes", ProjectID: "proj", Schedule: "@hourly",
+		RunMode: store.CronRunModeWakeGate, WakeOn: store.CronWakeOnOutput,
+		ScriptCmd: "echo 'M src/app.ts'", Kind: "claude", Prompt: "Inspect changes", CreatedAt: 1, UpdatedAt: 1,
+	}
+	_ = st.PutCron(ctx, cOutEmpty)
+	_ = st.PutCron(ctx, cOutNonEmpty)
+
+	rOut0, err := sc.RunNow(ctx, cOutEmpty.ID)
+	if err != nil || rOut0.Status != store.CronStatusSkippedClean || rOut0.SessionID != "" {
+		t.Fatalf("wake_gate output empty should skip: %+v %v", rOut0, err)
+	}
+	rOut1, err := sc.RunNow(ctx, cOutNonEmpty.ID)
+	if err != nil || rOut1.Status != store.CronStatusStarted || rOut1.SessionID == "" {
+		t.Fatalf("wake_gate output non-empty should wake: %+v %v", rOut1, err)
+	}
+	vOut, _ := reg.Get(ctx, rOut1.SessionID)
+	if !strings.Contains(vOut.Agents[0].Task, "M src/app.ts") {
+		t.Fatalf("expected stdout pre-digested into prompt, got %q", vOut.Agents[0].Task)
 	}
 }

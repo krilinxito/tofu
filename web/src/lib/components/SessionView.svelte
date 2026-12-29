@@ -95,6 +95,11 @@
   let relayModel = $state<string | undefined>(undefined)
   let relayEffort = $state<string | undefined>(undefined)
   let relayMode = $state<string | undefined>(undefined)
+  let acpCfgOpen = $state(false)
+  let acpCfgBusy = $state(false)
+  let acpCfgModel = $state('')
+  let acpCfgEffort = $state('')
+  let acpCfgMode = $state('')
   let roleFiles = $state<RoleFile[]>([])
   let openFileTarget = $state<{ path: string; nonce: number } | null>(null)
   let addOpen = $state(false)
@@ -129,7 +134,7 @@
     void queueTick
     if (!dev || !s || ended || away) return
     const readerActive = (a: Agent) =>
-      hasReader(a.kind) &&
+      hasReader(a) &&
       view(a) === 'reader' &&
       !reading[a.id] &&
       (a.id === tab || (splitting && a.id === splitTab))
@@ -846,6 +851,37 @@
     }
   }
 
+  function openAcpCfg(a: Agent) {
+    if (a.runtime !== 'acp' || a.state === 'ended') return
+    if (acpCfgOpen) {
+      acpCfgOpen = false
+      return
+    }
+    acpCfgModel = a.model ?? ''
+    acpCfgEffort = a.effort || a.running?.effort || ''
+    acpCfgMode = a.mode || 'default'
+    acpCfgOpen = true
+  }
+
+  async function saveAcpCfg(a: Agent) {
+    if (!dev || !s || acpCfgBusy) return
+    acpCfgBusy = true
+    error = ''
+    try {
+      await dev.api.changeAgent(s.id, a.id, {
+        model: acpCfgModel || undefined,
+        effort: acpCfgEffort || undefined,
+        mode: acpCfgMode || undefined,
+      })
+      acpCfgOpen = false
+      await app.refreshDev(dev)
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      acpCfgBusy = false
+    }
+  }
+
   function press(seq: string | undefined) {
     if (seq === undefined) {
       ctrl = !ctrl
@@ -918,13 +954,23 @@
         </button>
       {/if}
       {#if app.narrow && current && !ended}
-        {#if hasReader(current.kind)}
+        {#if current.runtime === 'acp'}
+          <button
+            type="button"
+            class="btn icon"
+            title="Switch model, effort, or permissions live"
+            onclick={() => openAcpCfg(current)}
+          >
+            <Icon name="settings" size={16} />
+          </button>
+        {/if}
+        {#if hasReader(current)}
           <ContextMeter c={current.context} compact onclear={() => clearContext(current)} clearable={canClear(current)} />
           <BudgetMeter api={dev.api} session={s.id} agent={current} />
         {/if}
         {@render switcher(current)}
       {/if}
-      {#if current && hasReader(current.kind)}
+      {#if current && hasReader(current)}
         <button class="btn icon" title="Export chat to Markdown" disabled={exporting || dev.online === false} onclick={exportChat}>
           <Icon name="download" size={16} />
         </button>
@@ -952,7 +998,7 @@
       <button
         class="btn icon"
         class:on={showMemory}
-        title="Memory, Specs & Mailbox"
+        title="Memory, Specs, Checks & Mailbox"
         onclick={() => {
           showMemory = !showMemory
           if (showMemory) {
@@ -1204,8 +1250,23 @@
                   </span>
                 {/if}
                 {#if current.kind !== 'shell'}
-                  {#if modelText(current)}<span class="model small" title="Model and effort">{modelText(current)}</span>{/if}
-                  {#if hasReader(current.kind)}
+                  {#if current.runtime === 'acp'}
+                    <div class="acp-cfg-wrap">
+                      <button
+                        type="button"
+                        class="model-btn small"
+                        title="Switch model, effort, or permissions live (ACP)"
+                        onclick={() => openAcpCfg(current)}
+                      >
+                        <span>{modelText(current) || kindLabel[current.kind] || current.kind}</span>
+                        {#if current.mode && current.mode !== 'default'}<span class="muted">{current.mode === 'bypass' ? 'Turbo' : current.mode}</span>{/if}
+                        <Icon name="chevron-down" size={12} />
+                      </button>
+                    </div>
+                  {:else if modelText(current)}
+                    <span class="model small" title="Model and effort">{modelText(current)}</span>
+                  {/if}
+                  {#if hasReader(current)}
                     <ContextMeter c={current.context} onclear={() => clearContext(current)} clearable={canClear(current)} />
                     <BudgetMeter api={dev.api} session={s.id} agent={current} />
                   {/if}
@@ -1254,7 +1315,7 @@
                     <strong class="pane-name">{names[a.id]}</strong>
                     {#if modelText(a)}<span class="model small">{modelText(a)}</span>{/if}
                     <span class="grow"></span>
-                    {#if hasReader(a.kind) && a.state !== 'ended'}
+                    {#if hasReader(a) && a.state !== 'ended'}
                       <ContextMeter c={a.context} compact onclear={() => clearContext(a)} clearable={canClear(a)} />
                     {/if}
                     {@render switcher(a, true)}
@@ -1316,7 +1377,7 @@
                       </button>
                     </div>
                   </div>
-                {:else if !ended && hasReader(a.kind) && !dismissedRot[a.id] && contextRatio(a) >= 0.6}
+                {:else if !ended && hasReader(a) && !dismissedRot[a.id] && contextRatio(a) >= 0.6}
                   {@const ctxPct = Math.round(contextRatio(a) * 100)}
                   <div class="rot-guard" class:high={ctxPct >= 80} role="status">
                     <strong class="rot-pct mono">Context {ctxPct}%</strong>
@@ -1455,7 +1516,7 @@
             project={s.project}
             session={s.id}
             roles={agents.map((a) => a.role || a.kind).filter((r, i, arr) => r !== 'shell' && arr.indexOf(r) === i)}
-            onSaveAndClear={current && hasReader(current.kind) && !ended ? saveMemoryAndClear : undefined}
+            onSaveAndClear={current && hasReader(current) && !ended ? saveMemoryAndClear : undefined}
             onclose={() => (showMemory = false)}
           />
         </aside>
@@ -1469,6 +1530,56 @@
     </div>
     {#if s.team || s.team_request}
       <TeamAlertsFloat {dev} {s} />
+    {/if}
+    {#if acpCfgOpen && current && current.runtime === 'acp' && !ended}
+      {@const liveModels = dev ? modelsOf(dev.api, dev.url, current.kind) : []}
+      <div class="mode-backdrop" role="presentation" onclick={(e) => e.target === e.currentTarget && (acpCfgOpen = false)}>
+        <div class="acp-cfg-sheet surface" role="dialog" aria-modal="true" aria-label="Live ACP configuration">
+          <div class="acp-cfg-head">
+            <h3 class="title">{names[current.id] ?? kindLabel[current.kind] ?? current.kind}</h3>
+            <button type="button" class="btn icon" title="Close" onclick={() => (acpCfgOpen = false)}><Icon name="x" size={15} /></button>
+          </div>
+          {#if liveModels.length}
+            <label class="acp-row">
+              <span class="small muted">Model</span>
+              <select class="field" bind:value={acpCfgModel}>
+                <option value="">Current</option>
+                {#each liveModels as m (m.id)}
+                  <option value={m.id}>{m.name}</option>
+                {/each}
+              </select>
+            </label>
+          {/if}
+          {#if current.kind === 'agy'}
+            <label class="acp-row">
+              <span class="small muted">Effort</span>
+              <select class="field" bind:value={acpCfgEffort}>
+                <option value="">Default</option>
+                <option value="low">Low</option>
+                <option value="medium">Medium</option>
+                <option value="high">High</option>
+                <option value="xhigh">Extra</option>
+              </select>
+            </label>
+          {/if}
+          <label class="acp-row">
+            <span class="small muted">Permissions</span>
+            <select class="field" bind:value={acpCfgMode}>
+              <option value="default">Default</option>
+              <option value="accept-edits">Accept edits</option>
+              <option value="auto">Auto</option>
+              <option value="plan">Plan</option>
+              <option value="bypass">Turbo (Full Auto)</option>
+            </select>
+          </label>
+          <div class="acp-actions">
+            <button type="button" class="btn" onclick={() => (acpCfgOpen = false)}>Cancel</button>
+            <button type="button" class="btn primary" disabled={acpCfgBusy} onclick={() => saveAcpCfg(current)}>
+              {acpCfgBusy ? 'Applying…' : 'Apply live'}
+            </button>
+          </div>
+        </div>
+      </div>
     {/if}
     {#if relayModalAgent}
       {@const src = relayModalAgent}
@@ -1649,7 +1760,7 @@
 {/if}
 
 {#snippet switcher(a: Agent, small = false)}
-  {#if hasReader(a.kind)}
+  {#if hasReader(a) && a.runtime !== 'acp'}
     {@const other = view(a) === 'reader' ? 'terminal' : 'reader'}
     <button class="btn icon" class:small-btn={small} title={other === 'terminal' ? 'Show terminal' : 'Show as chat'} onclick={() => toggle(a)}>
       <Icon name={other === 'terminal' ? 'terminal' : 'message-circle'} size={small ? 14 : 16} />
@@ -2325,5 +2436,51 @@
     justify-content: center;
     gap: 6px;
     margin-top: 10px;
+  }
+  .acp-cfg-wrap {
+    position: relative;
+  }
+  .model-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: transparent;
+    color: var(--fg);
+    cursor: pointer;
+    font-size: 12px;
+  }
+  .model-btn:hover {
+    background: var(--bg-hover);
+  }
+  .acp-cfg-sheet {
+    width: min(360px, calc(100vw - 24px));
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .acp-cfg-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .acp-cfg-head h3 {
+    margin: 0;
+    font-size: 15px;
+  }
+  .acp-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .acp-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 4px;
   }
 </style>

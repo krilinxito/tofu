@@ -114,8 +114,9 @@ class App {
 
   /** What the user chose per agent; the chat unless they ask for the terminal. */
   views = $state<Record<string, View>>({})
-  view(a: { id: string; kind: string }): View {
-    if (!hasReader(a.kind)) return 'terminal' // shell, opencode, codex run directly in terminal
+  view(a: { id: string; kind: string; runtime?: string }): View {
+    if (a.runtime === 'acp') return 'reader' // ACP agents have no PTY terminal
+    if (!hasReader(a)) return 'terminal' // shell, PTY opencode/codex run directly in terminal
     return this.views[a.id] ?? 'reader'
   }
 

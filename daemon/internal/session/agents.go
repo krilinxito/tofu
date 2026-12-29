@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/project"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
@@ -138,6 +140,13 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 			}
 		}
 	}
+	if r.wantACP(o.Kind) {
+		if acpAgent, err := r.startACPLocked(ctx, a, proj, o); err == nil {
+			return acpAgent, nil
+		} else {
+			slog.Warn("acp start failed, falling back to pty", "kind", o.Kind, "agent", a.ID, "err", err)
+		}
+	}
 	return r.startLocked(ctx, a, proj, r.d.Commands[o.Kind]+flags(o.Kind, o.Model, o.Effort, o.Mode)+agentFlag(o.Kind, nativeName))
 }
 
@@ -179,7 +188,13 @@ var conversationID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{7,63}$`)
 
 // resumable reports whether an agent ended but its conversation can go on.
 func resumable(a store.Agent) bool {
-	return a.EndedAt != 0 && resumeFlag[a.Kind] != "" && conversationID.MatchString(a.Conversation) && a.Transcript != ""
+	if a.EndedAt == 0 {
+		return false
+	}
+	if a.Runtime == settings.RuntimeACP {
+		return a.Conversation != "" && a.Transcript != ""
+	}
+	return resumeFlag[a.Kind] != "" && conversationID.MatchString(a.Conversation) && a.Transcript != ""
 }
 
 // Resume starts an ended agent again with the conversation it had. It is
@@ -217,10 +232,6 @@ func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (sto
 	if err != nil {
 		return a, err
 	}
-	// A dead pane may have kept the multiplexer session around.
-	if err := r.d.Mux.KillSession(ctx, a.MuxSession); err != nil && !errors.Is(err, mux.ErrNotFound) {
-		return a, err
-	}
 	delete(r.tracks, a.ID)
 	now := r.d.Now().Unix()
 	a.State, a.EndedAt, a.UpdatedAt, a.Attention = StateStarting, 0, now, false
@@ -228,6 +239,22 @@ func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (sto
 	if mode != "" {
 		r.agentModes.Store(a.ID, mode)
 	}
+	if a.Runtime == settings.RuntimeACP || r.wantACP(a.Kind) {
+		if resumed, rerr := r.resumeACPLocked(ctx, a, proj, mode); rerr == nil {
+			err = r.touchSession(ctx, resumed.SessionID, now)
+			r.publish(ctx, EventUpdated, resumed.SessionID)
+			return resumed, err
+		} else if a.Runtime == settings.RuntimeACP && resumeFlag[a.Kind] == "" {
+			return a, rerr
+		} else {
+			slog.Warn("acp resume failed, falling back to pty", "kind", a.Kind, "agent", a.ID, "err", rerr)
+		}
+	}
+	// A dead pane may have kept the multiplexer session around.
+	if err := r.d.Mux.KillSession(ctx, a.MuxSession); err != nil && !errors.Is(err, mux.ErrNotFound) {
+		return a, err
+	}
+	a.Runtime = settings.RuntimePTY
 	a, err = r.startLocked(ctx, a, proj, r.d.Commands[a.Kind]+flags(a.Kind, a.Model, a.Effort, mode)+" "+resumeFlag[a.Kind]+" "+a.Conversation)
 	if err == nil {
 		err = r.touchSession(ctx, a.SessionID, now)
@@ -337,7 +364,9 @@ func (r *Registry) KillAgent(ctx context.Context, sessionRef, agentRef string) (
 }
 
 func (r *Registry) killAgentLocked(ctx context.Context, a store.Agent) error {
-	if err := r.d.Mux.KillSession(ctx, a.MuxSession); err != nil && !errors.Is(err, mux.ErrNotFound) {
+	if a.Runtime == settings.RuntimeACP {
+		r.killACPLocked(ctx, a)
+	} else if err := r.d.Mux.KillSession(ctx, a.MuxSession); err != nil && !errors.Is(err, mux.ErrNotFound) {
 		return err
 	}
 	if err := r.endAgent(ctx, &a); err != nil {
@@ -396,6 +425,14 @@ func (r *Registry) Keys(ctx context.Context, sessionRef, agentRef string, keys [
 			}
 		}
 	}
+	if a.Runtime == settings.RuntimeACP {
+		for _, k := range keys {
+			if k == "Escape" || k == "C-c" {
+				return r.cancelACP(ctx, a)
+			}
+		}
+		return nil
+	}
 	return r.d.Mux.SendKeys(ctx, a.MuxSession, keys...)
 }
 
@@ -403,6 +440,9 @@ func (r *Registry) Screen(ctx context.Context, sessionRef, agentRef string, line
 	a, err := r.liveAgent(ctx, sessionRef, agentRef)
 	if err != nil {
 		return "", err
+	}
+	if a.Runtime == settings.RuntimeACP {
+		return "", nil
 	}
 	return r.d.Mux.Capture(ctx, a.MuxSession, lines)
 }
@@ -412,6 +452,9 @@ func (r *Registry) AttachCommand(ctx context.Context, sessionRef, agentRef strin
 	a, err := r.liveAgent(ctx, sessionRef, agentRef)
 	if err != nil {
 		return a, nil, err
+	}
+	if a.Runtime == settings.RuntimeACP {
+		return a, nil, fmt.Errorf("%w: this agent runs in ACP mode without a terminal", errs.BadRequest)
 	}
 	return a, r.d.Mux.AttachCommand(a.MuxSession), nil
 }

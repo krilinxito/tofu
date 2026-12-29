@@ -61,6 +61,9 @@ type Call struct {
 
 // UsageOf reads the usage in one transcript line, if it has any.
 func UsageOf(kind string, line []byte) (Call, bool) {
+	if isACPLine(line) {
+		return parseACPUsage(line)
+	}
 	f, err := parseFields(line)
 	if err != nil {
 		return Call{}, false

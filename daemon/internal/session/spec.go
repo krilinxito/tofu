@@ -24,9 +24,9 @@ var (
 		"agy":    {"none", "low", "medium", "high", "xhigh", "max"},
 	}
 	modesByKind = map[string][]string{
-		"agy":    {"accept-edits", "auto", "plan", "bypass"},
-		"claude": {"accept-edits", "auto", "plan", "bypass"},
-		"codex":  {"auto", "bypass"},
+		"agy":    {"default", "accept-edits", "auto", "plan", "bypass"},
+		"claude": {"default", "accept-edits", "auto", "plan", "bypass"},
+		"codex":  {"default", "auto", "bypass"},
 	}
 	claudeModeFlag = map[string]string{
 		"accept-edits": "acceptEdits",
@@ -117,7 +117,7 @@ func flags(kind, model, effort, mode string) string {
 			fmt.Fprintf(&b, " %s '%s'", f[0], f[1]) // checked: no quotes in them
 		}
 	}
-	if mode != "" {
+	if mode != "" && mode != "default" {
 		switch kind {
 		case "claude":
 			if mapped := claudeModeFlag[mode]; mapped != "" {

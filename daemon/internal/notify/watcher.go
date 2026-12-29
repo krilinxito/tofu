@@ -493,3 +493,23 @@ func (w *Watcher) message(v session.View, ds []due, details bool) Message {
 	out.Body = strings.Join(lines, "\n")
 	return out
 }
+
+// SendAlert pushes a one-shot notification (e.g. a failed 0-token script cron)
+// using the user's configured ntfy / Web Push channels (ADR 0038).
+func (w *Watcher) SendAlert(ctx context.Context, title, body string) {
+	if w == nil || w.d.Settings == nil || w.d.Sender == nil {
+		return
+	}
+	set := w.d.Settings().Notify
+	msg := Message{Title: title, Body: body, Tag: "warning", Priority: PriorityHigh, Kind: evError}
+	if set.On && set.Topic != "" {
+		_ = w.d.Sender.Send(ctx, Target{URL: set.URL, Topic: set.Topic}, msg)
+	}
+	if w.d.Phones != nil {
+		for _, p := range w.d.Phones() {
+			if err := w.d.Sender.Push(ctx, p, PushNote{Title: title, Body: body, Kind: evError}); errors.Is(err, ErrGone) {
+				w.forget(p)
+			}
+		}
+	}
+}

@@ -310,7 +310,7 @@
       if (!kind || !a.includes(kind)) {
         kind = a.includes('claude') ? 'claude' : a[0]
       }
-      if (preset === 'design-code' && !hasSquadAgents) preset = 'solo'
+      if ((preset === 'design-code' || preset === 'claude-neon-helium') && !hasSquadAgents) preset = 'solo'
     })
   })
 
@@ -360,6 +360,7 @@
   })
 
   const designCodeTpl = templates.find((t) => t.id === 'design-code') ?? templates[0]
+  const visualSwarmTpl = templates.find((t) => t.id === 'claude-neon-helium') ?? templates[0]
   const activeBlueprint = $derived(preset.startsWith('bp:') ? blueprints.find((b) => `bp:${b.id}` === preset) : undefined)
 
   // Unified "Who" selector value: "solo:<kind>" | "design-code" | "bp:<id>"
@@ -382,6 +383,7 @@
 
   function squadMembers(): { members: Member[]; blueprint?: string } | null {
     if (preset === 'design-code') return { members: fromTemplate(designCodeTpl) }
+    if (preset === 'claude-neon-helium') return { members: fromTemplate(visualSwarmTpl) }
     if (activeBlueprint) return { members: activeBlueprint.team.members.map((x) => ({ ...x })), blueprint: activeBlueprint.name }
     return null
   }
@@ -999,6 +1001,7 @@
               {#if hasSquadAgents || blueprints.length > 0}
                 <optgroup label="Squads">
                   {#if hasSquadAgents}
+                    <option value="claude-neon-helium">Claude + Neon + Helium ×3</option>
                     <option value="design-code">Design + Code</option>
                   {/if}
                   {#each blueprints as bp (bp.id)}

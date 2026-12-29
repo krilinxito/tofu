@@ -246,6 +246,15 @@ ALTER TABLE memories ADD COLUMN revisions INTEGER NOT NULL DEFAULT 1;
 CREATE UNIQUE INDEX memories_project_key ON memories(project_id, topic_key) WHERE topic_key != '';
 `, `
 ALTER TABLE handoffs ADD COLUMN gate_alerts TEXT NOT NULL DEFAULT '[]';
+`, `
+ALTER TABLE agents ADD COLUMN runtime TEXT NOT NULL DEFAULT 'pty';
+ALTER TABLE crons ADD COLUMN run_mode TEXT NOT NULL DEFAULT 'agent';
+ALTER TABLE crons ADD COLUMN script_cmd TEXT NOT NULL DEFAULT '';
+ALTER TABLE crons ADD COLUMN wake_on TEXT NOT NULL DEFAULT 'nonzero';
+ALTER TABLE crons ADD COLUMN notify_always INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE cron_runs ADD COLUMN exit_code INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE cron_runs ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE cron_runs ADD COLUMN output_tail TEXT NOT NULL DEFAULT '';
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

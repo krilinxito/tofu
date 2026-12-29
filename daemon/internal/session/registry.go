@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/krilinxito/tofu/daemon/internal/acp"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/files"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
@@ -62,6 +63,16 @@ type Deps struct {
 	AutoTrustProjects func() bool
 	// Fallback returns the user's configured agent replacement chains (ADR 0035).
 	Fallback func() settings.Fallback
+	// DataDir holds daemon-managed files such as acp-transcripts/<agentID>.jsonl (ADR 0037).
+	DataDir string
+	// TofuExe is the path to the tofu binary, injected as per-session `tofu mcp` in ACP.
+	TofuExe string
+	// Runtime returns the user's per-agent runtime choice ("acp" vs "pty") (ADR 0037).
+	Runtime func() settings.RuntimeSettings
+	// StartACP overrides ACP process spawning in tests.
+	StartACP func(ctx context.Context, kind string) (acp.Driver, error)
+	// FetchAgyUsage overrides `agy usage --json` in tests.
+	FetchAgyUsage func(ctx context.Context) ([]byte, error)
 }
 
 type Registry struct {
@@ -115,6 +126,14 @@ type Registry struct {
 	// Goals and steps of the conversations being read.
 	progress transcript.Progress
 
+	// Hybrid ACP runtime state (ADR 0037).
+	acpDriverMu    sync.Mutex
+	acpDrivers     map[string]acp.Driver  // kind -> shared multiplexed driver
+	acpSessions    map[string]*acpSession // agentID -> live ACP session; guarded by mu
+	preFactoryMode map[string]string      // agentID -> mode before Factory switch; guarded by mu
+	agyUsageMu     sync.Mutex
+	lastAgyUsage   time.Time
+
 	umu       sync.Mutex
 	untracked []Untracked
 }
@@ -149,7 +168,9 @@ func New(d Deps) *Registry {
 		outside: map[string]*usage.File{}, tasks: map[string]string{}, dispatching: map[string]bool{}, clearing: map[string]string{},
 		ended: map[string]time.Time{}, waits: map[string][]string{}, sessionSnaps: map[string]files.Snapshot{},
 		teamReqs: map[string]*teamReqEntry{}, failoverNotified: map[string]bool{},
-		relayLineage: map[string]*relayChain{}, relayedFrom: map[string]bool{}, autoTrusted: map[string]bool{}, hnotify: make(chan struct{}),
+		relayLineage: map[string]*relayChain{}, relayedFrom: map[string]bool{}, autoTrusted: map[string]bool{},
+		acpDrivers: map[string]acp.Driver{}, acpSessions: map[string]*acpSession{}, preFactoryMode: map[string]string{},
+		hnotify: make(chan struct{}),
 	}
 }
 
@@ -460,6 +481,18 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 				if a.EndedAt != 0 || a.Kind == "shell" {
 					continue
 				}
+				// Live ACP agents switch to Turbo (bypass) immediately in Factory mode (ADR 0037).
+				if a.Runtime == settings.RuntimeACP {
+					prev := ""
+					if m, ok := r.agentModes.Load(a.ID); ok {
+						prev = m.(string)
+					}
+					if prev != "bypass" {
+						r.preFactoryMode[a.ID] = prev
+						bypass := "bypass"
+						_ = r.setACPConfigLocked(ctx, &a, nil, nil, &bypass)
+					}
+				}
 				next := applyFactoryCap(c, a.Kind, a.StopPct)
 				if next != a.StopPct && (a.StopPct == nil || next == nil || *a.StopPct != *next) {
 					a.StopPct = next
@@ -536,6 +569,17 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 				for _, a := range agents {
 					if a.EndedAt != 0 || a.Kind == "shell" {
 						continue
+					}
+					// Restore pre-Factory interactive mode for live ACP agents (ADR 0037).
+					if a.Runtime == settings.RuntimeACP {
+						if prev, ok := r.preFactoryMode[a.ID]; ok {
+							delete(r.preFactoryMode, a.ID)
+							restore := prev
+							if restore == "" {
+								restore = "default"
+							}
+							_ = r.setACPConfigLocked(ctx, &a, nil, nil, &restore)
+						}
 					}
 					capPct := factoryCapFor(a.Kind)
 					if capPct > 0 && a.StopPct != nil && *a.StopPct == capPct {

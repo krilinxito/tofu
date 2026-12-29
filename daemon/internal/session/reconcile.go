@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/mux"
+	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
@@ -43,6 +44,19 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 	touched := map[string]bool{}
 	var alive []store.Agent
 	for _, a := range live {
+		if a.Runtime == settings.RuntimeACP {
+			s := r.acpSessions[a.ID]
+			if s == nil || !s.driver.Alive() {
+				// ACP process is gone (e.g. daemon restart): end cleanly so it becomes 1-click Resumable.
+				if err := r.endAgent(ctx, &a); err != nil {
+					return err
+				}
+				touched[a.SessionID] = true
+				continue
+			}
+			alive = append(alive, a)
+			continue
+		}
 		p, ok := byMux[a.MuxSession]
 		if ok {
 			claimed[a.MuxSession] = true

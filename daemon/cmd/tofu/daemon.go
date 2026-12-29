@@ -147,9 +147,14 @@ func runDaemon(args []string) error {
 	if err != nil {
 		return err
 	}
+	exePath, _ := os.Executable()
+	tDirs := append(transcript.DefaultDirs(userHome(), os.Getenv("CLAUDE_CONFIG_DIR")), filepath.Join(e.dataDir, "acp-transcripts"))
 	reg := session.New(session.Deps{
 		Store: st, Mux: mx, Device: e.cfg.Device.Name, Tags: e.cfg.Device.Tags, APIURL: e.cfg.APIURL(), Commands: cmds,
-		Transcripts: transcript.DefaultDirs(userHome(), os.Getenv("CLAUDE_CONFIG_DIR")),
+		Transcripts: tDirs,
+		DataDir:     e.dataDir,
+		TofuExe:     exePath,
+		Runtime:     func() settings.RuntimeSettings { return set.Get().Runtime },
 		Budget: func() store.Budget {
 			b := set.Get().Budget
 			return store.Budget{WarnPct: b.WarnPct, StopPct: b.StopPct, SubWarnPct: b.SubWarnPct}
@@ -158,6 +163,7 @@ func runDaemon(args []string) error {
 		AutoTrustProjects: func() bool { return set.Get().AutoTrustProjects },
 		Fallback:          func() settings.Fallback { return set.Get().Fallback },
 	})
+	defer reg.CloseACP()
 	if err := reg.Reconcile(ctx); err != nil {
 		slog.Warn("initial reconcile", "err", err)
 	}
@@ -189,6 +195,7 @@ func runDaemon(args []string) error {
 		URL: tsCache.URL(), URLFunc: tsCache.URL,
 		Phones: phones.List, Forget: phones.Forget,
 	})
+	sched.Notify = notifier.SendAlert
 	devices, err := paired.New(ctx, st)
 	if err != nil {
 		return err
@@ -207,7 +214,6 @@ func runDaemon(args []string) error {
 	if vapid != nil {
 		vapidPub = vapid.PublicKey
 	}
-	exePath, _ := os.Executable()
 	mcpIntegrator := integrate.Integrator{Home: userHome(), Exe: exePath, ClaudeDir: os.Getenv("CLAUDE_CONFIG_DIR")}
 	srv := &api.Server{
 		Settings: set, Notifier: notifier, Phones: phones, VAPIDPublic: vapidPub, Power: keeper,

@@ -125,15 +125,15 @@ func TestPrintTeamAndWaitOutput(t *testing.T) {
 }
 
 func TestParseMergeArgs(t *testing.T) {
-	tgt, rm, err := parseMergeArgs([]string{"h-abc", "--remove"})
-	if err != nil || tgt != "h-abc" || !rm {
-		t.Fatalf("%q %v %v", tgt, rm, err)
+	tgt, rm, skip, err := parseMergeArgs([]string{"h-abc", "--remove"})
+	if err != nil || tgt != "h-abc" || !rm || skip {
+		t.Fatalf("%q %v %v %v", tgt, rm, skip, err)
 	}
-	tgt2, rm2, err := parseMergeArgs([]string{"--remove", "feat-1"})
-	if err != nil || tgt2 != "feat-1" || !rm2 {
-		t.Fatalf("%q %v %v", tgt2, rm2, err)
+	tgt2, rm2, skip2, err := parseMergeArgs([]string{"--remove", "--skip-checks", "feat-1"})
+	if err != nil || tgt2 != "feat-1" || !rm2 || !skip2 {
+		t.Fatalf("%q %v %v %v", tgt2, rm2, skip2, err)
 	}
-	if _, _, err := parseMergeArgs([]string{"--remove"}); err == nil {
+	if _, _, _, err := parseMergeArgs([]string{"--remove"}); err == nil {
 		t.Fatal("expected error with no target")
 	}
 }

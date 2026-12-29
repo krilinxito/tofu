@@ -255,7 +255,27 @@
     }
   })
 
-  const skillCmds = $derived(skillCommands(extItems, agent.kind))
+  const skillCmds = $derived.by(() => {
+    const base = skillCommands(extItems, agent.kind)
+    const acp = agent.available_commands
+    if (!acp?.length) return base
+    const seen = new Set(base.map((c) => c.send?.toLowerCase() ?? c.label.toLowerCase()))
+    const merged = [...base]
+    for (const c of acp) {
+      const send = c.name.startsWith('/') ? c.name : `/${c.name}`
+      if (seen.has(send.toLowerCase())) continue
+      seen.add(send.toLowerCase())
+      merged.push({
+        id: `acp-${c.name}`,
+        label: send,
+        description: c.description || 'ACP command',
+        group: 'skills',
+        send,
+        fill: true,
+      })
+    }
+    return merged
+  })
   const allCommands = $derived(commandsFor(agent.kind, 'chat', skillCmds))
   const slashMatches = $derived(talks && !agent.stopped ? matchSlashCommands(agent.kind, text, skillCmds) : [])
   const mentionSpan = $derived(

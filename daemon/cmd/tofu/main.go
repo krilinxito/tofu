@@ -30,6 +30,7 @@ Usage:
                                            shared notes, inspect/merge worktrees
   tofu mem [search|get|list|add|rm] ...    persistent project memory (SQLite FTS5, --key upsert)
   tofu spec [list|get|write] ...           lightweight Spec-Driven contracts (.tofu/specs/)
+  tofu check [name]                        run deterministic project checks (.tofu/checks/) at 0 tokens
   tofu tasks [ready|list|add|claim|done|block] ...
                                            executable Task Graph on .tofu/cards with Verification Gates
   tofu mcp                                 local stdio MCP server for agents (memory, tasks, mailbox)
@@ -87,6 +88,8 @@ func main() {
 		err = runMem(os.Args[2:])
 	case "spec":
 		err = runSpec(os.Args[2:])
+	case "check":
+		err = runCheck(os.Args[2:])
 	case "tasks":
 		err = runTasks(os.Args[2:])
 	case "mcp":

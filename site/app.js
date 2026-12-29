@@ -1,6 +1,6 @@
 (() => {
   const REPO = 'krilinxito/tofu'
-  const FALLBACK_VERSION = '0.29.0'
+  const FALLBACK_VERSION = '0.30.0'
 
   // Bilingual copy (English + Spanish) so both global users and Spanish speakers feel at home.
   const ES = {
@@ -35,7 +35,7 @@
       'Tofu nunca lee, copia ni hace proxy de tus credenciales de Claude o Gemini. Los agentes corren sin modificar en terminales reales con hooks solo-lectura.',
     'p2.t': 'Las sesiones sobreviven a todo',
     'p2.d':
-      'Cierra la app, actualiza Tofu, reinicia el daemon o pierde el Wi-Fi — tus agentes siguen vivos dentro de psmux o tmux.',
+      'Claude Code corre en terminales inmortales <code>psmux</code>/<code>tmux</code>, mientras Antigravity, OpenCode y Codex corren por <strong>ACP multiplexado</strong> (~50 ms por worker, cambio en vivo de modelo/modo y fallback automático a terminal).',
     'p3.t': 'Pensado para planes de $20 + $20',
     'p3.d':
       'Memoria upsert FTS5 (<code>tofu mem --key</code> + índice compacto), contratos en <code>.tofu/specs/</code>, Context Rot Guard, topes Sleep Safe de 5h y cadenas de relevo configurables (ej. Opus → Carbon → Neon) para cuidar tus tokens.',
@@ -77,7 +77,7 @@
     'feat.fa1':
       '<strong>Grafo de Tareas ejecutable (<code>tofu tasks</code>):</strong> cards en <code>.tofu/cards</code> con dependencias <code>depends_on</code> y bloqueo atómico.',
     'feat.fa2':
-      '<strong>Gate mecánico de Alcance y Anti-Slop:</strong> verifica rutas <code>owns</code>, bloquea conflictos de merge, avisa de debug/TODO nuevos y corre tu test/build local antes de marcar <code>done</code>.',
+      '<strong>Checks determinísticos (<code>.tofu/checks/</code>) y Crons Wake-Gate (0 tokens):</strong> corre tus scripts automáticamente en <code>task_done</code>, <code>team merge</code> y crons — gastando 0 tokens en verde y despertando a la IA con el error pre-digerido solo si falla.',
     'feat.fa3':
       '<strong>Sleep Safe y Quiet Night:</strong> topes automáticos de 5h (Claude ≤ 65%, Neon ≤ 80%) y silencio nocturno sin spam de notificaciones.',
     'feat.fa4':
@@ -90,7 +90,7 @@
     'tut.s1d':
       'Asegúrate de tener <a href="https://git-scm.com/download/win" target="_blank" rel="noopener">Git for Windows</a> y al menos un CLI de agente logueado (Claude Code, Antigravity <code>agy</code>, OpenCode o Codex). Luego instala <strong>psmux</strong> (el multiplexor que mantiene vivas tus sesiones) y ejecuta el instalador de Tofu:',
     'tut.s1tip':
-      'Luego ejecuta <code class="win-exe-name">Tofu_0.29.0_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
+      'Luego ejecuta <code class="win-exe-name">Tofu_0.30.0_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
     'tut.s2t': 'Conecta los hooks solo-lectura y el skill integrado',
     'tut.s2d':
       'Ejecuta <code>tofu integrate</code> una sola vez para que Claude Code y Antigravity reporten su estado en vivo, medidores de cuota y reciban el skill oficial <code>tofu</code>. Tus configs previos se respaldan en <code>*.tofu.bak</code>.',
