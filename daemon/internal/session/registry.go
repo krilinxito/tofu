@@ -517,24 +517,27 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 					continue
 				}
 				// Live ACP agents switch to Turbo (bypass) immediately in Factory mode (ADR 0037).
+				modeChanged := false
 				if a.Runtime == settings.RuntimeACP {
-					prev := ""
-					if m, ok := r.agentModes.Load(a.ID); ok {
-						prev = m.(string)
-					}
+					prev := r.modeOf(ctx, a)
 					if prev != "bypass" {
 						r.preFactoryMode[a.ID] = prev
 						bypass := "bypass"
-						_ = r.setACPConfigLocked(ctx, &a, nil, nil, &bypass)
+						if err := r.setACPConfigLocked(ctx, &a, nil, nil, &bypass); err == nil {
+							modeChanged = true
+						}
 					}
 				}
 				next := applyFactoryCap(c, a.Kind, a.StopPct)
-				if next != a.StopPct && (a.StopPct == nil || next == nil || *a.StopPct != *next) {
-					a.StopPct = next
+				capChanged := next != a.StopPct && (a.StopPct == nil || next == nil || *a.StopPct != *next)
+				if capChanged || modeChanged {
+					if capChanged {
+						a.StopPct = next
+					}
 					a.UpdatedAt = now.Unix()
 					if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
-						slog.Warn("apply factory cap to live agent", "agent", a.ID, "err", err)
-					} else {
+						slog.Warn("apply factory config to live agent", "agent", a.ID, "err", err)
+					} else if capChanged {
 						checkIDs = append(checkIDs, a.ID)
 					}
 				}
@@ -606,6 +609,7 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 						continue
 					}
 					// Restore pre-Factory interactive mode for live ACP agents (ADR 0037).
+					modeRestored := false
 					if a.Runtime == settings.RuntimeACP {
 						if prev, ok := r.preFactoryMode[a.ID]; ok {
 							delete(r.preFactoryMode, a.ID)
@@ -613,13 +617,17 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 							if restore == "" {
 								restore = "default"
 							}
-							_ = r.setACPConfigLocked(ctx, &a, nil, nil, &restore)
+							if err := r.setACPConfigLocked(ctx, &a, nil, nil, &restore); err == nil {
+								modeRestored = true
+							}
 						}
 					}
 					capPct := factoryCapFor(a.Kind)
-					if capPct > 0 && a.StopPct != nil && *a.StopPct == capPct {
+					if (capPct > 0 && a.StopPct != nil && *a.StopPct == capPct) || modeRestored {
 						old := a
-						a.StopPct = nil
+						if capPct > 0 && a.StopPct != nil && *a.StopPct == capPct {
+							a.StopPct = nil
+						}
 						a.UpdatedAt = now.Unix()
 						if a.Stopped {
 							rows, _ := r.d.Store.AgentUsage(ctx, a.ID)

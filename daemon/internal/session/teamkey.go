@@ -28,15 +28,29 @@ func keyMatches(a store.Agent, key string) bool {
 	return a.TeamKey != "" && key != "" && subtle.ConstantTimeCompare([]byte(a.TeamKey), []byte(hashKey(key))) == 1
 }
 
-// modeOf is the mode an agent of a team starts in again: its role's.
+// modeOf returns the effective permission mode for an agent: live in-memory mode
+// first, then its SQLite-persisted mode, then its team role's mode, and finally
+// "bypass" when the session is in Factory mode.
 func (r *Registry) modeOf(ctx context.Context, a store.Agent) string {
-	if a.Role == "" {
-		return ""
+	if m, ok := r.agentModes.Load(a.ID); ok {
+		if s, _ := m.(string); s != "" {
+			return s
+		}
+	}
+	if a.Mode != "" {
+		return a.Mode
 	}
 	x, err := r.d.Store.GetSession(ctx, a.SessionID)
-	if err != nil || x.Team == nil {
+	if err != nil {
 		return ""
 	}
-	m, _ := x.Team.Member(a.Role)
-	return m.Mode
+	if a.Role != "" && x.Team != nil {
+		if m, ok := x.Team.Member(a.Role); ok && m.Mode != "" {
+			return m.Mode
+		}
+	}
+	if x.Factory != nil && x.Factory.Enabled && a.Kind != "shell" {
+		return "bypass"
+	}
+	return ""
 }

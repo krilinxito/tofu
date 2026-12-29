@@ -220,6 +220,7 @@ func (r *Registry) startACPLocked(ctx context.Context, a store.Agent, proj store
 	drv.BindSession(res.SessionID, s)
 	r.updateACPRunningFromOptions(a.ID, res.ConfigOptions)
 	if o.Mode != "" {
+		a.Mode = o.Mode
 		r.agentModes.Store(a.ID, o.Mode)
 	}
 
@@ -296,6 +297,7 @@ func (r *Registry) resumeACPLocked(ctx context.Context, a store.Agent, proj stor
 	drv.BindSession(res.SessionID, s)
 	r.updateACPRunningFromOptions(a.ID, res.ConfigOptions)
 	if mode != "" {
+		a.Mode = mode
 		r.agentModes.Store(a.ID, mode)
 	}
 
@@ -627,10 +629,26 @@ func (r *Registry) setACPConfigLocked(ctx context.Context, a *store.Agent, model
 
 	a.Model = nextModel
 	a.Effort = specEffort(a.Kind, nextModel, nextEffort)
+	a.Mode = nextMode
 	if nextMode != "" {
 		r.agentModes.Store(a.ID, nextMode)
 	} else if mode != nil {
 		r.agentModes.Delete(a.ID)
+	}
+	// If switched into Turbo/bypass while a permission prompt is already open,
+	// immediately auto-approve it so the agent resumes without waiting.
+	if nextMode == "bypass" {
+		s.mu.Lock()
+		if s.pending != nil {
+			if id := pickAllowOption(s.pending.req.Options); id != "" {
+				select {
+				case s.pending.ch <- acp.PermissionOutcome{Outcome: "selected", OptionID: id}:
+				default:
+				}
+				s.pending = nil
+			}
+		}
+		s.mu.Unlock()
 	}
 	if s.tw != nil {
 		s.tw.SetPool(acpPoolFor(a.Kind, nextModel))
@@ -688,10 +706,28 @@ func (s *acpSession) OnUpdate(u acp.SessionUpdate) {
 	}
 }
 
+func (s *acpSession) isBypassActive() bool {
+	if m, ok := s.reg.agentModes.Load(s.agentID); ok {
+		if str, _ := m.(string); str != "" {
+			return str == "bypass"
+		}
+	}
+	bg := context.Background()
+	a, err := s.reg.d.Store.GetAgent(bg, s.agentID)
+	if err != nil {
+		return false
+	}
+	eff := s.reg.modeOf(bg, a)
+	if eff != "" {
+		s.reg.agentModes.Store(s.agentID, eff)
+	}
+	return eff == "bypass"
+}
+
 func (s *acpSession) OnPermission(ctx context.Context, req acp.RequestPermissionParams) acp.PermissionOutcome {
 	// Per-session Turbo/bypass check: auto-approve in < 1 ms even while other
 	// sessions in the same multiplexed process remain interactive (ADR 0037).
-	if m, ok := s.reg.agentModes.Load(s.agentID); ok && m.(string) == "bypass" {
+	if s.isBypassActive() {
 		if id := pickAllowOption(req.Options); id != "" {
 			return acp.PermissionOutcome{Outcome: "selected", OptionID: id}
 		}
@@ -863,8 +899,21 @@ func (r *Registry) updateACPRunningFromOptions(agentID string, opts []acp.Config
 }
 
 func pickAllowOption(opts []acp.PermissionOption) string {
+	// Prefer allow_always first so the ACP server remembers the approval for
+	// the session (e.g. MCP tools & shell commands) without extra round-trips.
 	for _, o := range opts {
-		if o.Kind == "allow_once" || o.Kind == "allow_always" {
+		if o.Kind == "allow_always" {
+			return o.OptionID
+		}
+	}
+	for _, o := range opts {
+		if o.Kind == "allow_once" {
+			return o.OptionID
+		}
+	}
+	for _, o := range opts {
+		l := strings.ToLower(o.OptionID + " " + o.Name)
+		if strings.Contains(l, "always") && (strings.Contains(l, "allow") || strings.Contains(l, "accept")) {
 			return o.OptionID
 		}
 	}

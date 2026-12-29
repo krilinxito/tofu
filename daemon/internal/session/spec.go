@@ -123,7 +123,9 @@ func flags(kind, model, effort, mode string) string {
 	if mode != "" && mode != "default" {
 		switch kind {
 		case "claude":
-			if mapped := claudeModeFlag[mode]; mapped != "" {
+			if mode == "bypass" {
+				b.WriteString(" --dangerously-skip-permissions")
+			} else if mapped := claudeModeFlag[mode]; mapped != "" {
 				fmt.Fprintf(&b, " --permission-mode '%s'", mapped)
 			}
 		case "agy":

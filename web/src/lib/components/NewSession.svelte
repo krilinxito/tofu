@@ -471,18 +471,26 @@
       const mentionSquad = !useCustomTeam && mentionedAgents.length >= 2 ? membersFromMentions(mentionedAgents) : null
       let session
 
+      const modeForKind = (k: string, chosen: string): string | undefined => {
+        if (!chosen) return undefined
+        if (k === 'codex') return chosen === 'accept-edits' ? 'auto' : chosen
+        if (k === 'claude' || k === 'agy') return chosen
+        return undefined
+      }
+
       if (useCustomTeam || mentionSquad) {
         const rawMembers = useCustomTeam ? members : mentionSquad!
-        const effectiveMembers = factoryOn
+        const inherited = factoryOn ? factoryMode : permMode
+        const effectiveMembers = inherited
           ? rawMembers.map((m) => ({
               ...m,
-              mode: m.mode || modeForFactory(m.kind),
+              mode: m.mode || modeForKind(m.kind, inherited),
             }))
           : rawMembers
         const effectiveTeam = withBriefs(
           {
             members: effectiveMembers,
-            claude_auto: factoryOn || claudeAuto || undefined,
+            claude_auto: factoryOn || permMode === 'bypass' || claudeAuto || undefined,
             blueprint: selectedBlueprint || undefined,
             max_review_loops: maxReviewLoops,
           },
@@ -502,7 +510,7 @@
         const effEffort = soloHit?.effort || (effKind === kind ? effort : '')
         const effMode =
           effKind === 'claude' || effKind === 'agy' || effKind === 'codex'
-            ? soloHit?.mode || (factoryOn ? modeForFactory(effKind) : effKind === kind ? permMode : '') || undefined
+            ? soloHit?.mode || (factoryOn ? modeForFactory(effKind) : modeForKind(effKind, permMode)) || undefined
             : undefined
         const wt =
           (useWorktree || factoryOn || soloHit?.worktree) && isGit && effKind !== 'shell'

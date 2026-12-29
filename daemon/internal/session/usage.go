@@ -514,6 +514,8 @@ func (r *Registry) fill(ctx context.Context, a store.Agent) (store.Agent, error)
 	a.Budget = r.budgetOf(a)
 	if m, ok := r.agentModes.Load(a.ID); ok {
 		a.Mode = m.(string)
+	} else if a.Mode != "" {
+		r.agentModes.Store(a.ID, a.Mode)
 	}
 	rows, err := r.d.Store.AgentUsage(ctx, a.ID)
 	if err != nil {

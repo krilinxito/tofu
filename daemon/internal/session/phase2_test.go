@@ -20,7 +20,7 @@ func TestTurboFlags(t *testing.T) {
 		{"agy", "gemini-4-neon-high", "", "bypass", " --model 'gemini-4-neon-high' --dangerously-skip-permissions"},
 		{"agy", "", "", "auto", " --mode 'auto'"},
 		{"agy", "", "", "accept-edits", " --mode 'accept-edits'"},
-		{"claude", "opus", "high", "bypass", " --model 'opus' --effort 'high' --permission-mode 'bypassPermissions'"},
+		{"claude", "opus", "high", "bypass", " --model 'opus' --effort 'high' --dangerously-skip-permissions"},
 		{"claude", "", "", "auto", " --permission-mode 'auto'"},
 		{"codex", "gpt-5-codex", "", "bypass", " --model 'gpt-5-codex' --dangerously-bypass-approvals-and-sandbox"},
 		{"codex", "", "", "auto", " -a never"},

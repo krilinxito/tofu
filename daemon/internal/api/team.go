@@ -327,11 +327,13 @@ func (s *Server) disbandSessionTeam(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, v)
 }
 
-// updateTeam edits a running orchestra session's org chart.
+// updateTeam edits a running orchestra session's org chart, hot-syncing live
+// ACP workers and optionally relaying live PTY workers when apply_live is true.
 func (s *Server) updateTeam(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Team    *store.Team       `json:"team"`
-		Renames map[string]string `json:"renames"`
+		Team      *store.Team       `json:"team"`
+		Renames   map[string]string `json:"renames"`
+		ApplyLive bool              `json:"apply_live"`
 	}
 	if !readJSON(w, r, &body) {
 		return
@@ -340,12 +342,22 @@ func (s *Server) updateTeam(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "bad_request", "team is required")
 		return
 	}
-	v, err := s.Registry.UpdateTeam(r.Context(), r.PathValue("s"), *body.Team, body.Renames)
+	v, err := s.Registry.UpdateTeam(r.Context(), r.PathValue("s"), *body.Team, body.Renames, body.ApplyLive)
 	if err != nil {
 		writeFail(w, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+// spawnTeamRole starts a live worker for one role in an active orchestra.
+func (s *Server) spawnTeamRole(w http.ResponseWriter, r *http.Request) {
+	a, err := s.Registry.SpawnTeamRole(r.Context(), r.PathValue("s"), r.PathValue("role"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, a)
 }
 
 // pauseTeam toggles soft pause on an orchestra session so the user can

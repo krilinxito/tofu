@@ -1328,12 +1328,16 @@ func (r *Registry) waitingFor(agent string, hs []Handoff) []string {
 
 // UpdateTeam replaces the org chart of an orchestra session (live or ended,
 // e.g. before resuming it). `renames` maps old role names to new ones so
-// agents and handoffs follow a renamed role.
-func (r *Registry) UpdateTeam(ctx context.Context, sessionRef string, team store.Team, renames map[string]string) (View, error) {
+// agents and handoffs follow a renamed role. Live ACP agents whose role spec
+// changed hot-apply model, effort, and permissions immediately; removed roles'
+// workers are stopped; and when applyLive is true, live PTY (or changed-kind)
+// agents whose spec drifted are relayed in place keeping worktree & context.
+func (r *Registry) UpdateTeam(ctx context.Context, sessionRef string, team store.Team, renames map[string]string, applyLive ...bool) (View, error) {
 	r.loadHandoffs(ctx)
 	if err := r.checkTeam(&team); err != nil {
 		return View{}, err
 	}
+	apply := len(applyLive) > 0 && applyLive[0]
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	x, err := r.resolveSession(ctx, sessionRef)
@@ -1389,8 +1393,157 @@ func (r *Registry) UpdateTeam(ctx context.Context, sessionRef string, team store
 	if err := r.d.Store.UpdateSession(ctx, x); err != nil {
 		return View{}, err
 	}
+	if x.EndedAt == 0 {
+		r.syncLiveTeamLocked(ctx, x, team, apply)
+	}
 	r.publish(ctx, EventUpdated, x.ID)
 	return r.viewOf(ctx, x)
+}
+
+func (r *Registry) syncLiveTeamLocked(ctx context.Context, x store.Session, team store.Team, applyPTY bool) {
+	agents, err := r.d.Store.ListAgents(ctx, x.ID)
+	if err != nil {
+		return
+	}
+	now := r.d.Now().Unix()
+	for _, a := range agents {
+		if a.EndedAt != 0 || a.Role == "" || a.Kind == "shell" {
+			continue
+		}
+		m, exists := team.Member(a.Role)
+		if !exists {
+			if a.Role == store.Orchestrator {
+				continue
+			}
+			// Role was removed from the live orchestra: cancel open handoffs and stop worker.
+			var canceled []Handoff
+			r.hset(func() {
+				for _, h := range r.handoffs {
+					if h.Session == x.ID && (h.To == a.ID || h.Role == a.Role) && h.open() {
+						h.State, h.DoneAt = HandCanceled, now
+						canceled = append(canceled, *h)
+					}
+				}
+			})
+			for _, h := range canceled {
+				r.saveHandoff(ctx, h)
+			}
+			if err := r.killAgentLocked(ctx, a); err != nil {
+				slog.Warn("stop removed team worker", "agent", a.ID, "role", a.Role, "err", err)
+			}
+			continue
+		}
+
+		// Apply StopPct changes immediately on live workers.
+		stopChanged := (a.StopPct == nil) != (m.StopPct == nil) || (a.StopPct != nil && m.StopPct != nil && *a.StopPct != *m.StopPct)
+		if stopChanged {
+			a.StopPct = m.StopPct
+			a.UpdatedAt = now
+			_ = r.d.Store.UpdateAgent(ctx, a)
+		}
+
+		curMode := r.modeOf(ctx, a)
+		wantEffort := specEffort(m.Kind, m.Model, m.Effort)
+		kindChanged := a.Kind != m.Kind
+		specChanged := a.Model != m.Model || a.Effort != wantEffort || curMode != m.Mode
+
+		// Live ACP worker with same provider: hot-switch model, effort, and permissions in ~30 ms!
+		if !kindChanged && a.Runtime == settings.RuntimeACP && specChanged {
+			mm, me, mMode := m.Model, m.Effort, m.Mode
+			if err := r.setACPConfigLocked(ctx, &a, &mm, &me, &mMode); err != nil {
+				slog.Warn("live acp team sync failed", "agent", a.ID, "role", a.Role, "err", err)
+			} else {
+				a.UpdatedAt = now
+				_ = r.d.Store.UpdateAgent(ctx, a)
+			}
+			continue
+		}
+
+		// Live PTY worker (or changed provider kind): relay seamlessly when user opted in.
+		if applyPTY && (kindChanged || specChanged) {
+			cand := settings.FallbackTarget{
+				Kind:   m.Kind,
+				Model:  m.Model,
+				Effort: m.Effort,
+				Mode:   m.Mode,
+			}
+			if _, err := r.executeRelayLocked(ctx, x, a, cand, "team role updated live", false); err != nil {
+				slog.Warn("live pty team relay failed", "agent", a.ID, "role", a.Role, "err", err)
+			}
+		}
+	}
+}
+
+// SpawnTeamRole starts a live worker agent directly for a role defined in the
+// session's team (respecting role Max and inheriting its spec/worktree/brief).
+func (r *Registry) SpawnTeamRole(ctx context.Context, sessionRef, role string) (store.Agent, error) {
+	role = strings.ToLower(strings.TrimSpace(role))
+	if role == "" || role == store.Orchestrator {
+		return store.Agent{}, fmt.Errorf("%w: choose a worker role to start", errs.BadRequest)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	x, err := r.resolveSession(ctx, sessionRef)
+	if err != nil {
+		return store.Agent{}, err
+	}
+	if x.EndedAt != 0 {
+		return store.Agent{}, fmt.Errorf("%w: session has ended", errs.Conflict)
+	}
+	if x.Team == nil {
+		return store.Agent{}, fmt.Errorf("%w: this session has no team", errs.Conflict)
+	}
+	m, ok := x.Team.Member(role)
+	if !ok {
+		return store.Agent{}, fmt.Errorf("%w: role %q is not in this team", errs.NotFound, role)
+	}
+	if err := r.checkKind(m.Kind); err != nil {
+		return store.Agent{}, err
+	}
+	agents, err := r.d.Store.ListAgents(ctx, x.ID)
+	if err != nil {
+		return store.Agent{}, err
+	}
+	liveCount := 0
+	for _, a := range agents {
+		if a.EndedAt == 0 && a.Role == role {
+			liveCount++
+		}
+	}
+	capN := m.Max
+	if capN <= 0 {
+		capN = 1
+	}
+	if liveCount >= capN {
+		return store.Agent{}, fmt.Errorf("%w: role %q already has %d live worker(s) (max %d)", errs.Conflict, role, liveCount, capN)
+	}
+	proj, err := r.d.Store.GetProject(ctx, x.ProjectID)
+	if err != nil {
+		return store.Agent{}, err
+	}
+	mode := m.Mode
+	if mode == "" && x.Factory != nil && x.Factory.Enabled && (m.Kind == "claude" || m.Kind == "agy" || m.Kind == "codex") {
+		mode = "bypass"
+	}
+	wt := ""
+	if m.Worktree && proj.VCS == "git" {
+		wt = roleWorktreeName(m.Role, Short(NewULID(r.d.Now())))
+	}
+	a, err := r.addAgentLocked(ctx, x, proj, AddOpts{
+		Kind:     m.Kind,
+		Model:    m.Model,
+		Effort:   m.Effort,
+		Mode:     mode,
+		Role:     m.Role,
+		Brief:    m.Brief,
+		Worktree: wt,
+		StopPct:  m.StopPct,
+	})
+	if err != nil {
+		return store.Agent{}, err
+	}
+	r.publish(ctx, EventUpdated, x.ID)
+	return r.fill(ctx, a)
 }
 
 // isTeamPaused reports whether sessionID has a team that is currently paused.
@@ -1965,6 +2118,28 @@ func (r *Registry) ComposeTeam(ctx context.Context, agentID, key string, opts Co
 	hasGit := proj.VCS == "git"
 	installed := r.InstalledCodingAgents()
 
+	callerMode := r.modeOf(ctx, caller)
+	isFactory := x.Factory != nil && x.Factory.Enabled
+	if callerMode == "" && isFactory {
+		callerMode = "bypass"
+	}
+	inheritMode := func(kind, raw string) string {
+		m := strings.TrimSpace(raw)
+		if m != "" {
+			return m
+		}
+		if callerMode == "" || kind == "opencode" || kind == "shell" {
+			return ""
+		}
+		if kind == "codex" && callerMode == "accept-edits" {
+			return "auto"
+		}
+		if kind == "claude" || kind == "agy" || kind == "codex" {
+			return callerMode
+		}
+		return ""
+	}
+
 	var team store.Team
 	existingRoles := map[string]bool{}
 	if x.Team == nil {
@@ -1981,8 +2156,9 @@ func (r *Registry) ComposeTeam(ctx context.Context, agentID, key string, opts Co
 				Kind:   caller.Kind,
 				Model:  caller.Model,
 				Effort: caller.Effort,
+				Mode:   callerMode,
 			}},
-			ClaudeAuto:     false,
+			ClaudeAuto:     callerMode == "bypass" || isFactory,
 			PlanFirst:      false,
 			Blueprint:      name,
 			Temporary:      true,
@@ -2050,7 +2226,7 @@ func (r *Registry) ComposeTeam(ctx context.Context, agentID, key string, opts Co
 			Kind:        kind,
 			Model:       strings.TrimSpace(cr.Model),
 			Effort:      strings.TrimSpace(cr.Effort),
-			Mode:        strings.TrimSpace(cr.Mode),
+			Mode:        inheritMode(kind, cr.Mode),
 			Device:      device,
 			Owns:        strings.TrimSpace(cr.Owns),
 			Worktree:    hasGit && cr.Worktree,

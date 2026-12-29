@@ -440,3 +440,151 @@ func TestACPBridgeNativeAttachmentsAndThumbnail(t *testing.T) {
 		t.Fatalf("reg.Image failed: mime=%q len=%d err=%v", mime, len(data), err)
 	}
 }
+
+func TestTurboPersistenceAutoUnblockAndLiveOrchestraEdit(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "tofu.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertProject(ctx, store.Project{ID: "p1", Name: "p1", Root: dir, Source: "local"}); err != nil {
+		t.Fatal(err)
+	}
+
+	drv := newMockACPDriver()
+	drv.needPerm = true
+	fakeMux := mux.NewFake()
+	reg := New(Deps{
+		Store:         st,
+		Mux:           fakeMux,
+		Device:        "pc",
+		APIURL:        "http://127.0.0.1:47800",
+		DataDir:       dir,
+		TofuExe:       "tofu.exe",
+		Transcripts:   transcript.Dirs{filepath.Join(dir, "acp-transcripts")},
+		Commands:      map[string]string{"claude": "claude", "agy": "agy"},
+		TeamAutoStart: func() bool { return true },
+		Runtime: func() settings.RuntimeSettings {
+			return settings.RuntimeSettings{Agy: settings.RuntimeACP}
+		},
+		StartACP: func(ctx context.Context, kind string) (acp.Driver, error) {
+			return drv, nil
+		},
+	})
+	defer reg.CloseACP()
+
+	// 1. pickAllowOption must prefer allow_always over allow_once.
+	gotOpt := pickAllowOption([]acp.PermissionOption{
+		{OptionID: "once", Name: "Allow once", Kind: "allow_once"},
+		{OptionID: "always", Name: "Allow always", Kind: "allow_always"},
+	})
+	if gotOpt != "always" {
+		t.Fatalf("expected allow_always preferred, got %q", gotOpt)
+	}
+
+	// 2. Start a Turbo ACP agent, wipe in-memory agentModes (simulate restart),
+	//    and confirm persisted SQLite mode still auto-approves OnPermission.
+	v, err := reg.Create(ctx, CreateOpts{Project: "p1", Title: "turbo-live", Agent: "agy", Mode: "bypass"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	orch := v.Agents[0]
+	stored, err := st.GetAgent(ctx, orch.ID)
+	if err != nil || stored.Mode != "bypass" {
+		t.Fatalf("expected mode=bypass persisted in SQLite, got %q err=%v", stored.Mode, err)
+	}
+	reg.agentModes.Delete(orch.ID) // simulate cold in-memory map
+	if err := reg.Input(ctx, v.ID, orch.ID, "run Get-ChildItem", true); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case out := <-drv.permOutcome:
+		if out.Outcome != "selected" || out.OptionID != "allow" {
+			t.Fatalf("expected persisted bypass auto-approval, got %+v", out)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for persisted bypass auto-approval")
+	}
+
+	// 3. ComposeTeam from a Turbo orchestrator inherits bypass + ClaudeAuto!
+	rawKey := "secret-key-compose"
+	stored.TeamKey = hashKey(rawKey)
+	if err := st.UpdateAgent(ctx, stored); err != nil {
+		t.Fatal(err)
+	}
+	compRes, err := reg.ComposeTeam(ctx, orch.ID, rawKey, ComposeTeamOpts{
+		Reason: "Add coder and reviewer",
+		Roles: []ComposeRole{
+			{Role: "coder", Kind: "agy", Model: "gemini-helium-medium"},
+			{Role: "reviewer", Kind: "claude", Model: "sonnet"},
+		},
+		Timeout: time.Second,
+	})
+	if err != nil {
+		t.Fatalf("ComposeTeam: %v", err)
+	}
+	if !compRes.Team.ClaudeAuto {
+		t.Fatal("expected Turbo orchestrator ComposeTeam to enable ClaudeAuto")
+	}
+	coderM, _ := compRes.Team.Member("coder")
+	revM, _ := compRes.Team.Member("reviewer")
+	if coderM.Mode != "bypass" || revM.Mode != "bypass" {
+		t.Fatalf("expected composed roles to inherit bypass, got coder=%q reviewer=%q", coderM.Mode, revM.Mode)
+	}
+
+	// 4. SpawnTeamRole starts a live worker directly for coder & reviewer.
+	wCoder, err := reg.SpawnTeamRole(ctx, v.ID, "coder")
+	if err != nil || wCoder.Role != "coder" || wCoder.Mode != "bypass" {
+		t.Fatalf("SpawnTeamRole coder: %+v err=%v", wCoder, err)
+	}
+	wRev, err := reg.SpawnTeamRole(ctx, v.ID, "reviewer")
+	if err != nil || wRev.Role != "reviewer" {
+		t.Fatalf("SpawnTeamRole reviewer: %+v err=%v", wRev, err)
+	}
+
+	// 5. UpdateTeam hot-switches live ACP coder model/mode, relays PTY reviewer when applyLive=true,
+	//    and stops workers whose role was removed.
+	updatedTeam := compRes.Team
+	updatedTeam.Members = []store.Member{
+		updatedTeam.Members[0],
+		{Role: "coder", Kind: "agy", Model: "gemini-4-neon", Effort: "xhigh", Mode: "accept-edits"},
+	}
+	vAfter, err := reg.UpdateTeam(ctx, v.ID, updatedTeam, nil, true)
+	if err != nil {
+		t.Fatalf("UpdateTeam: %v", err)
+	}
+	gotCoder, _ := reg.AgentView(ctx, v.ID, wCoder.ID)
+	if gotCoder.Model != "gemini-4-neon" || gotCoder.Effort != "xhigh" || gotCoder.Mode != "accept-edits" {
+		t.Fatalf("expected live ACP coder hot-updated, got model=%q effort=%q mode=%q", gotCoder.Model, gotCoder.Effort, gotCoder.Mode)
+	}
+	gotRev, _ := st.GetAgent(ctx, wRev.ID)
+	if gotRev.EndedAt == 0 {
+		t.Fatalf("expected removed reviewer role worker to be stopped, got ended_at=0 in %+v", vAfter.Agents)
+	}
+
+	// 6. Flipping a blocked interactive ACP worker to bypass immediately unblocks its pending permission!
+	if err := reg.Input(ctx, v.ID, wCoder.ID, "needs permission", true); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if p, _ := reg.Prompt(ctx, v.ID, wCoder.ID); p != nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	updatedTeam.Members[1].Mode = "bypass"
+	if _, err := reg.UpdateTeam(ctx, v.ID, updatedTeam, nil, false); err != nil {
+		t.Fatalf("UpdateTeam back to bypass: %v", err)
+	}
+	select {
+	case out := <-drv.permOutcome:
+		if out.Outcome != "selected" || out.OptionID != "allow" {
+			t.Fatalf("expected pending permission auto-approved on live Turbo switch, got %+v", out)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for auto-unblock when switching live ACP agent to bypass")
+	}
+}

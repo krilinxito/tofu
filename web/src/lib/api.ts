@@ -444,8 +444,16 @@ export class Daemon {
     return this.json<MergeResult>('POST', `/projects/${enc(project)}/worktrees/${enc(name)}/merge`, { remove })
   }
   /** Updates a running orchestra session's org chart. */
-  updateTeam(session: string, team: Team, renames?: Record<string, string>) {
-    return this.json<Session>('PATCH', `/sessions/${enc(session)}/team`, { team, renames })
+  updateTeam(session: string, team: Team, renames?: Record<string, string>, applyLive = false) {
+    return this.json<Session>('PATCH', `/sessions/${enc(session)}/team`, {
+      team,
+      renames,
+      apply_live: applyLive || undefined,
+    })
+  }
+  /** Starts a live worker directly for one role in an active orchestra session. */
+  spawnTeamRole(session: string, role: string) {
+    return this.json<Agent>('POST', `/sessions/${enc(session)}/team/roles/${enc(role)}/start`)
   }
   /** Toggles soft pause on an orchestra session so the user can intervene calmly. */
   pauseTeam(session: string, paused: boolean) {

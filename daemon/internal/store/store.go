@@ -259,6 +259,8 @@ ALTER TABLE cron_runs ADD COLUMN output_tail TEXT NOT NULL DEFAULT '';
 ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sessions ADD COLUMN snoozed_until INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sessions ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
+`, `
+ALTER TABLE agents ADD COLUMN mode TEXT NOT NULL DEFAULT '';
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

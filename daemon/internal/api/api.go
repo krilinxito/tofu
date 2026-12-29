@@ -182,6 +182,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET "+v1+"/projects/{p}/memories/{id}", s.getMemory)
 	api.HandleFunc("DELETE "+v1+"/projects/{p}/memories/{id}", s.deleteMemory)
 	api.HandleFunc("PATCH "+v1+"/sessions/{s}/team", s.updateTeam)
+	api.HandleFunc("POST "+v1+"/sessions/{s}/team/roles/{role}/start", s.spawnTeamRole)
 	api.HandleFunc("POST "+v1+"/sessions/{s}/team/pause", s.pauseTeam)
 	api.HandleFunc("POST "+v1+"/sessions/{s}/team/approve", s.approveTeamStart)
 	api.HandleFunc("POST "+v1+"/sessions/{s}/team/disband", s.disbandSessionTeam)

@@ -600,27 +600,24 @@
       const sq = mentionSq ?? squadMembers()
       const factory = buildFactoryConfig()
       let session
+      const modeForKind = (k: string, chosen: string): string | undefined => {
+        if (!chosen) return undefined
+        if (k === 'codex') return chosen === 'accept-edits' ? 'auto' : chosen
+        if (k === 'claude' || k === 'agy') return chosen
+        return undefined
+      }
       if (sq) {
-        const modeForFactory = (k: string) =>
-          k === 'codex'
-            ? factoryMode === 'accept-edits'
-              ? 'auto'
-              : factoryMode
-            : k === 'agy' || k === 'claude'
-              ? factoryMode
-              : undefined
-        const teamMembers = factory
-          ? sq.members.map((mem) => ({
-              ...mem,
-              fresh: mem.role === 'orchestrator' ? mem.fresh : true,
-              worktree: isGit && mem.role !== 'orchestrator' ? true : mem.worktree,
-              mode: mem.mode || modeForFactory(mem.kind),
-            }))
-          : sq.members
+        const inherited = factory ? factoryMode : mode
+        const teamMembers = sq.members.map((mem) => ({
+          ...mem,
+          fresh: factory ? (mem.role === 'orchestrator' ? mem.fresh : true) : mem.fresh,
+          worktree: factory && isGit && mem.role !== 'orchestrator' ? true : mem.worktree,
+          mode: mem.mode || modeForKind(mem.kind, inherited),
+        }))
         const team = withBriefs(
           {
             members: teamMembers,
-            claude_auto: factory ? true : undefined,
+            claude_auto: factory || mode === 'bypass' ? true : undefined,
             blueprint: 'blueprint' in sq && typeof sq.blueprint === 'string' ? sq.blueprint : undefined,
           },
           isGit,
@@ -642,17 +639,9 @@
           (useWorktree || factoryOn || soloHit?.worktree) && isGit && effKind !== 'shell'
             ? makeWorktreeSlug(prompt || 'factory')
             : undefined
-        const soloFactoryMode =
-          effKind === 'codex'
-            ? factoryMode === 'accept-edits'
-              ? 'auto'
-              : factoryMode
-            : effKind === 'claude' || effKind === 'agy'
-              ? factoryMode
-              : undefined
         const effectiveMode =
           effKind === 'claude' || effKind === 'agy' || effKind === 'codex'
-            ? soloHit?.mode || (factory ? soloFactoryMode : effKind === kind ? mode : '') || undefined
+            ? soloHit?.mode || modeForKind(effKind, factory ? factoryMode : mode) || undefined
             : undefined
         const taskText = effKind === 'shell' ? undefined : factoryDirective(composedPrompt, factory) || undefined
         ;({ session } = await dev.api.createSession({

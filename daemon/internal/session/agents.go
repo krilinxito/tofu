@@ -102,7 +102,7 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 		ID: id, SessionID: x.ID, Kind: o.Kind, State: StateStarting,
 		MuxSession: MuxName(proj.ID, id), MuxWindow: WindowName(o.Kind, id), Cwd: proj.Root,
 		Task: o.Task, WarnPct: o.WarnPct, StopPct: stopPct, SubWarnPct: o.SubWarnPct,
-		Model: o.Model, Effort: o.Effort, Role: o.Role,
+		Model: o.Model, Effort: o.Effort, Mode: o.Mode, Role: o.Role,
 		CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
 	}
 	if o.ExistingCwd != "" {
@@ -237,6 +237,7 @@ func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (sto
 	now := r.d.Now().Unix()
 	a.State, a.EndedAt, a.UpdatedAt, a.Attention = StateStarting, 0, now, false
 	mode := r.modeOf(ctx, a)
+	a.Mode = mode
 	if mode != "" {
 		r.agentModes.Store(a.ID, mode)
 	}

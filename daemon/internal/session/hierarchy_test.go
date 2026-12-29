@@ -232,8 +232,14 @@ func TestOpenCodeAndCodexSupport(t *testing.T) {
 	}}); err != nil {
 		t.Fatalf("CheckTeam with opencode & codex: %v", err)
 	}
-	if err := checkSpec("opencode", "some-model", "", ""); !errors.Is(err, errs.BadRequest) {
-		t.Fatalf("opencode should reject --model: %v", err)
+	if err := checkSpec("opencode", "anthropic/claude-sonnet-4", "", ""); err != nil {
+		t.Fatalf("opencode should allow --model: %v", err)
+	}
+	if err := checkSpec("opencode", "", "high", ""); !errors.Is(err, errs.BadRequest) {
+		t.Fatalf("opencode should reject --effort: %v", err)
+	}
+	if err := checkSpec("opencode", "", "", "bypass"); !errors.Is(err, errs.BadRequest) {
+		t.Fatalf("opencode should reject --mode: %v", err)
 	}
 	if err := checkSpec("codex", "gpt-5-codex", "", ""); err != nil {
 		t.Fatalf("codex should allow --model: %v", err)

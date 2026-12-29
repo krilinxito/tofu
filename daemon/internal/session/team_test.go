@@ -142,7 +142,7 @@ func TestModelAndEffort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := f.Get(v4.Agents[0].MuxSession); p.Opts.Command != "claude --permission-mode 'bypassPermissions'" {
+	if p, _ := f.Get(v4.Agents[0].MuxSession); p.Opts.Command != "claude --dangerously-skip-permissions" {
 		t.Fatalf("%q", p.Opts.Command)
 	}
 	v5, err := r.Create(ctx, CreateOpts{Project: "proj", Agent: "agy", Mode: "bypass"})

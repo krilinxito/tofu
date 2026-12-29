@@ -204,9 +204,33 @@
   // Quick Role Editor drawer opened via pencil button or right-click on any cat in Cat Lounge (ADR 0036).
   let quickRole = $state<Member | null>(null)
   let quickSkillsText = $state('')
+  let quickApplyLive = $state(true)
   let savingQuick = $state(false)
+  let spawningRole = $state(false)
+  let stoppingId = $state('')
+  let removingRole = $state(false)
   let quickErr = $state('')
   const quickKinds = $derived((dev.info?.agents ?? []).filter((k) => k !== 'shell'))
+
+  function agentSpecDrifted(a: Agent, m: Member): boolean {
+    const curMode = a.mode || ''
+    const nextMode = m.mode || ''
+    return a.kind !== m.kind || (a.model || '') !== (m.model || '') || (a.effort || '') !== (m.effort || '') || curMode !== nextMode
+  }
+
+  const quickLiveAgents = $derived(
+    quickRole ? live.filter((a) => a.role === quickRole!.role) : [],
+  )
+  const quickNeedsRelay = $derived(
+    !!quickRole &&
+      !s.ended_at &&
+      quickLiveAgents.some((a) => agentSpecDrifted(a, quickRole!) && (a.runtime !== 'acp' || a.kind !== quickRole!.kind)),
+  )
+  const quickHotACP = $derived(
+    !!quickRole &&
+      !s.ended_at &&
+      quickLiveAgents.some((a) => agentSpecDrifted(a, quickRole!) && a.runtime === 'acp' && a.kind === quickRole!.kind),
+  )
 
   function openRoleDrawer(role: string) {
     const found = team.members.find((m) => m.role === role)
@@ -218,7 +242,67 @@
       fallback: found.fallback ? found.fallback.map((f) => ({ ...f })) : undefined,
     }
     quickSkillsText = (found.skills ?? []).join(', ')
+    quickApplyLive = true
     quickErr = ''
+  }
+
+  async function spawnRoleNow(role: string) {
+    if (spawningRole || dev.online === false || s.ended_at) return
+    spawningRole = true
+    quickErr = ''
+    try {
+      const created = await dev.api.spawnTeamRole(s.id, role)
+      await app.refreshDev(dev)
+      app.notify(`Started @${role} worker`, 'happy')
+      onselect(created.id)
+    } catch (e) {
+      quickErr = e instanceof Error ? e.message : String(e)
+    } finally {
+      spawningRole = false
+    }
+  }
+
+  async function stopRoleAgent(a: Agent) {
+    if (stoppingId || dev.online === false) return
+    stoppingId = a.id
+    quickErr = ''
+    try {
+      await dev.api.killAgent(s.id, a.id)
+      await app.refreshDev(dev)
+      app.notify(`Stopped @${a.role || a.kind} worker`, 'loaf')
+    } catch (e) {
+      quickErr = e instanceof Error ? e.message : String(e)
+    } finally {
+      stoppingId = ''
+    }
+  }
+
+  async function removeQuickRole() {
+    if (!quickRole || quickRole.role === ORCHESTRATOR || removingRole || dev.online === false) return
+    const target = quickRole.role
+    const ok = await dialog.confirm({
+      title: `Remove @${target} from orchestra?`,
+      body: 'Stops any running workers of this role and cancels its open handoffs.',
+      ok: 'Remove role',
+      danger: true,
+    })
+    if (!ok) return
+    removingRole = true
+    quickErr = ''
+    try {
+      const nextMembers = team.members
+        .filter((m) => m.role !== target)
+        .map((m) => (m.reports_to === target ? { ...m, reports_to: undefined } : m))
+      const payload = withBriefs({ ...team, members: nextMembers }, isGit)
+      await dev.api.updateTeam(s.id, payload)
+      await app.refreshDev(dev)
+      quickRole = null
+      app.notify(`Removed @${target}`, 'loaf')
+    } catch (e) {
+      quickErr = e instanceof Error ? e.message : String(e)
+    } finally {
+      removingRole = false
+    }
   }
 
   function addQuickFallback() {
@@ -258,7 +342,8 @@
       }
       const nextMembers = team.members.map((m) => (m.role === updated.role ? updated : m))
       const payload = withBriefs({ ...team, members: nextMembers }, isGit)
-      await dev.api.updateTeam(s.id, payload)
+      const applyLive = quickNeedsRelay && quickApplyLive
+      await dev.api.updateTeam(s.id, payload, undefined, applyLive)
       if (s.project) {
         await dev.api
           .saveRole(s.project, updated.role, {
@@ -279,7 +364,14 @@
       }
       await app.refreshDev(dev)
       quickRole = null
-      app.notify(`Updated role @${updated.role}`, 'happy')
+      app.notify(
+        applyLive
+          ? `Updated @${updated.role} and applied live`
+          : quickHotACP
+            ? `Updated @${updated.role} live`
+            : `Updated role @${updated.role}`,
+        'happy',
+      )
     } catch (e) {
       quickErr = e instanceof Error ? e.message : String(e)
     } finally {
@@ -295,11 +387,23 @@
   let draftBlueprint = $state('')
   let draftMaxReviewLoops = $state<number | undefined>(undefined)
   let draftRenames = $state<Record<string, string>>({})
+  let draftApplyLive = $state(true)
   let savingTeam = $state(false)
   let savingBlueprint = $state(false)
   let disbanding = $state(false)
   let teamErr = $state('')
   let error = $state('')
+  const draftNeedsRelay = $derived.by(() => {
+    if (!editOpen || s.ended_at) return false
+    for (const a of live) {
+      if (!a.role) continue
+      const mapped = draftRenames[a.role] || a.role
+      const m = draftMembers.find((x) => x.role === mapped)
+      if (!m) continue
+      if (agentSpecDrifted(a, m) && (a.runtime !== 'acp' || a.kind !== m.kind)) return true
+    }
+    return false
+  })
   const sessionProject = $derived(dev.projects?.find((p) => p.id === s.project))
   const isGit = $derived(sessionProject ? sessionProject.vcs === 'git' : true)
   const draftProblem = $derived(
@@ -333,6 +437,7 @@
     draftBlueprint = team.blueprint ?? ''
     draftMaxReviewLoops = team.max_review_loops
     draftRenames = {}
+    draftApplyLive = true
     teamErr = ''
     editOpen = true
   }
@@ -427,13 +532,21 @@
         },
         isGit,
       )
-      await dev.api.updateTeam(s.id, next, Object.keys(draftRenames).length ? draftRenames : undefined)
+      const applyLive = draftNeedsRelay && draftApplyLive
+      await dev.api.updateTeam(
+        s.id,
+        next,
+        Object.keys(draftRenames).length ? draftRenames : undefined,
+        applyLive,
+      )
       await app.refreshDev(dev)
       editOpen = false
       app.notify(
         s.ended_at
           ? 'Team architecture saved. It will apply when you resume this session.'
-          : 'Team updated. Tell the orchestrator to run `tofu team` if you added roles.',
+          : applyLive
+            ? 'Team updated and applied to running workers.'
+            : 'Team updated live.',
         'happy',
       )
     } catch (e) {
@@ -557,6 +670,24 @@
     {/if}
 
     {#if !s.ended_at}
+      <button
+        class="ghost-btn"
+        title="Add a worker role to this live orchestra"
+        disabled={dev.online === false}
+        onclick={() => openEditTeam(true)}
+      >
+        <Icon name="plus" size={11} />
+        Role
+      </button>
+      <button
+        class="ghost-btn"
+        title="Edit roles, models, permissions and workers live"
+        disabled={dev.online === false}
+        onclick={() => openEditTeam(false)}
+      >
+        <Icon name="pencil" size={11} />
+        Edit
+      </button>
       <button
         class="ghost-btn"
         class:pause-on={paused}
@@ -821,6 +952,77 @@
 
       <AgentSpec {dev} kind={quickRole.kind} bind:model={quickRole.model} bind:effort={quickRole.effort} bind:mode={quickRole.mode} />
 
+      {#if !s.ended_at}
+        {@const cap = quickRole.max && quickRole.max > 0 ? quickRole.max : 1}
+        <div class="q-live">
+          <div class="q-live-head">
+            <span class="label">Live workers ({quickLiveAgents.length}{#if !top}/{cap}{/if})</span>
+            {#if !top && quickLiveAgents.length < cap}
+              <button
+                type="button"
+                class="btn small"
+                disabled={spawningRole || dev.online === false}
+                onclick={() => spawnRoleNow(quickRole!.role)}
+              >
+                <Icon name="play" size={11} />{spawningRole ? 'Starting…' : 'Start worker'}
+              </button>
+            {/if}
+          </div>
+          {#if quickLiveAgents.length}
+            {#each quickLiveAgents as la (la.id)}
+              <div class="q-live-row">
+                <button type="button" class="q-live-open" onclick={() => ((quickRole = null), onselect(la.id))}>
+                  <AgentIcon kind={la.kind} size={13} />
+                  <span>{la.running?.model || la.model || kindLabel[la.kind] || la.kind}</span>
+                  {#if la.mode}<span class="muted small mono">{la.mode === 'bypass' ? 'turbo' : la.mode}</span>{/if}
+                  <span class="muted small">{agentStateText(la)}</span>
+                </button>
+                {#if !top}
+                  <button
+                    type="button"
+                    class="btn icon"
+                    title="Stop worker"
+                    disabled={stoppingId === la.id || dev.online === false}
+                    onclick={() => stopRoleAgent(la)}
+                  >
+                    <Icon name="square" size={11} />
+                  </button>
+                {/if}
+              </div>
+            {/each}
+          {:else}
+            <span class="muted small">Starts automatically on next handoff, or start now.</span>
+          {/if}
+        </div>
+      {/if}
+
+      {#if !top}
+        <label class="qf">
+          <span class="label">Max parallel workers</span>
+          <input
+            class="field mono"
+            type="number"
+            min="1"
+            max="6"
+            value={quickRole.max ?? 1}
+            oninput={(e) => {
+              const n = Math.max(1, Math.min(6, Number((e.currentTarget as HTMLInputElement).value) || 1))
+              quickRole = { ...quickRole!, max: n > 1 ? n : undefined }
+            }}
+          />
+        </label>
+      {/if}
+
+      <label class="qf">
+        <span class="label">Instructions &amp; style</span>
+        <textarea
+          class="field q-textarea"
+          rows="3"
+          placeholder="Focus, tone, constraints, soft skills…"
+          bind:value={quickRole.context}
+        ></textarea>
+      </label>
+
       <label class="qf">
         <span class="label">Owns / folders</span>
         <input class="field mono" maxlength="200" placeholder="e.g. src/ui/, shaders/" bind:value={quickRole.owns} />
@@ -882,19 +1084,39 @@
         {/if}
       </div>
 
+      {#if quickHotACP && !quickNeedsRelay}
+        <p class="muted small q-hint">Changes apply live to the running ACP worker (~30 ms, keeps context).</p>
+      {/if}
+      {#if quickNeedsRelay}
+        <label class="q-chk">
+          <input type="checkbox" bind:checked={quickApplyLive} />
+          <span>Apply to running worker now (relays keeping worktree &amp; context)</span>
+        </label>
+      {/if}
       {#if quickErr}<p class="error small">{quickErr}</p>{/if}
     </div>
     <div class="edit-foot">
-      <button
-        type="button"
-        class="btn"
-        onclick={() => {
-          quickRole = null
-          openEditTeam(false)
-        }}
-      >
-        Full team…
-      </button>
+      {#if !top}
+        <button
+          type="button"
+          class="btn danger-btn"
+          disabled={removingRole || dev.online === false}
+          onclick={removeQuickRole}
+        >
+          {removingRole ? 'Removing…' : 'Remove role'}
+        </button>
+      {:else}
+        <button
+          type="button"
+          class="btn"
+          onclick={() => {
+            quickRole = null
+            openEditTeam(false)
+          }}
+        >
+          Full team…
+        </button>
+      {/if}
       <span class="grow"></span>
       <button type="button" class="btn" onclick={() => (quickRole = null)}>Cancel</button>
       <button type="button" class="btn primary" disabled={savingQuick} onclick={saveQuickRole}>
@@ -929,7 +1151,14 @@
       {#if teamErr}<p class="error">{teamErr}</p>{/if}
     </div>
     <div class="edit-foot">
-      {#if draftProblem}<span class="muted small why">{draftProblem}</span>{/if}
+      {#if draftProblem}
+        <span class="muted small why">{draftProblem}</span>
+      {:else if draftNeedsRelay}
+        <label class="q-chk foot-chk">
+          <input type="checkbox" bind:checked={draftApplyLive} />
+          <span>Apply to running workers now (relay)</span>
+        </label>
+      {/if}
       <button class="btn" onclick={() => (editOpen = false)}>Cancel</button>
       <button class="btn primary" disabled={savingTeam || !!draftProblem} onclick={saveLiveTeam}>
         {savingTeam ? 'Saving…' : 'Save team'}
@@ -1697,5 +1926,55 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .q-live {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px 0;
+    border-top: 1px solid var(--line);
+    border-bottom: 1px solid var(--line);
+  }
+  .q-live-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .q-live-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .q-live-open {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    padding: 5px 8px;
+    border: 0;
+    border-radius: 6px;
+    background: var(--bg-side);
+    color: var(--fg);
+    font-size: 12.5px;
+    text-align: left;
+  }
+  .q-live-open:hover {
+    background: var(--bg-hover);
+  }
+  .q-textarea {
+    resize: vertical;
+    min-height: 62px;
+    line-height: 1.45;
+  }
+  .q-hint {
+    margin: 0;
+  }
+  .danger-btn {
+    color: var(--red);
+  }
+  .foot-chk {
+    margin-right: auto;
   }
 </style>
