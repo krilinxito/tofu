@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from '../state.svelte'
-  import { ago, isWaiting, kindLabel, liveAgents, sessionTitle, sessionWaitingLabel, type DeviceSession } from '../sessions'
+  import { ago, kindLabel, liveAgents, sessionTitle, sessionWaitingLabel, summarizeAgents, type DeviceSession } from '../sessions'
   import AgentIcon from './AgentIcon.svelte'
   import Dot from './Dot.svelte'
 
@@ -11,6 +11,9 @@
   const active = $derived(app.route.name === 'session' && app.route.device === s.device && app.route.id === s.id)
   const where = $derived([project ? s.project : '', device ? (app.dev(s.device)?.name ?? '') : ''].filter(Boolean).join(' · '))
   const away = $derived(!s.ended_at && app.dev(s.device)?.online === false)
+  const kinds = $derived(
+    summarizeAgents(s.ended_at ? s.agents.filter((a) => a.kind !== 'shell') : liveAgents(s), away),
+  )
   const open = () => (app.route = { name: 'session', device: s.device, id: s.id })
 </script>
 
@@ -19,12 +22,17 @@
   <span class="main">
     <span class="name">{sessionTitle(s)}</span>
     <span class="meta">
-      {#each s.ended_at ? s.agents.filter((a) => a.kind !== 'shell') : liveAgents(s) as a (a.id)}
-        <span class="kind" class:busy={a.state === 'working' && !isWaiting(a) && !away} title={kindLabel[a.kind] ?? a.kind}>
-          <AgentIcon kind={a.kind} size={13} busy={a.state === 'working' && !isWaiting(a) && !away} />
+      {#each kinds as g (g.kind)}
+        <span
+          class="kind"
+          class:busy={g.busy}
+          title={g.count > 1 ? `${kindLabel[g.kind] ?? g.kind} ×${g.count}` : (kindLabel[g.kind] ?? g.kind)}
+        >
+          <AgentIcon kind={g.kind} size={13} busy={g.busy} />
+          {#if g.count > 1}<span class="kcnt mono">×{g.count}</span>{/if}
         </span>
       {/each}
-      {#if where}<span class="muted">{where}</span>{/if}
+      {#if where}<span class="where muted">{where}</span>{/if}
     </span>
   </span>
   <span class="age muted">{ago(s.ended_at ?? s.updated_at)}</span>
@@ -74,10 +82,26 @@
   .kind {
     display: inline-flex;
     align-items: center;
+    gap: 2px;
+    flex: none;
     color: var(--fg-soft);
+  }
+  .kcnt {
+    font-size: 10.5px;
+    font-weight: 700;
+    color: var(--muted);
+    letter-spacing: -0.02em;
   }
   .kind.busy {
     color: var(--blue);
+  }
+  .kind.busy .kcnt {
+    color: var(--blue);
+  }
+  .where {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .age {
     font-size: 11.5px;

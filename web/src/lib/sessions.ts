@@ -53,6 +53,34 @@ export function groupByProject(xs: DeviceSession[], projects: { device: string; 
 
 export const liveAgents = (s: Session): Agent[] => s.agents.filter((a) => a.state !== 'ended')
 
+export interface AgentKindCount {
+  kind: string
+  count: number
+  busy: boolean
+}
+
+/** Groups agents by kind (preserving first-seen order) with count and busy flag,
+ *  so session rows render `[logo] ×2` instead of repeating icons. */
+export function summarizeAgents(
+  agents: Pick<Agent, 'kind' | 'state' | 'waiting' | 'waiting_cmd'>[],
+  away = false,
+): AgentKindCount[] {
+  const out: AgentKindCount[] = []
+  const byKind = new Map<string, AgentKindCount>()
+  for (const a of agents) {
+    const busy = a.state === 'working' && !isWaiting(a) && !away
+    let g = byKind.get(a.kind)
+    if (!g) {
+      g = { kind: a.kind, count: 0, busy: false }
+      byKind.set(a.kind, g)
+      out.push(g)
+    }
+    g.count++
+    if (busy) g.busy = true
+  }
+  return out
+}
+
 export const kindLabel: Record<string, string> = {
   claude: 'Claude Code',
   agy: 'Antigravity',

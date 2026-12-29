@@ -786,9 +786,15 @@
             {:else}
               {@const sq = squadMembers()}
               {#if sq}
+                {@const sqKinds = sq.members.reduce<{ kind: string; count: number }[]>((acc, m) => {
+                  const found = acc.find((x) => x.kind === m.kind)
+                  if (found) found.count++
+                  else acc.push({ kind: m.kind, count: 1 })
+                  return acc
+                }, [])}
                 <span class="squad-meta muted" title="Roles in this squad">
-                  {#each sq.members as mem, idx (mem.role)}
-                    {#if idx > 0}·{/if}<AgentIcon kind={mem.kind} size={12} />
+                  {#each sqKinds as gk, idx (gk.kind)}
+                    {#if idx > 0}·{/if}<AgentIcon kind={gk.kind} size={12} />{#if gk.count > 1}<span class="mono">×{gk.count}</span>{/if}
                   {/each}
                   <span>{sq.members.length} roles</span>
                 </span>

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentStateText, ago, groupByProject, isWaiting, sessionTitle, sessionWaitingLabel, sessionWaits, sortSessions, type DeviceSession, since, waitingLabel, waitsFor } from './sessions'
+import { agentStateText, ago, groupByProject, isWaiting, sessionTitle, sessionWaitingLabel, sessionWaits, sortSessions, summarizeAgents, type DeviceSession, since, waitingLabel, waitsFor } from './sessions'
 
 const s = (id: string, updated: number, ended?: number): DeviceSession => ({
   id,
@@ -45,6 +45,24 @@ describe('sessions', () => {
     expect(sessionTitle(x)).toBe('tofu · cc + agy')
     x.title = 'Backend'
     expect(sessionTitle(x)).toBe('Backend')
+  })
+
+  it('groups repeated agent kinds into counts with busy state', () => {
+    const list = [
+      { kind: 'claude', state: 'idle' as const },
+      { kind: 'agy', state: 'idle' as const },
+      { kind: 'claude', state: 'working' as const },
+      { kind: 'agy', state: 'idle' as const },
+      { kind: 'agy', state: 'working' as const, waiting: ['coder'] },
+    ]
+    expect(summarizeAgents(list)).toEqual([
+      { kind: 'claude', count: 2, busy: true },
+      { kind: 'agy', count: 3, busy: false },
+    ])
+    expect(summarizeAgents(list, true)).toEqual([
+      { kind: 'claude', count: 2, busy: false },
+      { kind: 'agy', count: 3, busy: false },
+    ])
   })
 
   it('formats ages', () => {
