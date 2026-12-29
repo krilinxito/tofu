@@ -51,12 +51,15 @@ function itemTime(item: InboxItem): number {
 }
 
 /** Collects actionable items across all devices' live sessions, sorted by
- *  urgency (approval -> remote -> needs_input -> attention), then newest first. */
-export function collectInbox(devices: Dev[]): InboxItem[] {
+ *  urgency (approval -> remote -> needs_input -> attention), then newest first.
+ *  Respects DB-synced snoozed_until and settled state (ADR 0039). */
+export function collectInbox(devices: Dev[], nowSec = Math.floor(Date.now() / 1000)): InboxItem[] {
   const items: InboxItem[] = []
   for (const device of devices) {
     for (const session of device.sessions) {
       if (session.ended_at) continue
+      if (session.settled) continue
+      if (session.snoozed_until && session.snoozed_until > nowSec) continue
       if (session.team_request?.state === 'pending') {
         items.push({ kind: 'team_start', device, session, request: session.team_request })
       }
@@ -175,4 +178,89 @@ export async function completeRemoteHandoff(
     reply,
   })
   return true
+}
+
+export interface RelaySupervisorHooks {
+  onDispatched?: (sourceDev: Dev, targetDev: Dev, handoff: Handoff) => void
+  onCompleted?: (sourceDev: Dev, targetDev: Dev, handoff: Handoff) => void
+  onError?: (sourceDev: Dev, handoff: Handoff, err: unknown) => void
+  backoffMs?: number
+}
+
+/** Client-side auto-remote fleet relay supervisor (ADR 0019 & ADR 0039).
+ *  Keeps all peer tokens strictly on the user's client; daemons never store
+ *  each other's tokens. Guards every handoff with an in-flight deduplication
+ *  set so duplicate SSE events never spawn double remote sessions. */
+export class RemoteRelaySupervisor {
+  #dispatching = new Set<string>()
+  #syncing = new Set<string>()
+  #failedAt = new Map<string, number>()
+
+  inFlightCount(): number {
+    return this.#dispatching.size + this.#syncing.size
+  }
+
+  tick(
+    devices: Dev[],
+    autoEnabled: (sourceUrl: string, session: Session) => boolean,
+    hooks: RelaySupervisorHooks = {},
+    nowMs = Date.now(),
+  ): Promise<void>[] {
+    const backoff = hooks.backoffMs ?? 30_000
+    const tasks: Promise<void>[] = []
+
+    for (const sourceDev of devices) {
+      if (sourceDev.online === false) continue
+      for (const session of sourceDev.sessions) {
+        if (session.ended_at) continue
+        if (!autoEnabled(sourceDev.url, session)) continue
+        for (const handoff of session.handoffs ?? []) {
+          if (!handoff.device || !isActionableRemote(handoff)) continue
+          const target = findTargetDevice(devices, handoff.device)
+          if (!target) continue
+          const key = `${sourceDev.url}:${session.id}:${handoff.id}`
+
+          if (handoff.state === 'remote' && !handoff.remote_session) {
+            if (this.#dispatching.has(key)) continue
+            const failed = this.#failedAt.get(key)
+            if (failed && nowMs - failed < backoff) continue
+            this.#dispatching.add(key)
+            const p = dispatchRemoteHandoff(sourceDev, session, handoff, target)
+              .then(() => {
+                this.#failedAt.delete(key)
+                hooks.onDispatched?.(sourceDev, target, handoff)
+              })
+              .catch((err) => {
+                this.#failedAt.set(key, Date.now())
+                hooks.onError?.(sourceDev, handoff, err)
+              })
+              .finally(() => {
+                this.#dispatching.delete(key)
+              })
+            tasks.push(p)
+          } else if (handoff.remote_session && REMOTE_OPEN_STATES.has(handoff.state)) {
+            if (this.#syncing.has(key)) continue
+            const remoteSess = target.sessions.find((s) => s.id === handoff.remote_session)
+            const remoteAgent =
+              remoteSess?.agents.find((a) => (handoff.remote_agent ? a.id === handoff.remote_agent : true)) ??
+              remoteSess?.agents[0]
+            if (!remoteAgent || (remoteAgent.state !== 'idle' && remoteAgent.state !== 'ended')) continue
+            this.#syncing.add(key)
+            const p = completeRemoteHandoff(sourceDev, session, handoff, target)
+              .then((done) => {
+                if (done) hooks.onCompleted?.(sourceDev, target, handoff)
+              })
+              .catch((err) => {
+                hooks.onError?.(sourceDev, handoff, err)
+              })
+              .finally(() => {
+                this.#syncing.delete(key)
+              })
+            tasks.push(p)
+          }
+        }
+      }
+    }
+    return tasks
+  }
 }

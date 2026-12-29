@@ -99,7 +99,11 @@ func runTeam(args []string) error {
 		}
 		fmt.Printf("%s: %s, task for %s%s\n", h.ID, h.State, h.Role, suffix)
 		if h.State == session.HandApproval {
-			fmt.Println("It waits for the user to approve it. `tofu team wait` follows it.")
+			if h.Reason == session.ReasonReviewCap {
+				fmt.Println("Review loop cap reached (review_cap): waiting for the user to approve another round or merge. `tofu team wait` follows it.")
+			} else {
+				fmt.Println("It waits for the user to approve it. `tofu team wait` follows it.")
+			}
 		} else if h.State == session.HandPaused {
 			fmt.Println("Team is paused by the user. `tofu team wait` holds until they resume.")
 		}
@@ -653,7 +657,11 @@ func printWait(w io.Writer, h session.Handoff, reply string, full bool) {
 			fmt.Fprintf(w, "%s: the %s is asking the user something. Wait again later.\n", h.ID, h.Role)
 		}
 	case session.HandApproval:
-		fmt.Fprintf(w, "%s still waits for the user to approve it. Wait again later.\n", h.ID)
+		if h.Reason == session.ReasonReviewCap {
+			fmt.Fprintf(w, "%s: review loop cap reached (review_cap) — waiting for the user to approve another round or merge.\n", h.ID)
+		} else {
+			fmt.Fprintf(w, "%s still waits for the user to approve it. Wait again later.\n", h.ID)
+		}
 	case session.HandPaused:
 		fmt.Fprintf(w, "%s: held while the team is paused by the user. Run tofu team wait %s again once resumed.\n", h.ID, h.ID)
 	case session.HandEnded:

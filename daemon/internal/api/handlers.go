@@ -168,8 +168,11 @@ func (s *Server) getSession(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) patchSession(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Title   *string              `json:"title"`
-		Factory *store.FactoryConfig `json:"factory"`
+		Title        *string              `json:"title"`
+		Factory      *store.FactoryConfig `json:"factory"`
+		Pinned       *bool                `json:"pinned"`
+		SnoozedUntil *int64               `json:"snoozed_until"`
+		Settled      *bool                `json:"settled"`
 	}
 	if !readJSON(w, r, &body) {
 		return
@@ -179,13 +182,21 @@ func (s *Server) patchSession(w http.ResponseWriter, r *http.Request) {
 		err error
 	)
 	ref := r.PathValue("s")
+	hasTriage := body.Pinned != nil || body.SnoozedUntil != nil || body.Settled != nil
 	if body.Title != nil {
 		v, err = s.Registry.SetTitle(r.Context(), ref, *body.Title)
 	}
 	if err == nil && body.Factory != nil {
 		v, err = s.Registry.SetFactory(r.Context(), ref, body.Factory)
 	}
-	if err == nil && body.Title == nil && body.Factory == nil {
+	if err == nil && hasTriage {
+		v, err = s.Registry.SetTriage(r.Context(), ref, session.TriagePatch{
+			Pinned:       body.Pinned,
+			SnoozedUntil: body.SnoozedUntil,
+			Settled:      body.Settled,
+		})
+	}
+	if err == nil && body.Title == nil && body.Factory == nil && !hasTriage {
 		v, err = s.Registry.Get(r.Context(), ref)
 	}
 	if err != nil {
@@ -193,6 +204,15 @@ func (s *Server) patchSession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, v)
+}
+
+func (s *Server) catchUp(w http.ResponseWriter, r *http.Request) {
+	c, err := s.Registry.CatchUp(r.Context(), r.PathValue("s"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, c)
 }
 
 func (s *Server) endSession(w http.ResponseWriter, r *http.Request) {

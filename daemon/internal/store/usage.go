@@ -159,3 +159,114 @@ ORDER BY a.ended_at DESC LIMIT ?3`, project, since, limit)
 	}
 	return out, rows.Err()
 }
+
+// AuditAgentRow is one agent's aggregated usage within an audit window (ADR 0039).
+type AuditAgentRow struct {
+	AgentID   string
+	SessionID string
+	ProjectID string
+	Title     string
+	Kind      string
+	Model     string
+	Effort    string
+	Role      string
+	Task      string
+	CreatedAt int64
+	EndedAt   int64
+	Stopped   bool
+	Use
+}
+
+// AuditHandoffRow is a team handoff row joined with its session's project & title.
+type AuditHandoffRow struct {
+	ID         string
+	SessionID  string
+	ProjectID  string
+	Title      string
+	ByRole     string
+	ToAgent    string
+	Role       string
+	Kind       string
+	State      string
+	Reason     string
+	At         int64
+	DoneAt     int64
+	Files      []string
+	Tokens     int64
+	GateAlerts []string
+}
+
+// AuditData returns agent usage rows and team handoffs since `since` (unix seconds)
+// for the given project ("" = all) so the deterministic efficiency audit can
+// compute model burn, over-provisioning, and loop hotspots at 0 tokens.
+func (s *Store) AuditData(ctx context.Context, project string, since int64) ([]AuditAgentRow, []AuditHandoffRow, error) {
+	arows, err := s.db.QueryContext(ctx, `
+SELECT a.id, a.session_id, x.project_id, COALESCE(NULLIF(x.title, ''), a.task, ''),
+  a.kind, COALESCE(a.model, ''), COALESCE(a.effort, ''), COALESCE(a.role, ''), COALESCE(a.task, ''),
+  COALESCE(a.created_at, 0), COALESCE(a.ended_at, 0), a.stopped,
+  COALESCE(SUM(u.input_tokens), 0), COALESCE(SUM(u.output_tokens), 0),
+  COALESCE(SUM(u.cache_read_tokens), 0), COALESCE(SUM(u.cache_write_tokens), 0),
+  COALESCE(SUM(u.share_5h), 0), COALESCE(SUM(u.share_week), 0)
+FROM agents a
+JOIN sessions x ON x.id = a.session_id
+LEFT JOIN usage u ON u.agent_id = a.id
+WHERE (?1 = '' OR x.project_id = ?1)
+  AND COALESCE(a.ended_at, a.updated_at, a.created_at, 0) >= ?2
+  AND a.kind != 'shell'
+GROUP BY a.id
+ORDER BY COALESCE(a.ended_at, a.updated_at, a.created_at, 0) DESC`, project, since)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer arows.Close()
+	var agents []AuditAgentRow
+	for arows.Next() {
+		var r AuditAgentRow
+		if err := arows.Scan(
+			&r.AgentID, &r.SessionID, &r.ProjectID, &r.Title,
+			&r.Kind, &r.Model, &r.Effort, &r.Role, &r.Task,
+			&r.CreatedAt, &r.EndedAt, &r.Stopped,
+			&r.Tokens.Input, &r.Tokens.Output, &r.Tokens.CacheRead, &r.Tokens.CacheWrite,
+			&r.Share5h, &r.ShareWeek,
+		); err != nil {
+			return nil, nil, err
+		}
+		agents = append(agents, r)
+	}
+	if err := arows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	hrows, err := s.db.QueryContext(ctx, `
+SELECT h.id, h.session_id, x.project_id, COALESCE(x.title, ''),
+  h.by_role, h.to_agent, h.role, h.kind, h.state, h.reason,
+  h.at, h.done_at, h.files, h.tokens, h.gate_alerts
+FROM handoffs h
+JOIN sessions x ON x.id = h.session_id
+WHERE (?1 = '' OR x.project_id = ?1) AND h.at >= ?2
+ORDER BY h.at ASC`, project, since)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer hrows.Close()
+	var handoffs []AuditHandoffRow
+	for hrows.Next() {
+		var h AuditHandoffRow
+		var filesJSON, alertsJSON string
+		if err := hrows.Scan(
+			&h.ID, &h.SessionID, &h.ProjectID, &h.Title,
+			&h.ByRole, &h.ToAgent, &h.Role, &h.Kind, &h.State, &h.Reason,
+			&h.At, &h.DoneAt, &filesJSON, &h.Tokens, &alertsJSON,
+		); err != nil {
+			return nil, nil, err
+		}
+		if filesJSON != "" && filesJSON != "[]" {
+			_ = json.Unmarshal([]byte(filesJSON), &h.Files)
+		}
+		if alertsJSON != "" && alertsJSON != "[]" {
+			_ = json.Unmarshal([]byte(alertsJSON), &h.GateAlerts)
+		}
+		handoffs = append(handoffs, h)
+	}
+	return agents, handoffs, hrows.Err()
+}

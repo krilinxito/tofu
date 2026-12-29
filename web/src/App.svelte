@@ -49,9 +49,49 @@
 
   function onGlobalKey(e: KeyboardEvent) {
     if (app.locked) return
-    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+    const mod = e.ctrlKey || e.metaKey
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
       e.preventDefault()
       app.switcher = !app.switcher
+      return
+    }
+    // Alt+] / Alt+[ : jump to next / previous actionable inbox item across devices (ADR 0039).
+    if (e.altKey && !mod && !e.shiftKey && (e.key === ']' || e.key === '[')) {
+      e.preventDefault()
+      if (!app.jumpInbox(e.key === ']' ? 1 : -1)) {
+        app.notify('Inbox is clear', 'happy')
+      }
+      return
+    }
+    // Ctrl+Shift+P : pin / unpin currently open session.
+    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'p' && app.route.name === 'session') {
+      e.preventDefault()
+      const s = app.session(app.route.device, app.route.id)
+      if (s && !s.ended_at) {
+        const next = !s.pinned
+        app.triageSession(s.device, s.id, { pinned: next }).catch((err) =>
+          app.notify(err instanceof Error ? err.message : String(err), 'grumpy'),
+        )
+      }
+      return
+    }
+    // Ctrl+Shift+E : settle current session and jump to next actionable inbox item.
+    if (mod && e.shiftKey && !e.altKey && e.key.toLowerCase() === 'e' && app.route.name === 'session') {
+      e.preventDefault()
+      const s = app.session(app.route.device, app.route.id)
+      if (s && !s.ended_at) {
+        const next = !s.settled
+        app
+          .triageSession(s.device, s.id, { settled: next })
+          .then(() => {
+            if (next) {
+              if (!app.jumpInbox(1, true)) {
+                app.route = { name: 'home' }
+              }
+            }
+          })
+          .catch((err) => app.notify(err instanceof Error ? err.message : String(err), 'grumpy'))
+      }
     }
   }
 </script>

@@ -45,11 +45,12 @@ const (
 	HandCanceled = "canceled"    // its lead canceled it
 )
 
-// Reasons for HandNeeds.
+// Reasons for HandNeeds and HandApproval.
 const (
-	ReasonQuestion = "question"
-	ReasonBudget   = "budget"
-	ReasonAuth     = "auth"
+	ReasonQuestion  = "question"
+	ReasonBudget    = "budget"
+	ReasonAuth      = "auth"
+	ReasonReviewCap = "review_cap"
 )
 
 // Handoff is one task the orchestrator gave another agent of its team.
@@ -403,8 +404,18 @@ func (r *Registry) AskWithOpts(ctx context.Context, agentID, key string, opts As
 		r.publish(ctx, EventUpdated, x.ID)
 		return *h, nil
 	}
+	if cap := x.Team.EffectiveMaxReviewLoops(); cap > 0 && r.reviewLoopCapReachedLocked(x.ID, from.Role, m.Role, cap) {
+		h.State = HandApproval
+		h.Reason = ReasonReviewCap
+		r.resurfaceSessionLocked(ctx, x.ID, false)
+		r.keepHandoff(h)
+		r.saveHandoff(ctx, *h)
+		r.publish(ctx, EventUpdated, x.ID)
+		return *h, nil
+	}
 	if h.Kind == "claude" && !x.Team.ClaudeAuto {
 		h.State = HandApproval
+		r.resurfaceSessionLocked(ctx, x.ID, false)
 		r.keepHandoff(h)
 		r.saveHandoff(ctx, *h)
 		r.publish(ctx, EventUpdated, x.ID)
@@ -413,10 +424,96 @@ func (r *Registry) AskWithOpts(ctx context.Context, agentID, key string, opts As
 	if err := r.deliverLocked(ctx, x, h, m); err != nil {
 		return Handoff{}, err
 	}
+	if h.State == HandRemote {
+		r.resurfaceSessionLocked(ctx, x.ID, false)
+	}
 	r.keepHandoff(h)
 	r.saveHandoff(ctx, *h)
 	r.publish(ctx, EventUpdated, x.ID)
 	return *h, nil
+}
+
+func isReviewRole(role string) bool {
+	r := strings.ToLower(strings.TrimSpace(role))
+	for _, kw := range []string{"review", "verify", "verif", "audit", "qa", "critic", "check", "test"} {
+		if strings.Contains(r, kw) {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewLoopCapReachedLocked reports whether asking toRole from fromRole would
+// exceed maxLoops consecutive automated review/bounce rounds since the last
+// user message in sessionID (ADR 0039). Caller holds r.mu.
+func (r *Registry) reviewLoopCapReachedLocked(sessionID, fromRole, toRole string, maxLoops int) bool {
+	if maxLoops <= 0 {
+		return false
+	}
+	since := r.lastUserAt[sessionID]
+	r.hmu.Lock()
+	var done []Handoff
+	for _, h := range r.handoffs {
+		if h.Session == sessionID && h.State == HandDone && h.At >= since {
+			done = append(done, *h)
+		}
+	}
+	r.hmu.Unlock()
+	if len(done) < maxLoops {
+		return false
+	}
+	// 1. Repeated handoffs to the same review/verify/audit role since last user message.
+	if isReviewRole(toRole) {
+		count := 0
+		for _, h := range done {
+			if h.Role == toRole {
+				count++
+			}
+		}
+		if count >= maxLoops {
+			return true
+		}
+	}
+	// 2. Direct A -> B -> A -> B ping-pong between two roles.
+	direct := 0
+	for _, h := range done {
+		if (h.By == fromRole && h.Role == toRole) || (h.By == toRole && h.Role == fromRole) {
+			direct++
+		}
+	}
+	if direct >= maxLoops*2 {
+		return true
+	}
+	// 3. Lead-mediated alternating bounce: lead -> X -> lead -> Y -> lead -> X -> lead -> Y...
+	var fromDone []string
+	for _, h := range done {
+		if h.By == fromRole {
+			fromDone = append(fromDone, h.Role)
+		}
+	}
+	need := maxLoops * 2
+	if len(fromDone) >= need {
+		tail := fromDone[len(fromDone)-need:]
+		other := tail[len(tail)-1]
+		if other != toRole {
+			// Check strict alternation: ..., toRole, other, toRole, other (next is toRole).
+			alt := true
+			for i := 0; i < need; i++ {
+				want := toRole
+				if i%2 == 1 {
+					want = other
+				}
+				if tail[i] != want {
+					alt = false
+					break
+				}
+			}
+			if alt {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // pickTarget finds the agent a handoff goes to; a zero agent means one of
@@ -599,7 +696,7 @@ func (r *Registry) deliverLocked(ctx context.Context, x store.Session, h *Handof
 func (r *Registry) sendClearAndQueue(a store.Agent) {
 	go func() {
 		bg := context.Background()
-		if err := r.Input(bg, a.SessionID, a.ID, "/clear", true); err != nil {
+		if err := r.inputInternal(bg, a.SessionID, a.ID, "/clear", true, false); err != nil {
 			r.mu.Lock()
 			delete(r.clearing, a.ID)
 			if cur, err2 := r.d.Store.GetAgent(bg, a.ID); err2 == nil {
@@ -673,6 +770,9 @@ func (r *Registry) Approve(ctx context.Context, sessionRef, id string, ok bool, 
 	}
 	if err := r.deliverLocked(ctx, x, h, m); err != nil {
 		return *h, err
+	}
+	if h.Reason == ReasonReviewCap {
+		r.hset(func() { h.Reason = "" })
 	}
 	r.saveHandoff(ctx, *h)
 	return *h, nil
@@ -1174,7 +1274,11 @@ func (r *Registry) TeamMergeWithOpts(ctx context.Context, agentID, key, target s
 			}
 		}
 	}
-	return project.MergeWorktree(ctx, proj.Root, wt, removeAfter)
+	res, err := project.MergeWorktree(ctx, proj.Root, wt, removeAfter)
+	if err == nil {
+		r.AutoSettleMergedWorktree(ctx, proj.ID, wt)
+	}
+	return res, err
 }
 
 // startWaitingMany marks agent as blocked in `tofu team wait` for handoffs,

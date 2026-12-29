@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { bucketInboxSessions, type SidebarMode } from '../inboxSidebar'
   import { widths } from '../widths.svelte'
   import { app } from '../state.svelte'
   import { inApp } from '../native'
@@ -11,14 +12,47 @@
   import Logo from './Logo.svelte'
   import SessionRow from './SessionRow.svelte'
 
-  // Running sessions by project, then the history to pick up again, a page at
-  // a time (DESIGN §13.1). Projects themselves live in the Projects view.
+  // Inbox-first Sidebar (default) with instant Inbox | Projects toggle (ADR 0039).
+  let mode = $state<SidebarMode>(localStorage.getItem('tofu.sidebar.mode') === 'projects' ? 'projects' : 'inbox')
+  let workingOpen = $state(localStorage.getItem('tofu.sidebar.working') !== 'closed')
+  let snoozedOpen = $state(localStorage.getItem('tofu.sidebar.snoozed') === 'open')
+  let settledOpen = $state(localStorage.getItem('tofu.sidebar.settled') === 'open')
+
+  function setMode(next: SidebarMode) {
+    mode = next
+    localStorage.setItem('tofu.sidebar.mode', next)
+  }
+  function toggleWorking() {
+    workingOpen = !workingOpen
+    localStorage.setItem('tofu.sidebar.working', workingOpen ? 'open' : 'closed')
+  }
+  function toggleSnoozed() {
+    snoozedOpen = !snoozedOpen
+    localStorage.setItem('tofu.sidebar.snoozed', snoozedOpen ? 'open' : 'closed')
+  }
+  function toggleSettled() {
+    settledOpen = !settledOpen
+    localStorage.setItem('tofu.sidebar.settled', settledOpen ? 'open' : 'closed')
+  }
+
+  // Auto-wake tick so snoozed sessions resurface automatically when due.
+  let nowSec = $state(Math.floor(Date.now() / 1000))
+  $effect(() => {
+    const t = window.setInterval(() => {
+      if (!document.hidden) nowSec = Math.floor(Date.now() / 1000)
+    }, 15_000)
+    return () => clearInterval(t)
+  })
+
   const multi = $derived(app.devices.length > 1)
   const projects = $derived(app.devices.flatMap((d) => (d.projects ?? []).map((p) => ({ device: d.url, ...p }))))
   const running = $derived(groupByProject(app.sessions.live, projects).filter((g) => g.sessions.length))
   // Archived projects are put away: their history doesn't show here.
   const put = $derived(new Set(projects.filter((p) => p.archived).map((p) => `${p.device} ${p.id}`)))
   const history = $derived(app.sessions.history.filter((s) => !put.has(`${s.device} ${s.project}`)))
+  const buckets = $derived(bucketInboxSessions(app.sessions.live, nowSec))
+  const settledTotal = $derived(buckets.settled.length + history.length)
+
   const PAGE = 15
   let shown = $state(PAGE)
   // Project names come from each device's project list.
@@ -27,7 +61,7 @@
   })
   const viewing = $derived(app.route.name === 'session' && !!app.session(app.route.device, app.route.id))
   const m = $derived(homeMood({ devices: app.devices, live: app.sessions.live, viewing }))
-  const inboxCount = $derived(collectInbox(app.devices).length)
+  const inboxCount = $derived(collectInbox(app.devices, nowSec).length)
   const deviceName = (url: string) => app.dev(url)?.name ?? ''
 </script>
 
@@ -64,7 +98,7 @@
       onclick={() => (app.route = m.open ? { name: 'session', ...m.open } : { name: 'home' })}
       title={m.line || 'Home'}
     >
-      <Cat mood={m.mood} size={72} />
+      <Cat mood={m.mood} size={68} />
       {#if m.line}<span class="muted small">{m.line}</span>{/if}
     </button>
   {/if}
@@ -93,35 +127,114 @@
     </button>
   {/if}
 
-  <div class="list scroll">
-    {#each running as g (g.key)}
-      <div class="project">
-        <button class="pname" title={`Open ${g.name}`} onclick={() => (app.route = { name: 'projects', device: g.device, project: g.project })}>
-          <Icon name="folder" size={13} />
-          <span>{g.name}</span>
-          {#if multi}<span class="muted small">{deviceName(g.device)}</span>{/if}
-        </button>
-        <button
-          class="new-in"
-          title={`New session in ${g.name}`}
-          aria-label={`New session in ${g.name}`}
-          onclick={() => app.newSession({ device: g.device, project: g.project })}
-        >
-          <Icon name="plus" size={14} />
-        </button>
-      </div>
-      {#each g.sessions as s (s.device + s.id)}<SessionRow {s} />{/each}
-    {:else}
-      {#if !app.narrow && m.line !== 'Nothing running'}<p class="empty muted">No active sessions</p>{/if}
-    {/each}
+  <div class="mode-bar" role="tablist" aria-label="Sidebar view">
+    <button type="button" role="tab" aria-selected={mode === 'inbox'} class:sel={mode === 'inbox'} onclick={() => setMode('inbox')}>
+      <span>Inbox</span>
+      {#if buckets.needsYou.length > 0}<span class="mcount">{buckets.needsYou.length}</span>{/if}
+    </button>
+    <button type="button" role="tab" aria-selected={mode === 'projects'} class:sel={mode === 'projects'} onclick={() => setMode('projects')}>
+      <span>Projects</span>
+    </button>
+  </div>
 
-    {#if history.length}
-      <p class="section label">History</p>
-      {#each history.slice(0, shown) as s (s.device + s.id)}
-        <SessionRow {s} project device={multi} />
+  <div class="list scroll">
+    {#if mode === 'inbox'}
+      {#if buckets.pinned.length}
+        <div class="bucket-head">
+          <span>Pinned</span>
+          <span class="bcount">{buckets.pinned.length}</span>
+        </div>
+        {#each buckets.pinned as s (s.device + s.id)}
+          <SessionRow {s} project device={multi} triage />
+        {/each}
+      {/if}
+
+      {#if buckets.needsYou.length}
+        <div class="bucket-head needs">
+          <span>Needs you</span>
+          <span class="bcount">{buckets.needsYou.length}</span>
+        </div>
+        {#each buckets.needsYou as s (s.device + s.id)}
+          <SessionRow {s} project device={multi} triage />
+        {/each}
+      {:else if !buckets.pinned.length && !buckets.working.length && !buckets.snoozed.length}
+        {#if !app.narrow && m.line !== 'Nothing running'}<p class="empty muted">Inbox is clear</p>{/if}
+      {/if}
+
+      {#if buckets.working.length}
+        <button type="button" class="bucket-toggle" aria-expanded={workingOpen} onclick={toggleWorking}>
+          <Icon name={workingOpen ? 'chevron-down' : 'chevron-right'} size={13} />
+          <span>Working</span>
+          <span class="bcount">{buckets.working.length}</span>
+        </button>
+        {#if workingOpen}
+          {#each buckets.working as s (s.device + s.id)}
+            <SessionRow {s} project device={multi} triage />
+          {/each}
+        {/if}
+      {/if}
+
+      {#if buckets.snoozed.length}
+        <button type="button" class="bucket-toggle" aria-expanded={snoozedOpen} onclick={toggleSnoozed}>
+          <Icon name={snoozedOpen ? 'chevron-down' : 'chevron-right'} size={13} />
+          <span>Snoozed</span>
+          <span class="bcount">{buckets.snoozed.length}</span>
+        </button>
+        {#if snoozedOpen}
+          {#each buckets.snoozed as s (s.device + s.id)}
+            <SessionRow {s} project device={multi} showWake triage />
+          {/each}
+        {/if}
+      {/if}
+
+      {#if settledTotal > 0}
+        <button type="button" class="bucket-toggle settled-toggle" aria-expanded={settledOpen} onclick={toggleSettled}>
+          <Icon name={settledOpen ? 'chevron-down' : 'chevron-right'} size={13} />
+          <span>Settled &amp; history</span>
+          <span class="bcount">{settledTotal}</span>
+        </button>
+        {#if settledOpen}
+          {#each buckets.settled as s (s.device + s.id)}
+            <SessionRow {s} project device={multi} triage />
+          {/each}
+          {#each history.slice(0, shown) as s (s.device + s.id)}
+            <SessionRow {s} project device={multi} />
+          {/each}
+          {#if history.length > shown}
+            <button class="more muted" onclick={() => (shown += PAGE)}>Show {Math.min(PAGE, history.length - shown)} more</button>
+          {/if}
+        {/if}
+      {/if}
+    {:else}
+      {#each running as g (g.key)}
+        <div class="project">
+          <button class="pname" title={`Open ${g.name}`} onclick={() => (app.route = { name: 'projects', device: g.device, project: g.project })}>
+            <Icon name="folder" size={13} />
+            <span>{g.name}</span>
+            {#if multi}<span class="muted small">{deviceName(g.device)}</span>{/if}
+          </button>
+          <button
+            class="new-in"
+            title={`New session in ${g.name}`}
+            aria-label={`New session in ${g.name}`}
+            onclick={() => app.newSession({ device: g.device, project: g.project })}
+          >
+            <Icon name="plus" size={14} />
+          </button>
+        </div>
+        {#each g.sessions as s (s.device + s.id)}<SessionRow {s} triage />{/each}
+      {:else}
+        {#if !app.narrow && m.line !== 'Nothing running'}<p class="empty muted">No active sessions</p>{/if}
       {/each}
-      {#if history.length > shown}
-        <button class="more muted" onclick={() => (shown += PAGE)}>Show {Math.min(PAGE, history.length - shown)} more</button>
+
+      {#if history.length}
+        <p class="section label">History</p>
+        {#each history.slice(0, shown) as s (s.device + s.id)}
+          <SessionRow {s} project device={multi} />
+        {/each}
+        {#if history.length > shown}
+          <button class="more muted" onclick={() => (shown += PAGE)}>Show {Math.min(PAGE, history.length - shown)} more</button>
+        {/if}
       {/if}
     {/if}
   </div>
@@ -154,7 +267,7 @@
     </button>
     <button
       class="btn icon"
-      title="Usage"
+      title="Usage & Audit"
       class:on={app.route.name === 'usage'}
       onclick={() => (app.route = { name: 'usage' })}
     >
@@ -187,7 +300,6 @@
     </button>
   </footer>
 </nav>
-
 
 <style>
   .side {
@@ -222,9 +334,7 @@
   }
   .heading {
     font-size: 13px;
-    font-weight: 800;
-    letter-spacing: 0.02em;
-    text-transform: uppercase;
+    font-weight: 750;
     color: var(--fg-soft);
   }
   .brand.compact:hover .heading {
@@ -236,10 +346,10 @@
     align-items: center;
     justify-content: center;
     gap: 2px;
-    margin: 0 10px 6px;
-    padding: 4px 8px 8px;
+    margin: 0 10px 4px;
+    padding: 4px 8px 6px;
     border: 0;
-    border-radius: 14px;
+    border-radius: 12px;
     background: none;
     text-align: center;
   }
@@ -293,12 +403,84 @@
     color: var(--fg-soft);
     text-align: left;
   }
+  .mode-bar {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    margin: 2px 10px 6px;
+    border-bottom: 1px solid var(--line);
+  }
+  .mode-bar button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 30px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    background: none;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 650;
+  }
+  .mode-bar button:hover {
+    color: var(--fg);
+  }
+  .mode-bar button.sel {
+    color: var(--fg);
+    border-bottom-color: var(--ink);
+  }
+  .mcount {
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--amber);
+    font-weight: 750;
+  }
   .list {
     flex: 1;
     padding: 4px 6px;
   }
+  .bucket-head,
+  .bucket-toggle {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: 100%;
+    margin-top: 12px;
+    padding: 4px 10px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--muted);
+    font-size: 12px;
+    font-weight: 650;
+    text-align: left;
+  }
+  .bucket-head:first-child,
+  .bucket-toggle:first-child {
+    margin-top: 2px;
+  }
+  .bucket-head.needs {
+    color: var(--fg-soft);
+  }
+  .bucket-toggle:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .settled-toggle {
+    margin-top: 16px;
+    padding-top: 8px;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+  }
+  .bcount {
+    margin-left: auto;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--muted);
+  }
   .empty {
-    padding: 8px 10px;
+    padding: 10px;
     margin: 0;
     font-size: 13px;
   }

@@ -123,6 +123,9 @@ type Registry struct {
 	// autoTrusted tracks agent IDs whose startup folder-trust prompt was already
 	// confirmed once, preventing any repeat loop (ADR 0036); guarded by mu.
 	autoTrusted map[string]bool
+	// lastUserAt tracks the latest unix timestamp of direct user input per
+	// session, used to scope multi-model review loop caps (ADR 0039); guarded by mu.
+	lastUserAt map[string]int64
 	// Goals and steps of the conversations being read.
 	progress transcript.Progress
 
@@ -169,6 +172,7 @@ func New(d Deps) *Registry {
 		ended: map[string]time.Time{}, waits: map[string][]string{}, sessionSnaps: map[string]files.Snapshot{},
 		teamReqs: map[string]*teamReqEntry{}, failoverNotified: map[string]bool{},
 		relayLineage: map[string]*relayChain{}, relayedFrom: map[string]bool{}, autoTrusted: map[string]bool{},
+		lastUserAt: map[string]int64{},
 		acpDrivers: map[string]acp.Driver{}, acpSessions: map[string]*acpSession{}, preFactoryMode: map[string]string{},
 		hnotify: make(chan struct{}),
 	}

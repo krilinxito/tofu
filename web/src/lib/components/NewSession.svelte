@@ -42,6 +42,7 @@
   let claudeAuto = $state(!!preset?.team?.claude_auto)
   let planFirst = $state(!!preset?.team?.plan_first)
   let blueprint = $state(preset?.team?.blueprint ?? '')
+  let maxReviewLoops = $state<number | undefined>(preset?.team?.max_review_loops)
   let showBrief = $state(false)
   let title = $state('')
   let projects = $state<Project[] | null>(null)
@@ -79,7 +80,16 @@
   // Each role's brief goes with the team: the daemon types it before the
   // role's first task (ADR 0025).
   const team = $derived(
-    withBriefs({ members, claude_auto: claudeAuto || undefined, plan_first: planFirst || undefined, blueprint: blueprint || undefined }, isGit),
+    withBriefs(
+      {
+        members,
+        claude_auto: claudeAuto || undefined,
+        plan_first: planFirst || undefined,
+        blueprint: blueprint || undefined,
+        max_review_loops: maxReviewLoops,
+      },
+      isGit,
+    ),
   )
 
   $effect(() => {
@@ -313,7 +323,7 @@
       <section>
         <span class="label">Team</span>
         {#key dev.url}
-          <TeamEditor {dev} project={projectID} {isGit} oninitgit={initLocalGit} bind:members bind:claudeAuto bind:planFirst bind:blueprint />
+          <TeamEditor {dev} project={projectID} {isGit} oninitgit={initLocalGit} bind:members bind:claudeAuto bind:planFirst bind:blueprint bind:maxReviewLoops />
         {/key}
       </section>
       <section>

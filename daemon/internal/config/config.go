@@ -43,11 +43,17 @@ type Mux struct {
 
 type Sessions struct {
 	// RetentionDays keeps ended sessions in history; 0 = forever.
-	// Nil (unset) means DefaultRetentionDays.
+	// Nil (unset) means DefaultRetentionDays (180).
 	RetentionDays *int `toml:"retention_days"`
+	// AttachmentsRetentionDays prunes .tofu/attachments/ files older than this;
+	// 0 = forever. Nil (unset) means DefaultAttachmentsRetentionDays (30).
+	AttachmentsRetentionDays *int `toml:"attachments_retention_days"`
 }
 
-const DefaultRetentionDays = 30
+const (
+	DefaultRetentionDays            = 180
+	DefaultAttachmentsRetentionDays = 30
+)
 
 // Retention returns the effective history retention in days (0 = forever).
 func (c *Config) Retention() int {
@@ -55,6 +61,14 @@ func (c *Config) Retention() int {
 		return DefaultRetentionDays
 	}
 	return *c.Sessions.RetentionDays
+}
+
+// AttachmentsRetention returns the effective attachment retention in days (0 = forever).
+func (c *Config) AttachmentsRetention() int {
+	if c.Sessions.AttachmentsRetentionDays == nil {
+		return DefaultAttachmentsRetentionDays
+	}
+	return *c.Sessions.AttachmentsRetentionDays
 }
 
 // Notify and Power are starting values: what the user changes in the app is
@@ -153,6 +167,9 @@ func (c *Config) validate() error {
 	}
 	if c.Sessions.RetentionDays != nil && *c.Sessions.RetentionDays < 0 {
 		return fmt.Errorf("sessions.retention_days must be >= 0")
+	}
+	if c.Sessions.AttachmentsRetentionDays != nil && *c.Sessions.AttachmentsRetentionDays < 0 {
+		return fmt.Errorf("sessions.attachments_retention_days must be >= 0")
 	}
 	for name, n := range map[string]*int{
 		"notify.idle_after_minutes": c.Notify.IdleAfter, "power.release_after_minutes": c.Power.ReleaseAfter,

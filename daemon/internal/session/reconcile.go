@@ -128,17 +128,34 @@ func (r *Registry) Untracked() []Untracked {
 }
 
 // Watch reconciles every interval and prunes history hourly until ctx is done.
-func (r *Registry) Watch(ctx context.Context, every time.Duration, retentionDays int) {
+// Session history and attachment retention windows are read dynamically from
+// settings so changes apply without restarting the daemon (ADR 0039).
+func (r *Registry) Watch(ctx context.Context, every time.Duration, sessionsRetention, attachmentsRetention func() int) {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	lastPrune := time.Time{}
 	for {
 		if time.Since(lastPrune) > time.Hour {
 			lastPrune = time.Now()
-			if err := r.d.Store.PruneEvents(ctx, lastPrune.AddDate(0, 0, -eventDays).Unix()); err != nil {
+			sessDays := 180
+			if sessionsRetention != nil {
+				sessDays = sessionsRetention()
+			}
+			attDays := 30
+			if attachmentsRetention != nil {
+				attDays = attachmentsRetention()
+			}
+			evDays := eventDays
+			if sessDays == 0 || sessDays > evDays {
+				evDays = max(eventDays, 180)
+				if sessDays > evDays {
+					evDays = sessDays
+				}
+			}
+			if err := r.d.Store.PruneEvents(ctx, lastPrune.AddDate(0, 0, -evDays).Unix()); err != nil {
 				slog.Warn("prune events", "err", err)
 			}
-			if err := r.d.Store.PruneQuota(ctx, lastPrune.AddDate(0, 0, -eventDays).Unix()); err != nil {
+			if err := r.d.Store.PruneQuota(ctx, lastPrune.AddDate(0, 0, -evDays).Unix()); err != nil {
 				slog.Warn("prune quota readings", "err", err)
 			}
 			if n, err := r.ForgetEmpty(ctx); err != nil {
@@ -146,13 +163,13 @@ func (r *Registry) Watch(ctx context.Context, every time.Duration, retentionDays
 			} else if n > 0 {
 				slog.Info("forgot ended sessions where nothing happened", "count", n)
 			}
-			if n, err := r.Prune(ctx, retentionDays); err != nil {
+			if n, err := r.Prune(ctx, sessDays); err != nil {
 				slog.Warn("prune", "err", err)
 			} else if n > 0 {
-				slog.Info("pruned ended sessions", "count", n, "retention_days", retentionDays)
+				slog.Info("pruned ended sessions", "count", n, "retention_days", sessDays)
 			}
-			if n := r.PruneAttachments(ctx, retentionDays); n > 0 {
-				slog.Info("pruned old attachments", "count", n, "retention_days", retentionDays)
+			if n := r.PruneAttachments(ctx, attDays); n > 0 {
+				slog.Info("pruned old attachments", "count", n, "retention_days", attDays)
 			}
 		}
 		select {

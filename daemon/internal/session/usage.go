@@ -670,3 +670,65 @@ func (r *Registry) Usage(ctx context.Context, project, agentID string) (Report, 
 	out.Past, err = r.d.Store.PastTasks(ctx, project, r.d.Now().AddDate(0, 0, -pastDays).Unix(), 20)
 	return out, err
 }
+
+// Audit runs the deterministic zero-token efficiency & loop-hotspot audit over
+// the last `days` days (default 30, clamped to 1..3650) for `project` ("" = all).
+func (r *Registry) Audit(ctx context.Context, project string, days int) (usage.AuditReport, error) {
+	if days <= 0 {
+		days = 30
+	}
+	if days > 3650 {
+		days = 3650
+	}
+	since := r.d.Now().AddDate(0, 0, -days).Unix()
+	agentRows, handoffRows, err := r.d.Store.AuditData(ctx, project, since)
+	if err != nil {
+		return usage.AuditReport{}, err
+	}
+	agents := make([]usage.AuditAgent, 0, len(agentRows))
+	for _, a := range agentRows {
+		agents = append(agents, usage.AuditAgent{
+			AgentID:   a.AgentID,
+			SessionID: a.SessionID,
+			Project:   a.ProjectID,
+			Title:     a.Title,
+			Kind:      a.Kind,
+			Model:     a.Model,
+			Effort:    a.Effort,
+			Role:      a.Role,
+			Task:      a.Task,
+			CreatedAt: a.CreatedAt,
+			EndedAt:   a.EndedAt,
+			Stopped:   a.Stopped,
+			Tokens:    a.Tokens,
+			Share5h:   a.Share5h,
+			ShareWeek: a.ShareWeek,
+		})
+	}
+	handoffs := make([]usage.AuditHandoff, 0, len(handoffRows))
+	for _, h := range handoffRows {
+		handoffs = append(handoffs, usage.AuditHandoff{
+			ID:         h.ID,
+			SessionID:  h.SessionID,
+			Project:    h.ProjectID,
+			Title:      h.Title,
+			ByRole:     h.ByRole,
+			ToAgent:    h.ToAgent,
+			Role:       h.Role,
+			Kind:       h.Kind,
+			State:      h.State,
+			Reason:     h.Reason,
+			At:         h.At,
+			DoneAt:     h.DoneAt,
+			Files:      h.Files,
+			Tokens:     h.Tokens,
+			GateAlerts: h.GateAlerts,
+		})
+	}
+	return usage.Audit(usage.AuditInput{
+		Days:     days,
+		Project:  project,
+		Agents:   agents,
+		Handoffs: handoffs,
+	}), nil
+}

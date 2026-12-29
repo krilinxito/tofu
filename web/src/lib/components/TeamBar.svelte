@@ -270,6 +270,7 @@
   let draftClaudeAuto = $state(false)
   let draftPlanFirst = $state(false)
   let draftBlueprint = $state('')
+  let draftMaxReviewLoops = $state<number | undefined>(undefined)
   let draftRenames = $state<Record<string, string>>({})
   let savingTeam = $state(false)
   let savingBlueprint = $state(false)
@@ -307,6 +308,7 @@
     draftClaudeAuto = !!team.claude_auto
     draftPlanFirst = !!team.plan_first
     draftBlueprint = team.blueprint ?? ''
+    draftMaxReviewLoops = team.max_review_loops
     draftRenames = {}
     teamErr = ''
     editOpen = true
@@ -397,6 +399,7 @@
           claude_auto: draftClaudeAuto || undefined,
           plan_first: draftPlanFirst || undefined,
           blueprint: draftBlueprint || undefined,
+          max_review_loops: draftMaxReviewLoops,
           paused: team.paused || undefined,
         },
         isGit,
@@ -879,6 +882,7 @@
         bind:claudeAuto={draftClaudeAuto}
         bind:planFirst={draftPlanFirst}
         bind:blueprint={draftBlueprint}
+        bind:maxReviewLoops={draftMaxReviewLoops}
         bind:renames={draftRenames}
       />
       {#if teamErr}<p class="error">{teamErr}</p>{/if}

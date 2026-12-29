@@ -2,9 +2,11 @@ import type {
   AddAgentOpts,
   Agent,
   Answer,
+  AuditReport,
   BudgetPatch,
   Card,
   CardChange,
+  CatchUp,
   ChangesReport,
   CheckInfo,
   CheckSuiteReport,
@@ -457,6 +459,14 @@ export class Daemon {
   setSessionFactory(id: string, factory: FactoryConfig) {
     return this.json<Session>('PATCH', `/sessions/${enc(id)}`, { factory })
   }
+  /** Updates DB-synced Inbox triage state (pin, snooze, settle) across devices (ADR 0039). */
+  triageSession(id: string, patch: { pinned?: boolean; snoozed_until?: number; settled?: boolean }) {
+    return this.json<Session>('PATCH', `/sessions/${enc(id)}`, patch)
+  }
+  /** Computes an instant, deterministic 0-token catch-up summary for a session (ADR 0039). */
+  catchUp(id: string, signal?: AbortSignal) {
+    return this.json<CatchUp>('GET', `/sessions/${enc(id)}/catchup`, undefined, signal)
+  }
   endSession(id: string) {
     return this.json<Session>('POST', `/sessions/${enc(id)}/end`)
   }
@@ -476,6 +486,12 @@ export class Daemon {
   }
   usage(project = '') {
     return this.json<UsageReport>('GET', '/usage' + (project ? `?project=${enc(project)}` : ''))
+  }
+  /** Deterministic 0-token efficiency & loop-hotspot audit over the selected window (ADR 0039). */
+  usageAudit(days = 30, project = '') {
+    const q = new URLSearchParams({ days: String(days) })
+    if (project) q.set('project', project)
+    return this.json<AuditReport>('GET', `/usage/audit?${q}`)
   }
   async worktrees(project: string) {
     return (await this.json<{ worktrees: Worktree[] }>('GET', `/projects/${enc(project)}/worktrees`)).worktrees

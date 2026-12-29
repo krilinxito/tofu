@@ -179,3 +179,59 @@ func TestPrune(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionTriageAndReviewLoopCapRoundTrip(t *testing.T) {
+	s, _ := open(t)
+	s.UpsertProject(ctx, Project{ID: "p", Root: `C:\p`, Source: SourceAPI})
+	capVal := 5
+	zeroVal := 0
+	x := Session{
+		ID:           "S-TRIAGE",
+		ProjectID:    "p",
+		Title:        "Inbox flow",
+		CreatedAt:    100,
+		UpdatedAt:    100,
+		Pinned:       true,
+		SnoozedUntil: 999999,
+		Settled:      false,
+		Team: &Team{
+			MaxReviewLoops: &capVal,
+			Members:        []Member{{Role: Orchestrator, Kind: "claude"}, {Role: "reviewer", Kind: "agy"}},
+		},
+	}
+	if err := s.InsertSession(ctx, x); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.GetSession(ctx, x.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Pinned || got.SnoozedUntil != 999999 || got.Settled {
+		t.Fatalf("unexpected triage fields: %+v", got)
+	}
+	if got.Team == nil || got.Team.EffectiveMaxReviewLoops() != 5 {
+		t.Fatalf("unexpected max_review_loops: %+v", got.Team)
+	}
+	// Update to settled + unlimited review loops (0 must survive JSON round-trip).
+	got.Pinned = false
+	got.SnoozedUntil = 0
+	got.Settled = true
+	got.Team.MaxReviewLoops = &zeroVal
+	if err := s.UpdateSession(ctx, got); err != nil {
+		t.Fatal(err)
+	}
+	got2, err := s.GetSession(ctx, x.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got2.Pinned || got2.SnoozedUntil != 0 || !got2.Settled {
+		t.Fatalf("updated triage mismatch: %+v", got2)
+	}
+	if got2.Team == nil || got2.Team.MaxReviewLoops == nil || got2.Team.EffectiveMaxReviewLoops() != 0 {
+		t.Fatalf("explicit 0 max_review_loops must survive round-trip: %+v", got2.Team)
+	}
+	// Unset team defaults to 3.
+	if (&Team{}).EffectiveMaxReviewLoops() != DefaultMaxReviewLoops {
+		t.Fatalf("unset default should be %d", DefaultMaxReviewLoops)
+	}
+}

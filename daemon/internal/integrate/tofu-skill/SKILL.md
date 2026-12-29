@@ -28,7 +28,7 @@ When started by Tofu, these environment variables are set in your shell:
 tofu usage
 ```
 
-Shows subscription 5-hour and weekly window usage plus your own task's budget share and limits.
+Shows subscription 5-hour and weekly window usage plus your own task's budget share and limits. Users can also run `tofu audit [--days 30|90|180]` for a 0-token efficiency and loop-hotspot breakdown.
 
 ### Persistent Project Memory (`tofu mem` — Engram v2)
 
@@ -81,6 +81,7 @@ When your session is an **Orchestra** (or a temporary team), use `tofu team` in 
 If you are the **orchestrator** or a **lead** (roles report to you):
 
 - `tofu team ask [--fresh] [--worktree <name>] [--file <path|->] <role|agent> "<task>"` — hand a concise, file-targeted task to a direct report. Prefer `--fresh` for unrelated tasks so context stays crisp. Tasks for Claude roles may wait for user approval.
+- **Review loop cap (`max_review_loops`):** Teams default to `max_review_loops = 3` (configurable `0` = unlimited, `1..10`). After N automated review/bounce rounds since the last user message, round N+1 is held in `approval` with reason `review_cap` so the user can approve another round or decide to merge. Do not work around the cap by spawning extra roles — summarize the remaining disagreements and wait for the user's decision.
 - `tofu team wait <id> [<id>...] [--any] [--timeout SECONDS] [--full]` — wait for one or more handoffs to finish and read their files changed, mechanical diff/scope gate alerts, and answer.
 - `tofu team merge <id|agent|wt> [--remove]` — merge a worker's committed worktree branch back into the main checkout.
 - `tofu team clear <agent>` — send `/clear` to an idle direct report before an unrelated task.
@@ -132,4 +133,4 @@ Only invoke `tofu team start` when the user asks for it or when a skill/workflow
 - **Do not** kill `psmux`/`tmux` sessions or run `tofu stop` / `tofu end` unless the user explicitly asks you to.
 - Respect role ownership (`owns`) and git worktrees in team sessions; commit your worktree changes cleanly before finishing a worktree handoff.
 
-<!-- tofu-bundled-skill: v5 -->
+<!-- tofu-bundled-skill: v6 -->

@@ -114,6 +114,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST "+v1+"/wol", s.sendWOL)
 	api.HandleFunc("GET "+v1+"/peers", s.peers)
 	api.HandleFunc("GET "+v1+"/usage", s.usage)
+	api.HandleFunc("GET "+v1+"/usage/audit", s.usageAudit)
 	api.Handle("POST "+v1+"/stop", loopbackOnly(http.HandlerFunc(s.stop)))
 	api.HandleFunc("GET "+v1+"/settings", s.getSettings)
 	api.HandleFunc("PATCH "+v1+"/settings", s.patchSettings)
@@ -218,6 +219,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST "+v1+"/sessions/{s}/end", s.endSession)
 	api.HandleFunc("DELETE "+v1+"/sessions/{s}", s.deleteSession)
 	api.HandleFunc("POST "+v1+"/sessions/{s}/seen", s.seen)
+	api.HandleFunc("GET "+v1+"/sessions/{s}/catchup", s.catchUp)
 	api.HandleFunc("GET "+v1+"/events", s.events)
 
 	api.HandleFunc("POST "+v1+"/sessions/{s}/agents", s.addAgent)

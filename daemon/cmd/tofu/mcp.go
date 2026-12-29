@@ -525,7 +525,11 @@ func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) 
 		}
 		out := fmt.Sprintf("%s: %s, task for %s%s", h.ID, h.State, h.Role, suffix)
 		if h.State == session.HandApproval {
-			out += "\nWaiting for user approval. Call team_wait to follow it."
+			if h.Reason == session.ReasonReviewCap {
+				out += "\nReview loop cap reached (review_cap): waiting for user approval (approve another round or merge). Call team_wait to follow it."
+			} else {
+				out += "\nWaiting for user approval. Call team_wait to follow it."
+			}
 		} else if h.State == session.HandPaused {
 			out += "\nTeam is paused by the user. Call team_wait to hold until resume."
 		}

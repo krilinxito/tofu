@@ -28,6 +28,7 @@
     type AgentMentionOption,
     type ParsedMention,
   } from '../mentions'
+  import { otherInboxCount } from '../inboxSidebar'
   import { splitSystemPrompt } from '../promptFold'
   import { messageQueue, type QueuedMessage } from '../queue'
   import type { Mood } from '../mood'
@@ -200,12 +201,19 @@
     await answer({ id, option })
   }
 
-  async function answer(a: Answer) {
+  const nextInboxWaiting = $derived(
+    talks && visible ? otherInboxCount(app.devices, { device: api.dev.url, session, agent: agent.id }) : 0,
+  )
+
+  async function answer(a: Answer, jump = false) {
     busy = true
     error = ''
     try {
       prompt = await api.answer(session, agent.id, a)
       misses = 0
+      if (jump && !prompt) {
+        app.jumpInbox(1, true, agent.id)
+      }
     } catch (e) {
       error = message(e)
       prompt = await api.prompt(session, agent.id).catch(() => prompt)
@@ -603,7 +611,7 @@
     }
   }
 
-  async function send() {
+  async function send(jump = false) {
     const t = text.trim()
     const items = [...attached]
     if ((!t && !items.length) || !talks || uploading) return
@@ -629,7 +637,10 @@
         clearAttachments()
         try {
           const handled = await onmentionroute(hit.option, hit.body)
-          if (handled) return
+          if (handled) {
+            if (jump) app.jumpInbox(1, true, agent.id)
+            return
+          }
         } catch (e) {
           error = message(e)
           text = body
@@ -643,6 +654,7 @@
     // While working, queue regular user messages instead of interrupting or losing thought.
     if (agent.state === 'working' && !t.startsWith('/')) {
       messageQueue.enqueue(agent.id, body)
+      if (jump) app.jumpInbox(1, true, agent.id)
       return
     }
     toEnd()
@@ -650,6 +662,7 @@
       const id = await conv.send(body, started)
       if (t.startsWith('/')) look++ // it may open a menu
       forget(id)
+      if (jump) app.jumpInbox(1, true, agent.id)
     } catch (e) {
       error = message(e)
       text = text ? `${body}\n${text}` : body
@@ -741,6 +754,12 @@
       return
     }
     if (e.key === 'Escape' && !step && agent.state === 'working' && !stopping) stop()
+    // Ctrl+Enter / Cmd+Enter sends and jumps immediately to the next actionable inbox item (ADR 0039).
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && !touch) {
+      e.preventDefault()
+      send(true)
+      return
+    }
     // On a phone, Enter starts a new line: there's a button to send.
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) {
       e.preventDefault()
@@ -1000,7 +1019,7 @@
       {#if conv.status === 'offline'}<p class="hint">Reconnecting…</p>{/if}
       {#if error}<p class="hint err" role="alert">{error}</p>{/if}
       {#if prompt}
-        <Question {prompt} {busy} onanswer={answer} onautotrust={trustAndEnableAutoTrust} />
+        <Question {prompt} {busy} nextCount={nextInboxWaiting} onanswer={answer} onautotrust={trustAndEnableAutoTrust} />
       {:else if asking && misses > 3}
         <div class="bar">
           <span class="grow">{name} needs you</span>
@@ -1220,6 +1239,12 @@
               </button>
             {/if}
           </div>
+          {#if !touch && nextInboxWaiting > 0 && !agent.stopped}
+            <div class="triage-hint muted">
+              <kbd>Ctrl+Enter</kbd>
+              <span>next ({nextInboxWaiting})</span>
+            </div>
+          {/if}
         </form>
       {:else if ended && !sub}
         <div class="bar">
@@ -1284,6 +1309,24 @@
   }
   .reader.hidden {
     display: none;
+  }
+  .triage-hint {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+    padding: 0 8px 2px;
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .triage-hint kbd {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    padding: 1px 4px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    background: var(--bg-side);
+    color: var(--fg-soft);
   }
   .subhead {
     display: flex;

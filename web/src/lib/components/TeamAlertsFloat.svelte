@@ -216,8 +216,9 @@
         {#each waiting as h (h.id)}
           <div class="item amber">
             <div class="ahead">
-              <Icon name="send" size={14} />
+              <Icon name={h.reason === 'review_cap' ? 'triangle-alert' : 'send'} size={14} />
               <span><b>{roleName(h.by || ORCHESTRATOR)}</b> → <b>{roleName(h.role)}</b></span>
+              {#if h.reason === 'review_cap'}<span class="muted small">review cap reached</span>{/if}
               <span class="muted small">{ago(h.at)}</span>
             </div>
             {#if editing[h.id] !== undefined}

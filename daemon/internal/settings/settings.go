@@ -18,13 +18,15 @@ import (
 )
 
 type Settings struct {
-	Notify            Notify          `json:"notify"`
-	Power             Power           `json:"power"`
-	Budget            Budget          `json:"budget"`
-	Teams             Teams           `json:"teams"`
-	Fallback          Fallback        `json:"fallback"`
-	Runtime           RuntimeSettings `json:"runtime"`
-	AutoTrustProjects bool            `json:"auto_trust_projects"`
+	Notify                   Notify          `json:"notify"`
+	Power                    Power           `json:"power"`
+	Budget                   Budget          `json:"budget"`
+	Teams                    Teams           `json:"teams"`
+	Fallback                 Fallback        `json:"fallback"`
+	Runtime                  RuntimeSettings `json:"runtime"`
+	AutoTrustProjects        bool            `json:"auto_trust_projects"`
+	SessionsRetentionDays    int             `json:"sessions_retention_days"`
+	AttachmentsRetentionDays int             `json:"attachments_retention_days"`
 }
 
 // RuntimeSettings selects whether each non-Claude agent runs via structured
@@ -97,9 +99,11 @@ type Fallback struct {
 	Rules   []FallbackRule `json:"rules"`
 }
 
-// Teams configures skill-activated temporary teams (ADR 0029).
+// Teams configures skill-activated temporary teams (ADR 0029) and opt-in
+// client-side automatic remote fleet dispatch over Tailscale (ADR 0039).
 type Teams struct {
-	AutoStart bool `json:"auto_start"`
+	AutoStart          bool `json:"auto_start"`
+	AutoRemoteDispatch bool `json:"auto_remote_dispatch"`
 }
 
 // Budget is every agent's budget unless it has its own, in percent of the
@@ -142,7 +146,8 @@ type Patch struct {
 		SubWarnPct *float64 `json:"sub_warn_pct,omitempty"`
 	} `json:"budget"`
 	Teams struct {
-		AutoStart *bool `json:"auto_start,omitempty"`
+		AutoStart          *bool `json:"auto_start,omitempty"`
+		AutoRemoteDispatch *bool `json:"auto_remote_dispatch,omitempty"`
 	} `json:"teams"`
 	Fallback struct {
 		Mode    *string         `json:"mode,omitempty"`
@@ -156,7 +161,9 @@ type Patch struct {
 		OpenCode *string `json:"opencode,omitempty"`
 		Codex    *string `json:"codex,omitempty"`
 	} `json:"runtime"`
-	AutoTrustProjects *bool `json:"auto_trust_projects,omitempty"`
+	AutoTrustProjects        *bool `json:"auto_trust_projects,omitempty"`
+	SessionsRetentionDays    *int  `json:"sessions_retention_days,omitempty"`
+	AttachmentsRetentionDays *int  `json:"attachments_retention_days,omitempty"`
 }
 
 const (
@@ -194,7 +201,9 @@ func defaults(c *config.Config) Settings {
 			OpenCode: RuntimeACP,
 			Codex:    RuntimeACP,
 		},
-		AutoTrustProjects: true,
+		AutoTrustProjects:        true,
+		SessionsRetentionDays:    c.Retention(),
+		AttachmentsRetentionDays: c.AttachmentsRetention(),
 	}
 	apply(&s.Budget.WarnPct, c.Budget.WarnPct)
 	apply(&s.Budget.StopPct, c.Budget.StopPct)
@@ -247,6 +256,7 @@ func (p Patch) over(s Settings) Settings {
 	apply(&s.Budget.StopPct, p.Budget.StopPct)
 	apply(&s.Budget.SubWarnPct, p.Budget.SubWarnPct)
 	apply(&s.Teams.AutoStart, p.Teams.AutoStart)
+	apply(&s.Teams.AutoRemoteDispatch, p.Teams.AutoRemoteDispatch)
 	apply(&s.Fallback.Mode, p.Fallback.Mode)
 	apply(&s.Fallback.OnQuota, p.Fallback.OnQuota)
 	apply(&s.Fallback.OnError, p.Fallback.OnError)
@@ -255,6 +265,8 @@ func (p Patch) over(s Settings) Settings {
 	apply(&s.Runtime.OpenCode, p.Runtime.OpenCode)
 	apply(&s.Runtime.Codex, p.Runtime.Codex)
 	apply(&s.AutoTrustProjects, p.AutoTrustProjects)
+	apply(&s.SessionsRetentionDays, p.SessionsRetentionDays)
+	apply(&s.AttachmentsRetentionDays, p.AttachmentsRetentionDays)
 	if p.Fallback.Rules != nil {
 		s.Fallback.Rules = cloneRules(*p.Fallback.Rules)
 	} else {
@@ -301,6 +313,7 @@ func (m *Manager) Update(ctx context.Context, p Patch) (Settings, error) {
 	keep(&next.Budget.StopPct, p.Budget.StopPct)
 	keep(&next.Budget.SubWarnPct, p.Budget.SubWarnPct)
 	keep(&next.Teams.AutoStart, p.Teams.AutoStart)
+	keep(&next.Teams.AutoRemoteDispatch, p.Teams.AutoRemoteDispatch)
 	keep(&next.Fallback.Mode, p.Fallback.Mode)
 	keep(&next.Fallback.OnQuota, p.Fallback.OnQuota)
 	keep(&next.Fallback.OnError, p.Fallback.OnError)
@@ -309,6 +322,8 @@ func (m *Manager) Update(ctx context.Context, p Patch) (Settings, error) {
 	keep(&next.Runtime.OpenCode, p.Runtime.OpenCode)
 	keep(&next.Runtime.Codex, p.Runtime.Codex)
 	keep(&next.AutoTrustProjects, p.AutoTrustProjects)
+	keep(&next.SessionsRetentionDays, p.SessionsRetentionDays)
+	keep(&next.AttachmentsRetentionDays, p.AttachmentsRetentionDays)
 	if p.Fallback.Rules != nil {
 		cp := cloneRules(*p.Fallback.Rules)
 		next.Fallback.Rules = &cp
@@ -370,6 +385,12 @@ func (m *Manager) clean(s Settings) (Settings, error) {
 	s.Runtime, err = cleanRuntime(s.Runtime)
 	if err != nil {
 		return s, err
+	}
+	if s.SessionsRetentionDays < 0 || s.SessionsRetentionDays > 3650 {
+		return s, fmt.Errorf("sessions_retention_days must be between 0 (forever) and 3650")
+	}
+	if s.AttachmentsRetentionDays < 0 || s.AttachmentsRetentionDays > 3650 {
+		return s, fmt.Errorf("attachments_retention_days must be between 0 (forever) and 3650")
 	}
 	return s, nil
 }

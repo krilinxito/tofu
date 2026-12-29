@@ -189,6 +189,10 @@ func (r *Registry) typingLock(agentID string) func() {
 // refused while the agent shows a dialog, which would take the keys as an
 // answer.
 func (r *Registry) Input(ctx context.Context, sessionRef, agentRef, text string, submit bool) error {
+	return r.inputInternal(ctx, sessionRef, agentRef, text, submit, true)
+}
+
+func (r *Registry) inputInternal(ctx context.Context, sessionRef, agentRef, text string, submit, fromUser bool) error {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	if len(text) > maxMessage {
 		return fmt.Errorf("%w: the message is too long (%d characters at most)", errs.BadRequest, maxMessage)
@@ -202,6 +206,18 @@ func (r *Registry) Input(ctx context.Context, sessionRef, agentRef, text string,
 	}
 	if err := refused(a); err != nil {
 		return err
+	}
+	if fromUser {
+		r.mu.Lock()
+		now := r.d.Now().Unix()
+		if r.lastUserAt == nil {
+			r.lastUserAt = map[string]int64{}
+		}
+		r.lastUserAt[a.SessionID] = now
+		if r.resurfaceSessionLocked(ctx, a.SessionID, true) {
+			r.publish(ctx, EventUpdated, a.SessionID)
+		}
+		r.mu.Unlock()
 	}
 	if a.Runtime == settings.RuntimeACP {
 		return r.inputACP(ctx, a, text, submit)

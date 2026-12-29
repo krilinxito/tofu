@@ -305,6 +305,7 @@ export function architecture(team: Team): Team {
   return {
     members: team.members.map(({ brief: _b, ...m }) => m),
     plan_first: team.plan_first || undefined,
+    max_review_loops: team.max_review_loops,
   }
 }
 

@@ -138,3 +138,56 @@ func TestFallbackSettingsPersistenceAndValidation(t *testing.T) {
 		t.Fatalf("expected BadRequest for empty chain, got %v", err)
 	}
 }
+
+func TestRetentionAndAutoRemoteDispatchSettings(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.Open(filepath.Join(t.TempDir(), "tofu.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m, err := New(ctx, st, &config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := m.Get()
+	if s.SessionsRetentionDays != 180 || s.AttachmentsRetentionDays != 30 {
+		t.Fatalf("unexpected retention defaults: sessions=%d attachments=%d", s.SessionsRetentionDays, s.AttachmentsRetentionDays)
+	}
+	if s.Teams.AutoRemoteDispatch {
+		t.Fatalf("auto_remote_dispatch should default to false")
+	}
+
+	var p Patch
+	p.SessionsRetentionDays = ptr(365)
+	p.AttachmentsRetentionDays = ptr(14)
+	p.Teams.AutoRemoteDispatch = ptr(true)
+	got, err := m.Update(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.SessionsRetentionDays != 365 || got.AttachmentsRetentionDays != 14 || !got.Teams.AutoRemoteDispatch {
+		t.Fatalf("unexpected updated settings: %+v", got)
+	}
+
+	// Reload from SQLite.
+	m2, err := New(ctx, st, &config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got2 := m2.Get()
+	if got2.SessionsRetentionDays != 365 || got2.AttachmentsRetentionDays != 14 || !got2.Teams.AutoRemoteDispatch {
+		t.Fatalf("settings did not persist: %+v", got2)
+	}
+
+	// 0 = forever is valid; negative or >3650 is rejected.
+	zero := Patch{SessionsRetentionDays: ptr(0), AttachmentsRetentionDays: ptr(0)}
+	if g, err := m.Update(ctx, zero); err != nil || g.SessionsRetentionDays != 0 || g.AttachmentsRetentionDays != 0 {
+		t.Fatalf("0 (forever) should be valid: %+v %v", g, err)
+	}
+	for _, bad := range []Patch{{SessionsRetentionDays: ptr(-1)}, {AttachmentsRetentionDays: ptr(-5)}, {SessionsRetentionDays: ptr(9999)}} {
+		if _, err := m.Update(ctx, bad); !errors.Is(err, errs.BadRequest) {
+			t.Fatalf("expected BadRequest for %+v, got %v", bad, err)
+		}
+	}
+}

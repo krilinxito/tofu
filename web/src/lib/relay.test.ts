@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Daemon } from './api'
-import { collectInbox, completeRemoteHandoff, dispatchRemoteHandoff, findTargetDevice } from './relay'
+import {
+  collectInbox,
+  completeRemoteHandoff,
+  dispatchRemoteHandoff,
+  findTargetDevice,
+  RemoteRelaySupervisor,
+} from './relay'
 import type { Dev } from './state.svelte'
 import type { Agent, DeviceInfo, Handoff, Project, Session } from './types'
 
@@ -375,6 +381,108 @@ describe('dispatchRemoteHandoff & completeRemoteHandoff', () => {
     expect(relayHandoff).toHaveBeenLastCalledWith('s-1', 'h-1', {
       state: 'ended',
       reply: 'Completed on PC',
+    })
+  })
+})
+
+describe('RemoteRelaySupervisor', () => {
+  it('deduplicates concurrent SSE ticks, respects opt-in, and auto-syncs completion', async () => {
+    let resolveCreate!: (v: unknown) => void
+    const createSession = vi.fn().mockImplementation(
+      () =>
+        new Promise((res) => {
+          resolveCreate = res
+        }),
+    )
+    const relayHandoff = vi.fn().mockResolvedValue({})
+    const transcript = vi.fn().mockResolvedValue({
+      items: [{ id: '1', kind: 'text', text: 'Done on GPU box' }],
+      start: 0,
+      end: 1,
+      conversation: 'c1',
+      reset: false,
+    })
+
+    const sourceDev = makeDev({
+      url: 'https://laptop.ts.net',
+      name: 'Laptop',
+      api: { relayHandoff } as unknown as Daemon,
+      sessions: [
+        makeSession('https://laptop.ts.net', {
+          id: 's-1',
+          project: 'tofu',
+          handoffs: [makeHandoff({ id: 'h-rem', role: 'gpu', kind: 'agy', state: 'remote', device: 'PC' })],
+        }),
+      ],
+    })
+    const targetDev = makeDev({
+      url: 'https://pc.ts.net',
+      name: 'PC',
+      projects: [{ id: 'tofu', name: 'tofu', root: '/tofu', source: 'api', vcs: 'git', remote: '', created_at: 1 } satisfies Project],
+      api: { createSession, transcript } as unknown as Daemon,
+      sessions: [],
+    })
+
+    const sup = new RemoteRelaySupervisor()
+
+    // Opted out -> does nothing.
+    expect(sup.tick([sourceDev, targetDev], () => false)).toHaveLength(0)
+    expect(createSession).not.toHaveBeenCalled()
+
+    // Opted in -> two rapid SSE ticks only spawn ONE remote session.
+    const t1 = sup.tick([sourceDev, targetDev], () => true)
+    const t2 = sup.tick([sourceDev, targetDev], () => true)
+    expect(t1).toHaveLength(1)
+    expect(t2).toHaveLength(0)
+    expect(createSession).toHaveBeenCalledTimes(1)
+
+    resolveCreate({
+      session: {
+        id: 'rs-7',
+        project: 'tofu',
+        title: 'Remote · gpu',
+        created_at: 1,
+        updated_at: 1,
+        state: 'working',
+        agents: [makeAgent({ id: 'ra-7', session: 'rs-7', state: 'working' })],
+      },
+    })
+    await Promise.all(t1)
+    expect(relayHandoff).toHaveBeenCalledWith('s-1', 'h-rem', {
+      state: 'working',
+      remote_session: 'rs-7',
+      remote_agent: 'ra-7',
+    })
+
+    // Simulate remote handoff now working and remote agent finished (idle).
+    sourceDev.sessions[0].handoffs = [
+      makeHandoff({
+        id: 'h-rem',
+        role: 'gpu',
+        kind: 'agy',
+        state: 'working',
+        device: 'PC',
+        remote_session: 'rs-7',
+        remote_agent: 'ra-7',
+      }),
+    ]
+    targetDev.sessions = [
+      makeSession('https://pc.ts.net', {
+        id: 'rs-7',
+        agents: [makeAgent({ id: 'ra-7', session: 'rs-7', state: 'idle' })],
+      }),
+    ]
+
+    const completed: string[] = []
+    const syncTasks = sup.tick([sourceDev, targetDev], () => true, {
+      onCompleted: (_s, _d, h) => completed.push(h.id),
+    })
+    expect(syncTasks).toHaveLength(1)
+    await Promise.all(syncTasks)
+    expect(completed).toEqual(['h-rem'])
+    expect(relayHandoff).toHaveBeenLastCalledWith('s-1', 'h-rem', {
+      state: 'done',
+      reply: 'Done on GPU box',
     })
   })
 })

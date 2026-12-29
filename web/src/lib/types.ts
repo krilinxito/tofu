@@ -202,6 +202,7 @@ export interface Team {
   blueprint?: string // the saved blueprint it came from
   temporary?: boolean // skill-activated temporary team (ADR 0029)
   paused?: boolean // soft-paused by the user for calm worker intervention
+  max_review_loops?: number // 0 = unlimited, 1..10, undefined = default 3 (ADR 0039)
 }
 
 /** A solo agent's pending request to activate a saved blueprint as a temporary
@@ -265,7 +266,7 @@ export interface Handoff {
   kind: string
   text: string
   state: 'approval' | 'remote' | 'starting' | 'sent' | 'working' | 'done' | 'needs_input' | 'ended' | 'refused' | 'canceled' | string
-  reason?: 'question' | 'budget' | 'auth' | string
+  reason?: 'question' | 'budget' | 'auth' | 'review_cap' | string
   at: number
   done_at?: number
   fresh?: boolean
@@ -570,6 +571,9 @@ export interface Session {
   created_at: number
   updated_at: number
   ended_at?: number
+  pinned?: boolean
+  snoozed_until?: number
+  settled?: boolean
   state: SessionState
   agents: Agent[]
   team?: Team
@@ -577,6 +581,109 @@ export interface Session {
   notes?: TeamNote[]
   team_request?: TeamRequest
   factory?: FactoryConfig
+}
+
+export interface CatchUpStep {
+  title: string
+  state: 'pending' | 'in_progress' | 'completed' | string
+}
+
+export interface CatchUpCheckItem {
+  name: string
+  passed?: boolean
+  exit_code?: number
+  duration_ms?: number
+}
+
+export interface CatchUpChecks {
+  configured: number
+  has_run: boolean
+  passed: boolean
+  passed_count: number
+  failed_count: number
+  at?: number
+  checks: CatchUpCheckItem[]
+}
+
+/** Deterministic zero-token summary of a session (GET /sessions/{s}/catchup, ADR 0039). */
+export interface CatchUp {
+  session: string
+  project: string
+  title: string
+  generated_at: number
+  updated_at: number
+  goal?: string
+  last_request?: string
+  last_reply?: string
+  files?: string[]
+  git_branch?: string
+  git_commits?: number
+  git_dirty?: number
+  git_stat?: string
+  plan_done?: number
+  plan_total?: number
+  plan_steps?: CatchUpStep[]
+  open_handoffs?: number
+  pending_approvals?: number
+  checks?: CatchUpChecks
+}
+
+export interface ModelBurn {
+  kind: string
+  model: string
+  effort?: string
+  agents: number
+  total_tokens: number
+  output_tokens: number
+  token_share_pct: number
+  share_5h: number
+  avg_output_tokens: number
+}
+
+export interface OverProvisionedHit {
+  agent: string
+  session: string
+  project: string
+  title: string
+  kind: string
+  model: string
+  effort?: string
+  output_tokens: number
+  total_tokens: number
+  files_touched: number
+  share_5h: number
+  est_savings_5h: number
+  suggested_target: string
+}
+
+export interface LoopHotspot {
+  session: string
+  project: string
+  title: string
+  handoffs: number
+  bounces: number
+  gate_failures: number
+  refused: number
+  review_caps: number
+  tokens: number
+  hot_role?: string
+  sample_alerts?: string[]
+}
+
+/** Deterministic zero-token efficiency & loop-hotspot audit (GET /usage/audit, ADR 0039). */
+export interface AuditReport {
+  days: number
+  project?: string
+  total_sessions: number
+  total_agents: number
+  total_tokens: number
+  total_share_5h: number
+  estimated_savings_5h: number
+  estimated_savings_pct: number
+  model_breakdown: ModelBurn[]
+  over_provisioned: OverProvisionedHit[]
+  loop_hotspots: LoopHotspot[]
+  recommendations: string[]
 }
 
 /** One page of the folder picker (ADR 0006): folder names only. */
@@ -674,10 +781,12 @@ export interface DeviceSettings {
   notify: NotifySettings
   power: { keep_awake: boolean; release_after_minutes: number }
   budget: Budget
-  teams?: { auto_start: boolean }
+  teams?: { auto_start: boolean; auto_remote_dispatch?: boolean }
   fallback?: FallbackSettings
   runtime?: RuntimeSettings
   auto_trust_projects?: boolean
+  sessions_retention_days?: number
+  attachments_retention_days?: number
   status: { awake: boolean; awake_error?: string; notify_error?: string }
 }
 
@@ -693,10 +802,12 @@ export interface SettingsPatch {
   notify?: Partial<Pick<NotifySettings, 'on' | 'url' | 'topic' | 'details'>>
   power?: { keep_awake?: boolean }
   budget?: Partial<Omit<Budget, 'custom'>>
-  teams?: { auto_start?: boolean }
+  teams?: { auto_start?: boolean; auto_remote_dispatch?: boolean }
   fallback?: Partial<FallbackSettings>
   runtime?: Partial<RuntimeSettings>
   auto_trust_projects?: boolean
+  sessions_retention_days?: number
+  attachments_retention_days?: number
 }
 
 /** A secret file without its values (daemon/internal/files/secrets.go). */

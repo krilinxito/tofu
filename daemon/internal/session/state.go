@@ -402,6 +402,10 @@ func (r *Registry) saveObserved(ctx context.Context, old, a store.Agent, t *trac
 			return err
 		}
 	}
+	// Auto-resurface settled sessions when an agent needs input or finishes a new turn (ADR 0039).
+	if (moved && a.State == StateNeedsInput) || (a.Attention && !old.Attention) {
+		r.resurfaceSessionLocked(ctx, a.SessionID, false)
+	}
 	r.teamMoved(ctx, a)
 	r.publish(ctx, EventUpdated, a.SessionID)
 	r.giveTask(a)
@@ -431,7 +435,7 @@ func (r *Registry) giveTask(a store.Agent) {
 	r.dispatching[a.ID] = true
 	go func() {
 		bg := context.Background()
-		err := r.Input(bg, a.SessionID, a.ID, task, true)
+		err := r.inputInternal(bg, a.SessionID, a.ID, task, true, false)
 		if err != nil {
 			slog.Warn("giving an agent its task", "agent", a.ID, "err", err)
 		}
@@ -607,6 +611,14 @@ func (r *Registry) Seen(ctx context.Context, ref string) (View, error) {
 		return View{}, err
 	}
 	changed := false
+	now := r.d.Now().Unix()
+	if x.SnoozedUntil > 0 && x.SnoozedUntil <= now {
+		x.SnoozedUntil = 0
+		if err := r.d.Store.UpdateSession(ctx, x); err != nil {
+			return View{}, err
+		}
+		changed = true
+	}
 	for _, a := range agents {
 		if a.Attention || a.Alert != "" {
 			a.Attention, a.Alert, changed = false, "", true

@@ -25,6 +25,8 @@ Usage:
   tofu end <session>                       stop all of a session's agents
   tofu usage [--json]                      what agents used of the subscriptions; run by an
                                            agent, also its own task's budget and what's left
+  tofu audit [--days N] [--project P] [--json]
+                                           0-token deterministic efficiency & loop-hotspot audit
   tofu team [ask|wait|msg|inbox|note|clear|cancel|diff|merge|stop] ...
                                            run by an agent of a team: hand tasks, async mailbox,
                                            shared notes, inspect/merge worktrees
@@ -82,6 +84,8 @@ func main() {
 		err = runNew(args)
 	case "usage":
 		err = runUsage(os.Args[2:])
+	case "audit":
+		err = runAudit(os.Args[2:])
 	case "team":
 		err = runTeam(os.Args[2:])
 	case "mem":

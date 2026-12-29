@@ -212,13 +212,22 @@
             {@const h = item.handoff}
             <li class="card approval">
               <div class="chead">
-                <span class="tag tag-approval"><Icon name="send" size={12} /> Approval</span>
+                <span class="tag tag-approval">
+                  <Icon name={h.reason === 'review_cap' ? 'triangle-alert' : 'send'} size={12} />
+                  {h.reason === 'review_cap' ? 'Review cap' : 'Approval'}
+                </span>
                 <span class="who">
                   <b>{roleName(h.by || ORCHESTRATOR)}</b> → <b>{roleName(h.role)}</b>
                 </span>
                 <span class="dev-chip"><Icon name="laptop" size={11} /> {item.device.name}</span>
                 <span class="muted small time">{ago(h.at)}</span>
               </div>
+              {#if h.reason === 'review_cap'}
+                <div class="warn">
+                  <Icon name="triangle-alert" size={14} />
+                  <span>Review loop cap reached. Approve another round or refuse to stop and merge.</span>
+                </div>
+              {/if}
               <div class="meta muted small">
                 <span>{sessionTitle(item.session)}</span>
                 <span class="agent-pill"><AgentIcon kind={h.kind} size={13} /> {kindLabel[h.kind] ?? h.kind}</span>

@@ -107,5 +107,6 @@ func (s *Server) mergeWorktree(w http.ResponseWriter, r *http.Request) {
 		writeFail(w, err)
 		return
 	}
+	s.Registry.AutoSettleMergedWorktree(r.Context(), p.ID, r.PathValue("name"))
 	writeJSON(w, http.StatusOK, res)
 }

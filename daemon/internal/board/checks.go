@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/errs"
@@ -51,6 +52,29 @@ type CheckSuiteReport struct {
 	Passed     bool          `json:"passed"`
 	DurationMs int64         `json:"duration_ms"`
 	Checks     []CheckResult `json:"checks"`
+	At         int64         `json:"at,omitempty"`
+}
+
+var (
+	latestChecksMu sync.RWMutex
+	latestChecks   = map[string]CheckSuiteReport{}
+)
+
+func recordLatestChecks(root string, rep CheckSuiteReport) {
+	key := filepath.Clean(root)
+	latestChecksMu.Lock()
+	latestChecks[key] = rep
+	latestChecksMu.Unlock()
+}
+
+// LatestChecks returns the most recent RunChecks report for root in this daemon
+// run, if any (used by deterministic zero-token Catch-Up, ADR 0039).
+func LatestChecks(root string) (CheckSuiteReport, bool) {
+	key := filepath.Clean(root)
+	latestChecksMu.RLock()
+	rep, ok := latestChecks[key]
+	latestChecksMu.RUnlock()
+	return rep, ok
 }
 
 // FailureSummary returns a concise agent-friendly summary of the first failed check.
@@ -326,6 +350,10 @@ func RunChecks(ctx context.Context, root, workDir, onlyName string) (CheckSuiteR
 		}
 	}
 	report.DurationMs = time.Since(suiteStart).Milliseconds()
+	report.At = time.Now().Unix()
+	if onlyName == "" {
+		recordLatestChecks(root, report)
+	}
 	return report, nil
 }
 

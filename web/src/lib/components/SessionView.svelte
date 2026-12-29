@@ -22,6 +22,7 @@
   import AgentSpec from './AgentSpec.svelte'
   import BudgetMeter from './BudgetMeter.svelte'
   import Cat from './Cat.svelte'
+  import CatchUpBar from './CatchUpBar.svelte'
   import ContextMeter from './ContextMeter.svelte'
   import TeamAlertsFloat from './TeamAlertsFloat.svelte'
   import TeamBar from './TeamBar.svelte'
@@ -73,6 +74,8 @@
   let showFiles = $state(false)
   let showMemory = $state(false)
   let showCanvas = $state(false)
+  let showCatchUp = $state(false)
+  let catchUpCheckedFor = ''
   let canvasExpanded = $state(false)
   let modeOpen = $state(false)
   let modeBusy = $state(false)
@@ -270,6 +273,62 @@
     e.preventDefault()
     select(to)
     requestAnimationFrame(() => document.getElementById(`tab-${to}`)?.focus())
+  }
+
+  // Auto-show zero-token Catch-Up bar when returning after >5m with new activity (ADR 0039).
+  const VISITED_KEY = 'tofu.session.visited'
+  function readVisited(): Record<string, number> {
+    try {
+      const raw = localStorage.getItem(VISITED_KEY)
+      return raw ? (JSON.parse(raw) as Record<string, number>) : {}
+    } catch {
+      return {}
+    }
+  }
+  function writeVisited(key: string, ts: number) {
+    try {
+      const map = readVisited()
+      map[key] = ts
+      const entries = Object.entries(map)
+      if (entries.length > 200) {
+        entries.sort((a, b) => b[1] - a[1])
+        localStorage.setItem(VISITED_KEY, JSON.stringify(Object.fromEntries(entries.slice(0, 150))))
+      } else {
+        localStorage.setItem(VISITED_KEY, JSON.stringify(map))
+      }
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+  $effect(() => {
+    const sess = s
+    if (!sess) return
+    const key = `${device}\0${sess.id}`
+    const nowSec = Math.floor(Date.now() / 1000)
+    if (catchUpCheckedFor !== key) {
+      catchUpCheckedFor = key
+      const prev = readVisited()[key] ?? 0
+      if (prev > 0 && nowSec - prev > 300 && (sess.updated_at ?? 0) > prev) {
+        showCatchUp = true
+      }
+      writeVisited(key, nowSec)
+    }
+    return () => {
+      writeVisited(key, Math.floor(Date.now() / 1000))
+    }
+  })
+
+  async function sendDeepRecap() {
+    if (!dev || !s || !current || current.kind === 'shell' || current.state === 'ended' || current.stopped) return
+    showCatchUp = false
+    const prompt =
+      'Give me a concise catch-up recap: what you changed, current test/check status, open blockers or decisions needed, and the next concrete step.'
+    try {
+      await dev.api.send(s.id, current.id, prompt)
+      app.notify('Requested recap from agent', 'happy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    }
   }
 
   // Having the session on screen is what "seen" means.
@@ -971,6 +1030,15 @@
         {@render switcher(current)}
       {/if}
       {#if current && hasReader(current)}
+        <button
+          class="btn icon"
+          class:on={showCatchUp}
+          title="Zero-token catch-up summary"
+          disabled={dev.online === false}
+          onclick={() => (showCatchUp = !showCatchUp)}
+        >
+          <Icon name="file-text" size={16} />
+        </button>
         <button class="btn icon" title="Export chat to Markdown" disabled={exporting || dev.online === false} onclick={exportChat}>
           <Icon name="download" size={16} />
         </button>
@@ -1058,6 +1126,23 @@
     {/if}
 
     {#if error}<p class="error">{error}</p>{/if}
+
+    {#if showCatchUp && dev.online !== false}
+      <CatchUpBar
+        api={dev.api}
+        sessionId={s.id}
+        canRecap={!ended && !!current && current.kind !== 'shell' && !current.stopped && current.state !== 'ended'}
+        onopenfile={(path) => {
+          showFiles = true
+          showMemory = false
+          showCanvas = false
+          canvasExpanded = false
+          openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
+        }}
+        ondeeprecap={sendDeepRecap}
+        onclose={() => (showCatchUp = false)}
+      />
+    {/if}
 
     {#if s.factory?.enabled}
       <div class="factory-banner" role="status">

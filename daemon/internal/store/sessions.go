@@ -21,14 +21,17 @@ type FactoryConfig struct {
 
 // Session is one piece of work (a "chat") holding one or more agents.
 type Session struct {
-	ID        string         `json:"id"`
-	ProjectID string         `json:"project"`
-	Title     string         `json:"title"`
-	CreatedAt int64          `json:"created_at"`
-	UpdatedAt int64          `json:"updated_at"`
-	EndedAt   int64          `json:"ended_at,omitempty"`
-	Team      *Team          `json:"team,omitempty"`    // nil: no team (DESIGN §9.7)
-	Factory   *FactoryConfig `json:"factory,omitempty"` // nil: normal Co-Pilot mode (ADR 0031)
+	ID           string         `json:"id"`
+	ProjectID    string         `json:"project"`
+	Title        string         `json:"title"`
+	CreatedAt    int64          `json:"created_at"`
+	UpdatedAt    int64          `json:"updated_at"`
+	EndedAt      int64          `json:"ended_at,omitempty"`
+	Pinned       bool           `json:"pinned,omitempty"`
+	SnoozedUntil int64          `json:"snoozed_until,omitempty"`
+	Settled      bool           `json:"settled,omitempty"`
+	Team         *Team          `json:"team,omitempty"`    // nil: no team (DESIGN §9.7)
+	Factory      *FactoryConfig `json:"factory,omitempty"` // nil: normal Co-Pilot mode (ADR 0031)
 }
 
 // Team is a session in "orchestra" mode (DESIGN §9.7): an org chart of
@@ -51,6 +54,24 @@ type Team struct {
 	// Paused holds team orchestration (soft pause) so the user can talk to
 	// workers directly without the orchestrator or leads interrupting.
 	Paused bool `json:"paused,omitempty"`
+	// MaxReviewLoops caps consecutive automated review/bounce rounds before
+	// holding the next handoff in HandApproval with reason "review_cap" (ADR 0039).
+	// Nil = DefaultMaxReviewLoops (3); 0 = unlimited; 1..10 = explicit cap.
+	MaxReviewLoops *int `json:"max_review_loops,omitempty"`
+}
+
+// DefaultMaxReviewLoops is the default multi-model review loop cap when unset.
+const DefaultMaxReviewLoops = 3
+
+// EffectiveMaxReviewLoops returns the configured cap (0 = unlimited, default 3).
+func (t *Team) EffectiveMaxReviewLoops() int {
+	if t == nil || t.MaxReviewLoops == nil {
+		return DefaultMaxReviewLoops
+	}
+	if *t.MaxReviewLoops < 0 {
+		return 0
+	}
+	return *t.MaxReviewLoops
 }
 
 // Orchestrator is the role that leads a team.
@@ -145,12 +166,15 @@ func (t *Team) Member(role string) (Member, bool) {
 	return Member{}, false
 }
 
-const sessionCols = `id, project_id, COALESCE(title,''), COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0), team, factory`
+const sessionCols = `id, project_id, COALESCE(title,''), COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0), COALESCE(pinned,0), COALESCE(snoozed_until,0), COALESCE(settled,0), team, factory`
 
 func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	var x Session
+	var pinned, settled int
 	var team, factory string
-	err := sc.Scan(&x.ID, &x.ProjectID, &x.Title, &x.CreatedAt, &x.UpdatedAt, &x.EndedAt, &team, &factory)
+	err := sc.Scan(&x.ID, &x.ProjectID, &x.Title, &x.CreatedAt, &x.UpdatedAt, &x.EndedAt, &pinned, &x.SnoozedUntil, &settled, &team, &factory)
+	x.Pinned = pinned != 0
+	x.Settled = settled != 0
 	if err == nil && team != "" {
 		var t Team
 		if json.Unmarshal([]byte(team), &t) == nil {
@@ -166,16 +190,23 @@ func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	return x, err
 }
 
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 func (s *Store) InsertSession(ctx context.Context, x Session) error {
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO sessions (id, project_id, title, created_at, updated_at, ended_at, team, factory) VALUES (?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?)`,
-		x.ID, x.ProjectID, x.Title, x.CreatedAt, x.UpdatedAt, x.EndedAt, teamJSON(x.Team), factoryJSON(x.Factory))
+INSERT INTO sessions (id, project_id, title, created_at, updated_at, ended_at, pinned, snoozed_until, settled, team, factory) VALUES (?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?)`,
+		x.ID, x.ProjectID, x.Title, x.CreatedAt, x.UpdatedAt, x.EndedAt, boolInt(x.Pinned), x.SnoozedUntil, boolInt(x.Settled), teamJSON(x.Team), factoryJSON(x.Factory))
 	return err
 }
 
 func (s *Store) UpdateSession(ctx context.Context, x Session) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET title = ?, updated_at = ?, ended_at = NULLIF(?, 0), team = ?, factory = ? WHERE id = ?`,
-		x.Title, x.UpdatedAt, x.EndedAt, teamJSON(x.Team), factoryJSON(x.Factory), x.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET title = ?, updated_at = ?, ended_at = NULLIF(?, 0), pinned = ?, snoozed_until = ?, settled = ?, team = ?, factory = ? WHERE id = ?`,
+		x.Title, x.UpdatedAt, x.EndedAt, boolInt(x.Pinned), x.SnoozedUntil, boolInt(x.Settled), teamJSON(x.Team), factoryJSON(x.Factory), x.ID)
 	if err != nil {
 		return err
 	}

@@ -167,7 +167,10 @@ func runDaemon(args []string) error {
 	if err := reg.Reconcile(ctx); err != nil {
 		slog.Warn("initial reconcile", "err", err)
 	}
-	go reg.Watch(ctx, 2*time.Second, e.cfg.Retention())
+	go reg.Watch(ctx, 2*time.Second,
+		func() int { return set.Get().SessionsRetentionDays },
+		func() int { return set.Get().AttachmentsRetentionDays },
+	)
 	sched := cron.New(st, reg, nil)
 	go sched.Watch(ctx)
 

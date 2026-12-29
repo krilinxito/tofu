@@ -6,12 +6,14 @@
   let {
     prompt,
     busy,
+    nextCount = 0,
     onanswer,
     onautotrust,
   }: {
     prompt: Prompt
     busy: boolean
-    onanswer: (a: Answer) => void
+    nextCount?: number
+    onanswer: (a: Answer, jump?: boolean) => void
     onautotrust?: (option: number) => void
   } = $props()
 
@@ -44,17 +46,40 @@
   const body = $derived((prompt.body ?? '').split('\n'))
   const op = (l: string) => /^\s*\d+\s+([-+])/.exec(l)?.[1] ?? ''
 
-  function choose(i: number) {
+  function choose(i: number, jump = false) {
     const o = prompt.options[i]
     if (o.input) {
       writing = writing === i ? -1 : i
       text = ''
       return
     }
-    onanswer({ id: prompt.id, option: i })
+    onanswer({ id: prompt.id, option: i }, jump)
   }
-  const write = () => text.trim() && onanswer({ id: prompt.id, option: writing, text: text.trim() })
+  const write = (jump = false) => text.trim() && onanswer({ id: prompt.id, option: writing, text: text.trim() }, jump)
+
+  // Ctrl+Enter / Cmd+Enter answers the active question and jumps to the next inbox item (ADR 0039).
+  function onQuestionKey(e: KeyboardEvent) {
+    if (busy || !(e.ctrlKey || e.metaKey) || e.key !== 'Enter' || e.shiftKey || e.altKey || e.isComposing) return
+    if (writing >= 0) {
+      if (!text.trim()) return
+      e.preventDefault()
+      write(true)
+      return
+    }
+    if (prompt.submit) {
+      e.preventDefault()
+      onanswer({ id: prompt.id, submit: true }, true)
+      return
+    }
+    const firstIdx = prompt.options.findIndex((o) => !o.input && !o.check)
+    if (firstIdx >= 0) {
+      e.preventDefault()
+      choose(firstIdx, true)
+    }
+  }
 </script>
+
+<svelte:window onkeydown={onQuestionKey} />
 
 <div class="question" aria-busy={busy}>
   {#if prompt.title}<p class="ask">{prompt.title}</p>{/if}
@@ -88,6 +113,9 @@
     {/if}
     {#if prompt.submit}
       <button class="btn primary" disabled={busy} onclick={() => onanswer({ id: prompt.id, submit: true })}>{prompt.submit}</button>
+    {/if}
+    {#if nextCount > 0}
+      <span class="jump-hint muted"><kbd>Ctrl+Enter</kbd><span>next ({nextCount})</span></span>
     {/if}
   </div>
 </div>
@@ -184,7 +212,26 @@
   }
   .foot {
     display: flex;
+    align-items: center;
+    gap: 8px;
     justify-content: space-between;
     flex: none;
+  }
+  .jump-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11.5px;
+    margin-left: auto;
+    font-variant-numeric: tabular-nums;
+  }
+  .jump-hint kbd {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    background: var(--bg-side);
+    color: var(--fg-soft);
   }
 </style>

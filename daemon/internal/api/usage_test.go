@@ -79,3 +79,39 @@ func TestUsageAndBudgetEndpoints(t *testing.T) {
 		t.Fatalf("agent with a bad worktree: %d", code)
 	}
 }
+
+func TestV31TriageCatchUpAndAuditEndpoints(t *testing.T) {
+	e := newEnv(t)
+	var c created
+	if code := e.do(t, "POST", "/sessions", map[string]string{"project": "scratch", "agent": "claude", "title": "Triage API"}, &c); code != 201 {
+		t.Fatalf("create session: %d", code)
+	}
+
+	// PATCH /sessions/{s} triage fields.
+	var patched session.View
+	if code := e.do(t, "PATCH", "/sessions/"+c.Session.ID, map[string]any{
+		"pinned":        true,
+		"snoozed_until": 1999999999,
+	}, &patched); code != 200 || !patched.Pinned || patched.SnoozedUntil != 1999999999 {
+		t.Fatalf("patch triage: %d %+v", code, patched)
+	}
+	var settledView session.View
+	if code := e.do(t, "PATCH", "/sessions/"+c.Session.ID, map[string]any{"settled": true}, &settledView); code != 200 || !settledView.Settled || settledView.SnoozedUntil != 0 {
+		t.Fatalf("patch settle: %d %+v", code, settledView)
+	}
+
+	// GET /sessions/{s}/catchup.
+	var cu session.CatchUp
+	if code := e.do(t, "GET", "/sessions/"+c.Session.ID+"/catchup", nil, &cu); code != 200 || cu.SessionID != c.Session.ID || cu.Title != "Triage API" {
+		t.Fatalf("catchup: %d %+v", code, cu)
+	}
+
+	// GET /usage/audit.
+	var audit struct {
+		Days          int `json:"days"`
+		TotalSessions int `json:"total_sessions"`
+	}
+	if code := e.do(t, "GET", "/usage/audit?days=90&project=scratch", nil, &audit); code != 200 || audit.Days != 90 {
+		t.Fatalf("audit: %d %+v", code, audit)
+	}
+}

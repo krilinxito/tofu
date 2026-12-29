@@ -196,6 +196,9 @@ func (r *Registry) checkTeam(t *store.Team) error {
 // checks (names lowercased, efforts the model fixes dropped). Which agents
 // a device has is not its business: a blueprint may be used elsewhere.
 func CheckTeam(t *store.Team) error {
+	if t.MaxReviewLoops != nil && (*t.MaxReviewLoops < 0 || *t.MaxReviewLoops > 10) {
+		return fmt.Errorf("%w: max_review_loops must be between 0 (unlimited) and 10", errs.BadRequest)
+	}
 	if len(t.Members) < 2 || len(t.Members) > maxMembers {
 		return fmt.Errorf("%w: a team has an orchestrator and 1 to %d other roles", errs.BadRequest, maxMembers-1)
 	}

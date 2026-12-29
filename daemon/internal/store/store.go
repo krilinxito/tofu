@@ -255,6 +255,10 @@ ALTER TABLE crons ADD COLUMN notify_always INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE cron_runs ADD COLUMN exit_code INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE cron_runs ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE cron_runs ADD COLUMN output_tail TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sessions ADD COLUMN snoozed_until INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE sessions ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

@@ -1,9 +1,27 @@
 package api
 
-import "net/http"
+import (
+	"net/http"
+	"strconv"
+)
 
 func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	rep, err := s.Registry.Usage(r.Context(), r.URL.Query().Get("project"), "")
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rep)
+}
+
+func (s *Server) usageAudit(w http.ResponseWriter, r *http.Request) {
+	days := 30
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			days = n
+		}
+	}
+	rep, err := s.Registry.Audit(r.Context(), r.URL.Query().Get("project"), days)
 	if err != nil {
 		writeFail(w, err)
 		return

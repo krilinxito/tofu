@@ -19,6 +19,9 @@ import { Push } from './push.svelte'
 import { webPush } from './webPush.svelte'
 import { Notices } from './notices'
 import { pickUpdate } from './update'
+import { nextInboxTarget } from './inboxSidebar'
+import { RemoteRelaySupervisor } from './relay'
+import { remember } from './tabs'
 import { fromHash, toHash, type Route } from './route'
 import { hasReader, sortSessions, type DeviceSession } from './sessions'
 import type { DeviceInfo, Member, Project, Session } from './types'
@@ -72,7 +75,7 @@ class App {
     project: string
     mode?: 'solo' | 'orchestra'
     agents?: { kind: string; model?: string; effort?: string }[]
-    team?: { members: Member[]; claude_auto?: boolean; plan_first?: boolean; blueprint?: string }
+    team?: { members: Member[]; claude_auto?: boolean; plan_first?: boolean; blueprint?: string; max_review_loops?: number }
   } | null>(null)
   newSession(at: { device: string; project: string } | null = null) {
     this.newIn = at
@@ -90,6 +93,7 @@ class App {
           claude_auto: !!s.team.claude_auto,
           plan_first: !!s.team.plan_first,
           blueprint: s.team.blueprint ?? '',
+          max_review_loops: s.team.max_review_loops,
         },
       }
     } else {
@@ -163,6 +167,9 @@ class App {
   #busy = new Set<string>()
   #streams = new Map<string, EventStream>()
   #onfile = new Map<string, (path: string) => void>()
+  #relay = new RemoteRelaySupervisor()
+  #autoRemote = new Map<string, boolean>()
+  #autoRemoteLoaded = new Set<string>()
 
   start() {
     // On the phone (or a PIN-locked browser/PWA) the devices stay encrypted until unlocked.
@@ -507,7 +514,11 @@ class App {
           dev.error = ''
           dev.live = true
           dev.seenAt = Date.now()
-          if (e.type === 'snapshot') this.#endPending(dev)
+          if (e.type === 'snapshot') {
+            this.#endPending(dev)
+            this.#loadAutoRemote(dev)
+          }
+          this.#tickRelay()
         },
         down: () => {
           const dev = this.dev(url)
@@ -563,6 +574,8 @@ class App {
       d.error = ''
       d.seenAt = Date.now()
       this.#endPending(d)
+      this.#loadAutoRemote(d)
+      this.#tickRelay()
     } catch (e) {
       d.online = false
       d.error =
@@ -621,6 +634,72 @@ class App {
         this.#ending.delete(key)
       }
     }
+  }
+
+  /** Updates the cached client-side auto-remote dispatch setting for a device. */
+  setAutoRemoteDispatch(url: string, enabled: boolean) {
+    this.#autoRemote.set(url, enabled)
+    this.#autoRemoteLoaded.add(url)
+    if (enabled) this.#tickRelay()
+  }
+
+  #loadAutoRemote(d: Dev) {
+    if (this.#autoRemoteLoaded.has(d.url) || d.online === false) return
+    this.#autoRemoteLoaded.add(d.url)
+    d.api
+      .settings()
+      .then((s) => {
+        this.#autoRemote.set(d.url, !!s.teams?.auto_remote_dispatch)
+        if (s.teams?.auto_remote_dispatch) this.#tickRelay()
+      })
+      .catch(() => {
+        this.#autoRemoteLoaded.delete(d.url)
+      })
+  }
+
+  #tickRelay() {
+    if (this.locked || this.devices.length < 2) return
+    this.#relay.tick(
+      this.devices,
+      (url) => !!this.#autoRemote.get(url),
+      {
+        onDispatched: (src, dst, h) => {
+          this.refreshDev(src)
+          this.refreshDev(dst)
+          this.notify(`Auto-dispatched ${h.role} to ${dst.name}`, 'happy')
+        },
+        onCompleted: (src, dst, h) => {
+          this.refreshDev(src)
+          this.notify(`Synced ${h.role} reply from ${dst.name}`, 'happy')
+        },
+      },
+    )
+  }
+
+  /** Updates DB-synced Inbox triage state (pinned, snoozed_until, settled) for a session. */
+  async triageSession(
+    deviceUrl: string,
+    sessionId: string,
+    patch: { pinned?: boolean; snoozed_until?: number; settled?: boolean },
+  ) {
+    const d = this.dev(deviceUrl)
+    if (!d) return
+    const updated = await d.api.triageSession(sessionId, patch)
+    d.sessions = d.sessions.map((x) => (x.id === updated.id ? { ...updated, device: d.url } : x))
+    return updated
+  }
+
+  /** Jumps to the next (dir=1) or previous (dir=-1) actionable inbox item across all devices. */
+  jumpInbox(dir: 1 | -1 = 1, excludeCurrent = false, currentAgentId?: string): boolean {
+    const current =
+      this.route.name === 'session'
+        ? { device: this.route.device, session: this.route.id, agent: currentAgentId }
+        : undefined
+    const target = nextInboxTarget(this.devices, current, dir, excludeCurrent)
+    if (!target) return false
+    if (target.agent) remember(target.device, target.session, target.agent)
+    this.route = { name: 'session', device: target.device, id: target.session }
+    return true
   }
 
   async loadProjects(d: Dev, force = false) {

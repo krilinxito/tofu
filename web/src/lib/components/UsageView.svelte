@@ -2,15 +2,19 @@
   import Loading from './Loading.svelte'
   import { app, type Dev } from '../state.svelte'
   import { ago, kindLabel } from '../sessions'
-  import type { QuotaWindow, UsageReport } from '../types'
+  import type { AuditReport, QuotaWindow, UsageReport } from '../types'
   import { fill, level, parsePct, pct, poolName, resetsIn, tokenCount } from '../usage'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
 
-  // The account's windows, what each running task used of them, and what
-  // past tasks cost: for deciding how much the next ones get (DESIGN §18).
+  // The account's windows, what each running task used of them, what past
+  // tasks cost (DESIGN §18), and the 0-token Efficiency & Slop Audit (ADR 0039).
   let reports = $state<Record<string, UsageReport | string>>({})
+  let audits = $state<Record<string, AuditReport | string>>({})
+  let auditDays = $state<30 | 90 | 180>(30)
+  let auditProject = $state('')
+  let launching = $state('')
   const devs = $derived(app.devices.filter((d) => d.online !== false))
 
   async function load(d: Dev) {
@@ -20,13 +24,32 @@
       reports[d.url] = e instanceof Error ? e.message : String(e)
     }
   }
+
+  async function loadAudit(d: Dev, days: number, proj: string) {
+    try {
+      audits[d.url] = await d.api.usageAudit(days, proj)
+    } catch (e) {
+      audits[d.url] = e instanceof Error ? e.message : String(e)
+    }
+  }
+
   $effect(() => {
     const list = devs
-    for (const d of list) load(d)
+    for (const d of list) {
+      if (!d.projects) app.loadProjects(d).catch(() => {})
+      load(d)
+    }
     const t = setInterval(() => {
       if (!app.hidden) list.forEach(load)
     }, 10_000)
     return () => clearInterval(t)
+  })
+
+  $effect(() => {
+    const list = devs
+    const days = auditDays
+    const proj = auditProject
+    for (const d of list) loadAudit(d, days, proj)
   })
 
   // One row per pool: its 5-hour window and its week.
@@ -57,6 +80,85 @@
       app.notify(err instanceof Error ? err.message : String(err), 'grumpy')
     }
   }
+
+  function compactNum(n: number): string {
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+    if (n >= 1_000) return `${Math.round(n / 1_000)}k`
+    return String(n)
+  }
+
+  function pickProject(d: Dev): string {
+    if (auditProject && (d.projects ?? []).some((p) => p.id === auditProject)) return auditProject
+    const nonScratch = (d.projects ?? []).find((p) => !p.archived && p.id !== 'scratch')
+    return nonScratch?.id ?? d.projects?.[0]?.id ?? 'scratch'
+  }
+
+  function pickAgentKind(d: Dev): string {
+    const avail = (d.info?.agents ?? []).filter((k) => k !== 'shell')
+    if (avail.includes('claude')) return 'claude'
+    if (avail.includes('agy')) return 'agy'
+    return avail[0] ?? 'claude'
+  }
+
+  // Explicit opt-in 1-click prompt launchers (ADR 0039, AGENTS.md Hard Rule #1).
+  async function launchSlopAudit(d: Dev) {
+    const key = `${d.url}:slop`
+    if (launching) return
+    launching = key
+    try {
+      const proj = pickProject(d)
+      const kind = pickAgentKind(d)
+      const prompt = [
+        'Run a strict Slop Audit on this project:',
+        '1. Identify dead code, unused exports/helpers, redundant wrapper abstractions, duplicated logic, and brittle non-regression tests.',
+        '2. Remove or simplify only what is genuinely unused or redundant — preserve all observable behavior and contracts.',
+        '3. Run `.tofu/checks/` (via `tofu check`) and the project test/build suite before finishing, and report exact files cleaned.',
+      ].join('\n')
+      const { session } = await d.api.createSession({ project: proj, title: 'Slop Audit', agent: kind, task: prompt })
+      await app.refreshDev(d)
+      app.route = { name: 'session', device: d.url, id: session.id }
+    } catch (e) {
+      app.notify(e instanceof Error ? e.message : String(e), 'grumpy')
+    } finally {
+      launching = ''
+    }
+  }
+
+  async function launchChecksFromFailures(d: Dev, audit: AuditReport) {
+    const key = `${d.url}:checks`
+    if (launching) return
+    launching = key
+    try {
+      const proj = pickProject(d)
+      const kind = pickAgentKind(d)
+      const alertLines = audit.loop_hotspots
+        .flatMap((h) => [
+          `- Session "${h.title}" (${h.project}): ${h.bounces} bounces on ${h.hot_role || 'role'}, ${h.gate_failures} gate failure(s), ${h.review_caps} review cap(s)`,
+          ...(h.sample_alerts ?? []).map((al) => `  alert: ${al}`),
+        ])
+        .slice(0, 12)
+      const contextBlock = alertLines.length
+        ? `\n\nObserved audit hotspots (${audit.days}d):\n${alertLines.join('\n')}`
+        : ''
+      const prompt =
+        'Inspect recent check/diff gate failures and repeated review bounces in this project, then draft concrete deterministic verification scripts under `.tofu/checks/` (or concise `.tofu/roles/` rules) so recurring mistakes fail fast at 0 tokens before review.' +
+        contextBlock +
+        '\n\nVerify any new check script with `tofu check` before finishing.'
+      const { session } = await d.api.createSession({
+        project: proj,
+        title: 'Turn Failures into Checks',
+        agent: kind,
+        task: prompt,
+      })
+      await app.refreshDev(d)
+      app.route = { name: 'session', device: d.url, id: session.id }
+    } catch (e) {
+      app.notify(e instanceof Error ? e.message : String(e), 'grumpy')
+    } finally {
+      launching = ''
+    }
+  }
+
   const minutes = (s: number) => (s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.round((s % 3600) / 60)}m` : `${Math.max(1, Math.round(s / 60))}m`)
 </script>
 
@@ -73,6 +175,7 @@
   <div class="content">
     {#each devs as d (d.url)}
       {@const r = reports[d.url]}
+      {@const a = audits[d.url]}
       {#if devs.length > 1}<h3 class="device">{d.name}</h3>{/if}
       {#if r === undefined}
         <Loading />
@@ -91,7 +194,8 @@
                     <div class="bar"><span style:width="{Math.min(100, w.Used)}%" class:hot={w.Used >= 80}></span></div>
                     <span class="num">{Math.round(w.Used)} %</span>
                     <span class="muted small reset">
-                      {[resetsIn(w) ? `resets ${resetsIn(w)}` : '', w.at ? `reported ${ago(w.at)}` : ''].filter(Boolean).join(' · ')}
+                      {#if resetsIn(w)}resets {resetsIn(w)}{/if}
+                      {#if w.at} {ago(w.at)}{/if}
                     </span>
                   </div>
                 {/if}
@@ -105,21 +209,181 @@
         <section>
           <h3 class="label">Running now</h3>
           {#each r.running.filter((t) => t.agent.kind !== 'shell') as t (t.agent.id)}
-            {@const a = t.agent}
+            {@const ag = t.agent}
             <button class="task" onclick={() => (app.route = { name: 'session', device: d.url, id: t.session })}>
               <span class="main">
                 <span class="name">{t.title || 'Untitled'}</span>
-                <span class="muted small sub-line"><AgentIcon kind={a.kind} size={13} /> {kindLabel[a.kind] ?? a.kind} · {t.project}{a.worktree ? ` · ${a.worktree}` : ''}</span>
+                <span class="muted small sub-line">
+                  <AgentIcon kind={ag.kind} size={13} />
+                  <span>{kindLabel[ag.kind] ?? ag.kind}</span>
+                  <span>{t.project}</span>
+                  {#if ag.worktree}<span>{ag.worktree}</span>{/if}
+                </span>
               </span>
-              <span class="meter {level(a)}">
-                <span class="bar"><span style:width="{fill(a.usage.share_5h, a.budget) * 100}%"></span></span>
-                <span class="num">≈ {pct(a.usage.share_5h)}</span>
+              <span class="meter {level(ag)}">
+                <span class="bar"><span style:width="{fill(ag.usage.share_5h, ag.budget) * 100}%"></span></span>
+                <span class="num">≈ {pct(ag.usage.share_5h)}</span>
               </span>
-              <span class="muted small tokens">{tokenCount(a.usage.tokens)}</span>
+              <span class="muted small tokens">{tokenCount(ag.usage.tokens)}</span>
             </button>
           {:else}
             <div class="none"><Cat mood="thinking" size={56} /><span class="muted small">No agents working</span></div>
           {/each}
+        </section>
+
+        <section class="audit-sec">
+          <div class="audit-head">
+            <h3 class="label">Efficiency audit</h3>
+            <div class="audit-ctrls">
+              {#if (d.projects ?? []).length > 1}
+                <select class="field audit-sel" aria-label="Filter project" bind:value={auditProject}>
+                  <option value="">All projects</option>
+                  {#each (d.projects ?? []).filter((p) => !p.archived) as p (p.id)}
+                    <option value={p.id}>{p.name || p.id}</option>
+                  {/each}
+                </select>
+              {/if}
+              <div class="seg" role="tablist" aria-label="Audit window">
+                {#each [30, 90, 180] as const as days (days)}
+                  <button type="button" role="tab" aria-selected={auditDays === days} class:sel={auditDays === days} onclick={() => (auditDays = days)}>
+                    {days}d
+                  </button>
+                {/each}
+              </div>
+            </div>
+          </div>
+
+          {#if a === undefined}
+            <p class="muted small">Computing local audit…</p>
+          {:else if typeof a === 'string'}
+            <p class="error small">{a}</p>
+          {:else}
+            <div class="audit-kpis">
+              <div class="kpi">
+                <span class="muted small">Sessions</span>
+                <strong class="num">{a.total_sessions}</strong>
+              </div>
+              <div class="kpi">
+                <span class="muted small">Tokens</span>
+                <strong class="num">{compactNum(a.total_tokens)}</strong>
+              </div>
+              <div class="kpi">
+                <span class="muted small">5h share</span>
+                <strong class="num">{a.total_share_5h.toFixed(1)}%</strong>
+              </div>
+              {#if a.estimated_savings_5h > 0}
+                <div class="kpi save">
+                  <span class="muted small">Potential savings</span>
+                  <strong class="num">~{a.estimated_savings_5h.toFixed(1)}%</strong>
+                </div>
+              {/if}
+            </div>
+
+            {#if a.model_breakdown.length > 0}
+              <h4 class="subhead">Model burn</h4>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Model</th>
+                    <th>Effort</th>
+                    <th class="num">Runs</th>
+                    <th class="num">Tokens</th>
+                    <th class="num">Share</th>
+                    <th class="num">5h</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {#each a.model_breakdown as m (m.kind + ':' + m.model + ':' + (m.effort ?? ''))}
+                    <tr>
+                      <td class="name">
+                        <span class="sub-line"><AgentIcon kind={m.kind} size={12} /> {m.model}</span>
+                      </td>
+                      <td class="muted small">{m.effort || 'default'}</td>
+                      <td class="num">{m.agents}</td>
+                      <td class="num muted small">{compactNum(m.total_tokens)}</td>
+                      <td class="num muted small">{m.token_share_pct.toFixed(1)}%</td>
+                      <td class="num">{m.share_5h.toFixed(1)}%</td>
+                    </tr>
+                  {/each}
+                </tbody>
+              </table>
+            {:else}
+              <p class="muted small">No recorded token usage in the last {a.days} days.</p>
+            {/if}
+
+            {#if a.over_provisioned.length > 0}
+              <h4 class="subhead">Over-provisioned runs</h4>
+              <div class="audit-list">
+                {#each a.over_provisioned as hit (hit.agent)}
+                  <button
+                    type="button"
+                    class="audit-row"
+                    onclick={() => (app.route = { name: 'session', device: d.url, id: hit.session })}
+                  >
+                    <span class="ar-main">
+                      <span class="name">{hit.title}</span>
+                      <span class="muted small">{hit.project} {hit.model}{hit.effort ? ` ${hit.effort}` : ''}</span>
+                    </span>
+                    <span class="muted small num">{compactNum(hit.output_tokens)} out</span>
+                    <span class="small ar-suggest">Try {hit.suggested_target}</span>
+                  </button>
+                {/each}
+              </div>
+            {/if}
+
+            {#if a.loop_hotspots.length > 0}
+              <h4 class="subhead">Loop and retry hotspots</h4>
+              <div class="audit-list">
+                {#each a.loop_hotspots as hs (hs.session)}
+                  <button
+                    type="button"
+                    class="audit-row"
+                    onclick={() => (app.route = { name: 'session', device: d.url, id: hs.session })}
+                  >
+                    <span class="ar-main">
+                      <span class="name">{hs.title}</span>
+                      <span class="muted small">{hs.project} {hs.hot_role ? `${hs.hot_role} ×${hs.bounces}` : `${hs.handoffs} handoffs`}</span>
+                    </span>
+                    {#if hs.gate_failures > 0}
+                      <span class="small warn-txt">{hs.gate_failures} gate fail</span>
+                    {/if}
+                    {#if hs.review_caps > 0}
+                      <span class="small warn-txt">{hs.review_caps} review cap</span>
+                    {/if}
+                  </button>
+                {/each}
+              </div>
+            {/if}
+
+            {#if a.recommendations.length > 0}
+              <ul class="recs">
+                {#each a.recommendations as rec, i (i)}
+                  <li class="muted small">{rec}</li>
+                {/each}
+              </ul>
+            {/if}
+
+            <div class="audit-actions">
+              <button
+                type="button"
+                class="btn"
+                disabled={!!launching}
+                onclick={() => launchSlopAudit(d)}
+              >
+                <Icon name="eraser" size={14} />
+                {launching === `${d.url}:slop` ? 'Starting…' : `Run Slop Audit (${pickProject(d)})`}
+              </button>
+              <button
+                type="button"
+                class="btn"
+                disabled={!!launching}
+                onclick={() => launchChecksFromFailures(d, a)}
+              >
+                <Icon name="list-checks" size={14} />
+                {launching === `${d.url}:checks` ? 'Starting…' : 'Turn Failures into Checks'}
+              </button>
+            </div>
+          {/if}
         </section>
 
         {#if r.past.length}
@@ -130,10 +394,10 @@
               <tbody>
                 {#each r.past as p (p.agent)}
                   <tr>
-                    <td class="name">{p.task || 'Untitled'}<span class="muted small"> · {p.project}</span></td>
+                    <td class="name">{p.task || 'Untitled'}<span class="muted small"> {p.project}</span></td>
                     <td class="num">≈ {pct(p.share_5h)}</td>
-                    <td class="muted small">{tokenCount(p.tokens)}</td>
-                    <td class="muted small">{minutes(p.ended_at - p.started_at)}{p.subagents ? ` · ${p.subagents} sub` : ''}</td>
+                    <td class="muted small num">{tokenCount(p.tokens)}</td>
+                    <td class="muted small num">{minutes(p.ended_at - p.started_at)}{p.subagents ? ` ${p.subagents} sub` : ''}</td>
                     <td class="muted small">{p.stopped ? 'stopped' : ago(p.ended_at)}</td>
                   </tr>
                 {/each}
@@ -201,12 +465,106 @@
     margin: 0 0 10px;
     font-weight: 500;
   }
+  h4.subhead {
+    margin: 14px 0 6px;
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--fg-soft);
+  }
   .small {
     font-size: 12px;
   }
   .hint {
     margin: -4px 0 10px;
     line-height: 1.45;
+  }
+  .audit-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .audit-head h3.label {
+    margin: 0;
+  }
+  .audit-ctrls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .audit-sel {
+    height: 30px;
+    width: auto;
+  }
+  .audit-kpis {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+    padding: 8px 0 10px;
+    border-bottom: 1px solid var(--line);
+  }
+  .kpi {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .kpi strong {
+    font-size: 16px;
+    text-align: left;
+  }
+  .kpi.save strong {
+    color: var(--green);
+  }
+  .audit-list {
+    display: flex;
+    flex-direction: column;
+  }
+  .audit-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 7px 8px;
+    margin: 0 -8px;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    border-radius: 6px;
+    background: none;
+    text-align: left;
+    color: var(--fg);
+  }
+  .audit-row:hover {
+    background: var(--bg-hover);
+  }
+  .ar-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .ar-suggest {
+    color: var(--fg-soft);
+    white-space: nowrap;
+  }
+  .warn-txt {
+    color: var(--amber);
+    font-weight: 650;
+    white-space: nowrap;
+  }
+  .recs {
+    margin: 12px 0 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .audit-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 14px;
   }
   .pool {
     padding: 6px 0;
@@ -216,7 +574,7 @@
   }
   .win {
     display: grid;
-    grid-template-columns: 60px 1fr 44px 120px;
+    grid-template-columns: 60px 1fr 44px 140px;
     align-items: center;
     gap: 10px;
     margin-top: 6px;
@@ -253,7 +611,7 @@
     padding: 8px 10px;
     margin: 0 -10px;
     border: 0;
-    border-radius: 12px;
+    border-radius: 10px;
     background: none;
     text-align: left;
     color: var(--fg);
@@ -276,7 +634,7 @@
   .sub-line {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
   }
   .meter {
     display: flex;
@@ -307,7 +665,15 @@
   table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 13.5px;
+    font-size: 13px;
+  }
+  th {
+    padding: 4px 8px 6px 0;
+    border-bottom: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 11.5px;
+    font-weight: 600;
+    text-align: left;
   }
   td {
     padding: 6px 8px 6px 0;
@@ -315,7 +681,7 @@
     white-space: nowrap;
   }
   td.name {
-    max-width: 260px;
+    max-width: 240px;
     white-space: nowrap;
     font-weight: 600;
   }

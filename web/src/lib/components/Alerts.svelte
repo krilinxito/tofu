@@ -62,6 +62,7 @@
     s = x
     server = x.notify.url
     topic = x.notify.topic
+    if (dev) app.setAutoRemoteDispatch(dev.url, !!x.teams?.auto_remote_dispatch)
   }
 
   $effect(() => {
@@ -273,6 +274,54 @@
       >
         When off, a solo agent calling <code>tofu team start</code> asks for your approval before activating a saved blueprint. Tasks for Claude roles still ask for approval.
       </Switch>
+      <div class="sw-gap"></div>
+      <Switch
+        on={!!s.teams?.auto_remote_dispatch}
+        label="Auto-dispatch remote team tasks over Tailscale"
+        {busy}
+        onchange={(auto_remote_dispatch) => change({ teams: { auto_remote_dispatch } })}
+      >
+        When on, remote handoffs targeting an online paired device start and sync their replies back automatically while this app is open. Device tokens remain strictly on your client.
+      </Switch>
+
+      <div class="retention-block">
+        <div class="ret-row">
+          <div class="ret-info">
+            <div class="ret-title">Session history retention</div>
+            <div class="muted small">Ended sessions kept in SQLite for search and efficiency audits.</div>
+          </div>
+          <select
+            class="field ret-sel"
+            disabled={busy}
+            value={String(s.sessions_retention_days ?? 180)}
+            onchange={(e) => change({ sessions_retention_days: Number(e.currentTarget.value) })}
+          >
+            <option value="30">30 days</option>
+            <option value="90">90 days</option>
+            <option value="180">180 days (default)</option>
+            <option value="365">365 days</option>
+            <option value="0">Forever</option>
+          </select>
+        </div>
+        <div class="ret-row">
+          <div class="ret-info">
+            <div class="ret-title">Attachments retention</div>
+            <div class="muted small">Uploads in <code>.tofu/attachments/</code> pruned separately from chat history.</div>
+          </div>
+          <select
+            class="field ret-sel"
+            disabled={busy}
+            value={String(s.attachments_retention_days ?? 30)}
+            onchange={(e) => change({ attachments_retention_days: Number(e.currentTarget.value) })}
+          >
+            <option value="7">7 days</option>
+            <option value="14">14 days</option>
+            <option value="30">30 days (default)</option>
+            <option value="90">90 days</option>
+            <option value="0">Forever</option>
+          </select>
+        </div>
+      </div>
 
       <div class="mcp-card">
         <div class="mcp-head">
@@ -309,6 +358,34 @@
   }
   .sw-gap {
     height: 12px;
+  }
+  .retention-block {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .ret-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .ret-info {
+    min-width: 0;
+  }
+  .ret-title {
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--fg);
+  }
+  .ret-sel {
+    width: auto;
+    min-width: 152px;
+    height: 32px;
+    flex: none;
   }
   .mcp-card {
     margin-top: 16px;

@@ -46,6 +46,7 @@
     claudeAuto = $bindable(false),
     planFirst = $bindable(false),
     blueprint = $bindable(''),
+    maxReviewLoops = $bindable<number | undefined>(undefined),
     renames = $bindable<Record<string, string>>({}),
   }: {
     dev: Dev
@@ -58,6 +59,7 @@
     claudeAuto: boolean
     planFirst?: boolean
     blueprint?: string
+    maxReviewLoops?: number
     renames?: Record<string, string>
   } = $props()
 
@@ -169,14 +171,16 @@
     }
   }
 
-  function useTeam(id: string, ms: Member[], plan = false, name = '') {
+  function useTeam(id: string, ms: Member[], plan = false, name = '', loops?: number) {
     picked = id
     commit(placed(ms) ? ms.map((m) => ({ ...m })) : tidy(ms))
     planFirst = plan
     blueprint = name
+    maxReviewLoops = loops
     selected = ORCHESTRATOR
   }
-  const useBlueprint = (prefix: string, b: Blueprint) => useTeam(`${prefix}:${b.id}`, b.team.members, !!b.team.plan_first, b.name)
+  const useBlueprint = (prefix: string, b: Blueprint) =>
+    useTeam(`${prefix}:${b.id}`, b.team.members, !!b.team.plan_first, b.name, b.team.max_review_loops)
 
   function update(role: string, change: Partial<Member>) {
     members = members.map((m) => (m.role === role ? { ...m, ...change } : m))
@@ -323,7 +327,7 @@
     }
   }
 
-  const arch = () => architecture({ members, plan_first: planFirst })
+  const arch = () => architecture({ members, plan_first: planFirst, max_review_loops: maxReviewLoops })
 
   const saveAs = () =>
     act(async () => {
@@ -798,6 +802,32 @@
     </label>
   {/if}
 
+  <div class="loop-cap">
+    <label>
+      <span class="label">Review loop cap</span>
+      <select
+        class="field"
+        value={maxReviewLoops === undefined ? 'default' : String(maxReviewLoops)}
+        onchange={(e) => {
+          const v = e.currentTarget.value
+          maxReviewLoops = v === 'default' ? undefined : Number(v)
+        }}
+      >
+        <option value="default">Default (3 rounds)</option>
+        <option value="1">1 round</option>
+        <option value="2">2 rounds</option>
+        <option value="3">3 rounds</option>
+        <option value="4">4 rounds</option>
+        <option value="5">5 rounds</option>
+        <option value="6">6 rounds</option>
+        <option value="8">8 rounds</option>
+        <option value="10">10 rounds</option>
+        <option value="0">Unlimited</option>
+      </select>
+    </label>
+    <span class="muted small">Holds round N+1 for your approval when automated review/bounce rounds hit the cap.</span>
+  </div>
+
   {#if claudeBelow}
     <div class="auto">
       <span class="label">Tasks for Claude agents</span>
@@ -837,6 +867,23 @@
     display: flex;
     flex-direction: column;
     gap: 10px;
+  }
+  .loop-cap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+  }
+  .loop-cap label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .loop-cap select {
+    width: auto;
+    height: 30px;
   }
   .from {
     display: flex;
