@@ -162,7 +162,7 @@
   const shortTok = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}k` : `${n}`)
 
   // Team-wide spend X-ray across all agents of this session.
-  const teamSpend = $derived.by(() => {
+  const teamSpendParts = $derived.by(() => {
     let claudePct = 0
     let agyPct = 0
     let tokens = 0
@@ -175,7 +175,7 @@
     if (claudePct >= 0.5) parts.push(`Claude ${Math.round(claudePct)}%`)
     if (agyPct >= 0.5) parts.push(`Gemini ${Math.round(agyPct)}%`)
     if (tokens > 0) parts.push(`${shortTok(tokens)} tok`)
-    return parts.join(' · ')
+    return parts
   })
 
   // Quick Role Editor drawer opened via pencil button or right-click on any cat in Cat Lounge (ADR 0036).
@@ -495,11 +495,14 @@
       <span>Team</span>
       {#if team.temporary}<span class="temp-pill">Temporary</span>{/if}
       {#if paused}<span class="pause-pill">Paused</span>{/if}
-      <span class="muted">
-        {live.length} running{handoffs.length ? ` · ${handoffs.filter((h) => h.state === 'done').length}/${handoffs.length} done` : ''}
-      </span>
-      {#if teamSpend}
-        <span class="spend mono" title="Total spend across all agents in this team session">{teamSpend}</span>
+      <span class="muted">{live.length} running</span>
+      {#if handoffs.length}
+        <span class="muted">{handoffs.filter((h) => h.state === 'done').length}/{handoffs.length} done</span>
+      {/if}
+      {#if teamSpendParts.length}
+        <span class="spend mono" title="Total spend across all agents in this team session">
+          {#each teamSpendParts as part (part)}<span>{part}</span>{/each}
+        </span>
       {/if}
       {#if live.some((a) => a.state === 'needs_input')}<span class="ask">asks you</span>{/if}
     </button>
@@ -1064,13 +1067,13 @@
     white-space: nowrap;
   }
   .spend {
-    padding: 1px 7px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    background: var(--bg-side);
-    color: var(--fg-soft);
-    font-size: 10.5px;
-    font-weight: 650;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     white-space: nowrap;
   }
   .edit-btn {
@@ -1181,13 +1184,9 @@
     opacity: 0.65;
   }
   .temp-pill {
-    padding: 1px 6px;
-    border: 1px solid var(--line);
-    border-radius: 3px;
-    background: var(--bg-raise);
-    color: var(--fg-soft);
-    font-size: 10.5px;
-    font-weight: 700;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
   }
   .board {
     margin: 6px 12px 8px;
@@ -1282,27 +1281,27 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
+    gap: 4px 10px;
     padding: 0 6px 4px 76px;
   }
   .fchip {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 1px 7px;
-    border: 1px solid var(--line);
-    border-radius: 4px;
-    background: var(--bg-raise);
-    color: var(--fg-soft);
-    font-size: 10.5px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted);
+    font-size: 11px;
     max-width: 240px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
   .fchip:hover {
-    border-color: var(--ink);
     color: var(--fg);
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
   .st.gate-flag {
     border: 1px solid color-mix(in srgb, var(--amber) 48%, var(--line));

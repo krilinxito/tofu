@@ -89,18 +89,6 @@
     return () => c.stop()
   })
 
-  // A chat that loads fast shows no cat at all (.wait waits before it
-  // appears), and when it has loaded the messages fade in instead of
-  // replacing the cat at once.
-  let wasLoading = true
-  $effect(() => {
-    const loading = conv.status === 'loading'
-    if (wasLoading && !loading && conv.status !== 'failed' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      content?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' })
-    }
-    wasLoading = loading
-  })
-
   // --- the column beside the chat, where there's room for one ---
 
   let width = $state(0)
@@ -953,7 +941,6 @@
             {#if matchedAgents.length}
               <div class="pal-head">
                 <strong>Agents &amp; Roles</strong>
-                <span class="muted small">@route or spawn</span>
               </div>
               {#each matchedAgents as am, i (am.handle)}
                 <button
@@ -972,7 +959,6 @@
             {#if mentionFiles.length}
               <div class="pal-head">
                 <strong>Project files</strong>
-                <span class="muted small">@mention</span>
               </div>
               {#each mentionFiles as fp, j (fp)}
                 {@const idx = matchedAgents.length + j}
@@ -994,7 +980,6 @@
           <div class="palette surface scroll" role="menu" aria-label="CLI commands">
             <div class="pal-head">
               <strong>{name} commands</strong>
-              <span class="muted small">Typed into the agent CLI</span>
             </div>
             {#each ['skills', 'context', 'mode', 'workflow', 'tools', 'keys'] as const as g (g)}
               {@const groupCmds = allCommands.filter((c) => c.group === g)}
@@ -1019,7 +1004,7 @@
           <div class="queue-tray" aria-label="Queued messages">
             <div class="queue-head">
               <span class="label">
-                {queuePaused ? `Queue paused (${queued.length})` : `Queued (${queued.length}) · sends when idle`}
+                {queuePaused ? `Queue paused (${queued.length})` : `Queued (${queued.length})`}
               </span>
               {#if queuePaused}
                 <button type="button" class="q-clear" onclick={() => messageQueue.resume(agent.id)}>Retry</button>
@@ -1044,7 +1029,7 @@
             {/each}
           </div>
         {/if}
-        <form class="composer" class:has-imgs={attached.length > 0} onsubmit={(e) => (e.preventDefault(), send())}>
+        <form class="composer" onsubmit={(e) => (e.preventDefault(), send())}>
           {#if attached.length}
             <div class="thumbs">
               {#each attached as att (att.id)}
@@ -1109,10 +1094,10 @@
               bind:value={text}
               rows="1"
               placeholder={agent.stopped
-                ? 'Raise its budget to send it more'
+                ? 'Raise budget to continue'
                 : agent.state === 'working'
-                  ? `Queue next message for ${name}…`
-                  : `Message ${name} (/ commands, @ files, Alt+↑ edit)`}
+                  ? `Queue for ${name}…`
+                  : `Message ${name}…`}
               disabled={agent.stopped || uploading}
               oninput={syncCursor}
               onclick={syncCursor}
@@ -1291,15 +1276,12 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 2px 7px;
-    border: 1px solid var(--line);
-    border-bottom: 2px solid var(--line-strong);
-    border-radius: 4px;
-    background: var(--bg-side);
+    padding: 2px 0;
+    border: 0;
+    background: none;
     color: var(--muted);
-    font-size: 11px;
-    font-weight: 700;
-    letter-spacing: 0.01em;
+    font-size: 11.5px;
+    font-weight: 600;
     cursor: pointer;
     user-select: none;
   }
@@ -1308,7 +1290,6 @@
   }
   .sys-badge:hover {
     color: var(--fg);
-    border-color: var(--ink);
   }
   .sys-fold[open] .sys-badge :global(svg) {
     transform: rotate(90deg);
@@ -1331,8 +1312,8 @@
   }
   .user {
     max-width: 100%;
-    padding: 9px 15px;
-    border-radius: 18px 18px 5px 18px;
+    padding: 9px 14px;
+    border-radius: 12px 12px 4px 12px;
     background: var(--bg-active);
     overflow-wrap: anywhere;
   }
@@ -1389,7 +1370,7 @@
     z-index: 15;
     max-height: 290px;
     padding: 6px;
-    border-radius: 16px;
+    border-radius: 10px;
     display: flex;
     flex-direction: column;
     gap: 1px;
@@ -1402,9 +1383,6 @@
     padding: 4px 10px 6px;
     font-size: 12.5px;
   }
-  .pal-head .small {
-    font-size: 11px;
-  }
   .pal-group {
     padding: 6px 10px 2px;
     font-size: 10.5px;
@@ -1416,7 +1394,7 @@
     width: 100%;
     padding: 6px 10px;
     border: 0;
-    border-radius: 9px;
+    border-radius: 6px;
     background: none;
     color: var(--fg);
     font-size: 13px;
@@ -1502,13 +1480,9 @@
   }
   .tok {
     flex: none;
-    padding: 1px 6px;
-    border-radius: 4px;
-    border: 1px solid var(--line);
-    background: var(--bg-raise);
-    color: var(--fg-soft);
+    color: var(--muted);
     font-size: 11.5px;
-    font-weight: 650;
+    font-weight: 600;
     font-variant-numeric: tabular-nums;
   }
   .silent {
@@ -1558,12 +1532,9 @@
     gap: 6px;
     padding: 5px;
     border: var(--stroke) solid var(--line);
-    border-radius: 23px;
+    border-radius: 10px;
     background: var(--bg-raise);
     transition: border-color 0.12s;
-  }
-  .composer.has-imgs {
-    border-radius: 18px;
   }
   .reader.dragging .composer {
     border-color: var(--blue);
@@ -1579,7 +1550,7 @@
     position: relative;
     width: 56px;
     height: 56px;
-    border-radius: 10px;
+    border-radius: 7px;
     border: 1px solid var(--line);
     overflow: hidden;
     background: var(--bg-side);
@@ -1612,7 +1583,7 @@
     max-width: 240px;
     height: 34px;
     padding: 0 6px 0 10px;
-    border-radius: 10px;
+    border-radius: 7px;
     border: 1px solid var(--line);
     background: var(--bg-side);
     color: var(--fg);
@@ -1658,7 +1629,7 @@
     height: 33px;
     padding: 0;
     border: 0;
-    border-radius: 50%;
+    border-radius: 7px;
     background: none;
     color: var(--muted);
   }
@@ -1698,7 +1669,7 @@
     height: 33px;
     padding: 0;
     border: 0;
-    border-radius: 50%;
+    border-radius: 7px;
     background: var(--ink);
     color: var(--bg);
   }
@@ -1719,11 +1690,11 @@
   .queue-tray {
     display: flex;
     flex-direction: column;
-    gap: 4px;
-    margin-bottom: 6px;
-    padding: 7px 10px;
-    border-radius: 14px;
-    border: 1px dashed var(--line);
+    gap: 2px;
+    margin-bottom: 4px;
+    padding: 6px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--line);
     background: var(--bg-side);
   }
   .queue-head {
@@ -1731,6 +1702,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 8px;
+    padding-bottom: 2px;
   }
   .queue-head .label {
     font-size: 11px;
@@ -1752,10 +1724,10 @@
     display: flex;
     align-items: center;
     gap: 4px;
-    padding: 4px 6px 4px 8px;
-    border-radius: 8px;
-    background: var(--bg-raise);
-    border: 1px solid var(--line);
+    padding: 4px 0;
+  }
+  .q-item + .q-item {
+    border-top: 1px solid var(--line);
   }
   .q-text {
     flex: 1;
@@ -1794,23 +1766,22 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 5px;
+    gap: 6px 10px;
     margin-top: -6px;
     padding-left: 4px;
     color: var(--muted);
   }
   .tf-chip {
-    height: 22px;
-    padding: 0 7px;
-    border-radius: 6px;
-    border: 1px solid var(--line);
-    background: var(--bg-side);
-    color: var(--fg-soft);
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--muted);
     font-size: 11.5px;
     cursor: pointer;
   }
   .tf-chip:hover {
-    border-color: var(--ink);
     color: var(--fg);
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
 </style>

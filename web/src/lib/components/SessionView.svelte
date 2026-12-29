@@ -873,11 +873,11 @@
         {:else}
           <button class="name title" onclick={startEdit} title="Rename">{sessionTitle(s)}</button>
         {/if}
-        <span class="sub muted"
-          >{s.project}{app.devices.length > 1 || app.narrow ? ` · ${dev.name}` : ''}{app.narrow && current && modelText(current)
-            ? ` · ${modelText(current)}`
-            : ''}</span
-        >
+        <span class="sub muted">
+          <span>{s.project}</span>
+          {#if app.devices.length > 1 || app.narrow}<span>{dev.name}</span>{/if}
+          {#if app.narrow && current && modelText(current)}<span>{modelText(current)}</span>{/if}
+        </span>
       </div>
       <span class="grow"></span>
       {#if !ended}
@@ -994,16 +994,23 @@
       <div class="factory-banner" role="status">
         <span class="fb-badge"><Icon name="moon" size={13} />{factoryStats.working ? 'Factory running' : 'Morning Report'}</span>
         {#if factoryStats.total > 0}
-          <span class="fb-stat">Tasks: <strong>{factoryStats.done}</strong> done · {factoryStats.doing} doing · {factoryStats.todo} todo{#if factoryStats.blocked > 0} · <span class="fb-blk">{factoryStats.blocked} blocked</span>{/if}</span>
+          <span class="fb-stat fb-counts">
+            <span><strong>{factoryStats.done}</strong> done</span>
+            <span>{factoryStats.doing} doing</span>
+            <span>{factoryStats.todo} todo</span>
+            {#if factoryStats.blocked > 0}<span class="fb-blk">{factoryStats.blocked} blocked</span>{/if}
+          </span>
         {/if}
         {#if s.factory.verify_cmd}
           <span class="fb-stat mono small">Gate: {s.factory.verify_cmd}</span>
         {/if}
-        <span class="fb-stat small muted">5h spend ≈ {pct(factoryStats.share5h)}</span>
+        <span class="fb-stat small muted">5h ≈ {pct(factoryStats.share5h)}</span>
         {#if s.factory.quiet_night}<span class="fb-stat small muted">Quiet night</span>{/if}
         {#each factoryFailover.paused as p (p.agent.id)}
           <span class="fb-pill paused" title="Paused at 5h Sleep Safe cap; other providers keep advancing independent tasks">
-            Paused: {p.label}{p.resets ? ` · resets ${p.resets}` : ''}{factoryFailover.otherActive ? ' · others continuing' : ''}
+            <span>Paused: {p.label}</span>
+            {#if p.resets}<span>resets {p.resets}</span>{/if}
+            {#if factoryFailover.otherActive}<span>others continuing</span>{/if}
           </span>
         {/each}
         {#each factoryFailover.readyToResume as r (r.agent.id)}
@@ -1036,7 +1043,7 @@
             title="This agent started in interactive mode — relay it into Turbo (Full Auto) keeping its context"
             onclick={() => relayIntoTurbo(ia)}
           >
-            <Icon name="refresh-cw" size={12} />Turbo · {names[ia.id] ?? kindLabel[ia.kind] ?? ia.kind}
+            <Icon name="refresh-cw" size={12} />Turbo {names[ia.id] ?? kindLabel[ia.kind] ?? ia.kind}
           </button>
         {/each}
         <span class="grow"></span>
@@ -1249,7 +1256,7 @@
                           disabled={relayingId === a.id || dev.online === false}
                           onclick={() => relayAgentNow(a)}
                         >
-                          <Icon name="refresh-cw" size={13} />{relayingId === a.id ? 'Relaying…' : `Relay → ${relayLabelFor(nextFb)}`}
+                          <Icon name="refresh-cw" size={13} />{relayingId === a.id ? 'Relaying…' : `Relay to ${relayLabelFor(nextFb)}`}
                         </button>
                       {:else if a.kind !== 'shell'}
                         <button
@@ -1274,7 +1281,7 @@
                           disabled={relayingId === a.id || dev.online === false}
                           onclick={() => relayAgentNow(a)}
                         >
-                          <Icon name="refresh-cw" size={13} />{relayingId === a.id ? 'Relaying…' : `Relay → ${relayLabelFor(nextFb)}`}
+                          <Icon name="refresh-cw" size={13} />{relayingId === a.id ? 'Relaying…' : `Relay to ${relayLabelFor(nextFb)}`}
                         </button>
                       {/if}
                       <button
@@ -1289,11 +1296,11 @@
                 {:else if !ended && hasReader(a.kind) && !dismissedRot[a.id] && contextRatio(a) >= 0.6}
                   {@const ctxPct = Math.round(contextRatio(a) * 100)}
                   <div class="rot-guard" class:high={ctxPct >= 80} role="status">
-                    <span class="rot-hanko mono">Context {ctxPct}%</span>
+                    <strong class="rot-pct mono">Context {ctxPct}%</strong>
                     <span class="rot-msg">
                       {ctxPct >= 80
-                        ? 'Context is nearly full — quality drops fast. Upsert key decisions to memory and /clear now.'
-                        : 'Context past 60% — consider saving key decisions to tofu mem and clearing before starting a new subtask.'}
+                        ? 'Nearly full — save decisions and /clear.'
+                        : 'Save key decisions and /clear before the next task.'}
                     </span>
                     <div class="rot-actions">
                       <button class="btn outline rot-btn" disabled={dev.online === false} onclick={() => saveMemoryAndClear(a)}>
@@ -1668,8 +1675,15 @@
     border-bottom: var(--stroke) solid var(--ink);
   }
   .sub {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 10px;
     font-size: 12.5px;
     white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .sub > span {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1773,7 +1787,7 @@
   .tab.split {
     background: var(--bg);
     color: var(--fg);
-    box-shadow: inset 0 0 0 1.5px var(--blue);
+    box-shadow: inset 0 -2px 0 var(--blue);
   }
   .factory-banner {
     display: flex;
@@ -1796,6 +1810,7 @@
   .fb-pill.paused {
     display: inline-flex;
     align-items: center;
+    gap: 8px;
     padding: 2px 8px;
     border-radius: 3px;
     border: 1px solid color-mix(in srgb, var(--amber) 48%, var(--line));
@@ -1804,6 +1819,12 @@
     color: var(--amber);
     font-size: 11.5px;
     font-weight: 700;
+  }
+  .fb-counts {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    font-variant-numeric: tabular-nums;
   }
   .fb-resume {
     height: 26px;
@@ -1850,12 +1871,8 @@
     height: 24px;
   }
   .model {
-    padding: 2px 7px;
-    border-radius: 5px;
-    border: 1px solid var(--line);
-    background: var(--bg-side);
-    color: var(--fg-soft);
-    font-weight: 650;
+    color: var(--muted);
+    font-weight: 600;
     white-space: nowrap;
   }
   .tree {
@@ -1910,34 +1927,25 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 8px 10px;
-    padding: 6px 12px;
+    padding: 6px 14px;
     font-size: 12.5px;
     color: var(--fg);
     background: color-mix(in srgb, var(--amber) 7%, var(--bg-side));
-    border-bottom: 2px solid color-mix(in srgb, var(--amber) 65%, var(--line));
+    border-bottom: 1px solid color-mix(in srgb, var(--amber) 40%, var(--line));
     flex: none;
   }
   .rot-guard.high {
     background: color-mix(in srgb, var(--red) 9%, var(--bg-side));
-    border-bottom-color: color-mix(in srgb, var(--red) 72%, var(--line));
+    border-bottom-color: color-mix(in srgb, var(--red) 45%, var(--line));
   }
-  .rot-hanko {
-    font-size: 10.5px;
-    font-weight: 800;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    padding: 1px 6px;
-    border-radius: 3px;
-    border: 1px solid color-mix(in srgb, var(--amber) 48%, var(--line));
-    border-bottom: 2px solid var(--amber);
-    background: color-mix(in srgb, var(--amber) 10%, var(--bg-raise));
+  .rot-pct {
+    font-size: 12px;
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
     color: var(--amber);
     flex: none;
   }
-  .rot-guard.high .rot-hanko {
-    border-color: color-mix(in srgb, var(--red) 50%, var(--line));
-    border-bottom-color: var(--red);
-    background: color-mix(in srgb, var(--red) 10%, var(--bg-raise));
+  .rot-guard.high .rot-pct {
     color: var(--red);
   }
   .rot-msg {
@@ -1996,7 +2004,7 @@
   .tab.active {
     background: var(--bg);
     color: var(--fg);
-    box-shadow: inset 0 0 0 var(--stroke) var(--ink);
+    box-shadow: inset 0 -2px 0 var(--ink);
   }
   /* An agent waiting for you stands out even when it isn't shown. */
   .tab.needs {
@@ -2004,7 +2012,7 @@
     color: var(--fg);
   }
   .tab.needs.active {
-    box-shadow: inset 0 0 0 var(--stroke) var(--amber);
+    box-shadow: inset 0 -2px 0 var(--amber);
   }
   .tab > button[role='tab'] {
     display: flex;
@@ -2014,7 +2022,7 @@
     height: 100%;
     padding: 0 10px;
     border: 0;
-    border-radius: 10px;
+    border-radius: 6px;
     background: none;
     color: inherit;
     font-size: 13px;
@@ -2136,26 +2144,27 @@
     gap: 5px;
     height: 28px;
     padding: 0 9px;
-    border-radius: 4px;
-    border: 1px solid color-mix(in srgb, var(--amber) 48%, var(--line));
-    border-bottom: 2px solid var(--amber);
-    background: color-mix(in srgb, var(--amber) 9%, var(--bg-raise));
-    color: var(--fg);
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: none;
+    color: var(--fg-soft);
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
     cursor: pointer;
     flex: none;
-    transition: background 120ms ease, border-color 120ms ease;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
   }
   .mode-tab:hover {
     background: var(--bg-hover);
-    border-color: var(--ink);
+    border-color: var(--line-strong);
+    color: var(--fg);
   }
   .mode-tab.factory {
     border-color: color-mix(in srgb, var(--blue) 52%, var(--line));
-    border-bottom-color: var(--blue);
+    border-bottom: 2px solid var(--blue);
     background: color-mix(in srgb, var(--blue) 12%, var(--bg-raise));
     color: var(--fg);
+    font-weight: 700;
   }
   .mode-backdrop {
     position: fixed;
