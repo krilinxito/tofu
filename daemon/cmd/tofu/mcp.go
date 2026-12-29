@@ -172,6 +172,28 @@ var mcpTools = []map[string]any{
 			},
 		},
 	},
+	{
+		"name":        "team_role",
+		"description": "List, read, save, or delete .tofu/roles/*.md roles.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"slug":         map[string]any{"type": "string"},
+				"kind":         map[string]any{"type": "string"},
+				"model":        map[string]any{"type": "string"},
+				"effort":       map[string]any{"type": "string"},
+				"mode":         map[string]any{"type": "string"},
+				"owns":         map[string]any{"type": "string"},
+				"skills":       map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"worktree":     map[string]any{"type": "boolean"},
+				"fresh":        map[string]any{"type": "boolean"},
+				"native_agent": map[string]any{"type": "boolean"},
+				"note":         map[string]any{"type": "string"},
+				"body":         map[string]any{"type": "string"},
+				"delete":       map[string]any{"type": "boolean"},
+			},
+		},
+	},
 }
 
 func runMCP(args []string) error {
@@ -577,6 +599,114 @@ func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) 
 			return err.Error(), true
 		}
 		return fmt.Sprintf("%s: pinned by %s", n.ID, n.By), false
+
+	case "team_role":
+		var p struct {
+			Slug        string   `json:"slug"`
+			Kind        string   `json:"kind"`
+			Model       string   `json:"model"`
+			Effort      string   `json:"effort"`
+			Mode        string   `json:"mode"`
+			Owns        string   `json:"owns"`
+			Skills      []string `json:"skills"`
+			Worktree    bool     `json:"worktree"`
+			Fresh       bool     `json:"fresh"`
+			NativeAgent bool     `json:"native_agent"`
+			Note        string   `json:"note"`
+			Body        string   `json:"body"`
+			Delete      bool     `json:"delete"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return err.Error(), true
+		}
+		slug := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(p.Slug)), "@")
+		if slug == "" {
+			var res struct {
+				Roles []board.RoleFile `json:"roles"`
+			}
+			if err := t.do("GET", "/internal/roles", nil, &res); err != nil {
+				return err.Error(), true
+			}
+			if len(res.Roles) == 0 {
+				return "No roles in .tofu/roles/.", false
+			}
+			var b strings.Builder
+			for _, rf := range res.Roles {
+				var meta []string
+				if rf.Kind != "" {
+					meta = append(meta, rf.Kind)
+				}
+				if rf.Model != "" {
+					meta = append(meta, rf.Model)
+				}
+				if rf.Effort != "" {
+					meta = append(meta, rf.Effort)
+				}
+				if rf.Mode != "" {
+					meta = append(meta, rf.Mode)
+				}
+				fmt.Fprintf(&b, "@%s (%s)", rf.Slug, strings.Join(meta, " "))
+				if rf.Note != "" {
+					fmt.Fprintf(&b, " — %s", rf.Note)
+				}
+				b.WriteByte('\n')
+			}
+			return strings.TrimSpace(b.String()), false
+		}
+		if p.Delete {
+			if err := t.do("DELETE", "/internal/roles/"+url.PathEscape(slug), nil, nil); err != nil {
+				return err.Error(), true
+			}
+			return fmt.Sprintf("Deleted role @%s (.tofu/roles/%s.md).", slug, slug), false
+		}
+		isWrite := p.Kind != "" || p.Model != "" || p.Effort != "" || p.Mode != "" ||
+			p.Owns != "" || len(p.Skills) > 0 || p.Worktree || p.Fresh || p.NativeAgent ||
+			p.Note != "" || p.Body != ""
+		if isWrite {
+			rf := board.RoleFile{
+				Slug:        slug,
+				Kind:        strings.TrimSpace(p.Kind),
+				Model:       strings.TrimSpace(p.Model),
+				Effort:      strings.TrimSpace(p.Effort),
+				Mode:        strings.TrimSpace(p.Mode),
+				Owns:        strings.TrimSpace(p.Owns),
+				Skills:      p.Skills,
+				Worktree:    p.Worktree,
+				Fresh:       p.Fresh,
+				NativeAgent: p.NativeAgent,
+				Note:        strings.TrimSpace(p.Note),
+				Body:        p.Body,
+			}
+			var saved board.RoleFile
+			if err := t.do("PUT", "/internal/roles/"+url.PathEscape(slug), rf, &saved); err != nil {
+				return err.Error(), true
+			}
+			return fmt.Sprintf("Saved role @%s (.tofu/roles/%s.md): %s %s %s %s",
+				saved.Slug, saved.Slug, saved.Kind, saved.Model, saved.Effort, saved.Mode), false
+		}
+		var rf board.RoleFile
+		if err := t.do("GET", "/internal/roles/"+url.PathEscape(slug), nil, &rf); err != nil {
+			return err.Error(), true
+		}
+		var b strings.Builder
+		fmt.Fprintf(&b, "@%s (.tofu/roles/%s.md)\nkind=%s model=%s effort=%s mode=%s",
+			rf.Slug, rf.Slug, rf.Kind, rf.Model, rf.Effort, rf.Mode)
+		if rf.Owns != "" {
+			fmt.Fprintf(&b, " owns=%s", rf.Owns)
+		}
+		if rf.Worktree {
+			b.WriteString(" worktree=true")
+		}
+		if len(rf.Skills) > 0 {
+			fmt.Fprintf(&b, " skills=%s", strings.Join(rf.Skills, ","))
+		}
+		if rf.Note != "" {
+			fmt.Fprintf(&b, "\n%s", rf.Note)
+		}
+		if rf.Body != "" {
+			fmt.Fprintf(&b, "\n\n%s", rf.Body)
+		}
+		return strings.TrimSpace(b.String()), false
 
 	default:
 		return errors.New("unknown tool: " + name).Error(), true

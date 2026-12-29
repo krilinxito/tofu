@@ -10,11 +10,14 @@
   import { ORCHESTRATOR, brief, fromTemplate, roleSlug, templates, withBriefs } from '../team'
   import {
     activeMention,
+    applyEffortToOption,
     buildAgentMentions,
     extractAllMentions,
     filterAgentMentions,
+    formatMentionSpec,
     insertMention,
     type AgentMentionOption,
+    type ParsedMention,
   } from '../mentions'
   import { allRolePresets } from '../roles'
   import type { Blueprint, FactoryConfig, Member, Project, RoleFile } from '../types'
@@ -155,6 +158,72 @@
   const homeMentionSpan = $derived(!homeMentionDismissed ? activeMention(prompt, promptCursor) : null)
   const homeMentionMatches = $derived(homeMentionSpan ? filterAgentMentions(homeMentions, homeMentionSpan.query, 6) : [])
   const mentionedAgents = $derived(extractAllMentions(prompt, homeMentions))
+  let mentionOverrides = $state<Record<string, Partial<ParsedMention>>>({})
+  let editingMention = $state('')
+  let saveRoleName = $state('')
+  let savingRole = $state(false)
+
+  const resolvedMentions = $derived<ParsedMention[]>(
+    mentionedAgents.map((ma) => {
+      const ov = mentionOverrides[ma.handle]
+      return ov ? { ...ma, ...ov } : ma
+    }),
+  )
+
+  const editingTarget = $derived(resolvedMentions.find((m) => m.handle === editingMention) ?? null)
+
+  function toggleMentionEditor(ma: ParsedMention) {
+    if (editingMention === ma.handle) {
+      editingMention = ''
+      return
+    }
+    editingMention = ma.handle
+    saveRoleName = ma.saveAsRole || ma.role || ma.handle
+  }
+
+  function patchMention(ma: ParsedMention, patch: Partial<ParsedMention>) {
+    const cur = mentionOverrides[ma.handle] ?? {}
+    mentionOverrides = { ...mentionOverrides, [ma.handle]: { ...cur, ...patch } }
+  }
+
+  function patchMentionEffort(ma: ParsedMention, rawEffort: string) {
+    if (!rawEffort) {
+      const base = homeMentions.find((o) => o.handle === ma.handle)
+      patchMention(ma, { effort: undefined, model: base?.model })
+      return
+    }
+    const updated = applyEffortToOption(ma, rawEffort)
+    patchMention(ma, { effort: updated.effort, model: updated.model })
+  }
+
+  async function persistMentionAsRole(ma: ParsedMention, slugRaw: string) {
+    if (!dev || !projectID || savingRole || dev.online === false) return
+    const slug = roleSlug(slugRaw || ma.saveAsRole || ma.handle)
+    if (!slug) return
+    savingRole = true
+    try {
+      await dev.api.saveRole(projectID, slug, {
+        kind: ma.kind,
+        model: ma.model || undefined,
+        effort: ma.effort || undefined,
+        mode: ma.mode || undefined,
+        owns: ma.owns || undefined,
+        skills: ma.skills,
+        worktree: ma.worktree || undefined,
+        fresh: ma.fresh || undefined,
+        native_agent: ma.native_agent || undefined,
+        note: ma.note || ma.detail || undefined,
+        body: ma.context || '',
+      })
+      roleFiles = await dev.api.roles(projectID).catch(() => roleFiles)
+      app.notify(`Saved role @${slug} (.tofu/roles/${slug}.md)`, 'happy')
+      editingMention = ''
+    } catch (e) {
+      startError = e instanceof Error ? e.message : String(e)
+    } finally {
+      savingRole = false
+    }
+  }
 
   function onHomeInput() {
     homeMentionDismissed = false
@@ -317,12 +386,12 @@
     return null
   }
 
-  function membersFromMentions(list: AgentMentionOption[]): Member[] {
+  function membersFromMentions(list: ParsedMention[]): Member[] {
     const used = new Set<string>([ORCHESTRATOR])
     return list.map((opt, idx) => {
       let role = ORCHESTRATOR
       if (idx > 0) {
-        const base = roleSlug(opt.role || opt.handle) || `worker-${idx}`
+        const base = roleSlug(opt.saveAsRole || opt.role || opt.handle) || `worker-${idx}`
         role = base
         let n = 2
         while (used.has(role)) role = `${base}-${n++}`
@@ -334,6 +403,8 @@
         model: opt.model,
         effort: opt.effort,
         mode: opt.mode,
+        max: opt.max,
+        stop_pct: opt.stopPct,
         owns: opt.owns,
         skills: opt.skills,
         worktree: idx > 0 && isGit ? opt.worktree : undefined,
@@ -346,10 +417,10 @@
   }
 
   const previewKinds = $derived.by(() => {
-    if (mentionedAgents.length > 0) {
-      return mentionedAgents.map((opt, i) => ({
+    if (resolvedMentions.length > 0) {
+      return resolvedMentions.map((opt, i) => ({
         kind: opt.kind,
-        role: i === 0 && mentionedAgents.length > 1 ? 'orchestrator' : opt.handle,
+        role: i === 0 && resolvedMentions.length > 1 ? 'orchestrator' : opt.saveAsRole || opt.handle,
       }))
     }
     const sq = squadMembers()
@@ -387,7 +458,8 @@
 
   function openCustom() {
     if (!dev) return app.newSession()
-    const sq = squadMembers()
+    const mentionSq = resolvedMentions.length >= 2 ? { members: membersFromMentions(resolvedMentions), blueprint: undefined } : null
+    const sq = mentionSq ?? squadMembers()
     if (sq) {
       app.newIn = {
         device: dev.url,
@@ -398,11 +470,15 @@
       app.sheet = 'new'
       return
     }
+    const soloHit = resolvedMentions.length === 1 ? resolvedMentions[0] : null
+    const effKind = soloHit?.kind || kind
     app.newIn = {
       device: dev.url,
       project: projectID,
       mode: 'solo',
-      agents: kind ? [{ kind, model: model || undefined, effort: effort || undefined }] : undefined,
+      agents: effKind
+        ? [{ kind: effKind, model: soloHit?.model || model || undefined, effort: soloHit?.effort || effort || undefined }]
+        : undefined,
     }
     app.sheet = 'new'
   }
@@ -435,7 +511,30 @@
     busy = true
     startError = ''
     try {
-      const mentionSq = mentionedAgents.length >= 2 ? { members: membersFromMentions(mentionedAgents) } : null
+      // Persist any `@... guárdalo como rol <slug>` roles into .tofu/roles/<slug>.md first.
+      const toSave = resolvedMentions.filter((m) => m.saveAsRole)
+      for (const m of toSave) {
+        const slug = roleSlug(m.saveAsRole!)
+        if (!slug) continue
+        await dev.api
+          .saveRole(projectID, slug, {
+            kind: m.kind,
+            model: m.model || undefined,
+            effort: m.effort || undefined,
+            mode: m.mode || undefined,
+            owns: m.owns || undefined,
+            skills: m.skills,
+            worktree: m.worktree || undefined,
+            fresh: m.fresh || undefined,
+            native_agent: m.native_agent || undefined,
+            note: m.note || m.detail || undefined,
+            body: m.context || '',
+          })
+          .then(() => app.notify(`Saved role @${slug}`, 'happy'))
+          .catch(() => {})
+      }
+
+      const mentionSq = resolvedMentions.length >= 2 ? { members: membersFromMentions(resolvedMentions) } : null
       const sq = mentionSq ?? squadMembers()
       const factory = buildFactoryConfig()
       let session
@@ -453,7 +552,7 @@
               ...mem,
               fresh: mem.role === 'orchestrator' ? mem.fresh : true,
               worktree: isGit && mem.role !== 'orchestrator' ? true : mem.worktree,
-              mode: modeForFactory(mem.kind) ?? mem.mode,
+              mode: mem.mode || modeForFactory(mem.kind),
             }))
           : sq.members
         const team = withBriefs(
@@ -473,12 +572,15 @@
           task: brief(goal, team, isGit),
         }))
       } else {
-        const soloHit = mentionedAgents.length === 1 ? mentionedAgents[0] : null
+        const soloHit = resolvedMentions.length === 1 ? resolvedMentions[0] : null
         const effKind = soloHit?.kind || kind
         if (!effKind) return
         const effModel = soloHit?.model || (effKind === kind ? model : '')
         const effEffort = soloHit?.effort || (effKind === kind ? effort : '')
-        const wt = (useWorktree || factoryOn) && isGit && effKind !== 'shell' ? makeWorktreeSlug(prompt || 'factory') : undefined
+        const wt =
+          (useWorktree || factoryOn || soloHit?.worktree) && isGit && effKind !== 'shell'
+            ? makeWorktreeSlug(prompt || 'factory')
+            : undefined
         const soloFactoryMode =
           effKind === 'codex'
             ? factoryMode === 'accept-edits'
@@ -489,9 +591,7 @@
               : undefined
         const effectiveMode =
           effKind === 'claude' || effKind === 'agy' || effKind === 'codex'
-            ? factory
-              ? soloFactoryMode
-              : soloHit?.mode || (effKind === kind ? mode : '') || undefined
+            ? soloHit?.mode || (factory ? soloFactoryMode : effKind === kind ? mode : '') || undefined
             : undefined
         const taskText = effKind === 'shell' ? undefined : factoryDirective(prompt, factory) || undefined
         ;({ session } = await dev.api.createSession({
@@ -506,6 +606,8 @@
         }))
       }
       prompt = ''
+      mentionOverrides = {}
+      editingMention = ''
       await app.refreshDev(dev)
       app.route = { name: 'session', device: dev.url, id: session.id }
     } catch (e) {
@@ -651,6 +753,7 @@
               <strong>Agents &amp; Roles</strong>
             </div>
             {#each homeMentionMatches as opt, idx (opt.handle)}
+              {@const spec = formatMentionSpec(opt)}
               <button
                 type="button"
                 class="mp-row"
@@ -661,6 +764,7 @@
                 <AgentIcon kind={opt.kind} size={13} />
                 <span class="mono mp-handle">{opt.label}</span>
                 <span class="muted small mp-detail">{opt.detail}</span>
+                {#if spec}<span class="mono muted mp-spec">{spec}</span>{/if}
               </button>
             {/each}
           </div>
@@ -680,17 +784,115 @@
           onclick={onHomeCursor}
           onkeyup={onHomeCursor}
         ></textarea>
-        {#if mentionedAgents.length > 0}
+        {#if resolvedMentions.length > 0}
           <div class="mention-strip">
-            <span class="ms-lbl">{mentionedAgents.length >= 2 ? 'Squad' : 'Target'}</span>
-            {#each mentionedAgents as ma, idx (ma.handle)}
-              <span class="ms-item">
+            <span class="ms-lbl">{resolvedMentions.length >= 2 ? 'Squad' : 'Target'}</span>
+            {#each resolvedMentions as ma, idx (ma.handle)}
+              {@const spec = formatMentionSpec(ma)}
+              <button
+                type="button"
+                class="ms-btn"
+                class:open={editingMention === ma.handle}
+                title="Click to adjust effort, permissions, cap, or save as role"
+                onclick={() => toggleMentionEditor(ma)}
+              >
                 <AgentIcon kind={ma.kind} size={12} />
                 <span class="mono">{ma.label}</span>
-                {#if mentionedAgents.length >= 2 && idx === 0}<span class="muted small">(lead)</span>{/if}
-              </span>
+                {#if resolvedMentions.length >= 2 && idx === 0}<span class="muted small">(lead)</span>{/if}
+                {#if spec}<span class="ms-spec mono">{spec}</span>{/if}
+                {#if ma.saveAsRole}<span class="ms-save mono">save @{ma.saveAsRole}</span>{/if}
+              </button>
             {/each}
           </div>
+          {#if editingTarget}
+            {@const ed = editingTarget}
+            <div class="mention-editor">
+              <div class="opt-row">
+                <strong class="mono">{ed.label}</strong>
+                <select
+                  class="ctl"
+                  title="Effort"
+                  value={ed.effort ?? ''}
+                  onchange={(e) => patchMentionEffort(ed, (e.currentTarget as HTMLSelectElement).value)}
+                >
+                  <option value="">Default effort</option>
+                  <option value="low">low</option>
+                  <option value="medium">medium</option>
+                  <option value="high">high</option>
+                  <option value="xhigh">xhigh</option>
+                  {#if ed.kind === 'claude'}<option value="max">max</option>{/if}
+                </select>
+                <select
+                  class="ctl"
+                  title="Permissions"
+                  value={ed.mode ?? ''}
+                  onchange={(e) => patchMention(ed, { mode: (e.currentTarget as HTMLSelectElement).value || undefined })}
+                >
+                  <option value="">Default perms</option>
+                  <option value="bypass">Turbo</option>
+                  <option value="auto">Auto</option>
+                  <option value="accept-edits">Accept edits</option>
+                  <option value="plan">Plan</option>
+                </select>
+                {#if isGit}
+                  <label class="chk">
+                    <input
+                      type="checkbox"
+                      checked={!!ed.worktree}
+                      onchange={(e) => patchMention(ed, { worktree: (e.currentTarget as HTMLInputElement).checked })}
+                    />
+                    <span>Worktree</span>
+                  </label>
+                {/if}
+                <label class="cap-field" title="Max 5h quota % before pausing this role">
+                  <span class="muted">Cap</span>
+                  <input
+                    class="cap-in mono"
+                    type="number"
+                    min="0"
+                    max="100"
+                    placeholder="—"
+                    value={ed.stopPct ?? ''}
+                    onchange={(e) => {
+                      const n = Number((e.currentTarget as HTMLInputElement).value)
+                      patchMention(ed, { stopPct: n > 0 ? Math.min(100, n) : undefined })
+                    }}
+                  />%
+                </label>
+                <label class="cap-field" title="Max parallel workers for this role">
+                  <span class="muted">×</span>
+                  <input
+                    class="cap-in mono"
+                    type="number"
+                    min="1"
+                    max="6"
+                    value={ed.max ?? 1}
+                    onchange={(e) => {
+                      const n = Number((e.currentTarget as HTMLInputElement).value)
+                      patchMention(ed, { max: n > 1 ? Math.min(6, n) : undefined })
+                    }}
+                  />
+                </label>
+              </div>
+              <div class="opt-row">
+                <span class="muted">Save as role</span>
+                <input
+                  class="role-name-in mono"
+                  placeholder="arquitecto"
+                  bind:value={saveRoleName}
+                />
+                <button
+                  type="button"
+                  class="ctl save-role-btn"
+                  disabled={savingRole || !saveRoleName.trim() || !projectID}
+                  onclick={() => persistMentionAsRole(ed, saveRoleName)}
+                >
+                  {savingRole ? 'Saving…' : 'Save .tofu/roles'}
+                </button>
+                <button type="button" class="ctl opt-link" onclick={() => (editingMention = '')}>Done</button>
+              </div>
+            </div>
+          {/if}
         {/if}
 
         {#if showOpts}
@@ -1041,15 +1243,22 @@
     font-weight: 700;
   }
   .mp-detail {
+    flex: 1;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mp-spec {
+    flex: none;
+    font-size: 11px;
     white-space: nowrap;
   }
   .mention-strip {
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 10px;
+    gap: 6px 10px;
     padding: 6px 14px;
     border-top: 1px solid var(--line);
     font-size: 12px;
@@ -1058,11 +1267,58 @@
     font-weight: 650;
     color: var(--muted);
   }
-  .ms-item {
+  .ms-btn {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
+    padding: 2px 5px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
     color: var(--fg);
+    font: inherit;
+    cursor: pointer;
+  }
+  .ms-btn:hover,
+  .ms-btn.open {
+    background: var(--bg-hover);
+  }
+  .ms-spec {
+    color: var(--muted);
+    font-size: 11px;
+  }
+  .ms-save {
+    color: var(--blue);
+    font-size: 11px;
+    font-weight: 650;
+  }
+  .mention-editor {
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+    padding: 8px 14px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-side);
+    font-size: 12px;
+  }
+  .role-name-in {
+    width: 130px;
+    height: 24px;
+    padding: 0 7px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-raise);
+    color: var(--fg);
+    font-size: 12px;
+    outline: none;
+  }
+  .role-name-in:focus {
+    border-color: var(--ink);
+  }
+  .save-role-btn {
+    color: var(--blue);
+    font-weight: 700;
+    cursor: pointer;
   }
   .opt-drawer {
     display: flex;

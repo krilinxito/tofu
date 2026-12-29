@@ -21,8 +21,10 @@
     activeMention,
     extractLeadingMention,
     filterAgentMentions,
+    formatMentionSpec,
     insertMention,
     type AgentMentionOption,
+    type ParsedMention,
   } from '../mentions'
   import { splitSystemPrompt } from '../promptFold'
   import { messageQueue, type QueuedMessage } from '../queue'
@@ -61,7 +63,7 @@
     onclose?: () => void
     onhandoff?: (targetId: string, text: string) => void
     onopenfile?: (path: string) => void
-    onmentionroute?: (target: AgentMentionOption, body: string) => Promise<boolean> | boolean
+    onmentionroute?: (target: ParsedMention, body: string) => Promise<boolean> | boolean
   } = $props()
 
   const agentId = $derived(agent.id)
@@ -969,6 +971,7 @@
                 <strong>Agents &amp; Roles</strong>
               </div>
               {#each matchedAgents as am, i (am.handle)}
+                {@const spec = formatMentionSpec(am)}
                 <button
                   type="button"
                   class="cmd-row"
@@ -979,6 +982,7 @@
                   <AgentIcon kind={am.kind} size={13} />
                   <span class="mono cmd-name">{am.label}</span>
                   <span class="cmd-desc muted">{am.detail}</span>
+                  {#if spec}<span class="mono muted cmd-spec">{spec}</span>{/if}
                 </button>
               {/each}
             {/if}
@@ -1446,6 +1450,11 @@
     text-overflow: ellipsis;
     white-space: nowrap;
     font-size: 12px;
+  }
+  .cmd-spec {
+    flex: none;
+    font-size: 11px;
+    white-space: nowrap;
   }
   .slash-btn {
     font-size: 15px;

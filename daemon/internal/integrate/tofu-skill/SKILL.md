@@ -86,7 +86,7 @@ When the `tofu` MCP server is available in your tool list, **always prefer its n
 - Memory: `mem_search`, `mem_get`, `mem_save`
 - Specs: `spec_read`
 - Tasks: `task_ready`, `task_claim`, `task_done`
-- Team & Orchestra: `team_status`, `team_ask`, `team_wait`, `team_note`, `team_msg`
+- Team, Orchestra & Roles: `team_status`, `team_ask`, `team_wait`, `team_note`, `team_msg`, `team_role`
 
 Fall back to the Bash CLI commands above only if `tofu` MCP tools are not present or for commands without an MCP wrapper (`tofu team diff`, `tofu team merge`, `tofu team clear`, `tofu spec write`).
 
@@ -112,6 +112,7 @@ Only invoke `tofu team start` when the user asks for it or when a skill/workflow
 
 - `.tofu/attachments/` — images and documents pasted or attached by the user from Tofu's chat or terminal (referenced as `@.tofu/attachments/...`).
 - `.tofu/specs/` — lightweight spec-driven contracts (`<slug>.md`) managed via `tofu spec`.
+- `.tofu/roles/` — lightweight reusable agent roles (`<slug>.md`) managed via `team_role` MCP tool (and `@<slug>` in Tofu chat).
 - `.tofu/blueprints/` — project-scoped saved team blueprints (`<slug>.json`).
 - `.tofu/cards/` & `.tofu/roadmap.md` — project task cards and roadmap managed by Tofu.
 

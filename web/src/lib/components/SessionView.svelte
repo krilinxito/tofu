@@ -7,7 +7,7 @@
   import { ROW } from '../keys'
   import { agentStateText, ago, hasReader, kindLabel, sessionTitle, since, waitingLabel } from '../sessions'
   import type { Agent, Card, FactoryConfig, FallbackSettings, FallbackTarget, QuotaWindow, RoleFile, TeamMessage } from '../types'
-  import { buildAgentMentions, type AgentMentionOption } from '../mentions'
+  import { buildAgentMentions, type ParsedMention } from '../mentions'
   import { allRolePresets } from '../roles'
   import { FALLBACK_KINDS, formatTargetLabel, nextFallbackTarget, normalizeFallback } from '../fallback'
   import { modelsOf } from '../models.svelte'
@@ -524,8 +524,30 @@
     }),
   )
 
-  async function routeMention(target: AgentMentionOption, body: string): Promise<boolean> {
+  async function routeMention(target: ParsedMention, body: string): Promise<boolean> {
     if (!dev || !s || ended || away) return false
+    if (target.saveAsRole && s.project) {
+      const slug = target.saveAsRole.toLowerCase().replace(/[^a-z0-9-]+/g, '-').slice(0, 24)
+      if (slug) {
+        dev.api
+          .saveRole(s.project, slug, {
+            kind: target.kind,
+            model: target.model || undefined,
+            effort: target.effort || undefined,
+            mode: target.mode || undefined,
+            owns: target.owns || undefined,
+            skills: target.skills,
+            worktree: target.worktree || undefined,
+            fresh: target.fresh || undefined,
+            native_agent: target.native_agent || undefined,
+            note: target.note || target.detail || undefined,
+            body: target.context || '',
+          })
+          .then(() => dev!.api.roles(s!.project).then((list) => (roleFiles = list)))
+          .then(() => app.notify(`Saved role @${slug}`, 'happy'))
+          .catch(() => {})
+      }
+    }
     // Case A: target is already live in this session -> route directly (send or queue) + optional split view
     if (target.agentId) {
       const dest = agents.find((a) => a.id === target.agentId && a.state !== 'ended')
@@ -564,6 +586,7 @@
       model: target.model || undefined,
       effort: target.effort || undefined,
       mode: modeForSpawn,
+      stop_pct: target.stopPct || undefined,
       task: body,
     })
     await app.refreshDev(dev)

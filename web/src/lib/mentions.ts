@@ -29,6 +29,105 @@ export interface AgentMentionOption {
   group: 'live' | 'role' | 'provider'
 }
 
+export interface ParsedMention extends AgentMentionOption {
+  stopPct?: number
+  max?: number
+  saveAsRole?: string
+}
+
+const EFFORT_ALIASES: Record<string, string> = {
+  low: 'low',
+  bajo: 'low',
+  baja: 'low',
+  medium: 'medium',
+  med: 'medium',
+  medio: 'medium',
+  media: 'medium',
+  high: 'high',
+  alto: 'high',
+  alta: 'high',
+  xhigh: 'xhigh',
+  ultra: 'xhigh',
+  max: 'max',
+  maximo: 'max',
+  máximo: 'max',
+}
+
+const MODE_ALIASES: Record<string, string> = {
+  turbo: 'bypass',
+  bypass: 'bypass',
+  'full-auto': 'bypass',
+  'full auto': 'bypass',
+  auto: 'auto',
+  'accept-edits': 'accept-edits',
+  'accept edits': 'accept-edits',
+  plan: 'plan',
+}
+
+export function normalizeEffort(raw?: string): string | undefined {
+  if (!raw) return undefined
+  return EFFORT_ALIASES[raw.trim().toLowerCase()]
+}
+
+export function normalizeMode(raw?: string): string | undefined {
+  if (!raw) return undefined
+  return MODE_ALIASES[raw.trim().toLowerCase()]
+}
+
+/** Applies a requested effort to a mention option, rewriting agy effort-suffixed model IDs cleanly. */
+export function applyEffortToOption<T extends AgentMentionOption>(opt: T, rawEffort: string): T {
+  const eff = normalizeEffort(rawEffort)
+  if (!eff) return opt
+  if (opt.kind === 'agy') {
+    const agyEff = eff === 'max' ? 'xhigh' : eff
+    if (opt.model && /-(low|medium|high|xhigh)$/i.test(opt.model)) {
+      return {
+        ...opt,
+        model: opt.model.replace(/-(low|medium|high|xhigh)$/i, `-${agyEff}`),
+        effort: agyEff,
+      }
+    }
+    return { ...opt, effort: agyEff }
+  }
+  return { ...opt, effort: eff }
+}
+
+/** Compact space-separated model/effort/mode summary for UI previews (no middle dots). */
+export function formatMentionSpec(m: {
+  kind?: string
+  model?: string
+  effort?: string
+  mode?: string
+  worktree?: boolean
+  max?: number
+  stopPct?: number
+}): string {
+  const parts: string[] = []
+  let prettyModel = ''
+  if (m.model) {
+    const agy = /^gemini-[\d.]+-([a-z0-9]+)(?:-(low|medium|high|xhigh))?$/i.exec(m.model)
+    if (agy) {
+      prettyModel = agy[2] ? `${agy[1]} ${agy[2]}` : agy[1]
+    } else {
+      prettyModel = m.model
+    }
+    parts.push(prettyModel)
+  }
+  if (m.effort) {
+    const lowerModel = prettyModel.toLowerCase()
+    if (!lowerModel.endsWith(` ${m.effort.toLowerCase()}`) && lowerModel !== m.effort.toLowerCase()) {
+      parts.push(m.effort)
+    }
+  }
+  if (m.mode) {
+    parts.push(m.mode === 'bypass' ? 'turbo' : m.mode)
+  }
+  if (m.worktree) parts.push('worktree')
+  if (m.max && m.max > 1) parts.push(`×${m.max}`)
+  if (m.stopPct && m.stopPct > 0) parts.push(`≤${m.stopPct}%`)
+  return parts.join(' ')
+}
+
 export const PROVIDER_SHORTCUTS: Omit<AgentMentionOption, 'label' | 'group'>[] = [
   { handle: 'opus', kind: 'claude', model: 'opus', effort: 'high', detail: 'Claude Opus · architect & review' },
   { handle: 'sonnet', kind: 'claude', model: 'sonnet', effort: 'medium', detail: 'Claude Sonnet · balanced' },
@@ -197,37 +296,126 @@ export function filterAgentMentions(options: AgentMentionOption[], query: string
   return [...prefix, ...sub].slice(0, limit)
 }
 
-/** Checks if a message begins with `@<handle> <body>` matching a known agent/role/provider. */
+function parseClauseModifiers(base: AgentMentionOption, suffix: string, clause: string): ParsedMention {
+  let out: ParsedMention = { ...base }
+
+  // 1. Inline shorthand right on @handle (e.g. @opus:max*2/15%, @coder:auto)
+  if (suffix) {
+    const colonRe = /:([a-z0-9-]+)/gi
+    let cm: RegExpExecArray | null
+    while ((cm = colonRe.exec(suffix)) !== null) {
+      const tok = cm[1]
+      const eff = normalizeEffort(tok)
+      if (eff) {
+        out = applyEffortToOption(out, eff)
+        continue
+      }
+      const md = normalizeMode(tok)
+      if (md) out = { ...out, mode: md }
+    }
+    const mult = /[*x×]([2-6])\b/i.exec(suffix)
+    if (mult) out = { ...out, max: Number(mult[1]) }
+    const cap = /\/(\d{1,3})%/.exec(suffix)
+    if (cap) {
+      const n = Math.min(100, Math.max(1, Number(cap[1])))
+      out = { ...out, stopPct: n }
+    }
+  }
+
+  // 2. Natural-language modifiers in the clause following this @handle (ES & EN).
+  // Restrict bare effort/mode words to the opening modifier span (~72 chars) or explicit prepositions.
+  const head = clause.slice(0, 84)
+  const effMatch =
+    /(?:^[\s,]+|\b(?:en|at|con|with|effort|esfuerzo)\s+)(low|medium|high|xhigh|max|bajo|baja|medio|media|alto|alta|m[aá]ximo)\b/i.exec(
+      head,
+    )
+  if (effMatch) {
+    out = applyEffortToOption(out, effMatch[1])
+  }
+
+  const modeMatch =
+    /(?:^[\s,]+|\b(?:en|y|con|and|with|at|mode|modo)\s+)(turbo|bypass|full[- ]auto|auto|accept[- ]edits|plan)\b/i.exec(
+      head,
+    )
+  if (modeMatch) {
+    const md = normalizeMode(modeMatch[1])
+    if (md) out = { ...out, mode: md }
+  }
+
+  if (/\b(?:con|en|with|in)?\s*worktree\b/i.test(clause)) {
+    out = { ...out, worktree: true }
+  }
+
+  const parMatch =
+    /\b(?:[x×*](\d))\b/i.exec(head) ??
+    /\b([2-6])\s+(?:workers|agentes|agents|instancias|copies)\b/i.exec(clause)
+  if (parMatch) {
+    const n = Number(parMatch[1])
+    if (n >= 2 && n <= 6) out = { ...out, max: n }
+  }
+
+  const capMatch = /\b(?:cap|l[ií]mite|stop|tope)\s*(?:de\s*)?(\d{1,3})\s*%/i.exec(clause)
+  if (capMatch) {
+    const n = Math.min(100, Math.max(1, Number(capMatch[1])))
+    out = { ...out, stopPct: n }
+  }
+
+  const saveMatch =
+    /(?:gu[aá]rdal[oa]|guard[ae]|guardar|save(?:\s+it)?)\s+(?:como|as)\s+(?:el\s+|un\s+|a\s+)?(?:rol|role)\s+@?([a-z0-9][a-z0-9_-]{0,23})\b/i.exec(
+      clause,
+    )
+  if (saveMatch) {
+    const slug = saveMatch[1].toLowerCase().replace(/_/g, '-').slice(0, 24)
+    if (slug) out = { ...out, saveAsRole: slug }
+  }
+
+  return out
+}
+
+/** Checks if a message begins with `@<handle>[:modifiers] <body>` matching a known agent/role/provider. */
 export function extractLeadingMention(
   text: string,
   options: AgentMentionOption[],
-): { option: AgentMentionOption; body: string } | null {
-  const m = /^@([a-z0-9][a-z0-9-]{0,23})\b[\s,:;-]*([\s\S]*)$/i.exec(text.trim())
+): { option: ParsedMention; body: string } | null {
+  const m = /^@([a-z0-9][a-z0-9-]{0,23})((?::[a-z0-9-]+|[*x×][2-6]|\/\d{1,3}%)*)[\s,:;-]*([\s\S]*)$/i.exec(text.trim())
   if (!m) return null
   const handle = m[1].toLowerCase()
-  const body = m[2].trim()
+  const suffix = m[2] ?? ''
+  const body = m[3].trim()
   if (!body) return null
   const option = options.find((o) => o.handle.toLowerCase() === handle)
   if (!option) return null
-  return { option, body }
+  return { option: parseClauseModifiers(option, suffix, body), body }
 }
 
-/** Extracts all unique known agent/role/provider @mentions in order of appearance
- *  (e.g. `@opus diseña la arquitectura y @neon implementa los tests`). */
-export function extractAllMentions(text: string, options: AgentMentionOption[]): AgentMentionOption[] {
+/** Extracts all unique known agent/role/provider @mentions in order of appearance,
+ *  along with any shorthand or natural-language modifiers (effort, mode, worktree, cap, save-as-role). */
+export function extractAllMentions(text: string, options: AgentMentionOption[]): ParsedMention[] {
   const byHandle = new Map(options.map((o) => [o.handle.toLowerCase(), o]))
-  const found: AgentMentionOption[] = []
-  const seen = new Set<string>()
-  const re = /(?:^|[\s(,;])@([a-z0-9][a-z0-9-]{0,23})(?=$|[\s.,:;!?)\]])/gi
+  const matches: { handle: string; suffix: string; opt: AgentMentionOption; start: number; end: number }[] = []
+  const re = /(?:^|[\s(,;])@([a-z0-9][a-z0-9-]{0,23})((?::[a-z0-9-]+|[*x×][2-6]|\/\d{1,3}%)*)(?=$|[\s.,:;!?)\]])/gi
   let m: RegExpExecArray | null
   while ((m = re.exec(text)) !== null) {
     const key = m[1].toLowerCase()
-    if (seen.has(key)) continue
     const opt = byHandle.get(key)
-    if (opt) {
-      seen.add(key)
-      found.push(opt)
-    }
+    if (!opt) continue
+    matches.push({
+      handle: key,
+      suffix: m[2] ?? '',
+      opt,
+      start: m.index,
+      end: re.lastIndex,
+    })
+  }
+  const found: ParsedMention[] = []
+  const seen = new Set<string>()
+  for (let i = 0; i < matches.length; i++) {
+    const cur = matches[i]
+    if (seen.has(cur.handle)) continue
+    seen.add(cur.handle)
+    const nextStart = i + 1 < matches.length ? matches[i + 1].start : text.length
+    const clause = text.slice(cur.end, nextStart)
+    found.push(parseClauseModifiers(cur.opt, cur.suffix, clause))
   }
   return found
 }

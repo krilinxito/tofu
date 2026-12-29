@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krilinxito/tofu/daemon/internal/board"
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
@@ -38,13 +39,13 @@ func TestServeMCPProtocol(t *testing.T) {
 	if !strings.Contains(lines[0], `"protocolVersion"`) {
 		t.Fatalf("init: %s", lines[0])
 	}
-	for _, want := range []string{"mem_search", "mem_get", "mem_save", "spec_read", "task_ready", "task_claim", "task_done", "team_msg", "team_status", "team_ask", "team_wait", "team_note"} {
+	for _, want := range []string{"mem_search", "mem_get", "mem_save", "spec_read", "task_ready", "task_claim", "task_done", "team_msg", "team_status", "team_ask", "team_wait", "team_note", "team_role"} {
 		if !strings.Contains(lines[1], `"`+want+`"`) {
 			t.Fatalf("tools/list missing %s: %s", want, lines[1])
 		}
 	}
-	// Keep tools/list compact (< 600 tokens ~ < 2600 chars JSON).
-	if len(lines[1]) > 2800 {
+	// Keep tools/list compact (< 800 tokens ~ < 3200 chars JSON).
+	if len(lines[1]) > 3200 {
 		t.Fatalf("tools/list too verbose (%d chars)", len(lines[1]))
 	}
 	if !strings.Contains(lines[2], `Jump physics`) || !strings.Contains(lines[2], `"isError":false`) {
@@ -118,5 +119,51 @@ func TestMCPTeamTools(t *testing.T) {
 	out, isErr = execMCPTool(tc, "team_note", json.RawMessage(`{"remove_id":"n-2"}`))
 	if isErr || !strings.Contains(out, "Removed note n-2.") {
 		t.Fatalf("team_note rm: err=%v out=%q", isErr, out)
+	}
+}
+
+func TestMCPRoleTools(t *testing.T) {
+	var saved board.RoleFile
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/internal/roles":
+			_ = json.NewEncoder(w).Encode(map[string]any{"roles": []board.RoleFile{
+				{Slug: "arquitecto", Kind: "claude", Model: "opus", Effort: "high", Mode: "auto", Note: "System architect"},
+			}})
+		case r.Method == "PUT" && r.URL.Path == "/internal/roles/arquitecto":
+			_ = json.NewDecoder(r.Body).Decode(&saved)
+			saved.Slug = "arquitecto"
+			_ = json.NewEncoder(w).Encode(saved)
+		case r.Method == "GET" && r.URL.Path == "/internal/roles/arquitecto":
+			_ = json.NewEncoder(w).Encode(saved)
+		case r.Method == "DELETE" && r.URL.Path == "/internal/roles/arquitecto":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	tc := teamClient{base: srv.URL, id: "a1", key: "k1"}
+
+	out, isErr := execMCPTool(tc, "team_role", json.RawMessage(`{"slug":"@arquitecto","kind":"claude","model":"opus","effort":"high","mode":"auto","note":"System architect","body":"Design cleanly."}`))
+	if isErr || !strings.Contains(out, "Saved role @arquitecto") || saved.Effort != "high" || saved.Mode != "auto" {
+		t.Fatalf("team_role save: err=%v out=%q saved=%+v", isErr, out, saved)
+	}
+
+	out, isErr = execMCPTool(tc, "team_role", json.RawMessage(`{}`))
+	if isErr || !strings.Contains(out, "@arquitecto") || !strings.Contains(out, "opus high auto") {
+		t.Fatalf("team_role list: err=%v out=%q", isErr, out)
+	}
+
+	out, isErr = execMCPTool(tc, "team_role", json.RawMessage(`{"slug":"arquitecto"}`))
+	if isErr || !strings.Contains(out, "Design cleanly.") {
+		t.Fatalf("team_role get: err=%v out=%q", isErr, out)
+	}
+
+	out, isErr = execMCPTool(tc, "team_role", json.RawMessage(`{"slug":"arquitecto","delete":true}`))
+	if isErr || !strings.Contains(out, "Deleted role @arquitecto") {
+		t.Fatalf("team_role delete: err=%v out=%q", isErr, out)
 	}
 }

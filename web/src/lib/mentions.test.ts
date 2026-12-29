@@ -5,6 +5,7 @@ import {
   extractAllMentions,
   extractLeadingMention,
   filterAgentMentions,
+  formatMentionSpec,
   insertMention,
 } from './mentions'
 import type { Agent } from './types'
@@ -56,5 +57,37 @@ describe('file & agent @mentions', () => {
 
     const multi = extractAllMentions('@opus diseña la arquitectura y @neon implementa los tests (no foo@bar.com)', opts)
     expect(multi.map((x) => x.handle)).toEqual(['opus', 'neon'])
+  })
+
+  it('parses natural-language and shorthand modifiers (effort, mode, worktree, cap, save-as-role)', () => {
+    const opts = buildAgentMentions({ availableKinds: ['claude', 'agy'] })
+    const nl = extractAllMentions(
+      'quiero a @opus en high y auto que diseñe el combate y lo guarde como rol arquitecto, y @neon en bajo con worktree cap 15% para explorar',
+      opts,
+    )
+    expect(nl).toHaveLength(2)
+    expect(nl[0]).toMatchObject({
+      handle: 'opus',
+      model: 'opus',
+      effort: 'high',
+      mode: 'auto',
+      saveAsRole: 'arquitecto',
+    })
+    expect(nl[1]).toMatchObject({
+      handle: 'neon',
+      model: 'gemini-4-neon-low',
+      effort: 'low',
+      worktree: true,
+      stopPct: 15,
+    })
+
+    const short = extractAllMentions('@opus:max:turbo diseña y @neon:medium*2/20% implementa', opts)
+    expect(short[0]).toMatchObject({ handle: 'opus', effort: 'max', mode: 'bypass' })
+    expect(short[1]).toMatchObject({ handle: 'neon', model: 'gemini-4-neon-medium', max: 2, stopPct: 20 })
+    expect(formatMentionSpec(short[0])).toBe('opus max turbo')
+    expect(formatMentionSpec(short[1])).toBe('neon medium ×2 ≤20%')
+
+    const lead = extractLeadingMention('@opus:max en auto revisa src/app.ts', opts)
+    expect(lead?.option).toMatchObject({ handle: 'opus', effort: 'max', mode: 'auto' })
   })
 })
