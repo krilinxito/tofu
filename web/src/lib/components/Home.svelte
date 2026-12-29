@@ -85,6 +85,7 @@
   let homeMentionIdx = $state(0)
   let homeMentionDismissed = $state(false)
   let box: HTMLTextAreaElement | undefined = $state()
+  let mentionPalEl: HTMLDivElement | undefined = $state()
 
   const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
   const m = $derived(homeMood({ devices: app.devices, live: app.sessions.live }))
@@ -155,11 +156,32 @@
   const homeMentionMatches = $derived(homeMentionSpan ? filterAgentMentions(homeMentions, homeMentionSpan.query, 6) : [])
   const mentionedAgents = $derived(extractAllMentions(prompt, homeMentions))
 
-  function syncHomeCursor() {
+  function onHomeInput() {
     homeMentionDismissed = false
     promptCursor = box?.selectionStart ?? prompt.length
     homeMentionIdx = 0
   }
+
+  function onHomeCursor(e?: Event) {
+    if (
+      e instanceof KeyboardEvent &&
+      (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Escape' || e.key === 'Enter' || e.key === 'Tab')
+    ) {
+      return
+    }
+    const next = box?.selectionStart ?? prompt.length
+    if (next !== promptCursor) {
+      homeMentionDismissed = false
+      promptCursor = next
+      homeMentionIdx = 0
+    }
+  }
+
+  $effect(() => {
+    void homeMentionIdx
+    void homeMentionMatches.length
+    mentionPalEl?.querySelector<HTMLElement>('.mp-row.sel')?.scrollIntoView({ block: 'nearest' })
+  })
 
   async function pickHomeMention(opt: AgentMentionOption) {
     if (!homeMentionSpan) return
@@ -624,7 +646,7 @@
       <!-- Axis 2: Single uncluttered composer -->
       <form class="composer" class:factory={factoryOn} onsubmit={(e) => (e.preventDefault(), quickStart())}>
         {#if homeMentionSpan && homeMentionMatches.length}
-          <div class="mention-pal surface" role="listbox" aria-label="Mention agents or roles">
+          <div bind:this={mentionPalEl} class="mention-pal surface" role="listbox" aria-label="Mention agents or roles">
             <div class="mp-head">
               <strong>Agents &amp; Roles</strong>
             </div>
@@ -654,9 +676,9 @@
               : 'Describe the goal for the squad…'}
           disabled={busy || !dev || dev.online === false}
           onkeydown={onPromptKey}
-          oninput={syncHomeCursor}
-          onclick={syncHomeCursor}
-          onkeyup={syncHomeCursor}
+          oninput={onHomeInput}
+          onclick={onHomeCursor}
+          onkeyup={onHomeCursor}
         ></textarea>
         {#if mentionedAgents.length > 0}
           <div class="mention-strip">

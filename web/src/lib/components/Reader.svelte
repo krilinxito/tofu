@@ -232,6 +232,7 @@
   let mentionFiles = $state<string[]>([])
   let mentionIndex = $state(0)
   let mentionDismissed = $state(false)
+  let paletteEl: HTMLDivElement | undefined = $state()
   const touch = matchMedia('(pointer: coarse)').matches
 
   $effect(() => {
@@ -274,8 +275,10 @@
       a.searchFiles(p, span.query, ctl.signal)
         .then((paths) => {
           if (!ctl.signal.aborted) {
-            mentionFiles = paths.slice(0, 12)
-            mentionIndex = 0
+            const next = paths.slice(0, 12)
+            mentionFiles = next
+            const total = matchedAgents.length + next.length
+            if (mentionIndex >= total) mentionIndex = 0
           }
         })
         .catch(() => {})
@@ -299,11 +302,34 @@
     }
   }
 
-  function syncCursor() {
+  function onInputCursor() {
     if (!box) return
     mentionDismissed = false
     cursor = box.selectionStart ?? text.length
+    mentionIndex = 0
   }
+
+  function syncCursor(e?: Event) {
+    if (!box) return
+    if (
+      e instanceof KeyboardEvent &&
+      (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Escape' || e.key === 'Enter' || e.key === 'Tab')
+    ) {
+      return
+    }
+    const next = box.selectionStart ?? text.length
+    if (next !== cursor) {
+      mentionDismissed = false
+      cursor = next
+      mentionIndex = 0
+    }
+  }
+
+  $effect(() => {
+    void mentionIndex
+    void slashIndex
+    paletteEl?.querySelector<HTMLElement>('.cmd-row.sel')?.scrollIntoView({ block: 'nearest' })
+  })
   const lastUserKey = $derived.by(() => {
     for (let i = list.length - 1; i >= 0; i--) {
       if (list[i].type === 'user' && (list[i] as { item: { text?: string } }).item.text?.trim()) return list[i].key
@@ -921,7 +947,7 @@
         </div>
       {:else if talks}
         {#if slashMatches.length}
-          <div class="palette surface scroll" role="listbox" aria-label="Slash commands">
+          <div bind:this={paletteEl} class="palette surface scroll" role="listbox" aria-label="Slash commands">
             {#each slashMatches as c, i (c.id)}
               <button
                 type="button"
@@ -937,7 +963,7 @@
             {/each}
           </div>
         {:else if mentionSpan && totalMentions > 0}
-          <div class="palette surface scroll" role="listbox" aria-label="Agents, roles and files">
+          <div bind:this={paletteEl} class="palette surface scroll" role="listbox" aria-label="Agents, roles and files">
             {#if matchedAgents.length}
               <div class="pal-head">
                 <strong>Agents &amp; Roles</strong>
@@ -1099,7 +1125,7 @@
                   ? `Queue for ${name}…`
                   : `Message ${name}…`}
               disabled={agent.stopped || uploading}
-              oninput={syncCursor}
+              oninput={onInputCursor}
               onclick={syncCursor}
               onkeyup={syncCursor}
               {onkeydown}
