@@ -17,14 +17,22 @@
     isSupportedImage,
     MAX_ATTACHMENT_BYTES,
   } from '../images'
-  import { activeMention, insertMention } from '../mentions'
+  import {
+    activeMention,
+    extractLeadingMention,
+    filterAgentMentions,
+    insertMention,
+    type AgentMentionOption,
+  } from '../mentions'
+  import { splitSystemPrompt } from '../promptFold'
   import { messageQueue, type QueuedMessage } from '../queue'
   import type { Mood } from '../mood'
-  import { Conversation, drafts } from '../reader.svelte'
+  import { Conversation, ConversationSlot, drafts } from '../reader.svelte'
   import { kindLabel, since, waitingCommand, waitingText, waitsFor } from '../sessions'
   import { app } from '../state.svelte'
   import type { Agent, Answer, ExtItem, Prompt, Subagent } from '../types'
   import { turnTokensText } from '../usage'
+  import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
   import Markdown from './Markdown.svelte'
@@ -37,7 +45,7 @@
   // An agent's conversation as a chat (DESIGN §9.6). Mount it again for
   // another agent or subagent: these props pick what it follows once.
   let {
-    api, session, project = '', agent, sub, visible = true, away = '', peers = [], onterminal, onresume, onclose, onhandoff, onopenfile,
+    api, session, project = '', agent, sub, visible = true, away = '', peers = [], agentMentions = [], onterminal, onresume, onclose, onhandoff, onopenfile, onmentionroute,
   }: {
     api: Daemon
     session: string
@@ -47,26 +55,36 @@
     visible?: boolean
     away?: string // the name of its computer, when that doesn't answer
     peers?: { id: string; label: string; kind: string }[]
+    agentMentions?: AgentMentionOption[]
     onterminal?: () => void
     onresume?: () => void
     onclose?: () => void
     onhandoff?: (targetId: string, text: string) => void
     onopenfile?: (path: string) => void
+    onmentionroute?: (target: AgentMentionOption, body: string) => Promise<boolean> | boolean
   } = $props()
 
+  const agentId = $derived(agent.id)
+  const agentKind = $derived(agent.kind)
+  const subId = $derived(sub?.id)
+  const isSub = $derived(!!sub)
   const ended = $derived(agent.state === 'ended')
-  const talks = $derived(!sub && !ended) // it can be written to
-  const name = $derived(kindLabel[agent.kind] ?? agent.kind)
+  const talks = $derived(!isSub && !ended) // it can be written to
+  const name = $derived(kindLabel[agentKind] ?? agentKind)
   const phase = $derived(sub ? (sub.ended_at || ended ? 'ended' : 'working') : agent.state)
+  const isEnded = $derived(phase === 'ended')
 
-  const conv = $derived(new Conversation(api, session, agent.id, sub?.id))
+  // Key Conversation only on stable identity primitives so SSE `session.updated`
+  // replacements of the `agent`/`sub` objects never recreate the feed or unmount Viewer.
+  const convSlot = new ConversationSlot()
+  const conv = $derived(convSlot.get(api, session, agentId, subId))
   const list = $derived(blocks(conv.feed.items))
 
   $effect(() => {
     const c = conv
     void app.wake
     if (!visible || app.hidden) return
-    const follow = phase !== 'ended'
+    const follow = !isEnded
     untrack(() => c.start(follow))
     return () => c.stop()
   })
@@ -179,6 +197,17 @@
     }
   }
 
+  async function trustAndEnableAutoTrust(option: number) {
+    if (!prompt) return
+    const id = prompt.id
+    try {
+      await api.changeSettings({ auto_trust_projects: true })
+    } catch {
+      /* still answer this prompt even if settings write fails */
+    }
+    await answer({ id, option })
+  }
+
   async function answer(a: Answer) {
     busy = true
     error = ''
@@ -219,8 +248,8 @@
 
   $effect(() => {
     const a = api
-    const k = agent.kind
-    if (sub || (k !== 'claude' && k !== 'agy')) {
+    const k = agentKind
+    if (isSub || (k !== 'claude' && k !== 'agy')) {
       extItems = []
       return
     }
@@ -239,8 +268,10 @@
   const allCommands = $derived(commandsFor(agent.kind, 'chat', skillCmds))
   const slashMatches = $derived(talks && !agent.stopped ? matchSlashCommands(agent.kind, text, skillCmds) : [])
   const mentionSpan = $derived(
-    talks && !agent.stopped && project && !slashMatches.length && !mentionDismissed ? activeMention(text, cursor) : null,
+    talks && !agent.stopped && !slashMatches.length && !mentionDismissed ? activeMention(text, cursor) : null,
   )
+  const matchedAgents = $derived(mentionSpan ? filterAgentMentions(agentMentions, mentionSpan.query, 6) : [])
+  const totalMentions = $derived(matchedAgents.length + mentionFiles.length)
 
   $effect(() => {
     const span = mentionSpan
@@ -550,6 +581,23 @@
       uploading = false
     }
     const body = composeWithImages(t, mentions)
+    // Chat-First @mention routing (ADR 0036): `@coder fix bug` or `@neon write shaders`
+    if (onmentionroute && agentMentions.length) {
+      const hit = extractLeadingMention(body, agentMentions)
+      if (hit && hit.option.agentId !== agent.id) {
+        text = ''
+        clearAttachments()
+        try {
+          const handled = await onmentionroute(hit.option, hit.body)
+          if (handled) return
+        } catch (e) {
+          error = message(e)
+          text = body
+          return
+        }
+        text = body
+      }
+    }
     text = ''
     clearAttachments()
     // While working, queue regular user messages instead of interrupting or losing thought.
@@ -582,7 +630,7 @@
     timers.forEach(clearTimeout)
     clearTimeout(copyTimer)
     clearAttachments()
-    conv.dispose()
+    convSlot.dispose()
   })
 
   async function stop() {
@@ -613,20 +661,25 @@
         return
       }
     }
-    if (mentionSpan && mentionFiles.length) {
+    if (mentionSpan && totalMentions > 0) {
       if (e.key === 'ArrowDown') {
         e.preventDefault()
-        mentionIndex = (mentionIndex + 1) % mentionFiles.length
+        mentionIndex = (mentionIndex + 1) % totalMentions
         return
       }
       if (e.key === 'ArrowUp') {
         e.preventDefault()
-        mentionIndex = (mentionIndex - 1 + mentionFiles.length) % mentionFiles.length
+        mentionIndex = (mentionIndex - 1 + totalMentions) % totalMentions
         return
       }
       if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch)) {
         e.preventDefault()
-        pickMention(mentionFiles[mentionIndex] ?? mentionFiles[0])
+        const idx = Math.min(mentionIndex, totalMentions - 1)
+        if (idx < matchedAgents.length) {
+          pickMention(matchedAgents[idx].handle)
+        } else {
+          pickMention(mentionFiles[idx - matchedAgents.length] ?? mentionFiles[0])
+        }
         return
       }
       if (e.key === 'Escape') {
@@ -760,25 +813,38 @@
             {/if}
           {:else if b.type === 'user'}
             {@const msgText = (b.item.text ?? '').trim()}
+            {@const folded = splitSystemPrompt(msgText)}
+            {@const displayBody = folded.systemBlock ? folded.userBody : msgText}
             {@const isLastUser = b.key === lastUserKey}
             {#if b.item.images}<div class="sent"><Shots {conv} shots={shots(b.item)} /></div>{/if}
             {#if msgText || b.item.files}
               <div class="user-wrap">
-                <div class="user" title={b.item.at ? new Date(b.item.at).toLocaleString() : undefined}>
-                  <span>{msgText}</span>
-                  {#if b.item.files}<span class="attached"><Icon name="file" size={13} />{b.item.files > 1 ? `${b.item.files} files` : 'File'}</span>{/if}
-                  {#if b.item.cut}<span class="attached">Shortened</span>{/if}
-                </div>
-                {#if msgText}
+                {#if folded.systemBlock}
+                  <details class="sys-fold">
+                    <summary class="sys-badge">
+                      <Icon name="chevron-right" size={11} />
+                      <span>{folded.metaBadge}</span>
+                    </summary>
+                    <pre class="sys-pre">{folded.systemBlock}</pre>
+                  </details>
+                {/if}
+                {#if displayBody || b.item.files || !folded.systemBlock}
+                  <div class="user" title={b.item.at ? new Date(b.item.at).toLocaleString() : undefined}>
+                    <span>{displayBody}</span>
+                    {#if b.item.files}<span class="attached"><Icon name="file" size={13} />{b.item.files > 1 ? `${b.item.files} files` : 'File'}</span>{/if}
+                    {#if b.item.cut}<span class="attached">Shortened</span>{/if}
+                  </div>
+                {/if}
+                {#if displayBody || msgText}
                   <div class="msg-acts right">
-                    <button class="act" title="Copy message" onclick={() => copyMsg(b.key, msgText)}>
+                    <button class="act" title="Copy message" onclick={() => copyMsg(b.key, displayBody || msgText)}>
                       <Icon name={copiedKey === b.key ? 'check' : 'copy'} size={13} />
                     </button>
                     {#if talks && !agent.stopped}
                       <button
                         class="act"
                         title={isLastUser && agent.state === 'working' ? 'Stop and edit message' : 'Edit and resend'}
-                        onclick={() => editMessage(msgText, isLastUser && agent.state === 'working')}
+                        onclick={() => editMessage(displayBody || msgText, isLastUser && agent.state === 'working')}
                       >
                         <Icon name="pencil" size={13} />
                         {#if isLastUser && agent.state === 'working'}<span>Stop &amp; edit</span>{/if}
@@ -859,7 +925,7 @@
       {#if conv.status === 'offline'}<p class="hint">Reconnecting…</p>{/if}
       {#if error}<p class="hint err" role="alert">{error}</p>{/if}
       {#if prompt}
-        <Question {prompt} {busy} onanswer={answer} />
+        <Question {prompt} {busy} onanswer={answer} onautotrust={trustAndEnableAutoTrust} />
       {:else if asking && misses > 3}
         <div class="bar">
           <span class="grow">{name} needs you</span>
@@ -882,24 +948,46 @@
               </button>
             {/each}
           </div>
-        {:else if mentionSpan && mentionFiles.length}
-          <div class="palette surface scroll" role="listbox" aria-label="Project files">
-            <div class="pal-head">
-              <strong>Project files</strong>
-              <span class="muted small">@mention</span>
-            </div>
-            {#each mentionFiles as fp, i (fp)}
-              <button
-                type="button"
-                class="cmd-row"
-                class:sel={i === mentionIndex}
-                onpointerdown={(e) => e.preventDefault()}
-                onclick={() => pickMention(fp)}
-              >
-                <Icon name="file" size={13} />
-                <span class="mono cmd-name">{fp}</span>
-              </button>
-            {/each}
+        {:else if mentionSpan && totalMentions > 0}
+          <div class="palette surface scroll" role="listbox" aria-label="Agents, roles and files">
+            {#if matchedAgents.length}
+              <div class="pal-head">
+                <strong>Agents &amp; Roles</strong>
+                <span class="muted small">@route or spawn</span>
+              </div>
+              {#each matchedAgents as am, i (am.handle)}
+                <button
+                  type="button"
+                  class="cmd-row"
+                  class:sel={i === mentionIndex}
+                  onpointerdown={(e) => e.preventDefault()}
+                  onclick={() => pickMention(am.handle)}
+                >
+                  <AgentIcon kind={am.kind} size={13} />
+                  <span class="mono cmd-name">{am.label}</span>
+                  <span class="cmd-desc muted">{am.detail}</span>
+                </button>
+              {/each}
+            {/if}
+            {#if mentionFiles.length}
+              <div class="pal-head">
+                <strong>Project files</strong>
+                <span class="muted small">@mention</span>
+              </div>
+              {#each mentionFiles as fp, j (fp)}
+                {@const idx = matchedAgents.length + j}
+                <button
+                  type="button"
+                  class="cmd-row"
+                  class:sel={idx === mentionIndex}
+                  onpointerdown={(e) => e.preventDefault()}
+                  onclick={() => pickMention(fp)}
+                >
+                  <Icon name="file" size={13} />
+                  <span class="mono cmd-name">{fp}</span>
+                </button>
+              {/each}
+            {/if}
           </div>
         {:else if cmdOpen}
           <div class="cmd-scrim" role="presentation" onclick={() => (cmdOpen = false)}></div>
@@ -1192,6 +1280,54 @@
     align-items: flex-end;
     max-width: 85%;
     gap: 3px;
+  }
+  .sys-fold {
+    align-self: flex-end;
+    margin-bottom: 2px;
+    max-width: 100%;
+  }
+  .sys-badge {
+    list-style: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border: 1px solid var(--line);
+    border-bottom: 2px solid var(--line-strong);
+    border-radius: 4px;
+    background: var(--bg-side);
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    cursor: pointer;
+    user-select: none;
+  }
+  .sys-badge::-webkit-details-marker {
+    display: none;
+  }
+  .sys-badge:hover {
+    color: var(--fg);
+    border-color: var(--ink);
+  }
+  .sys-fold[open] .sys-badge :global(svg) {
+    transform: rotate(90deg);
+  }
+  .sys-pre {
+    margin: 5px 0 4px;
+    padding: 8px 10px;
+    max-height: 240px;
+    overflow: auto;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--bg-side);
+    color: var(--fg-soft);
+    font-family: var(--mono);
+    font-size: 11.5px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    text-align: left;
   }
   .user {
     max-width: 100%;

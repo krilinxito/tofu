@@ -20,6 +20,8 @@
     onselect,
     onapprove,
     ontogglenight,
+    oneditrole,
+    onaddcat,
   }: {
     sources?: SessionSource[]
     night?: boolean
@@ -32,6 +34,8 @@
     onselect?: (device: string, sessionId: string, agentId?: string) => void
     onapprove?: () => void
     ontogglenight?: () => void
+    oneditrole?: (role: string) => void
+    onaddcat?: () => void
   } = $props()
 
   // Optional session filter when 2+ live sessions are open on Home.
@@ -223,17 +227,25 @@
       {/if}
     </div>
 
-    {#if ontogglenight}
-      <button
-        type="button"
-        class="scene-btn"
-        title={night ? 'Switch to Co-Pilot (Day)' : 'Switch to Factory (Night)'}
-        onclick={ontogglenight}
-      >
-        <Icon name={night ? 'moon' : 'sun'} size={13} />
-        <span>{night ? 'Night' : 'Day'}</span>
-      </button>
-    {/if}
+    <div class="hud-right">
+      {#if onaddcat}
+        <button type="button" class="scene-btn" title="Add role / cat to squad" onclick={onaddcat}>
+          <Icon name="plus" size={12} />
+          <span>Add cat</span>
+        </button>
+      {/if}
+      {#if ontogglenight}
+        <button
+          type="button"
+          class="scene-btn"
+          title={night ? 'Switch to Co-Pilot (Day)' : 'Switch to Factory (Night)'}
+          onclick={ontogglenight}
+        >
+          <Icon name={night ? 'moon' : 'sun'} size={13} />
+          <span>{night ? 'Night' : 'Day'}</span>
+        </button>
+      {/if}
+    </div>
   </div>
 
   <!-- Multi-session floor dividers & clickable zone tags when 2+ sessions share the room -->
@@ -309,8 +321,14 @@
           style:left="{p.x}%"
           style:top="{p.y}%"
           style:z-index={Math.round(p.y)}
-          title="{c.label}{c.sublabel ? ` · ${c.sublabel}` : ''} — {c.bubble}"
+          title="{c.label}{c.sublabel ? ` · ${c.sublabel}` : ''} — {c.bubble}{oneditrole && c.role ? ' (Right-click or pencil to edit role)' : ''}"
           onclick={() => clickCat(c)}
+          oncontextmenu={(e) => {
+            if (oneditrole && c.role) {
+              e.preventDefault()
+              oneditrole(c.role)
+            }
+          }}
         >
           {#if c.bubble && !labeledRoles.has(c.id) && (!c.standby || c.urgent || c.remoteDevice)}
             <span class="bubble {c.tone}">{c.bubble}</span>
@@ -322,6 +340,28 @@
             <AgentIcon kind={c.kind} size={13} />
             <span class="tname">{c.label}</span>
             {#if c.sublabel && !compact && zones.length <= 1}<span class="tsub">{c.sublabel}</span>{/if}
+            {#if oneditrole && c.role}
+              <span
+                class="tag-edit"
+                role="button"
+                tabindex="0"
+                title="Edit role {c.role}"
+                aria-label="Edit role {c.role}"
+                onclick={(e) => {
+                  e.stopPropagation()
+                  oneditrole(c.role!)
+                }}
+                onkeydown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    oneditrole(c.role!)
+                  }
+                }}
+              >
+                <Icon name="pencil" size={10} />
+              </span>
+            {/if}
           </span>
         </button>
       {/each}
@@ -366,6 +406,8 @@
 <style>
   .lounge {
     position: relative;
+    isolation: isolate;
+    z-index: 0;
     width: 100%;
     height: 276px;
     border-radius: 10px;
@@ -447,6 +489,31 @@
     gap: 6px;
     flex-wrap: wrap;
     min-width: 0;
+  }
+  .hud-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    pointer-events: auto;
+  }
+  .tag-edit {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 17px;
+    height: 17px;
+    margin-left: 2px;
+    border-radius: 3px;
+    color: var(--muted);
+    opacity: 0.65;
+    transition: opacity 0.12s, background 0.12s, color 0.12s;
+  }
+  .resident:hover .tag-edit,
+  .tag-edit:hover,
+  .tag-edit:focus-visible {
+    opacity: 1;
+    color: var(--fg);
+    background: var(--bg-hover);
   }
   /* Hobonichi Fusen bookmark tabs */
   .status-stamp,

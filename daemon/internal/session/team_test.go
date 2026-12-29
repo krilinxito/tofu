@@ -145,10 +145,17 @@ func TestModelAndEffort(t *testing.T) {
 	if p, _ := f.Get(v4.Agents[0].MuxSession); p.Opts.Command != "claude --permission-mode 'bypassPermissions'" {
 		t.Fatalf("%q", p.Opts.Command)
 	}
+	v5, err := r.Create(ctx, CreateOpts{Project: "proj", Agent: "agy", Mode: "bypass"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := f.Get(v5.Agents[0].MuxSession); p.Opts.Command != "agy --dangerously-skip-permissions" {
+		t.Fatalf("%q", p.Opts.Command)
+	}
 	for _, o := range []CreateOpts{
 		{Project: "proj", Agent: "claude", Effort: "none"},
 		{Project: "proj", Agent: "claude", Mode: "bogus"},
-		{Project: "proj", Agent: "agy", Mode: "bypass"},
+		{Project: "proj", Agent: "agy", Mode: "bogus"},
 		{Project: "proj", Agent: "shell", Model: "opus"},
 		{Project: "proj", Agent: "claude", Model: "$(whoami)"},
 		{Project: "proj", Task: "no agent"},

@@ -93,6 +93,12 @@ type Member struct {
 	// Fresh automatically clears an idle agent of this role (/clear) before
 	// handing it a new task when its lead invokes `tofu team ask`.
 	Fresh bool `json:"fresh,omitempty"`
+	// Skills lists existing skill slugs linked to this role (e.g. ["anti-slop"]).
+	Skills []string `json:"skills,omitempty"`
+	// NativeAgent syncs a project-local agent file (.claude/agents/tofu-<role>.md,
+	// .agents/agents/tofu-<role>.md, or .opencode/agents/tofu-<role>.md) and starts
+	// claude/agy with `--agent tofu-<role>` so role instructions survive /clear (ADR 0036).
+	NativeAgent bool `json:"native_agent,omitempty"`
 	// WarnPct and StopPct set per-agent 5h-window budgets for agents of this
 	// role (0 or nil = inherit device default).
 	WarnPct *float64 `json:"warn_pct,omitempty"`

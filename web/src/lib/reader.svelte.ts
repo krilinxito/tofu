@@ -168,5 +168,34 @@ export class Conversation {
   }
 }
 
+/** Holds one active Conversation keyed strictly by (api, session, agentId, subId)
+ *  so SSE `session.updated` replacements of the Agent/Subagent object never
+ *  recreate the feed, lose scroll/older() history, or unmount <Viewer>. */
+export class ConversationSlot {
+  #api?: Daemon
+  #session = ''
+  #agentId = ''
+  #subId?: string
+  #conv?: Conversation
+
+  get(api: Daemon, session: string, agentId: string, subId?: string): Conversation {
+    if (this.#conv && this.#api === api && this.#session === session && this.#agentId === agentId && this.#subId === subId) {
+      return this.#conv
+    }
+    this.#conv?.dispose()
+    this.#api = api
+    this.#session = session
+    this.#agentId = agentId
+    this.#subId = subId
+    this.#conv = new Conversation(api, session, agentId, subId)
+    return this.#conv
+  }
+
+  dispose() {
+    this.#conv?.dispose()
+    this.#conv = undefined
+  }
+}
+
 /** What the user was writing, kept while they look elsewhere. */
 export const drafts = new Map<string, string>()

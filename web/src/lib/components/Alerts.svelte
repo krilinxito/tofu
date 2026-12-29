@@ -6,7 +6,8 @@
   import { app } from '../state.svelte'
   import { subscribeLink } from '../alerts'
   import type { Daemon } from '../api'
-  import type { DeviceSettings, SettingsPatch } from '../types'
+  import type { DeviceSettings, MCPAgentStatus, SettingsPatch } from '../types'
+  import { kindLabel } from '../sessions'
   import Icon from './Icon.svelte'
   import Switch from './Switch.svelte'
   import { onPhone } from '../native'
@@ -17,6 +18,9 @@
 
   let s = $state<DeviceSettings | null>(null)
   let phones = $state<{ id: string; name: string }[] | null>(null)
+  let mcpAgents = $state<MCPAgentStatus[] | null>(null)
+  let mcpBusy = $state(false)
+  let mcpErr = $state('')
   let error = $state('')
   let busy = $state(false)
   let sent = $state(false)
@@ -29,6 +33,22 @@
   const host = $derived(s ? safeHost(s.notify.url) : '')
   const edited = $derived(!!s && (server.trim() !== s.notify.url || topic.trim() !== s.notify.topic))
   const canTest = $derived(!!s && ((phones?.length ?? 0) > 0 || (s.notify.on && !!s.notify.topic)))
+
+  async function reconnectMCP() {
+    if (!api || mcpBusy) return
+    mcpBusy = true
+    mcpErr = ''
+    try {
+      const list = await api.reconnectMCP()
+      mcpAgents = list
+      const ok = list.filter((m) => m.connected).length
+      app.notify(`Tofu MCP verified (${ok}/${list.length} CLI${list.length === 1 ? '' : 's'})`, 'happy')
+    } catch (e) {
+      mcpErr = e instanceof Error ? e.message : String(e)
+    } finally {
+      mcpBusy = false
+    }
+  }
 
   function safeHost(u: string) {
     try {
@@ -52,8 +72,12 @@
     if (a !== from) {
       s = null
       phones = null
+      mcpAgents = null
     }
     from = a
+    a.mcpStatus()
+      .then((list) => live && (mcpAgents = list))
+      .catch(() => live && (mcpAgents = []))
     a.settings()
       // Coming back from copying a topic elsewhere must not lose the edit.
       .then((x) => live && !edited && show(x))
@@ -231,7 +255,16 @@
     </section>
 
     <section>
-      <h3 class="label">Teams</h3>
+      <h3 class="label">Workspace &amp; Teams</h3>
+      <Switch
+        on={s.auto_trust_projects !== false}
+        label="Auto-trust registered Tofu projects"
+        {busy}
+        onchange={(auto_trust_projects) => change({ auto_trust_projects })}
+      >
+        Automatically confirms the “Do you trust this folder?” startup screen for projects registered in Tofu and their <code>.tofu/worktrees/</code> folders. Never auto-approves tool or command permissions.
+      </Switch>
+      <div class="sw-gap"></div>
       <Switch
         on={!!s.teams?.auto_start}
         label="Auto-start temporary teams from skills"
@@ -240,6 +273,31 @@
       >
         When off, a solo agent calling <code>tofu team start</code> asks for your approval before activating a saved blueprint. Tasks for Claude roles still ask for approval.
       </Switch>
+
+      <div class="mcp-card">
+        <div class="mcp-head">
+          <div>
+            <div class="mcp-title">Tofu MCP Server</div>
+            <div class="muted small">Exposes <code>mem_*</code>, <code>spec_read</code>, <code>task_*</code> and <code>team_*</code> natively to installed CLIs.</div>
+          </div>
+          <button class="btn" disabled={mcpBusy || dev?.online === false} onclick={reconnectMCP}>
+            <Icon name="refresh-cw" size={13} />{mcpBusy ? 'Checking…' : 'Reconnect MCP'}
+          </button>
+        </div>
+        {#if mcpAgents && mcpAgents.length > 0}
+          <div class="mcp-list">
+            {#each mcpAgents as m (m.agent)}
+              <span class="mcp-stamp" class:ok={m.connected} title={m.error || (m.connected ? 'Registered' : 'Not registered')}>
+                <Icon name={m.connected ? 'check' : 'x'} size={12} />
+                {kindLabel[m.agent] ?? m.agent}: {m.connected ? 'Connected' : 'Not registered'}
+              </span>
+            {/each}
+          </div>
+        {:else if mcpAgents !== null}
+          <p class="muted small">No supported agent CLIs detected in PATH.</p>
+        {/if}
+        {#if mcpErr}<p class="error">{mcpErr}</p>{/if}
+      </div>
     </section>
   {/if}
 {/if}
@@ -248,6 +306,55 @@
   section {
     padding: 18px 0;
     border-top: 1px solid var(--line);
+  }
+  .sw-gap {
+    height: 12px;
+  }
+  .mcp-card {
+    margin-top: 16px;
+    padding: 12px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg-side);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .mcp-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .mcp-title {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--fg);
+  }
+  .mcp-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .mcp-stamp {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 4px;
+    border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--line));
+    border-bottom: 2px solid var(--amber);
+    background: color-mix(in srgb, var(--amber) 9%, var(--bg-raise));
+    color: var(--amber);
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .mcp-stamp.ok {
+    border-color: color-mix(in srgb, var(--green) 45%, var(--line));
+    border-bottom-color: var(--green);
+    background: color-mix(in srgb, var(--green) 9%, var(--bg-raise));
+    color: var(--green);
   }
   h3 {
     margin: 0 0 10px;

@@ -1,6 +1,6 @@
 (() => {
   const REPO = 'krilinxito/tofu'
-  const FALLBACK_VERSION = '0.28.0'
+  const FALLBACK_VERSION = '0.29.0'
 
   // Bilingual copy (English + Spanish) so both global users and Spanish speakers feel at home.
   const ES = {
@@ -57,7 +57,7 @@
     'show.cNight':
       'Pasa a Factory para correr lotes de noche: worktrees de git aislados, comando de verificación local (ej. pnpm test), Quiet Night y topes Sleep Safe de 5h.',
     'show.cOrch':
-      'Alterna entre Lounge y el Grafo de Orquesta en 1 click, consulta la Memoria FTS5 y el Mailbox asíncrono al lado, o abre dos agentes en Split View.',
+      'Dirige a tu equipo desde el Cat Lounge con click directo al chat, edita roles al vuelo con lápiz o click derecho, o invoca agentes con @menciones.',
     'show.cDiff':
       'Revisa diffs unificados por worktree en modo oscuro o claro, haz merge directo a main, navega archivos o edita secretos .env enmascarados.',
     'show.cMob1': 'PWA auto-instalable + notificaciones push VAPID cifradas en Android e iOS',
@@ -90,7 +90,7 @@
     'tut.s1d':
       'Asegúrate de tener <a href="https://git-scm.com/download/win" target="_blank" rel="noopener">Git for Windows</a> y al menos un CLI de agente logueado (Claude Code, Antigravity <code>agy</code>, OpenCode o Codex). Luego instala <strong>psmux</strong> (el multiplexor que mantiene vivas tus sesiones) y ejecuta el instalador de Tofu:',
     'tut.s1tip':
-      'Luego ejecuta <code class="win-exe-name">Tofu_0.28.0_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
+      'Luego ejecuta <code class="win-exe-name">Tofu_0.29.0_x64-setup.exe</code> desde el botón de descarga de arriba. Abrir Tofu inicia el daemon automáticamente.',
     'tut.s2t': 'Conecta los hooks solo-lectura y el skill integrado',
     'tut.s2d':
       'Ejecuta <code>tofu integrate</code> una sola vez para que Claude Code y Antigravity reporten su estado en vivo, medidores de cuota y reciban el skill oficial <code>tofu</code>. Tus configs previos se respaldan en <code>*.tofu.bak</code>.',
@@ -98,7 +98,7 @@
     'tut.s3d':
       'Agrega una carpeta de proyecto en <strong>Projects → +</strong>. En <strong>Home</strong>, deja activo <strong>Co-Pilot</strong>, elige <strong>Squad · Design + Code</strong> (Claude Sonnet + Gemini Neon Medium), escribe tu objetivo y pulsa <strong>Enter</strong>.',
     'tut.s3a':
-      'Haz click en cualquier gato del <strong>Cat Lounge</strong> (o cambia entre <strong>Lounge | Graph</strong> dentro de la sesión) para saltar a su chat o terminal.',
+      'Haz click en cualquier gato del <strong>Cat Lounge</strong> para saltar a su chat (o lápiz / click derecho para editar su rol al vuelo), o escribe <code>@opus</code> / <code>@neon</code> directo en el compositor.',
     'tut.s3b':
       'Usa el botón <strong>Split</strong> en escritorio para ver dos agentes lado a lado, y pulsa <strong>Save &amp; /clear</strong> en el panel <strong>Memory</strong> cuando crezca el contexto.',
     'tut.s4t': 'Deja corriendo una tanda nocturna en modo Factory',

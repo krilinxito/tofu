@@ -263,24 +263,25 @@ export function brief(goal: string, team: Team, hasGit = true): string {
   return lines.join('\n')
 }
 
-/** What a new agent of a role is told before its first task (ADR 0025). */
+/** What a new agent of a role is told before its first task (compact ADR 0036; full CLI/MCP docs live in the `tofu` skill & `tofu mcp`). */
 export function roleBrief(team: Team, m: Member, hasGit = true): string {
   const lead = leadOf(m)
-  const lines = [
-    `You are the ${m.role} in a team in Tofu. Your lead, the ${lead}, hands you tasks. Check \`tofu spec list\` and \`tofu mem search\` before scanning files. Do each task cleanly, then end your turn with a brief structured answer: files changed, test/check results, and any blockers. Avoid long recaps. Run \`tofu team\` (read-only) to see shared board notes and what other roles changed, and use \`tofu team note "<contract or asset path>"\` or \`tofu mem add --key <slug>\` to share contracts other roles need.`,
-  ]
-  if (m.owns?.trim()) {
-    lines.push('', `Your assigned paths: ${m.owns.trim()}. Stay inside these paths unless your lead asks otherwise (Tofu checks diff scope automatically).`)
+  const meta: string[] = [`Role: ${m.role}`, `lead: ${lead}`]
+  if (m.owns?.trim()) meta.push(`owns: ${m.owns.trim()}`)
+  if (m.skills?.length) {
+    meta.push(`skills: ${m.skills.map((s) => (s.startsWith('/') ? s : `/${s}`)).join(', ')}`)
   }
-  if (hasGit && m.worktree) {
-    lines.push('', 'You run in your own git worktree and branch so parallel work does not collide. Commit your changes on your branch (leaving the working tree clean) before ending your turn so your lead can diff and merge cleanly.')
+  if (hasGit && m.worktree) meta.push('worktree: commit clean before ending turn')
+  if (m.note?.trim()) meta.push(sentence(m.note))
+  const lines = [`[${meta.join(' | ')}]`]
+  if (m.context?.trim()) lines.push(m.context.trim())
+  if (m.subagents) {
+    lines.push('You may start subagents of your own.')
   }
-  if (m.note?.trim()) lines.push('', `Your role: ${sentence(m.note)}`)
-  lines.push(...ownLines(m))
   if (reportsOf(team.members, m.role).length) {
     lines.push('', 'You lead part of the team. Split your tasks into parts for them.', ...teamLines(team, m.role, hasGit))
   }
-  lines.push('', '---', 'Your first task:')
+  lines.push('---', '[Task]')
   return lines.join('\n')
 }
 

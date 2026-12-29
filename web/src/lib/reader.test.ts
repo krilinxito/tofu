@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { ApiError, type Daemon, type TranscriptQuery } from './api'
-import { Conversation } from './reader.svelte'
+import { Conversation, ConversationSlot } from './reader.svelte'
 import type { TranscriptPage } from './types'
 
 afterEach(() => vi.useRealTimers())
@@ -109,4 +109,44 @@ it('fetches an image once, and again if it failed', async () => {
   expect(image).toHaveBeenLastCalledWith('s', 'a', { sub: 'sub', conversation: 'c', item: '20.0', n: 1 })
   c.dispose()
   await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:1'))
+})
+
+it('keeps the same Conversation instance and prepended feed when agent object updates with same id', async () => {
+  const image = vi.fn(async () => new Blob(['img']))
+  const revoke = vi.fn()
+  vi.stubGlobal('URL', Object.assign(URL, { createObjectURL: () => 'blob:keep', revokeObjectURL: revoke }))
+  const api = Object.assign(
+    fake([page('c1', 10, 20, ['latest'])]),
+    {
+      image,
+      transcript: vi.fn((_s: string, _a: string, q: TranscriptQuery, signal?: AbortSignal) => {
+        if (q.before !== undefined) return Promise.resolve(page('c1', 0, 10, ['older']))
+        if (!q.after) return Promise.resolve(page('c1', 10, 20, ['latest']))
+        return new Promise<TranscriptPage>((_, no) => signal?.addEventListener('abort', () => no(new Error('aborted'))))
+      }),
+    },
+  ) as unknown as Daemon
+
+  const slot = new ConversationSlot()
+  const c1 = slot.get(api, 's1', 'a1', undefined)
+  c1.start(true)
+  await vi.waitFor(() => expect(c1.status).toBe('live'))
+  await c1.older()
+  const blobUrl = await c1.image({ item: '20.0', n: 1, title: 'pic' })
+  expect(blobUrl).toBe('blob:keep')
+  expect(texts(c1)).toBe('older,latest')
+
+  // Simulate repeated SSE session.updated replacements for the same agent id (state/tokens changed)
+  const c2 = slot.get(api, 's1', 'a1', undefined)
+  const c3 = slot.get(api, 's1', 'a1', undefined)
+  expect(c2).toBe(c1)
+  expect(c3).toBe(c1)
+  expect(texts(c3)).toBe('older,latest')
+  expect(revoke).not.toHaveBeenCalled()
+
+  // Switching to another agent id replaces and disposes the old Conversation
+  const cOther = slot.get(api, 's1', 'a2', undefined)
+  expect(cOther).not.toBe(c1)
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:keep'))
+  slot.dispose()
 })

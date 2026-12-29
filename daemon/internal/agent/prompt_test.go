@@ -114,3 +114,59 @@ func TestPromptID(t *testing.T) {
 		}
 	}
 }
+
+func TestIsTrustFolderPrompt(t *testing.T) {
+	// Must match real claude and agy folder-trust screens with exact option indices.
+	for _, tc := range []struct {
+		file string
+		want int
+	}{
+		{"claude/screen-trust.txt", 1}, // 0 = No, exit; 1 = Yes, I trust this folder
+		{"agy/screen-trust.txt", 0},    // 0 = Yes, I trust this folder; 1 = No, exit
+	} {
+		p, ok := ParsePrompt(string(sample(t, tc.file)))
+		if !ok {
+			t.Fatalf("%s: ParsePrompt failed", tc.file)
+		}
+		idx, matched := IsTrustFolderPrompt(p)
+		if !matched || idx != tc.want {
+			t.Errorf("%s: IsTrustFolderPrompt = (%d, %v), want (%d, true)", tc.file, idx, matched, tc.want)
+		}
+	}
+
+	// Must NEVER match tool permissions, edits, plans, model pickers, or questions.
+	for _, file := range []string{
+		"claude/screen-bash.txt",
+		"claude/screen-bash-narrow.txt",
+		"claude/screen-edit.txt",
+		"claude/screen-plan.txt",
+		"claude/screen-question.txt",
+		"claude/screen-question-multi.txt",
+		"claude/screen-question-submit.txt",
+		"claude/screen-model.txt",
+		"agy/screen-command.txt",
+		"agy/screen-question.txt",
+		"agy/screen-question-multi.txt",
+	} {
+		p, ok := ParsePrompt(string(sample(t, file)))
+		if !ok {
+			continue
+		}
+		if idx, matched := IsTrustFolderPrompt(p); matched {
+			t.Errorf("%s: falsely matched as trust prompt (idx=%d)", file, idx)
+		}
+	}
+
+	// Synthetic edge case: Claude's newer "Yes, proceed" wording inside a trust prompt.
+	syn := Prompt{
+		Title: "Do you trust the files in this folder?",
+		Body:  "Accessing workspace: C:\\work\\demo",
+		Options: []Option{
+			{Label: "Yes, proceed"},
+			{Label: "No, exit"},
+		},
+	}
+	if idx, ok := IsTrustFolderPrompt(syn); !ok || idx != 0 {
+		t.Errorf("synthetic trust prompt: got (%d, %v), want (0, true)", idx, ok)
+	}
+}

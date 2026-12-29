@@ -154,8 +154,9 @@ func runDaemon(args []string) error {
 			b := set.Get().Budget
 			return store.Budget{WarnPct: b.WarnPct, StopPct: b.StopPct, SubWarnPct: b.SubWarnPct}
 		},
-		TeamAutoStart: func() bool { return set.Get().Teams.AutoStart },
-		Fallback:      func() settings.Fallback { return set.Get().Fallback },
+		TeamAutoStart:     func() bool { return set.Get().Teams.AutoStart },
+		AutoTrustProjects: func() bool { return set.Get().AutoTrustProjects },
+		Fallback:          func() settings.Fallback { return set.Get().Fallback },
 	})
 	if err := reg.Reconcile(ctx); err != nil {
 		slog.Warn("initial reconcile", "err", err)
@@ -206,6 +207,8 @@ func runDaemon(args []string) error {
 	if vapid != nil {
 		vapidPub = vapid.PublicKey
 	}
+	exePath, _ := os.Executable()
+	mcpIntegrator := integrate.Integrator{Home: userHome(), Exe: exePath, ClaudeDir: os.Getenv("CLAUDE_CONFIG_DIR")}
 	srv := &api.Server{
 		Settings: set, Notifier: notifier, Phones: phones, VAPIDPublic: vapidPub, Power: keeper,
 		Registry: reg, Projects: projects, Auth: e.auth, Paired: devices,
@@ -216,6 +219,26 @@ func runDaemon(args []string) error {
 		Cron:      sched,
 		Resources: sysinfo.NewSampler(),
 		Models:    (&modelList{}).get,
+		MCPStatus: func(c context.Context) []integrate.MCPStatus {
+			out := make([]integrate.MCPStatus, 0, len(integrate.MCPAgents))
+			for _, k := range integrate.MCPAgents {
+				st := mcpIntegrator.CheckMCP(c, k, integrate.MCPOpts{})
+				if st.Installed {
+					out = append(out, st)
+				}
+			}
+			return out
+		},
+		MCPReconnect: func(c context.Context) []integrate.MCPStatus {
+			out := make([]integrate.MCPStatus, 0, len(integrate.MCPAgents))
+			for _, k := range integrate.MCPAgents {
+				st := mcpIntegrator.EnsureMCP(c, k, false, true, integrate.MCPOpts{})
+				if st.Installed {
+					out = append(out, st)
+				}
+			}
+			return out
+		},
 		Peers:   tailnet.Peers,
 		Stop:    stop,
 		Device: api.DeviceInfo{

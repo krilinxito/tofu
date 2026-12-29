@@ -3,18 +3,16 @@
   import { dialog } from '../dialog.svelte'
   import { isActionableRemote } from '../relay'
   import { agentStateText, ago, kindLabel, waitingLabel, waitingText, waitsFor } from '../sessions'
-  import { ORCHESTRATOR, architecture, inOrder, placed, teamProblem, tidy, withBriefs } from '../team'
+  import { ORCHESTRATOR, architecture, nextRoleName, placed, teamProblem, tidy, withBriefs } from '../team'
   import { clampRect, teamLayout, type TeamDock } from '../teamLayout.svelte'
   import { widths } from '../widths.svelte'
-  import { canClear } from '../clear'
-  import type { Agent, Handoff, Member, Session, Tokens } from '../types'
+  import { FALLBACK_KINDS } from '../fallback'
+  import type { Agent, FallbackTarget, Handoff, Member, Session, Tokens } from '../types'
   import AgentIcon from './AgentIcon.svelte'
+  import AgentSpec from './AgentSpec.svelte'
   import CatLounge from './CatLounge.svelte'
-  import ContextMeter from './ContextMeter.svelte'
-  import Dot from './Dot.svelte'
   import Icon from './Icon.svelte'
   import TeamEditor from './TeamEditor.svelte'
-  import TeamGraph, { type EdgeActivity, type NodeLiveState } from './TeamGraph.svelte'
 
   // An orchestra at work (DESIGN §9.7, §13.1, ADR 0025, ADR 0028, ADR 0030):
   // customizable dock (top / left / right / draggable+resizable floating window),
@@ -50,10 +48,7 @@
       .slice(-6)
       .reverse(),
   )
-  const chart = $derived(placed(team.members) ? team.members : tidy(team.members))
   const subs = $derived(live.flatMap((a) => (a.subagents ?? []).filter((x) => x.state !== 'ended').map((x) => ({ a, x }))))
-  const asking = (role: string) => live.filter((a) => a.role === role && a.state === 'needs_input')
-  const approving = (role: string) => waiting.filter((h) => h.role === role).length
 
   let boardPref = $state<boolean | null>(null)
   const boardVisible = $derived(boardPref ?? notes.length > 0)
@@ -163,21 +158,8 @@
     el.addEventListener('pointercancel', up)
   }
 
-  // Tick every 3s so recently completed "returning" edge animations settle smoothly.
-  let nowSec = $state(Math.floor(Date.now() / 1000))
-  $effect(() => {
-    const t = window.setInterval(() => {
-      nowSec = Math.floor(Date.now() / 1000)
-    }, 3000)
-    return () => clearInterval(t)
-  })
-
   const sumTok = (t?: Tokens) => (t ? t.input + t.output + t.cache_read + t.cache_write : 0)
   const shortTok = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}k` : `${n}`)
-  const clipText = (t: string, max = 22) => {
-    const clean = t.replace(/\s+/g, ' ').trim()
-    return clean.length <= max ? clean : clean.slice(0, max - 1) + '…'
-  }
 
   // Team-wide spend X-ray across all agents of this session.
   const teamSpend = $derived.by(() => {
@@ -196,66 +178,91 @@
     return parts.join(' · ')
   })
 
-  function openRole(role: string) {
-    const mine = live.filter((a) => a.role === role)
-    const a = mine.find((x) => x.state === 'needs_input') ?? mine[0]
-    if (a) onselect(a.id)
+  // Quick Role Editor drawer opened via pencil button or right-click on any cat in Cat Lounge (ADR 0036).
+  let quickRole = $state<Member | null>(null)
+  let quickSkillsText = $state('')
+  let savingQuick = $state(false)
+  let quickErr = $state('')
+  const quickKinds = $derived((dev.info?.agents ?? []).filter((k) => k !== 'shell'))
+
+  function openRoleDrawer(role: string) {
+    const found = team.members.find((m) => m.role === role)
+    if (!found) return
+    if (!dev.projects && dev.online !== false) app.loadProjects(dev).catch(() => {})
+    quickRole = {
+      ...found,
+      skills: found.skills ? [...found.skills] : undefined,
+      fallback: found.fallback ? found.fallback.map((f) => ({ ...f })) : undefined,
+    }
+    quickSkillsText = (found.skills ?? []).join(', ')
+    quickErr = ''
   }
 
-  const activeEdges = $derived.by(() => {
-    const map: Record<string, EdgeActivity> = {}
-    const counts: Record<string, number> = {}
-    for (const h of handoffs) {
-      const from = h.by || ORCHESTRATOR
-      const key = `${from}>${h.role}`
-      if (h.state === 'approval' || h.state === 'remote' || h.state === 'paused') {
-        map[key] = {
-          state: 'approval',
-          label: h.state === 'remote' ? 'Remote' : h.state === 'paused' ? 'Paused' : 'Approve?',
-          title: h.text,
-          count: (counts[key] = (counts[key] ?? 0) + 1),
-        }
-      } else if (h.state === 'needs_input') {
-        const why = h.reason === 'budget' ? 'Budget cap' : h.reason === 'auth' ? 'Sign in' : 'Needs you'
-        if (map[key]?.state !== 'approval') {
-          map[key] = { state: 'needs_input', label: why, title: h.text, count: (counts[key] = (counts[key] ?? 0) + 1) }
-        }
-      } else if (h.state === 'working' || h.state === 'sent' || h.state === 'starting') {
-        counts[key] = (counts[key] ?? 0) + 1
-        if (map[key]?.state !== 'approval' && map[key]?.state !== 'needs_input') {
-          map[key] = {
-            state: 'working',
-            label: `→ ${clipText(h.text, 20)}`,
-            title: h.text,
-            count: counts[key],
-          }
-        }
-      } else if (h.state === 'done' && h.done_at && nowSec - h.done_at <= 15) {
-        if (!map[key]) {
-          const fl = h.files?.length ? `✓ ${h.files.length} ${h.files.length === 1 ? 'file' : 'files'}` : '✓ done'
-          map[key] = { state: 'returning', label: fl, title: h.files?.length ? `Changed: ${h.files.join(', ')}` : h.text }
-        }
-      }
+  function addQuickFallback() {
+    if (!quickRole) return
+    const nextKind = FALLBACK_KINDS.find((k) => k !== quickRole!.kind) ?? 'agy'
+    quickRole = {
+      ...quickRole,
+      fallback: [...(quickRole.fallback ?? []), { kind: nextKind }],
     }
-    return map
-  })
+  }
 
-  const nodeStates = $derived.by(() => {
-    const map: Record<string, NodeLiveState> = {}
-    for (const m of team.members) {
-      const mine = live.filter((a) => a.role === m.role)
-      if (mine.some((a) => a.state === 'needs_input' || a.state === 'over_limit' || a.state === 'auth_required')) {
-        map[m.role] = 'needs_input'
-      } else if (mine.some((a) => waitsFor(a).length > 0)) {
-        map[m.role] = 'waiting'
-      } else if (mine.some((a) => a.state === 'working' || a.state === 'starting')) {
-        map[m.role] = 'working'
-      } else if (handoffs.some((h) => h.role === m.role && h.state === 'done' && h.done_at && nowSec - h.done_at <= 15)) {
-        map[m.role] = 'done'
+  function updateQuickFallback(idx: number, patch: Partial<FallbackTarget>) {
+    if (!quickRole?.fallback) return
+    const next = quickRole.fallback.map((f, i) => (i === idx ? { ...f, ...patch } : f))
+    quickRole = { ...quickRole, fallback: next }
+  }
+
+  function removeQuickFallback(idx: number) {
+    if (!quickRole?.fallback) return
+    const next = quickRole.fallback.filter((_, i) => i !== idx)
+    quickRole = { ...quickRole, fallback: next.length ? next : undefined }
+  }
+
+  async function saveQuickRole() {
+    if (!quickRole || savingQuick || dev.online === false) return
+    savingQuick = true
+    quickErr = ''
+    try {
+      const sk = quickSkillsText
+        .split(',')
+        .map((x) => x.trim().replace(/^\/+/, ''))
+        .filter(Boolean)
+      const updated: Member = {
+        ...quickRole,
+        owns: quickRole.owns?.trim() || undefined,
+        skills: sk.length ? sk : undefined,
       }
+      const nextMembers = team.members.map((m) => (m.role === updated.role ? updated : m))
+      const payload = withBriefs({ ...team, members: nextMembers }, isGit)
+      await dev.api.updateTeam(s.id, payload)
+      if (s.project) {
+        await dev.api
+          .saveRole(s.project, updated.role, {
+            kind: updated.kind,
+            model: updated.model,
+            effort: updated.effort,
+            mode: updated.mode,
+            owns: updated.owns,
+            skills: updated.skills,
+            worktree: updated.worktree,
+            fresh: updated.fresh,
+            native_agent: updated.native_agent,
+            fallback: updated.fallback,
+            note: updated.note,
+            body: updated.context ?? '',
+          })
+          .catch(() => {})
+      }
+      await app.refreshDev(dev)
+      quickRole = null
+      app.notify(`Updated role @${updated.role}`, 'happy')
+    } catch (e) {
+      quickErr = e instanceof Error ? e.message : String(e)
+    } finally {
+      savingQuick = false
     }
-    return map
-  })
+  }
 
   // Live team editing modal state.
   let editOpen = $state(false)
@@ -288,9 +295,15 @@
     app.notify(`Local git ready on ${result.branch}: ${result.committed_files} file(s) versioned${skipped}`, 'happy')
   }
 
-  function openEditTeam() {
+  function openEditTeam(addNew = false) {
     if (!dev.projects && dev.online !== false) app.loadProjects(dev).catch(() => {})
-    draftMembers = (placed(team.members) ? team.members : tidy(team.members)).map((m) => ({ ...m }))
+    const base = (placed(team.members) ? team.members : tidy(team.members)).map((m) => ({ ...m }))
+    if (addNew) {
+      const role = nextRoleName(base, 'worker')
+      const defaultKind = quickKinds.includes('agy') ? 'agy' : quickKinds[0] ?? 'claude'
+      base.push({ role, kind: defaultKind, mode: s.factory?.enabled ? 'bypass' : undefined })
+    }
+    draftMembers = base
     draftClaudeAuto = !!team.claude_auto
     draftPlanFirst = !!team.plan_first
     draftBlueprint = team.blueprint ?? ''
@@ -342,7 +355,7 @@
         if (!replace) return
         updateId = existing.id
       }
-      const b = await dev.api.saveBlueprint({ name: trimmed, team: architecture({ ...team, members: chart }) }, updateId)
+      const b = await dev.api.saveBlueprint({ name: trimmed, team: architecture({ ...team, members: team.members }) }, updateId)
       app.notify(updateId ? `Updated blueprint “${b.name}”` : `Saved blueprint “${b.name}”`, 'happy')
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
@@ -498,35 +511,6 @@
       <button class="ask remote-pill btn-pill" title="Show remote handoffs" onclick={focusAlerts}>{remoteOpen.length} remote</button>
     {/if}
 
-    <div class="view-seg" role="tablist" aria-label="Team view">
-      <button
-        type="button"
-        role="tab"
-        aria-selected={open && teamLayout.view === 'lounge'}
-        class:on={open && teamLayout.view === 'lounge'}
-        title="Cozy Cat Lounge view of your squad"
-        onclick={() => {
-          if (app.narrow) mobileOpen = true
-          teamLayout.view = 'lounge'
-        }}
-      >
-        Lounge
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={open && teamLayout.view === 'graph'}
-        class:on={open && teamLayout.view === 'graph'}
-        title="Technical org chart & handoff flow graph"
-        onclick={() => {
-          if (app.narrow) mobileOpen = true
-          teamLayout.view = 'graph'
-        }}
-      >
-        Graph
-      </button>
-    </div>
-
     {#if !s.ended_at}
       <button
         class="ghost-btn"
@@ -647,36 +631,20 @@
 
   {#if open}
     <div class="tcontent scroll">
-      {#if teamLayout.view === 'lounge'}
-        <div class="lounge-wrap">
-          <CatLounge
-            sources={[{ device: dev.url, session: s }]}
-            night={!!s.factory?.enabled}
-            singleSession
-            compact
-            emptyMood="conductor"
-            emptyLine="Squad standing by"
-            onselect={(_d, _s, agentId) => agentId && onselect(agentId)}
-            onapprove={focusAlerts}
-          />
-        </div>
-      {:else if app.narrow}
-        <ul class="list" aria-label="Team chart">
-          {#each inOrder(chart) as { m, depth } (m.role)}
-            <li style:padding-left="{depth * 14}px">
-              <div class="lnode" role="button" tabindex="0" onclick={() => openRole(m.role)} onkeydown={(e) => e.key === 'Enter' && openRole(m.role)}>
-                {@render node(m)}
-              </div>
-            </li>
-          {/each}
-        </ul>
-      {:else if teamLayout.showGraph}
-        <div class="graph">
-          <TeamGraph members={chart} height={86} minHeight={side ? 240 : 196} {activeEdges} {nodeStates} label="Team chart: open a role's agent" onselect={openRole}>
-            {#snippet node(m)}{@render nodeBody(m)}{/snippet}
-          </TeamGraph>
-        </div>
-      {/if}
+      <div class="lounge-wrap">
+        <CatLounge
+          sources={[{ device: dev.url, session: s }]}
+          night={!!s.factory?.enabled}
+          singleSession
+          compact
+          emptyMood="conductor"
+          emptyLine="Squad standing by"
+          onselect={(_d, _s, agentId) => agentId && onselect(agentId)}
+          onapprove={focusAlerts}
+          oneditrole={!s.ended_at ? openRoleDrawer : undefined}
+          onaddcat={!s.ended_at ? () => openEditTeam(true) : undefined}
+        />
+      </div>
 
       {#if boardVisible}
         <div class="board">
@@ -782,6 +750,113 @@
   {/if}
 </div>
 
+{#if quickRole}
+  {@const top = quickRole.role === ORCHESTRATOR}
+  <div class="edit-scrim" role="presentation" onclick={() => (quickRole = null)}></div>
+  <div class="quick-drawer surface" role="dialog" aria-label="Edit role {quickRole.role}">
+    <div class="edit-head">
+      <h3 class="title"><AgentIcon kind={quickRole.kind} size={16} /> @{quickRole.role}</h3>
+      <button class="btn icon" title="Close" onclick={() => (quickRole = null)}><Icon name="x" size={15} /></button>
+    </div>
+    <div class="quick-body scroll">
+      <div class="q-kinds">
+        {#each quickKinds as k (k)}
+          <button
+            type="button"
+            class="q-kind"
+            class:sel={quickRole.kind === k}
+            onclick={() => (quickRole = { ...quickRole!, kind: k, model: undefined, effort: undefined, mode: undefined })}
+          >
+            <AgentIcon kind={k} size={13} />{kindLabel[k] ?? k}
+          </button>
+        {/each}
+      </div>
+
+      <AgentSpec {dev} kind={quickRole.kind} bind:model={quickRole.model} bind:effort={quickRole.effort} bind:mode={quickRole.mode} />
+
+      <label class="qf">
+        <span class="label">Owns / folders</span>
+        <input class="field mono" maxlength="200" placeholder="e.g. src/ui/, shaders/" bind:value={quickRole.owns} />
+      </label>
+
+      <label class="qf">
+        <span class="label">Linked skills <span class="muted small">(comma-separated)</span></span>
+        <input class="field mono" maxlength="200" placeholder="e.g. anti-slop, godot-shaders" bind:value={quickSkillsText} />
+      </label>
+
+      {#if !top}
+        <label class="q-chk">
+          <input type="checkbox" bind:checked={quickRole.fresh} />
+          <span>Fresh context per task (<code>/clear</code>)</span>
+        </label>
+        <label class="q-chk">
+          <input type="checkbox" disabled={!isGit && !quickRole.worktree} bind:checked={quickRole.worktree} />
+          <span>Own git worktree {!isGit ? '(needs git)' : ''}</span>
+        </label>
+      {/if}
+
+      {#if quickRole.kind === 'claude' || quickRole.kind === 'agy' || quickRole.kind === 'opencode'}
+        <label class="q-chk">
+          <input type="checkbox" bind:checked={quickRole.native_agent} />
+          <span>Native <code>--agent</code> file (survives <code>/clear</code>)</span>
+        </label>
+      {/if}
+
+      <div class="q-fb">
+        <div class="q-fb-head">
+          <span class="label">Fallback chain</span>
+          <button type="button" class="btn small" onclick={addQuickFallback}><Icon name="plus" size={12} />Add</button>
+        </div>
+        {#if quickRole.fallback?.length}
+          {#each quickRole.fallback as fb, idx (idx)}
+            <div class="q-fb-row">
+              <select
+                class="field"
+                value={fb.kind}
+                onchange={(e) => updateQuickFallback(idx, { kind: e.currentTarget.value, model: undefined })}
+              >
+                {#each FALLBACK_KINDS as fk (fk)}
+                  <option value={fk}>{kindLabel[fk] ?? fk}</option>
+                {/each}
+              </select>
+              <input
+                class="field mono"
+                placeholder="model (optional)"
+                value={fb.model ?? ''}
+                oninput={(e) => updateQuickFallback(idx, { model: e.currentTarget.value.trim() || undefined })}
+              />
+              <button type="button" class="btn icon" title="Remove" onclick={() => removeQuickFallback(idx)}>
+                <Icon name="x" size={13} />
+              </button>
+            </div>
+          {/each}
+        {:else}
+          <span class="muted small">Inherits global fallback rules (Settings).</span>
+        {/if}
+      </div>
+
+      {#if quickErr}<p class="error small">{quickErr}</p>{/if}
+    </div>
+    <div class="edit-foot">
+      <button
+        type="button"
+        class="btn"
+        onclick={() => {
+          quickRole = null
+          openEditTeam(false)
+        }}
+      >
+        Full team…
+      </button>
+      <span class="grow"></span>
+      <button type="button" class="btn" onclick={() => (quickRole = null)}>Cancel</button>
+      <button type="button" class="btn primary" disabled={savingQuick} onclick={saveQuickRole}>
+        {savingQuick ? 'Saving…' : 'Save role'}
+      </button>
+    </div>
+  </div>
+{/if}
+
 {#if editOpen}
   <div class="edit-scrim" role="presentation" onclick={() => (editOpen = false)}></div>
   <div class="edit-sheet surface" role="dialog" aria-label="Edit team">
@@ -814,49 +889,6 @@
     </div>
   </div>
 {/if}
-
-{#snippet nodeBody(m: Member)}
-  {@const top = m.role === ORCHESTRATOR}
-  {@const mine = live.filter((a) => a.role === m.role)}
-  {@const asks = asking(m.role).length}
-  {@const approve = approving(m.role)}
-  {@const w = [...new Set(mine.flatMap(waitsFor))]}
-  {@const turnTok = mine.reduce((n, a) => n + sumTok(a.turn_tokens), 0)}
-  {@const runningCmd = mine.find((a) => a.waiting_cmd)?.waiting_cmd ?? ''}
-  <span class="nname">
-    <span class="kind" title={kindLabel[m.kind] ?? m.kind}><AgentIcon kind={m.kind} size={14} /></span>
-    <span class="rname">{top ? 'Orchestrator' : roleName(m.role)}</span>
-    {#if m.device}<span class="dev-pill" title="Runs on {m.device}"><Icon name="laptop" size={10} /> {m.device}</span>{/if}
-    {#if asks}<span class="flag ask-flag" title="An agent of this role asks you something: tap to answer">asks you</span>
-    {:else if approve}<span class="flag" title="Tasks for it wait for your approval">{approve} to approve</span>{/if}
-  </span>
-  <span class="muted small line">
-    {#if w.length}
-      <span class="waits">{waitingText(w)}</span>
-    {:else if turnTok > 0}
-      <span class="xray mono">{shortTok(turnTok)} tok{runningCmd ? ` · ${runningCmd}` : ''}</span>
-    {:else if runningCmd}
-      <span class="waits">{runningCmd}</span>
-    {:else}
-      {m.owns?.trim() ? m.owns.trim() : m.model || 'default'}{!top ? ` · ${mine.length}/${m.max || 1}` : ''}
-    {/if}
-  </span>
-  {#if mine.length}
-    <span class="dots">
-      {#each mine as a (a.id)}
-        <button class="dot" data-nodrag title={`Open ${m.role} · ${agentStateText(a)}`} onclick={() => onselect(a.id)}
-          ><Dot state={a.state} attention={a.attention} waiting={waitingLabel(a)} /></button
-        >
-        {#if onclear}<span data-nodrag><ContextMeter c={a.context} compact onclear={() => onclear(a)} clearable={canClear(a)} /></span>{/if}
-      {/each}
-      {#if mine.some((a) => a.subagents?.some((x) => x.state !== 'ended'))}
-        <span class="muted small" title="Subagents at work">+{mine.reduce((n, a) => n + (a.subagents?.filter((x) => x.state !== 'ended').length ?? 0), 0)} sub</span>
-      {/if}
-    </span>
-  {/if}
-{/snippet}
-
-{#snippet node(m: Member)}{@render nodeBody(m)}{/snippet}
 
 <style>
   .team {
@@ -914,29 +946,6 @@
   }
   .lounge-wrap {
     padding: 8px 12px 6px;
-  }
-  .view-seg {
-    display: inline-flex;
-    padding: 2px;
-    border-radius: 6px;
-    background: var(--bg-side);
-    border: 1px solid var(--line);
-    gap: 2px;
-  }
-  .view-seg button {
-    height: 22px;
-    padding: 0 9px;
-    border: 0;
-    border-radius: 4px;
-    background: transparent;
-    color: var(--fg-soft);
-    font-size: 11.5px;
-    font-weight: 700;
-  }
-  .view-seg button.on {
-    background: var(--bg-raise);
-    color: var(--fg);
-    box-shadow: 0 1px 0 var(--line);
   }
   .ghost-btn {
     display: inline-flex;
@@ -1319,13 +1328,13 @@
   .edit-scrim {
     position: fixed;
     inset: 0;
-    z-index: 30;
+    z-index: 120;
     background: #2623222e;
     backdrop-filter: blur(1.5px);
   }
   .edit-sheet {
     position: fixed;
-    z-index: 31;
+    z-index: 121;
     top: 4vh;
     left: 50%;
     transform: translateX(-50%);
@@ -1333,6 +1342,85 @@
     max-height: 92vh;
     display: flex;
     flex-direction: column;
+  }
+  .quick-drawer {
+    position: fixed;
+    z-index: 121;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: min(460px, calc(100vw - 24px));
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+  }
+  .quick-drawer .edit-head h3 {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .quick-body {
+    flex: 1;
+    min-height: 0;
+    padding: 8px 18px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .q-kinds {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .q-kind {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 9px;
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    background: var(--bg-side);
+    color: var(--fg-soft);
+    font: inherit;
+    font-size: 12px;
+    font-weight: 650;
+    cursor: pointer;
+  }
+  .q-kind.sel {
+    border-color: var(--ink);
+    background: var(--bg-raise);
+    color: var(--fg);
+  }
+  .qf {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .q-chk {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: 12.5px;
+    cursor: pointer;
+  }
+  .q-fb {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--line);
+  }
+  .q-fb-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .q-fb-row {
+    display: grid;
+    grid-template-columns: 120px 1fr auto;
+    gap: 6px;
+    align-items: center;
   }
   .edit-head {
     display: flex;

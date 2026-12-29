@@ -3,8 +3,13 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/krilinxito/tofu/daemon/internal/session"
+	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
 func TestServeMCPProtocol(t *testing.T) {
@@ -33,13 +38,85 @@ func TestServeMCPProtocol(t *testing.T) {
 	if !strings.Contains(lines[0], `"protocolVersion"`) {
 		t.Fatalf("init: %s", lines[0])
 	}
-	if !strings.Contains(lines[1], `"mem_search"`) || !strings.Contains(lines[1], `"task_done"`) || !strings.Contains(lines[1], `"team_msg"`) {
-		t.Fatalf("tools/list: %s", lines[1])
+	for _, want := range []string{"mem_search", "mem_get", "mem_save", "spec_read", "task_ready", "task_claim", "task_done", "team_msg", "team_status", "team_ask", "team_wait", "team_note"} {
+		if !strings.Contains(lines[1], `"`+want+`"`) {
+			t.Fatalf("tools/list missing %s: %s", want, lines[1])
+		}
+	}
+	// Keep tools/list compact (< 600 tokens ~ < 2600 chars JSON).
+	if len(lines[1]) > 2800 {
+		t.Fatalf("tools/list too verbose (%d chars)", len(lines[1]))
 	}
 	if !strings.Contains(lines[2], `Jump physics`) || !strings.Contains(lines[2], `"isError":false`) {
 		t.Fatalf("tools/call: %s", lines[2])
 	}
 	if !strings.Contains(lines[3], `-32601`) {
 		t.Fatalf("unknown method: %s", lines[3])
+	}
+}
+
+func TestMCPTeamTools(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/internal/team":
+			_ = json.NewEncoder(w).Encode(session.TeamView{
+				Me: "orchestrator",
+				Team: store.Team{Members: []store.Member{
+					{Role: "orchestrator", Kind: "claude"},
+					{Role: "coder", Kind: "agy", Owns: "src/"},
+				}},
+				Notes: []store.TeamNote{{ID: "n-1", By: "orchestrator", Text: "Use SQLite FTS5"}},
+			})
+		case r.Method == "POST" && r.URL.Path == "/internal/team/ask":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["to"] != "coder" || body["fresh"] != true {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(session.Handoff{
+				ID: "h-1", Role: "coder", State: session.HandWorking, Fresh: true, Worktree: "feat-1", Branch: "tofu/feat-1",
+			})
+		case r.Method == "GET" && r.URL.Path == "/internal/team/wait":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"Handoff": session.Handoff{ID: "h-1", Role: "coder", State: session.HandDone, Files: []string{"src/app.ts"}},
+				"Reply":   "Implemented cleanly.",
+			})
+		case r.Method == "POST" && r.URL.Path == "/internal/team/note":
+			_ = json.NewEncoder(w).Encode(map[string]string{"id": "n-2", "by": "orchestrator", "text": "API frozen"})
+		case r.Method == "DELETE" && r.URL.Path == "/internal/team/note/n-2":
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	tc := teamClient{base: srv.URL, id: "a1", key: "k1"}
+
+	out, isErr := execMCPTool(tc, "team_status", json.RawMessage(`{}`))
+	if isErr || !strings.Contains(out, "coder") || !strings.Contains(out, "SQLite FTS5") {
+		t.Fatalf("team_status: err=%v out=%q", isErr, out)
+	}
+
+	out, isErr = execMCPTool(tc, "team_ask", json.RawMessage(`{"to":"coder","text":"Build shader","fresh":true,"worktree":"feat-1"}`))
+	if isErr || !strings.Contains(out, "h-1") || !strings.Contains(out, "tofu/feat-1") {
+		t.Fatalf("team_ask: err=%v out=%q", isErr, out)
+	}
+
+	out, isErr = execMCPTool(tc, "team_wait", json.RawMessage(`{"ids":["h-1"],"timeout":30}`))
+	if isErr || !strings.Contains(out, "Implemented cleanly.") || !strings.Contains(out, "src/app.ts") {
+		t.Fatalf("team_wait: err=%v out=%q", isErr, out)
+	}
+
+	out, isErr = execMCPTool(tc, "team_note", json.RawMessage(`{"text":"API frozen"}`))
+	if isErr || !strings.Contains(out, "n-2: pinned by orchestrator") {
+		t.Fatalf("team_note add: err=%v out=%q", isErr, out)
+	}
+
+	out, isErr = execMCPTool(tc, "team_note", json.RawMessage(`{"remove_id":"n-2"}`))
+	if isErr || !strings.Contains(out, "Removed note n-2.") {
+		t.Fatalf("team_note rm: err=%v out=%q", isErr, out)
 	}
 }

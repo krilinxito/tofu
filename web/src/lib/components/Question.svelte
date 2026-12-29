@@ -3,7 +3,30 @@
   import Icon from './Icon.svelte'
 
   // The question an agent is asking in its terminal (DESIGN §9.6).
-  let { prompt, busy, onanswer }: { prompt: Prompt; busy: boolean; onanswer: (a: Answer) => void } = $props()
+  let {
+    prompt,
+    busy,
+    onanswer,
+    onautotrust,
+  }: {
+    prompt: Prompt
+    busy: boolean
+    onanswer: (a: Answer) => void
+    onautotrust?: (option: number) => void
+  } = $props()
+
+  // Strict match for "Do you trust this folder?" startup screens when auto-trust is off.
+  const trustOption = $derived.by(() => {
+    if (prompt.multi || prompt.options.length < 2) return -1
+    const text = `${prompt.title ?? ''}\n${prompt.body ?? ''}`.toLowerCase()
+    if (!text.includes('trust') || !/(folder|workspace|directory|project)/.test(text)) return -1
+    const idx = prompt.options.findIndex((o) => {
+      if (o.check || o.input) return false
+      const l = o.label.trim().toLowerCase()
+      return (l.startsWith('yes') && (l.includes('trust') || l.includes('proceed'))) || l.startsWith('trust ') || l === 'trust'
+    })
+    return idx
+  })
 
   let writing = $state(-1) // the option whose text is being written
   let text = $state('')
@@ -58,6 +81,11 @@
   </div>
   <div class="foot">
     <button class="btn" disabled={busy} onclick={() => onanswer({ id: prompt.id, cancel: true })}>Cancel</button>
+    {#if trustOption >= 0 && onautotrust}
+      <button class="btn primary" disabled={busy} onclick={() => onautotrust(trustOption)}>
+        <Icon name="check" size={14} />Trust &amp; auto-trust my registered Tofu projects
+      </button>
+    {/if}
     {#if prompt.submit}
       <button class="btn primary" disabled={busy} onclick={() => onanswer({ id: prompt.id, submit: true })}>{prompt.submit}</button>
     {/if}

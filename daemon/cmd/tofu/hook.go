@@ -146,16 +146,19 @@ func defaultLine(payload []byte) string {
 	return line
 }
 
-// runIntegrate installs or removes the hooks and statusline.
+// runIntegrate installs or removes the hooks, statusline, skill, and default MCP server.
 func runIntegrate(args []string) error {
-	usage := errors.New("usage: tofu integrate [--agent claude|agy] [--remove]")
+	usage := errors.New("usage: tofu integrate [--agent claude|agy|codex|opencode] [--remove] [--no-mcp]")
 	remove := false
+	noMCP := false
 	kinds := integrate.Agents
 	explicit := false
 	for i := 0; i < len(args); i++ {
 		switch {
 		case args[i] == "--remove":
 			remove = true
+		case args[i] == "--no-mcp":
+			noMCP = true
 		case args[i] == "--agent" && i+1 < len(args):
 			i++
 			kinds, explicit = []string{args[i]}, true
@@ -173,6 +176,9 @@ func runIntegrate(args []string) error {
 	}
 	g := integrate.Integrator{Home: home, Exe: exe, ClaudeDir: os.Getenv("CLAUDE_CONFIG_DIR")}
 	for _, k := range kinds {
+		if k != "claude" && k != "agy" {
+			continue // codex/opencode only register MCP below
+		}
 		if _, err := exec.LookPath(k); err != nil && !explicit && !remove {
 			fmt.Printf("%-7s not installed, skipped\n", k)
 			continue
@@ -187,6 +193,31 @@ func runIntegrate(args []string) error {
 		}
 		if err != nil {
 			return err
+		}
+	}
+	if !noMCP {
+		mcpTargets := integrate.MCPAgents
+		if explicit {
+			mcpTargets = kinds
+		}
+		ctx := context.Background()
+		for _, k := range mcpTargets {
+			st := g.EnsureMCP(ctx, k, remove, false, integrate.MCPOpts{})
+			if !st.Installed {
+				continue
+			}
+			switch {
+			case st.Error != "":
+				fmt.Printf("%-7s mcp warning: %s\n", k, st.Error)
+			case remove && st.Changed:
+				fmt.Printf("%-7s removed: tofu mcp server\n", k)
+			case remove:
+				fmt.Printf("%-7s already removed: tofu mcp server\n", k)
+			case st.Changed:
+				fmt.Printf("%-7s updated: tofu mcp server\n", k)
+			default:
+				fmt.Printf("%-7s already up to date: tofu mcp server\n", k)
+			}
 		}
 	}
 	if !remove {

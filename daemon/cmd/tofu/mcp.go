@@ -2,21 +2,24 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/board"
+	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
-// Local MCP stdio server (DESIGN §17, ADR 0031): exposes 6 ultra-compact tools
-// for project memory, executable Task Graph, and async team mailbox (<350 tokens).
+// Local MCP stdio server (DESIGN §17, ADR 0031, ADR 0036): exposes compact tools
+// for project memory, specs, Task Graph, and Orchestra coordination (<600 tokens).
 
 type rpcReq struct {
 	JSONRPC string          `json:"jsonrpc"`
@@ -40,36 +43,34 @@ type rpcErr struct {
 var mcpTools = []map[string]any{
 	{
 		"name":        "mem_search",
-		"description": "Search persistent project memory (returns compact index to save tokens; call mem_get for full body).",
+		"description": "Search project memory (compact index).",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"query": map[string]any{"type": "string", "description": "Search keywords (empty lists recent)"},
-				"topic": map[string]any{"type": "string", "description": "Optional topic filter"},
-				"full":  map[string]any{"type": "boolean", "description": "Include full bodies (default false)"},
+				"query": map[string]any{"type": "string"},
+				"topic": map[string]any{"type": "string"},
+				"full":  map[string]any{"type": "boolean"},
 			},
 		},
 	},
 	{
 		"name":        "mem_get",
-		"description": "Read full details of one project memory by id or topic key.",
+		"description": "Read one memory by id or key.",
 		"inputSchema": map[string]any{
-			"type":     "object",
-			"required": []string{"ref"},
-			"properties": map[string]any{
-				"ref": map[string]any{"type": "string", "description": "Memory id (m-...) or topic key (e.g. auth/jwt)"},
-			},
+			"type":       "object",
+			"required":   []string{"ref"},
+			"properties": map[string]any{"ref": map[string]any{"type": "string"}},
 		},
 	},
 	{
 		"name":        "mem_save",
-		"description": "Save or upsert (when key matches) a concise decision, spec, or contract to project memory.",
+		"description": "Save or upsert (by key) a project memory.",
 		"inputSchema": map[string]any{
 			"type":     "object",
 			"required": []string{"title", "body"},
 			"properties": map[string]any{
-				"topic": map[string]any{"type": "string", "description": "design|arch|contract|asset|bug|general"},
-				"key":   map[string]any{"type": "string", "description": "Optional upsert key (e.g. auth/jwt) to update in place"},
+				"topic": map[string]any{"type": "string"},
+				"key":   map[string]any{"type": "string"},
 				"title": map[string]any{"type": "string"},
 				"body":  map[string]any{"type": "string"},
 			},
@@ -77,7 +78,7 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "task_ready",
-		"description": "List ready todo tasks (dependencies done), or all tasks.",
+		"description": "List ready todo tasks (or all).",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -88,18 +89,16 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "task_claim",
-		"description": "Atomically claim a ready task (todo -> doing).",
+		"description": "Claim a ready task.",
 		"inputSchema": map[string]any{
-			"type":     "object",
-			"required": []string{"id"},
-			"properties": map[string]any{
-				"id": map[string]any{"type": "string"},
-			},
+			"type":       "object",
+			"required":   []string{"id"},
+			"properties": map[string]any{"id": map[string]any{"type": "string"}},
 		},
 	},
 	{
 		"name":        "task_done",
-		"description": "Run Verification Gate (if configured) and mark task done.",
+		"description": "Verify and mark task done.",
 		"inputSchema": map[string]any{
 			"type":     "object",
 			"required": []string{"id"},
@@ -111,23 +110,65 @@ var mcpTools = []map[string]any{
 	},
 	{
 		"name":        "spec_read",
-		"description": "List .tofu/specs/ contracts (omit slug) or read one spec contract in full.",
+		"description": "List specs or read one by slug.",
 		"inputSchema": map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"slug": map[string]any{"type": "string", "description": "Optional spec slug to read in full"},
-			},
+			"type":       "object",
+			"properties": map[string]any{"slug": map[string]any{"type": "string"}},
 		},
 	},
 	{
 		"name":        "team_msg",
-		"description": "Send an async mailbox message to a role (with body), or read unread inbox (omit body).",
+		"description": "Send mailbox msg (body) or read inbox.",
 		"inputSchema": map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"to":   map[string]any{"type": "string", "description": "Target role or 'all'"},
-				"body": map[string]any{"type": "string", "description": "Message text; omit to read inbox"},
-				"all":  map[string]any{"type": "boolean", "description": "Include already-read inbox messages"},
+				"to":   map[string]any{"type": "string"},
+				"body": map[string]any{"type": "string"},
+				"all":  map[string]any{"type": "boolean"},
+			},
+		},
+	},
+	{
+		"name":        "team_status",
+		"description": "Team roles, agents, context %, notes, handoffs.",
+		"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}},
+	},
+	{
+		"name":        "team_ask",
+		"description": "Delegate a task to a role or agent.",
+		"inputSchema": map[string]any{
+			"type":     "object",
+			"required": []string{"to", "text"},
+			"properties": map[string]any{
+				"to":       map[string]any{"type": "string"},
+				"text":     map[string]any{"type": "string"},
+				"fresh":    map[string]any{"type": "boolean"},
+				"worktree": map[string]any{"type": "string"},
+			},
+		},
+	},
+	{
+		"name":        "team_wait",
+		"description": "Wait for handoff id(s) and return results.",
+		"inputSchema": map[string]any{
+			"type":     "object",
+			"required": []string{"ids"},
+			"properties": map[string]any{
+				"ids":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"any":     map[string]any{"type": "boolean"},
+				"timeout": map[string]any{"type": "integer"},
+				"full":    map[string]any{"type": "boolean"},
+			},
+		},
+	},
+	{
+		"name":        "team_note",
+		"description": "Pin (text) or remove (remove_id) a board note.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"text":      map[string]any{"type": "string"},
+				"remove_id": map[string]any{"type": "string"},
 			},
 		},
 	},
@@ -135,7 +176,7 @@ var mcpTools = []map[string]any{
 
 func runMCP(args []string) error {
 	if len(args) > 0 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Println("tofu mcp: run Tofu's local stdio MCP server (mem_search, mem_save, task_ready, task_claim, task_done, team_msg)")
+		fmt.Println("tofu mcp: run Tofu's local stdio MCP server (mem_*, spec_read, task_*, team_*)")
 		return nil
 	}
 	base, id, key := os.Getenv("TOFU_API"), os.Getenv("TOFU_AGENT_ID"), os.Getenv("TOFU_TEAM_KEY")
@@ -408,6 +449,134 @@ func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) 
 			fmt.Fprintf(&b, "[%s] %s -> %s: %s\n", m.ID, m.From, m.To, m.Body)
 		}
 		return strings.TrimSpace(b.String()), false
+
+	case "team_status":
+		var v session.TeamView
+		if err := t.do("GET", "/internal/team", nil, &v); err != nil {
+			return err.Error(), true
+		}
+		var b bytes.Buffer
+		printTeam(&b, v)
+		return strings.TrimSpace(b.String()), false
+
+	case "team_ask":
+		var p struct {
+			To       string `json:"to"`
+			Text     string `json:"text"`
+			Fresh    bool   `json:"fresh"`
+			Worktree string `json:"worktree"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil || strings.TrimSpace(p.To) == "" || strings.TrimSpace(p.Text) == "" {
+			return "to and text are required", true
+		}
+		var h session.Handoff
+		if err := t.do("POST", "/internal/team/ask", map[string]any{
+			"to":       strings.TrimSpace(p.To),
+			"text":     p.Text,
+			"fresh":    p.Fresh,
+			"worktree": strings.TrimSpace(p.Worktree),
+		}, &h); err != nil {
+			return err.Error(), true
+		}
+		var extra []string
+		if h.Worktree != "" {
+			if h.Branch != "" {
+				extra = append(extra, "branch "+h.Branch)
+			} else {
+				extra = append(extra, "worktree "+h.Worktree)
+			}
+		}
+		if h.Fresh {
+			extra = append(extra, "fresh")
+		}
+		suffix := ""
+		if len(extra) > 0 {
+			suffix = " (" + strings.Join(extra, ", ") + ")"
+		}
+		out := fmt.Sprintf("%s: %s, task for %s%s", h.ID, h.State, h.Role, suffix)
+		if h.State == session.HandApproval {
+			out += "\nWaiting for user approval. Call team_wait to follow it."
+		} else if h.State == session.HandPaused {
+			out += "\nTeam is paused by the user. Call team_wait to hold until resume."
+		}
+		return out, false
+
+	case "team_wait":
+		var p struct {
+			IDs     []string `json:"ids"`
+			Any     bool     `json:"any"`
+			Timeout int      `json:"timeout"`
+			Full    bool     `json:"full"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil || len(p.IDs) == 0 {
+			return "ids (non-empty array) is required", true
+		}
+		secs := p.Timeout
+		if secs <= 0 {
+			secs = 300
+		}
+		if secs > 540 {
+			secs = 540
+		}
+		t.timeout = time.Duration(secs+30) * time.Second
+		var b bytes.Buffer
+		if len(p.IDs) == 1 && !p.Any {
+			var res struct {
+				Handoff session.Handoff
+				Reply   string
+			}
+			q := url.Values{"id": {p.IDs[0]}, "timeout": {strconv.Itoa(secs)}}
+			if err := t.do("GET", "/internal/team/wait?"+q.Encode(), nil, &res); err != nil {
+				return err.Error(), true
+			}
+			printWait(&b, res.Handoff, res.Reply, p.Full)
+			return strings.TrimSpace(b.String()), false
+		}
+		var res struct {
+			Results []session.WaitResult `json:"results"`
+		}
+		q := url.Values{"ids": {strings.Join(p.IDs, ",")}, "timeout": {strconv.Itoa(secs)}}
+		if p.Any {
+			q.Set("any", "1")
+		}
+		if err := t.do("GET", "/internal/team/wait?"+q.Encode(), nil, &res); err != nil {
+			return err.Error(), true
+		}
+		for i, r := range res.Results {
+			if i > 0 {
+				fmt.Fprintln(&b, "\n---")
+			}
+			printWait(&b, r.Handoff, r.Reply, p.Full)
+		}
+		return strings.TrimSpace(b.String()), false
+
+	case "team_note":
+		var p struct {
+			Text     string `json:"text"`
+			RemoveID string `json:"remove_id"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return err.Error(), true
+		}
+		if id := strings.TrimSpace(p.RemoveID); id != "" {
+			if err := t.do("DELETE", "/internal/team/note/"+url.PathEscape(id), nil, nil); err != nil {
+				return err.Error(), true
+			}
+			return fmt.Sprintf("Removed note %s.", id), false
+		}
+		text := strings.TrimSpace(p.Text)
+		if text == "" {
+			return "text or remove_id is required", true
+		}
+		var n struct {
+			ID   string `json:"id"`
+			By   string `json:"by"`
+			Text string `json:"text"`
+		}
+		if err := t.do("POST", "/internal/team/note", map[string]string{"text": text}, &n); err != nil {
+			return err.Error(), true
+		}
+		return fmt.Sprintf("%s: pinned by %s", n.ID, n.By), false
 
 	default:
 		return errors.New("unknown tool: " + name).Error(), true

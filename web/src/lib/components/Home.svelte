@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from 'svelte'
+  import { tick, untrack } from 'svelte'
   import { app } from '../state.svelte'
   import { homeMood } from '../mood'
   import { pairError, parseLink } from '../pairing'
@@ -7,8 +7,17 @@
   import { choiceOf, groupModels, idFor } from '../efforts'
   import { efforts, modelsOf, modesFor } from '../models.svelte'
   import { remember } from '../tabs'
-  import { brief, fromTemplate, templates, withBriefs } from '../team'
-  import type { Blueprint, FactoryConfig, Member, Project } from '../types'
+  import { ORCHESTRATOR, brief, fromTemplate, roleSlug, templates, withBriefs } from '../team'
+  import {
+    activeMention,
+    buildAgentMentions,
+    extractAllMentions,
+    filterAgentMentions,
+    insertMention,
+    type AgentMentionOption,
+  } from '../mentions'
+  import { allRolePresets } from '../roles'
+  import type { Blueprint, FactoryConfig, Member, Project, RoleFile } from '../types'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import CatLounge from './CatLounge.svelte'
@@ -60,6 +69,7 @@
   let useWorktree = $state(!!saved.worktree)
   let planFirst = $state(!!saved.planFirst)
   let factoryOn = $state(!!saved.factory)
+  let factoryMode = $state<'bypass' | 'auto' | 'accept-edits'>('bypass')
   let showCaps = $state(false)
   let verifyCmd = $state(saved.verifyCmd ?? '')
   let quietNight = $state(saved.quietNight ?? true)
@@ -70,6 +80,10 @@
   let startError = $state('')
   let projects = $state<Project[]>([])
   let blueprints = $state<Blueprint[]>([])
+  let roleFiles = $state<RoleFile[]>([])
+  let promptCursor = $state(0)
+  let homeMentionIdx = $state(0)
+  let homeMentionDismissed = $state(false)
   let box: HTMLTextAreaElement | undefined = $state()
 
   const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
@@ -100,6 +114,57 @@
   const hasSquadAgents = $derived(available.includes('claude') && available.includes('agy'))
   const selectedProject = $derived(projects.find((p) => p.id === projectID))
   const isGit = $derived(selectedProject ? selectedProject.vcs === 'git' : false)
+
+  $effect(() => {
+    const d = dev
+    const p = projectID
+    if (!d || !p || d.online === false) {
+      roleFiles = []
+      return
+    }
+    let alive = true
+    d.api
+      .roles(p)
+      .then((list) => {
+        if (alive) roleFiles = list
+      })
+      .catch(() => {
+        if (alive) roleFiles = []
+      })
+    return () => {
+      alive = false
+    }
+  })
+
+  const homeMentions = $derived(
+    buildAgentMentions({
+      roleFiles,
+      presets: allRolePresets(),
+      availableKinds: available,
+    }),
+  )
+  const homeMentionSpan = $derived(!homeMentionDismissed ? activeMention(prompt, promptCursor) : null)
+  const homeMentionMatches = $derived(homeMentionSpan ? filterAgentMentions(homeMentions, homeMentionSpan.query, 6) : [])
+  const mentionedAgents = $derived(extractAllMentions(prompt, homeMentions))
+
+  function syncHomeCursor() {
+    homeMentionDismissed = false
+    promptCursor = box?.selectionStart ?? prompt.length
+    homeMentionIdx = 0
+  }
+
+  async function pickHomeMention(opt: AgentMentionOption) {
+    if (!homeMentionSpan) return
+    const res = insertMention(prompt, homeMentionSpan, opt.handle)
+    prompt = res.text
+    promptCursor = res.cursor
+    homeMentionDismissed = true
+    await tick()
+    if (box) {
+      box.focus()
+      box.selectionStart = box.selectionEnd = res.cursor
+    }
+  }
 
   // Load projects & device blueprints whenever the active device comes online.
   $effect(() => {
@@ -222,7 +287,41 @@
     return null
   }
 
+  function membersFromMentions(list: AgentMentionOption[]): Member[] {
+    const used = new Set<string>([ORCHESTRATOR])
+    return list.map((opt, idx) => {
+      let role = ORCHESTRATOR
+      if (idx > 0) {
+        const base = roleSlug(opt.role || opt.handle) || `worker-${idx}`
+        role = base
+        let n = 2
+        while (used.has(role)) role = `${base}-${n++}`
+        used.add(role)
+      }
+      return {
+        role,
+        kind: opt.kind,
+        model: opt.model,
+        effort: opt.effort,
+        mode: opt.mode,
+        owns: opt.owns,
+        skills: opt.skills,
+        worktree: idx > 0 && isGit ? opt.worktree : undefined,
+        fresh: idx > 0 ? opt.fresh : undefined,
+        native_agent: opt.native_agent,
+        note: opt.note || opt.detail,
+        context: opt.context,
+      }
+    })
+  }
+
   const previewKinds = $derived.by(() => {
+    if (mentionedAgents.length > 0) {
+      return mentionedAgents.map((opt, i) => ({
+        kind: opt.kind,
+        role: i === 0 && mentionedAgents.length > 1 ? 'orchestrator' : opt.handle,
+      }))
+    }
     const sq = squadMembers()
     if (sq) return sq.members.map((mem) => ({ kind: mem.kind, role: mem.role }))
     return []
@@ -306,16 +405,25 @@
     busy = true
     startError = ''
     try {
-      const sq = squadMembers()
+      const mentionSq = mentionedAgents.length >= 2 ? { members: membersFromMentions(mentionedAgents) } : null
+      const sq = mentionSq ?? squadMembers()
       const factory = buildFactoryConfig()
       let session
       if (sq) {
+        const modeForFactory = (k: string) =>
+          k === 'codex'
+            ? factoryMode === 'accept-edits'
+              ? 'auto'
+              : factoryMode
+            : k === 'agy' || k === 'claude'
+              ? factoryMode
+              : undefined
         const teamMembers = factory
           ? sq.members.map((mem) => ({
               ...mem,
               fresh: mem.role === 'orchestrator' ? mem.fresh : true,
               worktree: isGit && mem.role !== 'orchestrator' ? true : mem.worktree,
-              mode: mem.mode || (mem.kind === 'agy' || mem.kind === 'claude' ? 'accept-edits' : undefined),
+              mode: modeForFactory(mem.kind) ?? mem.mode,
             }))
           : sq.members
         const team = withBriefs(
@@ -323,7 +431,7 @@
             members: teamMembers,
             claude_auto: factory ? true : undefined,
             plan_first: factory ? false : planFirst || undefined,
-            blueprint: sq.blueprint,
+            blueprint: 'blueprint' in sq && typeof sq.blueprint === 'string' ? sq.blueprint : undefined,
           },
           isGit,
         )
@@ -335,16 +443,32 @@
           task: brief(goal, team, isGit),
         }))
       } else {
-        if (!kind) return
-        const wt = (useWorktree || factoryOn) && isGit && kind !== 'shell' ? makeWorktreeSlug(prompt || 'factory') : undefined
+        const soloHit = mentionedAgents.length === 1 ? mentionedAgents[0] : null
+        const effKind = soloHit?.kind || kind
+        if (!effKind) return
+        const effModel = soloHit?.model || (effKind === kind ? model : '')
+        const effEffort = soloHit?.effort || (effKind === kind ? effort : '')
+        const wt = (useWorktree || factoryOn) && isGit && effKind !== 'shell' ? makeWorktreeSlug(prompt || 'factory') : undefined
+        const soloFactoryMode =
+          effKind === 'codex'
+            ? factoryMode === 'accept-edits'
+              ? 'auto'
+              : factoryMode
+            : effKind === 'claude' || effKind === 'agy'
+              ? factoryMode
+              : undefined
         const effectiveMode =
-          kind === 'claude' || kind === 'agy' ? mode || (factory ? 'accept-edits' : undefined) : undefined
-        const taskText = kind === 'shell' ? undefined : factoryDirective(prompt, factory) || undefined
+          effKind === 'claude' || effKind === 'agy' || effKind === 'codex'
+            ? factory
+              ? soloFactoryMode
+              : soloHit?.mode || (effKind === kind ? mode : '') || undefined
+            : undefined
+        const taskText = effKind === 'shell' ? undefined : factoryDirective(prompt, factory) || undefined
         ;({ session } = await dev.api.createSession({
           project: projectID,
-          agent: kind,
-          model: kind === 'shell' || kind === 'opencode' ? undefined : model || undefined,
-          effort: kind === 'shell' || kind === 'opencode' ? undefined : effort || undefined,
+          agent: effKind,
+          model: effKind === 'shell' || effKind === 'opencode' ? undefined : effModel || undefined,
+          effort: effKind === 'shell' || effKind === 'opencode' ? undefined : effEffort || undefined,
           mode: effectiveMode,
           worktree: wt,
           factory,
@@ -362,6 +486,28 @@
   }
 
   function onPromptKey(e: KeyboardEvent) {
+    if (homeMentionSpan && homeMentionMatches.length) {
+      if (e.key === 'ArrowDown') {
+        e.preventDefault()
+        homeMentionIdx = (homeMentionIdx + 1) % homeMentionMatches.length
+        return
+      }
+      if (e.key === 'ArrowUp') {
+        e.preventDefault()
+        homeMentionIdx = (homeMentionIdx - 1 + homeMentionMatches.length) % homeMentionMatches.length
+        return
+      }
+      if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch)) {
+        e.preventDefault()
+        pickHomeMention(homeMentionMatches[homeMentionIdx] ?? homeMentionMatches[0])
+        return
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        homeMentionDismissed = true
+        return
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch) {
       e.preventDefault()
       quickStart()
@@ -469,21 +615,62 @@
 
       <!-- Axis 2: Single uncluttered composer -->
       <form class="composer" class:factory={factoryOn} onsubmit={(e) => (e.preventDefault(), quickStart())}>
+        {#if homeMentionSpan && homeMentionMatches.length}
+          <div class="mention-pal surface" role="listbox" aria-label="Mention agents or roles">
+            <div class="mp-head">
+              <strong>Agents &amp; Roles</strong>
+              <span class="muted small">@mention 2+ to launch a squad</span>
+            </div>
+            {#each homeMentionMatches as opt, idx (opt.handle)}
+              <button
+                type="button"
+                class="mp-row"
+                class:sel={idx === homeMentionIdx}
+                onpointerdown={(e) => e.preventDefault()}
+                onclick={() => pickHomeMention(opt)}
+              >
+                <AgentIcon kind={opt.kind} size={13} />
+                <span class="mono mp-handle">{opt.label}</span>
+                <span class="muted small mp-detail">{opt.detail}</span>
+              </button>
+            {/each}
+          </div>
+        {/if}
         <textarea
           bind:this={box}
           bind:value={prompt}
           rows="2"
           placeholder={factoryOn
-            ? 'Describe the batch to run overnight (or leave empty to pull from .tofu/cards)…'
+            ? 'Describe the batch to run overnight (or @opus + @neon to spawn a Factory squad)…'
             : preset === 'solo'
-              ? 'What are we working on? (Enter to start)'
+              ? 'What are we working on? Type @opus, @neon, or @coder to summon roles (Enter to start)'
               : 'Describe the goal for the squad (Enter to start)…'}
           disabled={busy || !dev || dev.online === false}
           onkeydown={onPromptKey}
+          oninput={syncHomeCursor}
+          onclick={syncHomeCursor}
+          onkeyup={syncHomeCursor}
         ></textarea>
+        {#if mentionedAgents.length > 0}
+          <div class="mention-strip">
+            <span class="ms-lbl">{mentionedAgents.length >= 2 ? 'Auto-Squad:' : 'Target:'}</span>
+            {#each mentionedAgents as ma, idx (ma.handle)}
+              <span class="ms-chip">
+                <AgentIcon kind={ma.kind} size={12} />
+                <span class="mono">{ma.label}</span>
+                {#if mentionedAgents.length >= 2 && idx === 0}<span class="muted small">(lead)</span>{/if}
+              </span>
+            {/each}
+          </div>
+        {/if}
 
         {#if factoryOn}
           <div class="factory-strip">
+            <select class="ctl factory-perm" title="Factory permission mode" bind:value={factoryMode}>
+              <option value="bypass">Turbo (Full Auto)</option>
+              <option value="auto">Auto</option>
+              <option value="accept-edits">Accept edits</option>
+            </select>
             <Icon name="check" size={13} />
             <input
               class="verify-in mono"
@@ -742,6 +929,7 @@
 
   /* Axis 2: Single flat-surface Hobonichi cardstock composer */
   .composer {
+    position: relative;
     display: flex;
     flex-direction: column;
     border-radius: 10px;
@@ -780,6 +968,80 @@
     background: color-mix(in srgb, var(--blue) 6%, transparent);
     color: var(--fg-soft);
     font-size: 12px;
+  }
+  .mention-pal {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: calc(100% + 6px);
+    z-index: 45;
+    padding: 6px;
+    border-radius: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 220px;
+    overflow-y: auto;
+  }
+  .mp-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 2px 6px 4px;
+    font-size: 11.5px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 2px;
+  }
+  .mp-row {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    width: 100%;
+    padding: 5px 7px;
+    border: 0;
+    border-radius: 5px;
+    background: none;
+    color: var(--fg);
+    font: inherit;
+    font-size: 12px;
+    text-align: left;
+    cursor: pointer;
+  }
+  .mp-row:hover,
+  .mp-row.sel {
+    background: var(--bg-hover);
+  }
+  .mp-handle {
+    font-weight: 700;
+  }
+  .mp-detail {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .mention-strip {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 5px 14px;
+    border-top: 1px dashed var(--line);
+    background: var(--bg-side);
+    font-size: 11.5px;
+  }
+  .ms-lbl {
+    font-weight: 700;
+    color: var(--fg-soft);
+  }
+  .ms-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 1px 6px;
+    border: 1px solid var(--line);
+    border-bottom: 2px solid var(--line-strong);
+    border-radius: 4px;
+    background: var(--bg-raise);
   }
   .verify-in {
     flex: 1 1 160px;

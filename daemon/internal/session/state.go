@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/agent"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
+	"github.com/krilinxito/tofu/daemon/internal/files"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
@@ -463,11 +466,56 @@ func (r *Registry) watchScreen(ctx context.Context, a store.Agent, t *track) {
 		delete(t.waits, screenPrompt)
 		return
 	}
-	if _, open, err := r.prompt(ctx, a); err == nil && open {
+	if p, open, err := r.prompt(ctx, a); err == nil && open {
+		if starting && r.d.AutoTrustProjects != nil && r.d.AutoTrustProjects() && !r.autoTrusted[a.ID] {
+			if idx, ok := agent.IsTrustFolderPrompt(p); ok && r.isInRegisteredProject(ctx, a.Cwd) {
+				r.autoTrusted[a.ID] = true
+				delete(t.waits, screenPrompt)
+				go r.autoTrustConfirm(a, p.ID, idx)
+				return
+			}
+		}
 		t.waits[screenPrompt] = true
 	} else if err == nil {
 		delete(t.waits, screenPrompt)
 	}
+}
+
+// isInRegisteredProject reports whether cwd is the root of, or strictly inside,
+// a project explicitly registered in Tofu (including its .tofu/worktrees/*).
+func (r *Registry) isInRegisteredProject(ctx context.Context, cwd string) bool {
+	if strings.TrimSpace(cwd) == "" {
+		return false
+	}
+	cwdClean := filepath.Clean(cwd)
+	projects, err := r.d.Store.ListProjects(ctx)
+	if err != nil {
+		return false
+	}
+	for _, proj := range projects {
+		if strings.TrimSpace(proj.Root) == "" {
+			continue
+		}
+		rootClean := filepath.Clean(proj.Root)
+		rel, err := filepath.Rel(rootClean, cwdClean)
+		if err != nil || filepath.IsAbs(rel) || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		if _, err := files.Resolve(rootClean, filepath.ToSlash(rel)); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Registry) autoTrustConfirm(a store.Agent, promptID string, optionIdx int) {
+	bg, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if _, err := r.Answer(bg, a.SessionID, a.ID, Answer{ID: promptID, Option: optionIdx}); err != nil {
+		slog.Warn("auto-trust registered project folder failed", "agent", a.ID, "cwd", a.Cwd, "err", err)
+		return
+	}
+	slog.Info("auto-trusted registered project folder", "agent", a.ID, "cwd", a.Cwd, "option", optionIdx)
 }
 
 // settleLocked handles what no report announces: some dialogs, agy

@@ -21,6 +21,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/ext"
 	"github.com/krilinxito/tofu/daemon/internal/files"
+	"github.com/krilinxito/tofu/daemon/internal/integrate"
 	"github.com/krilinxito/tofu/daemon/internal/notify"
 	"github.com/krilinxito/tofu/daemon/internal/paired"
 	"github.com/krilinxito/tofu/daemon/internal/power"
@@ -67,6 +68,9 @@ type Server struct {
 	Resources *sysinfo.Sampler
 	// Models lists the models an agent kind can start with; nil = none known.
 	Models func(ctx context.Context, kind string) ([]Model, error)
+	// MCPStatus and MCPReconnect inspect or re-register `tofu mcp` via official CLIs (ADR 0036).
+	MCPStatus    func(ctx context.Context) []integrate.MCPStatus
+	MCPReconnect func(ctx context.Context) []integrate.MCPStatus
 	// Ctx ends PTY bridges when the daemon shuts down.
 	Ctx context.Context
 	// Attach serves a PTY bridge; replaced in tests.
@@ -113,6 +117,8 @@ func (s *Server) Handler() http.Handler {
 	api.Handle("POST "+v1+"/stop", loopbackOnly(http.HandlerFunc(s.stop)))
 	api.HandleFunc("GET "+v1+"/settings", s.getSettings)
 	api.HandleFunc("PATCH "+v1+"/settings", s.patchSettings)
+	api.HandleFunc("GET "+v1+"/mcp/status", s.mcpStatus)
+	api.HandleFunc("POST "+v1+"/mcp/reconnect", s.mcpReconnect)
 	api.HandleFunc("POST "+v1+"/notify/test", s.testNotify)
 	api.HandleFunc("POST "+v1+"/pair/codes", s.newPairCode)
 	api.HandleFunc("GET "+v1+"/devices", s.listDevices)
@@ -153,6 +159,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET "+v1+"/projects/{p}/specs/{slug}", s.getSpec)
 	api.HandleFunc("PUT "+v1+"/projects/{p}/specs/{slug}", s.putSpec)
 	api.HandleFunc("DELETE "+v1+"/projects/{p}/specs/{slug}", s.deleteSpec)
+	api.HandleFunc("GET "+v1+"/projects/{p}/roles", s.listRoles)
+	api.HandleFunc("GET "+v1+"/projects/{p}/roles/{slug}", s.getRole)
+	api.HandleFunc("PUT "+v1+"/projects/{p}/roles/{slug}", s.putRole)
+	api.HandleFunc("DELETE "+v1+"/projects/{p}/roles/{slug}", s.deleteRole)
 	api.HandleFunc("GET "+v1+"/projects/{p}/memories", s.listMemories)
 	api.HandleFunc("POST "+v1+"/projects/{p}/memories", s.addMemory)
 	api.HandleFunc("GET "+v1+"/projects/{p}/memories/{id}", s.getMemory)

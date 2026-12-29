@@ -17,14 +17,16 @@ import (
 var (
 	modelName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,79}$`)
 	roleName   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,23}$`)
+	agentFlagRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,31}$`)
 	deviceName = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,39}$`)
 	efforts    = map[string][]string{
 		"claude": {"low", "medium", "high", "xhigh", "max"},
 		"agy":    {"none", "low", "medium", "high", "xhigh", "max"},
 	}
 	modesByKind = map[string][]string{
-		"agy":    {"accept-edits", "auto", "plan"},
+		"agy":    {"accept-edits", "auto", "plan", "bypass"},
 		"claude": {"accept-edits", "auto", "plan", "bypass"},
+		"codex":  {"auto", "bypass"},
 	}
 	claudeModeFlag = map[string]string{
 		"accept-edits": "acceptEdits",
@@ -116,15 +118,37 @@ func flags(kind, model, effort, mode string) string {
 		}
 	}
 	if mode != "" {
-		if kind == "claude" {
+		switch kind {
+		case "claude":
 			if mapped := claudeModeFlag[mode]; mapped != "" {
 				fmt.Fprintf(&b, " --permission-mode '%s'", mapped)
 			}
-		} else {
+		case "agy":
+			if mode == "bypass" {
+				b.WriteString(" --dangerously-skip-permissions")
+			} else {
+				fmt.Fprintf(&b, " --mode '%s'", mode)
+			}
+		case "codex":
+			if mode == "bypass" {
+				b.WriteString(" --dangerously-bypass-approvals-and-sandbox")
+			} else if mode == "auto" {
+				b.WriteString(" -a never")
+			}
+		default:
 			fmt.Fprintf(&b, " --mode '%s'", mode)
 		}
 	}
 	return b.String()
+}
+
+// agentFlag returns the CLI `--agent` flag for claude/agy when a project-local
+// native agent file has been synced for a team role (ADR 0036).
+func agentFlag(kind, name string) string {
+	if name == "" || (kind != "claude" && kind != "agy") || !agentFlagRe.MatchString(name) {
+		return ""
+	}
+	return fmt.Sprintf(" --agent '%s'", name)
 }
 
 // isLocalDevice reports whether target refers to this daemon: empty, this

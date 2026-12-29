@@ -56,6 +56,10 @@ type Deps struct {
 	// TeamAutoStart reports whether solo agents may activate saved blueprints
 	// without asking the user first (ADR 0029). Nil/false = ask first.
 	TeamAutoStart func() bool
+	// AutoTrustProjects reports whether Tofu should auto-confirm "Do you trust
+	// this folder?" startup dialogs for registered projects and their worktrees
+	// (ADR 0036). Nil/false = ask user in UI.
+	AutoTrustProjects func() bool
 	// Fallback returns the user's configured agent replacement chains (ADR 0035).
 	Fallback func() settings.Fallback
 }
@@ -80,6 +84,7 @@ type Registry struct {
 	// reported it (agent id → int64); read without mu by fill.
 	windows    sync.Map
 	running    sync.Map // agent id → store.Running, from the statusline
+	agentModes sync.Map // agent id → permission mode string launched with
 	waitingCmd sync.Map // agent id → string, running command label when not spending tokens
 	turnBase   sync.Map // agent id → agent.Tokens, usage at the start of the current turn
 	// handoffs are the teams' tasks in flight (team.go); persisted in SQLite.
@@ -104,6 +109,9 @@ type Registry struct {
 	// and relayedFrom ensures an outgoing agent is never relayed twice (ADR 0035).
 	relayLineage map[string]*relayChain
 	relayedFrom  map[string]bool
+	// autoTrusted tracks agent IDs whose startup folder-trust prompt was already
+	// confirmed once, preventing any repeat loop (ADR 0036); guarded by mu.
+	autoTrusted map[string]bool
 	// Goals and steps of the conversations being read.
 	progress transcript.Progress
 
@@ -141,7 +149,7 @@ func New(d Deps) *Registry {
 		outside: map[string]*usage.File{}, tasks: map[string]string{}, dispatching: map[string]bool{}, clearing: map[string]string{},
 		ended: map[string]time.Time{}, waits: map[string][]string{}, sessionSnaps: map[string]files.Snapshot{},
 		teamReqs: map[string]*teamReqEntry{}, failoverNotified: map[string]bool{},
-		relayLineage: map[string]*relayChain{}, relayedFrom: map[string]bool{}, hnotify: make(chan struct{}),
+		relayLineage: map[string]*relayChain{}, relayedFrom: map[string]bool{}, autoTrusted: map[string]bool{}, hnotify: make(chan struct{}),
 	}
 }
 

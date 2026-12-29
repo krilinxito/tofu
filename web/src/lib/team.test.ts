@@ -114,27 +114,32 @@ describe('team', () => {
     expect(b).toContain('wait for my OK')
   })
 
-  it('briefs each role', () => {
+  it('briefs each role compactly (ADR 0036)', () => {
     const team = { members: chart() }
     const lead = roleBrief(team, team.members[1])
-    expect(lead).toContain('You are the backend in a team in Tofu. Your lead, the orchestrator')
-    expect(lead).toContain('Your role: Owns the server.')
+    expect(lead).toContain('[Role: backend | lead: orchestrator | Owns the server.]')
     expect(lead).toContain('You may start subagents')
     expect(lead).toContain('- db: Claude Code.')
     expect(lead).toContain('Tasks for Claude agents wait until I approve them.')
-    expect(lead.endsWith('Your first task:')).toBe(true)
+    expect(lead.endsWith('---\n[Task]')).toBe(true)
     const db = roleBrief(team, team.members[2])
-    expect(db).toContain('Your lead, the backend')
+    expect(db).toContain('lead: backend')
     expect(db).toContain('Postgres only.')
-    expect(db).toContain('tofu team')
     expect(db).not.toContain('tofu team ask')
-    const wtTeam = { members: [...chart(), { role: 'mobile', kind: 'agy', worktree: true, owns: 'models/, assets/', fresh: true }] }
+    expect(db.length).toBeLessThan(180)
+    const wtTeam = {
+      members: [
+        ...chart(),
+        { role: 'mobile', kind: 'agy', worktree: true, owns: 'models/, assets/', fresh: true, skills: ['anti-slop'] },
+      ],
+    }
     expect(brief('Ship', wtTeam)).toContain('own git worktree')
     expect(brief('Ship', wtTeam)).toContain('owns models/, assets/')
     expect(brief('Ship', wtTeam)).toContain('fresh context per task')
-    expect(roleBrief(wtTeam, wtTeam.members[4])).toContain('Commit your changes on your branch')
-    expect(roleBrief(wtTeam, wtTeam.members[4])).toContain('Your assigned paths: models/, assets/')
-    expect(roleBrief(wtTeam, wtTeam.members[4])).toContain('tofu team note')
+    const mobBrief = roleBrief(wtTeam, wtTeam.members[4])
+    expect(mobBrief).toContain('worktree: commit clean')
+    expect(mobBrief).toContain('owns: models/, assets/')
+    expect(mobBrief).toContain('skills: /anti-slop')
     const sent = withBriefs(team)
     expect(sent.members[0].brief).toBeUndefined()
     expect(sent.members[2].brief).toBe(db)
@@ -148,7 +153,7 @@ describe('team', () => {
     expect(arch.claude_auto).toBeUndefined()
     expect(arch.blueprint).toBeUndefined()
     expect(arch.plan_first).toBe(true)
-    expect(arch.members[4]).toMatchObject({ role: 'mobile', worktree: true, owns: 'models/, assets/', fresh: true })
+    expect(arch.members[4]).toMatchObject({ role: 'mobile', worktree: true, owns: 'models/, assets/', fresh: true, skills: ['anti-slop'] })
   })
 
   it('lays the chart out as a tree', () => {

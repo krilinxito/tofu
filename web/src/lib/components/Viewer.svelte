@@ -1,22 +1,26 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import type { Shot } from '../conversation'
   import type { Conversation } from '../reader.svelte'
   import Icon from './Icon.svelte'
   import Picture from './Picture.svelte'
 
-  // Images at full size. The browser's back button closes it too.
+  // Images at full size. Never mutates browser history on close so hash routes
+  // and scroll position stay intact when dismissed via Esc or backdrop click.
   let { conv, shots, at = $bindable(), onclose }: { conv: Conversation; shots: Shot[]; at: number; onclose: () => void } = $props()
 
   let dialog: HTMLDialogElement
-  const shot = $derived(shots[at])
+  const shot = $derived(shots[at] ?? shots[0])
 
-  $effect(() => {
-    dialog.showModal()
-    history.pushState({ viewer: true }, '')
-    window.addEventListener('popstate', onclose)
+  onMount(() => {
+    if (!dialog.open) dialog.showModal()
+    const closeOnNav = () => onclose()
+    window.addEventListener('hashchange', closeOnNav)
+    window.addEventListener('popstate', closeOnNav)
     return () => {
-      window.removeEventListener('popstate', onclose)
-      if (history.state?.viewer) history.back()
+      window.removeEventListener('hashchange', closeOnNav)
+      window.removeEventListener('popstate', closeOnNav)
+      if (dialog?.open) dialog.close()
     }
   })
   const go = (by: number) => (at = Math.min(Math.max(at + by, 0), shots.length - 1))

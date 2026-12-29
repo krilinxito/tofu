@@ -9,6 +9,7 @@ import type {
   CreateSessionOpts,
   DeviceInfo,
   DeviceSettings,
+  MCPAgentStatus,
   DirListing,
   Entry,
   ExtExport,
@@ -38,6 +39,7 @@ import type {
   RelayResult,
   RelayUpdate,
   Roadmap,
+  RoleFile,
   SecretChange,
   SecretFile,
   Session,
@@ -149,6 +151,12 @@ export class Daemon {
   }
   changeSettings(p: SettingsPatch) {
     return this.json<DeviceSettings>('PATCH', '/settings', p)
+  }
+  async mcpStatus() {
+    return (await this.json<{ agents: MCPAgentStatus[] }>('GET', '/mcp/status')).agents
+  }
+  async reconnectMCP() {
+    return (await this.json<{ agents: MCPAgentStatus[] }>('POST', '/mcp/reconnect')).agents
   }
   testNotify() {
     return this.json<void>('POST', '/notify/test')
@@ -311,6 +319,15 @@ export class Daemon {
   }
   deleteSpec(project: string, slug: string) {
     return this.json<void>('DELETE', `/projects/${enc(project)}/specs/${enc(slug)}`)
+  }
+  async roles(project: string) {
+    return (await this.json<{ roles: RoleFile[] }>('GET', `/projects/${enc(project)}/roles`)).roles
+  }
+  saveRole(project: string, slug: string, role: Omit<RoleFile, 'slug'>) {
+    return this.json<RoleFile>('PUT', `/projects/${enc(project)}/roles/${enc(slug)}`, role)
+  }
+  deleteRole(project: string, slug: string) {
+    return this.json<void>('DELETE', `/projects/${enc(project)}/roles/${enc(slug)}`)
   }
   /** Lists async mailbox messages for a session (ADR 0031). */
   async sessionMessages(session: string, opts?: { to?: string; unread?: boolean }) {

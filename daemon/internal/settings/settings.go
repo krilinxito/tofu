@@ -18,11 +18,12 @@ import (
 )
 
 type Settings struct {
-	Notify   Notify   `json:"notify"`
-	Power    Power    `json:"power"`
-	Budget   Budget   `json:"budget"`
-	Teams    Teams    `json:"teams"`
-	Fallback Fallback `json:"fallback"`
+	Notify            Notify   `json:"notify"`
+	Power             Power    `json:"power"`
+	Budget            Budget   `json:"budget"`
+	Teams             Teams    `json:"teams"`
+	Fallback          Fallback `json:"fallback"`
+	AutoTrustProjects bool     `json:"auto_trust_projects"`
 }
 
 const (
@@ -112,6 +113,7 @@ type Patch struct {
 		MaxHops *int            `json:"max_hops,omitempty"`
 		Rules   *[]FallbackRule `json:"rules,omitempty"`
 	} `json:"fallback"`
+	AutoTrustProjects *bool `json:"auto_trust_projects,omitempty"`
 }
 
 const (
@@ -144,6 +146,7 @@ func defaults(c *config.Config) Settings {
 			MaxHops: 2,
 			Rules:   []FallbackRule{},
 		},
+		AutoTrustProjects: true,
 	}
 	apply(&s.Budget.WarnPct, c.Budget.WarnPct)
 	apply(&s.Budget.StopPct, c.Budget.StopPct)
@@ -200,6 +203,7 @@ func (p Patch) over(s Settings) Settings {
 	apply(&s.Fallback.OnQuota, p.Fallback.OnQuota)
 	apply(&s.Fallback.OnError, p.Fallback.OnError)
 	apply(&s.Fallback.MaxHops, p.Fallback.MaxHops)
+	apply(&s.AutoTrustProjects, p.AutoTrustProjects)
 	if p.Fallback.Rules != nil {
 		s.Fallback.Rules = cloneRules(*p.Fallback.Rules)
 	} else {
@@ -250,6 +254,7 @@ func (m *Manager) Update(ctx context.Context, p Patch) (Settings, error) {
 	keep(&next.Fallback.OnQuota, p.Fallback.OnQuota)
 	keep(&next.Fallback.OnError, p.Fallback.OnError)
 	keep(&next.Fallback.MaxHops, p.Fallback.MaxHops)
+	keep(&next.AutoTrustProjects, p.AutoTrustProjects)
 	if p.Fallback.Rules != nil {
 		cp := cloneRules(*p.Fallback.Rules)
 		next.Fallback.Rules = &cp

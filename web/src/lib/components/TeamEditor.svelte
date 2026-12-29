@@ -31,7 +31,6 @@
   import AgentIcon from './AgentIcon.svelte'
   import AgentSpec from './AgentSpec.svelte'
   import Icon from './Icon.svelte'
-  import TeamGraph from './TeamGraph.svelte'
 
   // The org chart of an orchestra (DESIGN §9.7, §13.1, ADR 0025): a graph of
   // roles, each under the lead that hands it tasks. Used both in NewSession
@@ -72,7 +71,6 @@
   let busy = $state(false)
   let error = $state('')
   let showBrief = $state(false)
-  let graph = $state<TeamGraph>()
   let rolePresets = $state<RolePreset[]>(allRolePresets())
 
   // Undo / redo history for structural edits (preserving live rename map in sync).
@@ -177,7 +175,6 @@
     planFirst = plan
     blueprint = name
     selected = ORCHESTRATOR
-    requestAnimationFrame(() => graph?.fit())
   }
   const useBlueprint = (prefix: string, b: Blueprint) => useTeam(`${prefix}:${b.id}`, b.team.members, !!b.team.plan_first, b.name)
 
@@ -302,11 +299,6 @@
   function connect(lead: string, report: string) {
     if (!canReport(members, lead, report)) return
     commit(members.map((m) => (m.role === report ? { ...m, reports_to: lead === ORCHESTRATOR ? '' : lead } : m)))
-  }
-
-  function tidyChart() {
-    commit(tidy(members))
-    requestAnimationFrame(() => graph?.fit())
   }
 
   function onkey(e: KeyboardEvent) {
@@ -458,7 +450,6 @@
 
   <div class="bar">
     <button class="btn small" onclick={() => addRole()} disabled={members.length >= MAX_MEMBERS}><Icon name="plus" size={13} /> Add role</button>
-    <button class="btn small" onclick={tidyChart} title="Line the chart up as a tree"><Icon name="workflow" size={13} /> Tidy</button>
     <button class="btn small" onclick={undo} disabled={!past.length} title="Undo (Ctrl+Z)">Undo</button>
     <button class="btn small" onclick={redo} disabled={!future.length} title="Redo (Ctrl+Shift+Z)">Redo</button>
     <span class="muted small count">{members.length - 1}/{MAX_MEMBERS - 1} roles</span>
@@ -479,45 +470,37 @@
 
   <div class="workspace" class:split={!app.narrow}>
     <div class="chart-col">
-      {#if app.narrow}
-        <ul class="list" aria-label="Team chart">
-          {#each inOrder(members) as { m, depth } (m.role)}
-            <li style:padding-left="{depth * 16}px">
-              <button class="row" class:sel={selected === m.role} onclick={() => (selected = m.role)}>{@render card(m)}</button>
-            </li>
-          {/each}
-        </ul>
-      {:else}
-        <TeamGraph
-          bind:this={graph}
-          {members}
-          {selected}
-          editable
-          minHeight={320}
-          label="Team chart: drag cards to move, drag top or bottom ports to connect, double-click empty canvas to add a role"
-          onselect={(r) => (selected = r)}
-          onmove={(r, x, y) => update(r, { x, y })}
-          onconnect={connect}
-          onaddchild={(lead) => addRole(lead)}
-          onaddat={(x, y) => addRole(undefined, { x, y })}
-          onduplicate={duplicate}
-          onremove={remove}
-        >
-          {#snippet node(m)}{@render card(m)}{/snippet}
-        </TeamGraph>
-        <p class="muted small hint">
-          Drag cards to move · Drag top/bottom dots to link · Double-click canvas to add · Ctrl+wheel to zoom · Drag background to pan.
-        </p>
-        {#if members.length < MAX_MEMBERS}
-          <div class="role-presets">
-            <span class="label">Quick add role:</span>
-            {#each rolePresets as rp (rp.id)}
-              <span class="rp-chip">
-                <button
-                  type="button"
-                  class="rp-add"
-                  title={rp.member.note || rp.name}
-                  onclick={() => addRole(undefined, undefined, rp)}
+      <ul class="list editorial-roles" aria-label="Team roles">
+        {#each inOrder(members) as { m, depth } (m.role)}
+          <li style:padding-left="{depth * 18}px">
+            <div class="role-row-wrap">
+              <button type="button" class="row" class:sel={selected === m.role} onclick={() => (selected = m.role)}>
+                {@render card(m)}
+              </button>
+              {#if m.role !== ORCHESTRATOR}
+                <div class="row-acts">
+                  <button type="button" class="btn icon small-act" title="Duplicate role" onclick={() => duplicate(m.role)}>
+                    <Icon name="copy" size={12} />
+                  </button>
+                  <button type="button" class="btn icon small-act danger" title="Remove role" onclick={() => remove(m.role)}>
+                    <Icon name="trash-2" size={12} />
+                  </button>
+                </div>
+              {/if}
+            </div>
+          </li>
+        {/each}
+      </ul>
+      {#if members.length < MAX_MEMBERS}
+        <div class="role-presets">
+          <span class="label">Quick add role:</span>
+          {#each rolePresets as rp (rp.id)}
+            <span class="rp-chip">
+              <button
+                type="button"
+                class="rp-add"
+                title={rp.member.note || rp.name}
+                onclick={() => addRole(undefined, undefined, rp)}
                 >
                   <AgentIcon kind={rp.member.kind} size={12} />+{rp.name}
                 </button>
@@ -530,7 +513,6 @@
             {/each}
           </div>
         {/if}
-      {/if}
     </div>
 
     {#if sel}
@@ -620,6 +602,22 @@
               <span class="label">Owns / folders <span class="muted small">(optional — avoids parallel clashes)</span></span>
               <input class="field mono" maxlength="200" placeholder="e.g. models/, assets/ or src/ui/" value={sel.owns ?? ''} oninput={(e) => update(sel.role, { owns: e.currentTarget.value })} />
             </label>
+            <label class="wide">
+              <span class="label">Linked skills <span class="muted small">(optional, comma-separated)</span></span>
+              <input
+                class="field mono"
+                maxlength="200"
+                placeholder="e.g. anti-slop, godot-shaders"
+                value={(sel.skills ?? []).join(', ')}
+                oninput={(e) => {
+                  const sk = e.currentTarget.value
+                    .split(',')
+                    .map((x) => x.trim().replace(/^\/+/, ''))
+                    .filter(Boolean)
+                  update(sel.role, { skills: sk.length ? sk : undefined })
+                }}
+              />
+            </label>
           </div>
         {/if}
         <label class="ctx">
@@ -637,6 +635,15 @@
           <input type="checkbox" checked={!!sel.subagents} onchange={(e) => update(sel.role, { subagents: e.currentTarget.checked })} />
           May use subagents of its own
         </label>
+        {#if sel.kind === 'claude' || sel.kind === 'agy' || sel.kind === 'opencode'}
+          <label class="check">
+            <input type="checkbox" checked={!!sel.native_agent} onchange={(e) => update(sel.role, { native_agent: e.currentTarget.checked || undefined })} />
+            <span>
+              Native <code>--agent</code> mode
+              <span class="muted small"> — syncs project agent file so instructions survive <code>/clear</code> with 0 re-injection</span>
+            </span>
+          </label>
+        {/if}
         {#if !top}
           <label class="check">
             <input type="checkbox" checked={!!sel.fresh} onchange={(e) => update(sel.role, { fresh: e.currentTarget.checked || undefined })} />
@@ -908,9 +915,6 @@
     gap: 6px;
     min-width: 0;
   }
-  .hint {
-    margin: 0;
-  }
   .nname {
     display: flex;
     align-items: center;
@@ -972,7 +976,26 @@
     padding: 0;
     display: flex;
     flex-direction: column;
+    gap: 5px;
+  }
+  .role-row-wrap {
+    display: flex;
+    align-items: center;
     gap: 4px;
+  }
+  .role-row-wrap .row {
+    flex: 1;
+    min-width: 0;
+  }
+  .row-acts {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+  }
+  .small-act {
+    width: 26px;
+    height: 26px;
   }
   .list .row {
     display: flex;

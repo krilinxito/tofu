@@ -32,6 +32,7 @@ type Agent struct {
 	// Role is its part in the session's team (DESIGN §9.7), "" for none.
 	Model  string `json:"model,omitempty"`
 	Effort string `json:"effort,omitempty"`
+	Mode   string `json:"mode,omitempty"` // permission mode launched with (e.g. bypass, auto, accept-edits)
 	Role   string `json:"role,omitempty"`
 	// TeamKey is the SHA-256 of the key the agent was started with
 	// (TOFU_TEAM_KEY), which `tofu team` sends back (ADR 0024).

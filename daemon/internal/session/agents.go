@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/krilinxito/tofu/daemon/internal/board"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/mux"
 	"github.com/krilinxito/tofu/daemon/internal/project"
@@ -119,7 +120,25 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 		// task as its own; a team role's brief goes before it.
 		r.tasks[a.ID] = FirstMessage(store.Member{Brief: o.Brief}, a.Task)
 	}
-	return r.startLocked(ctx, a, proj, r.d.Commands[o.Kind]+flags(o.Kind, o.Model, o.Effort, o.Mode))
+	if o.Mode != "" {
+		r.agentModes.Store(a.ID, o.Mode)
+	}
+	nativeName := ""
+	if x.Team != nil && o.Role != "" {
+		if m, ok := x.Team.Member(o.Role); ok {
+			rf := board.RoleFile{
+				Slug: m.Role, Kind: o.Kind, Model: o.Model, Effort: o.Effort, Mode: o.Mode,
+				Owns: m.Owns, Skills: m.Skills, Worktree: m.Worktree, Fresh: m.Fresh,
+				NativeAgent: m.NativeAgent, Fallback: m.Fallback, Note: m.Note, Body: m.Context,
+			}
+			if m.NativeAgent {
+				if p, err := board.SyncNativeAgent(proj.Root, rf); err == nil && p != "" {
+					nativeName = board.NativeAgentName(m.Role)
+				}
+			}
+		}
+	}
+	return r.startLocked(ctx, a, proj, r.d.Commands[o.Kind]+flags(o.Kind, o.Model, o.Effort, o.Mode)+agentFlag(o.Kind, nativeName))
 }
 
 // startLocked runs an agent's command in its own multiplexer session.
@@ -205,7 +224,11 @@ func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (sto
 	delete(r.tracks, a.ID)
 	now := r.d.Now().Unix()
 	a.State, a.EndedAt, a.UpdatedAt, a.Attention = StateStarting, 0, now, false
-	a, err = r.startLocked(ctx, a, proj, r.d.Commands[a.Kind]+flags(a.Kind, a.Model, a.Effort, r.modeOf(ctx, a))+" "+resumeFlag[a.Kind]+" "+a.Conversation)
+	mode := r.modeOf(ctx, a)
+	if mode != "" {
+		r.agentModes.Store(a.ID, mode)
+	}
+	a, err = r.startLocked(ctx, a, proj, r.d.Commands[a.Kind]+flags(a.Kind, a.Model, a.Effort, mode)+" "+resumeFlag[a.Kind]+" "+a.Conversation)
 	if err == nil {
 		err = r.touchSession(ctx, a.SessionID, now)
 	}
@@ -331,6 +354,8 @@ func (r *Registry) endAgent(ctx context.Context, a *store.Agent) error {
 	delete(r.tasks, a.ID)
 	delete(r.dispatching, a.ID)
 	delete(r.clearing, a.ID)
+	delete(r.autoTrusted, a.ID)
+	r.agentModes.Delete(a.ID)
 	r.cancelTeamReqForAgentLocked(a.SessionID, a.ID)
 	if err := r.d.Store.EndSubagents(ctx, a.ID, now); err != nil {
 		return err

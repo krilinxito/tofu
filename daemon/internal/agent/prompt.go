@@ -274,3 +274,51 @@ func (p Prompt) hash() string {
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:8])
 }
+
+// IsTrustFolderPrompt strictly identifies an agent CLI's startup "Do you trust
+// this folder/workspace?" dialog (claude / agy) and returns the index of the
+// affirmative trust option. It never matches tool/command/edit permissions or
+// multi-choice questions.
+func IsTrustFolderPrompt(p Prompt) (int, bool) {
+	if p.Multi || len(p.Options) < 2 {
+		return -1, false
+	}
+	text := strings.ToLower(p.Title + "\n" + p.Body)
+	if !strings.Contains(text, "trust") {
+		return -1, false
+	}
+	hasTarget := strings.Contains(text, "folder") ||
+		strings.Contains(text, "workspace") ||
+		strings.Contains(text, "directory") ||
+		strings.Contains(text, "project")
+	if !hasTarget {
+		return -1, false
+	}
+	// Refuse anything that looks like a tool/command/edit permission dialog.
+	for _, reject := range []string{"run this command", "make this edit", "allow access to", "always allow"} {
+		if strings.Contains(text, reject) {
+			return -1, false
+		}
+	}
+	confirmIdx := -1
+	hasReject := false
+	for i, o := range p.Options {
+		if o.Check || o.Input {
+			return -1, false
+		}
+		l := strings.ToLower(strings.TrimSpace(o.Label))
+		if strings.HasPrefix(l, "no") || strings.Contains(l, "exit") || strings.Contains(l, "cancel") || strings.Contains(l, "don't trust") || strings.Contains(l, "do not trust") {
+			hasReject = true
+			continue
+		}
+		isAffirmative := (strings.HasPrefix(l, "yes") && (strings.Contains(l, "trust") || strings.Contains(l, "proceed"))) ||
+			strings.HasPrefix(l, "trust ") || l == "trust"
+		if isAffirmative && confirmIdx < 0 {
+			confirmIdx = i
+		}
+	}
+	if confirmIdx < 0 || !hasReject {
+		return -1, false
+	}
+	return confirmIdx, true
+}

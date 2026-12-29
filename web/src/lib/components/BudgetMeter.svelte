@@ -11,6 +11,29 @@
 
   let open = $state(false)
   let error = $state('')
+  let btnEl: HTMLButtonElement | undefined = $state()
+  let popStyle = $state('')
+
+  function placePop() {
+    if (!btnEl) return
+    const r = btnEl.getBoundingClientRect()
+    const w = Math.min(330, window.innerWidth - 24)
+    const left = Math.max(12, Math.min(r.right - w, window.innerWidth - w - 12))
+    const top = Math.min(r.bottom + 6, Math.max(12, window.innerHeight - 360))
+    popStyle = `top:${Math.round(top)}px;left:${Math.round(left)}px;width:${Math.round(w)}px;`
+  }
+
+  $effect(() => {
+    if (!open) return
+    placePop()
+    const sync = () => placePop()
+    window.addEventListener('resize', sync)
+    window.addEventListener('scroll', sync, true)
+    return () => {
+      window.removeEventListener('resize', sync)
+      window.removeEventListener('scroll', sync, true)
+    }
+  })
   const used = $derived(agent.usage?.share_5h ?? 0)
   const lv = $derived(level(agent))
   const b = $derived(agent.budget)
@@ -54,6 +77,7 @@
 
 <div class="wrap">
   <button
+    bind:this={btnEl}
     class="chip {lv}"
     title="Its share of your 5-hour window, against its budget"
     aria-expanded={open}
@@ -65,7 +89,7 @@
 
   {#if open}
     <div class="scrim" role="presentation" onclick={() => (open = false)}></div>
-    <div class="pop surface" role="dialog" aria-label="Budget">
+    <div class="pop surface" role="dialog" aria-label="Budget" style={popStyle}>
       <header>
         <Icon name="gauge" size={16} />
         <strong>Budget</strong>
@@ -139,7 +163,7 @@
     height: 24px;
     padding: 0 9px;
     border: 0;
-    border-radius: 999px;
+    border-radius: 5px;
     background: none;
     color: var(--fg-soft);
     font-size: 12px;
@@ -179,16 +203,16 @@
   .scrim {
     position: fixed;
     inset: 0;
-    z-index: 19;
+    z-index: 109;
   }
   .pop {
-    position: absolute;
-    right: 0;
-    top: 30px;
-    z-index: 20;
+    position: fixed;
+    z-index: 110;
     width: min(330px, calc(100vw - 24px));
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
     padding: 12px 14px;
-    border-radius: 16px;
+    border-radius: 10px;
     font-size: 13px;
     color: var(--fg);
   }

@@ -69,14 +69,14 @@
   .scrim {
     position: fixed;
     inset: 0;
-    z-index: 50;
+    z-index: 200;
     background: #2623222e;
     backdrop-filter: blur(1.5px);
     animation: fade 0.15s ease-out;
   }
   .box {
     position: fixed;
-    z-index: 51;
+    z-index: 201;
     top: 50%;
     left: 50%;
     transform: translate(-50%, -50%);

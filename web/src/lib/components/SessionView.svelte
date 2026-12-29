@@ -6,7 +6,9 @@
   import { app } from '../state.svelte'
   import { ROW } from '../keys'
   import { agentStateText, ago, hasReader, kindLabel, sessionTitle, since, waitingLabel } from '../sessions'
-  import type { Agent, Card, FactoryConfig, FallbackSettings, FallbackTarget, QuotaWindow, TeamMessage } from '../types'
+  import type { Agent, Card, FactoryConfig, FallbackSettings, FallbackTarget, QuotaWindow, RoleFile, TeamMessage } from '../types'
+  import { buildAgentMentions, type AgentMentionOption } from '../mentions'
+  import { allRolePresets } from '../roles'
   import { FALLBACK_KINDS, formatTargetLabel, nextFallbackTarget, normalizeFallback } from '../fallback'
   import { modelsOf } from '../models.svelte'
   import { modelText } from '../usage'
@@ -78,6 +80,7 @@
   let modeQuiet = $state(true)
   let modeClaudeCap = $state(65)
   let modeAgyCap = $state(80)
+  let modePerm = $state<'bypass' | 'auto' | 'accept-edits'>('bypass')
   let modeAutoClaude = $state(true)
   let modeSendHandoff = $state(true)
   let modeHandoffText = $state('')
@@ -92,6 +95,7 @@
   let relayModel = $state<string | undefined>(undefined)
   let relayEffort = $state<string | undefined>(undefined)
   let relayMode = $state<string | undefined>(undefined)
+  let roleFiles = $state<RoleFile[]>([])
   let openFileTarget = $state<{ path: string; nonce: number } | null>(null)
   let addOpen = $state(false)
   let adding = $state('') // the kind in the Add agent dialog
@@ -489,6 +493,89 @@
       : agents.find((a) => a.kind !== 'shell' && a.state !== 'ended' && !a.stopped) ?? null,
   )
 
+  $effect(() => {
+    const d = dev
+    const p = s?.project
+    if (!d || !p || d.online === false) {
+      roleFiles = []
+      return
+    }
+    let alive = true
+    d.api
+      .roles(p)
+      .then((list) => {
+        if (alive) roleFiles = list
+      })
+      .catch(() => {
+        if (alive) roleFiles = []
+      })
+    return () => {
+      alive = false
+    }
+  })
+
+  const sessionMentions = $derived(
+    buildAgentMentions({
+      liveAgents: agents,
+      teamMembers: s?.team?.members,
+      roleFiles,
+      presets: allRolePresets(),
+      availableKinds: dev?.info?.agents,
+    }),
+  )
+
+  async function routeMention(target: AgentMentionOption, body: string): Promise<boolean> {
+    if (!dev || !s || ended || away) return false
+    // Case A: target is already live in this session -> route directly (send or queue) + optional split view
+    if (target.agentId) {
+      const dest = agents.find((a) => a.id === target.agentId && a.state !== 'ended')
+      if (dest) {
+        if (dest.stopped) {
+          error = `${target.label} stopped at its budget cap.`
+          return false
+        }
+        if (dest.state === 'working' || dest.state === 'starting') {
+          messageQueue.enqueue(dest.id, body)
+          app.notify(`Queued for ${target.label} (sends when idle)`, 'happy')
+        } else {
+          await dev.api.send(s.id, dest.id, body)
+          app.notify(`Routed to ${target.label}`, 'happy')
+        }
+        if (!app.narrow && dest.id !== tab) {
+          splitTab = dest.id
+        }
+        return true
+      }
+    }
+    // Case B: target role/provider is not running yet -> start it in parallel in this session
+    if (!(dev.info?.agents ?? []).includes(target.kind)) {
+      error = `${target.label} requires ${kindLabel[target.kind] ?? target.kind}, which is not installed on ${dev.name}.`
+      return false
+    }
+    const modeForSpawn =
+      target.mode ||
+      (s.factory?.enabled
+        ? target.kind === 'claude' || target.kind === 'agy' || target.kind === 'codex'
+          ? 'bypass'
+          : undefined
+        : undefined)
+    const created = await dev.api.addAgent(s.id, {
+      kind: target.kind,
+      model: target.model || undefined,
+      effort: target.effort || undefined,
+      mode: modeForSpawn,
+      task: body,
+    })
+    await app.refreshDev(dev)
+    if (!app.narrow && created.id !== tab) {
+      splitTab = created.id
+    } else {
+      select(created.id, true)
+    }
+    app.notify(`Started ${target.label} in parallel`, 'happy')
+    return true
+  }
+
   async function applyDesignBrief(brief: string): Promise<boolean> {
     if (!dev || !s || !designTarget) return false
     const label = names[designTarget.id] ?? kindLabel[designTarget.kind] ?? designTarget.kind
@@ -517,6 +604,7 @@
     modeQuiet = cur ? !!cur.quiet_night : true
     modeClaudeCap = cur?.claude_cap_pct || 65
     modeAgyCap = cur?.agy_cap_pct || 80
+    modePerm = 'bypass'
     modeAutoClaude = s.team ? !s.team.claude_auto : false
     modeSendHandoff = !isFactory
     modeHandoffText = s.team
@@ -539,8 +627,21 @@
         agy_cap_pct: Math.max(0, Math.min(100, Number(modeAgyCap) || 0)) || undefined,
       }
       await dev.api.setSessionFactory(s.id, fc)
-      if (s.team && modeAutoClaude && !s.team.claude_auto) {
-        await dev.api.updateTeam(s.id, { ...s.team, claude_auto: true })
+      if (s.team) {
+        const permFor = (k: string) =>
+          k === 'codex'
+            ? modePerm === 'accept-edits'
+              ? 'auto'
+              : modePerm
+            : k === 'claude' || k === 'agy'
+              ? modePerm
+              : undefined
+        const nextMembers = s.team.members.map((m) => ({ ...m, mode: permFor(m.kind) ?? m.mode }))
+        await dev.api.updateTeam(s.id, {
+          ...s.team,
+          claude_auto: modeAutoClaude ? true : s.team.claude_auto,
+          members: nextMembers,
+        })
       }
       await app.refreshDev(dev)
       modeOpen = false
@@ -558,6 +659,48 @@
     } finally {
       modeBusy = false
     }
+  }
+
+  // Live non-shell agents in a Factory session that were started interactively
+  // (without Turbo/bypass) so the user can upgrade them in 1 click without losing context.
+  const interactiveInFactory = $derived(
+    s?.factory?.enabled
+      ? agents.filter((a) => a.state !== 'ended' && !a.stopped && (a.kind === 'claude' || a.kind === 'agy' || a.kind === 'codex') && a.mode !== 'bypass')
+      : [],
+  )
+
+  const teamFactoryPerm = $derived.by(() => {
+    const ms = s?.team?.members ?? []
+    const m = ms.find((x) => x.kind === 'claude' || x.kind === 'agy' || x.kind === 'codex')?.mode
+    return m === 'auto' || m === 'accept-edits' ? m : 'bypass'
+  })
+
+  async function setFactoryTeamPerm(next: 'bypass' | 'auto' | 'accept-edits') {
+    if (!dev || !s?.team || modeBusy) return
+    modeBusy = true
+    try {
+      const permFor = (k: string) =>
+        k === 'codex' ? (next === 'accept-edits' ? 'auto' : next) : k === 'claude' || k === 'agy' ? next : undefined
+      await dev.api.updateTeam(s.id, {
+        ...s.team,
+        members: s.team.members.map((m) => ({ ...m, mode: permFor(m.kind) ?? m.mode })),
+      })
+      await app.refreshDev(dev)
+      app.notify(`Factory permissions set to ${next === 'bypass' ? 'Turbo (Full Auto)' : next}`, 'happy')
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+    } finally {
+      modeBusy = false
+    }
+  }
+
+  async function relayIntoTurbo(a: Agent) {
+    await relayAgentNow(a, {
+      kind: a.kind,
+      model: a.model || undefined,
+      effort: a.effort || undefined,
+      mode: 'bypass',
+    })
   }
 
   async function switchToCoPilot() {
@@ -873,11 +1016,34 @@
             <Icon name="play" size={12} />Resume {r.label}
           </button>
         {/each}
+        {#if s.team}
+          <select
+            class="fb-select"
+            title="Permission mode for new Factory workers"
+            disabled={modeBusy || dev.online === false}
+            value={teamFactoryPerm}
+            onchange={(e) => setFactoryTeamPerm((e.currentTarget as HTMLSelectElement).value as 'bypass' | 'auto' | 'accept-edits')}
+          >
+            <option value="bypass">Turbo (Full Auto)</option>
+            <option value="auto">Auto</option>
+            <option value="accept-edits">Accept edits</option>
+          </select>
+        {/if}
+        {#each interactiveInFactory as ia (ia.id)}
+          <button
+            class="btn fb-btn outline"
+            disabled={!!relayingId || dev.online === false}
+            title="This agent started in interactive mode — relay it into Turbo (Full Auto) keeping its context"
+            onclick={() => relayIntoTurbo(ia)}
+          >
+            <Icon name="refresh-cw" size={12} />Turbo · {names[ia.id] ?? kindLabel[ia.kind] ?? ia.kind}
+          </button>
+        {/each}
         <span class="grow"></span>
-        <button class="btn small-btn outline" disabled={modeBusy || dev.online === false} title="Switch this session back to interactive Co-Pilot mode" onclick={switchToCoPilot}>
+        <button class="btn fb-btn outline" disabled={modeBusy || dev.online === false} title="Switch this session back to interactive Co-Pilot mode" onclick={switchToCoPilot}>
           <Icon name="sun" size={13} />Co-Pilot
         </button>
-        <button class="btn small-btn outline" onclick={() => ((showFiles = true), (showMemory = false), (showCanvas = false))}>
+        <button class="btn fb-btn outline" onclick={() => ((showFiles = true), (showMemory = false), (showCanvas = false))}>
           <Icon name="git-merge" size={13} />Review &amp; Merge
         </button>
       </div>
@@ -1164,6 +1330,8 @@
                     visible={visible && !sub}
                     away={away ? dev.name : ''}
                     peers={peersOf(a.id)}
+                    agentMentions={sessionMentions}
+                    onmentionroute={routeMention}
                     onhandoff={(targetId, text) => handoffTo(a, targetId, text)}
                     onopenfile={(path) => {
                       showFiles = true
@@ -1379,6 +1547,15 @@
           </div>
 
           <div class="mode-fields">
+            <label class="mf">
+              <span class="mf-lbl">Permission mode <span class="muted">(applied to new Factory workers)</span></span>
+              <select class="field" bind:value={modePerm}>
+                <option value="bypass">Turbo (Full Auto — skip prompts)</option>
+                <option value="auto">Auto</option>
+                <option value="accept-edits">Accept edits</option>
+              </select>
+            </label>
+
             <label class="mf">
               <span class="mf-lbl">Verify command gate <span class="muted">(optional)</span></span>
               <input class="field mono" bind:value={modeVerify} placeholder="pnpm test  or  go test ./..." />
@@ -1644,10 +1821,31 @@
     color: var(--red);
     font-weight: 700;
   }
+  .fb-btn {
+    height: 26px;
+    width: auto;
+    padding: 0 9px;
+    font-size: 12px;
+    gap: 5px;
+    white-space: nowrap;
+    flex: none;
+  }
+  .fb-select {
+    height: 26px;
+    padding: 0 7px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    background: var(--bg-raise);
+    color: var(--fg);
+    font: inherit;
+    font-size: 11.5px;
+    font-weight: 650;
+    flex: none;
+  }
   .small {
     font-size: 12px;
   }
-  .small-btn {
+  .btn.icon.small-btn {
     width: 24px;
     height: 24px;
   }
@@ -1773,8 +1971,6 @@
     background: var(--term-bg);
     flex: none;
     min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
   }
   .tabs {
     display: flex;
@@ -1964,7 +2160,7 @@
   .mode-backdrop {
     position: fixed;
     inset: 0;
-    z-index: 40;
+    z-index: 120;
     background: rgba(20, 24, 32, 0.42);
     display: flex;
     align-items: center;

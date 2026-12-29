@@ -30,6 +30,7 @@
   )
   let mode = $state<'solo' | 'orchestra'>(preset?.mode ?? 'solo')
   let factoryOn = $state(false)
+  let factoryMode = $state<'bypass' | 'auto' | 'accept-edits'>('bypass')
   let verifyCmd = $state('')
   let quietNight = $state(true)
   let claudeCap = $state(65)
@@ -146,13 +147,34 @@
             agy_cap_pct: Math.max(0, Math.min(100, Number(agyCap) || 0)) || undefined,
           }
         : undefined
+      const modeForFactory = (k: string) =>
+        k === 'codex'
+          ? factoryMode === 'accept-edits'
+            ? 'auto'
+            : factoryMode
+          : k === 'claude' || k === 'agy'
+            ? factoryMode
+            : undefined
       let session
       if (mode === 'orchestra') {
-        const effectiveTeam = factoryOn ? { ...team, claude_auto: true } : team
+        const effectiveTeam = factoryOn
+          ? {
+              ...team,
+              claude_auto: true,
+              members: team.members.map((m) => ({
+                ...m,
+                mode: modeForFactory(m.kind) ?? m.mode,
+              })),
+            }
+          : team
         ;({ session } = await dev.api.createSession({ project: projectID, title: title.trim(), team: effectiveTeam, task: brief(task, effectiveTeam, isGit), factory }))
       } else {
         const [first, ...rest] = kinds
-        const s = (k: string) => ({ model: specOf(k).model || undefined, effort: specOf(k).effort || undefined, mode: specOf(k).mode || undefined })
+        const s = (k: string) => ({
+          model: specOf(k).model || undefined,
+          effort: specOf(k).effort || undefined,
+          mode: factoryOn ? (modeForFactory(k) ?? (specOf(k).mode || undefined)) : specOf(k).mode || undefined,
+        })
         ;({ session } = await dev.api.createSession({ project: projectID, title: title.trim(), agent: first, ...s(first), task: task.trim() || undefined, factory }))
         for (const k of rest) await dev.api.addAgent(session.id, { kind: k, ...s(k) })
       }
@@ -317,6 +339,15 @@
       </label>
       {#if factoryOn}
         <div class="factory-opts">
+          <div class="caps-row">
+            <label>Permissions
+              <select class="field" bind:value={factoryMode}>
+                <option value="bypass">Turbo (Full Auto)</option>
+                <option value="auto">Auto</option>
+                <option value="accept-edits">Accept edits</option>
+              </select>
+            </label>
+          </div>
           <input class="field mono" placeholder="Verify command (optional, e.g. pnpm test)" bind:value={verifyCmd} />
           <div class="caps-row">
             <label>Claude cap <input class="field mono num" type="number" min="0" max="100" bind:value={claudeCap} />%</label>
@@ -352,11 +383,11 @@
     inset: 0;
     background: #2623222e;
     backdrop-filter: blur(1.5px);
-    z-index: 20;
+    z-index: 120;
   }
   .sheet {
     position: fixed;
-    z-index: 21;
+    z-index: 121;
     top: 8vh;
     left: 50%;
     transform: translateX(-50%);

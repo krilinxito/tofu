@@ -79,9 +79,16 @@ If you are the **orchestrator** or a **lead** (roles report to you):
 - `tofu team cancel <id>` — cancel an open handoff (pending approval or stuck).
 - `tofu team stop <agent>` — stop a direct report that is no longer needed.
 
-### Compact Native MCP Server (`tofu mcp`)
+### Compact Native MCP Server (`tofu mcp` — Preferred)
 
-If `tofu mcp` is configured as a stdio MCP server, these compact tools map directly to the commands above without shell overhead: `mem_search`, `mem_get`, `mem_save`, `spec_read`, `task_ready`, `task_claim`, `task_done`, and `team_msg`.
+When the `tofu` MCP server is available in your tool list, **always prefer its native MCP tools over Bash `tofu ...` commands** (zero shell quoting issues, faster, and cleaner output):
+
+- Memory: `mem_search`, `mem_get`, `mem_save`
+- Specs: `spec_read`
+- Tasks: `task_ready`, `task_claim`, `task_done`
+- Team & Orchestra: `team_status`, `team_ask`, `team_wait`, `team_note`, `team_msg`
+
+Fall back to the Bash CLI commands above only if `tofu` MCP tools are not present or for commands without an MCP wrapper (`tofu team diff`, `tofu team merge`, `tofu team clear`, `tofu spec write`).
 
 #### When the Team Is Paused by the User
 
@@ -111,7 +118,8 @@ Only invoke `tofu team start` when the user asks for it or when a skill/workflow
 ## Boundaries
 
 - **Never** print, copy, or exfiltrate `TOFU_TEAM_KEY`, daemon bearer tokens, or agent credential files (`~/.claude/.credentials*`, `~/.gemini/**`).
+- **Never** write scratch scripts or notes outside the repo/worktree (e.g. AppData/Roaming); put temporary notes in `.tofu/` or `tofu mem`.
 - **Do not** kill `psmux`/`tmux` sessions or run `tofu stop` / `tofu end` unless the user explicitly asks you to.
 - Respect role ownership (`owns`) and git worktrees in team sessions; commit your worktree changes cleanly before finishing a worktree handoff.
 
-<!-- tofu-bundled-skill: v3 -->
+<!-- tofu-bundled-skill: v4 -->

@@ -170,6 +170,7 @@ export interface Agent {
   context?: Context
   model?: string // asked for at start; '' = the agent's default
   effort?: string
+  mode?: string // permission mode launched with (bypass | auto | accept-edits | plan)
   role?: string // its part in the session's team
   running?: { model?: string; effort?: string } // what it reports using
   approvals?: number // its handoffs waiting for the user
@@ -226,6 +227,8 @@ export interface Member {
   worktree?: boolean // each new agent gets its own git worktree and branch (ADR 0028)
   owns?: string // folders or paths this role owns (e.g. "models/, assets/")
   fresh?: boolean // clear idle agent (/clear) before each new task
+  skills?: string[] // linked skill names (e.g. ["anti-slop"])
+  native_agent?: boolean // sync project-local native agent file & pass --agent
   warn_pct?: number // optional 5h-window warning budget % for agents of this role
   stop_pct?: number // optional 5h-window stop cap % for agents of this role
   brief?: string // what a new agent of the role is told before its first task
@@ -409,6 +412,22 @@ export interface Spec {
   title: string
   status: 'draft' | 'approved' | 'done' | string
   updated?: string
+  body: string
+}
+
+export interface RoleFile {
+  slug: string
+  kind?: string
+  model?: string
+  effort?: string
+  mode?: string
+  owns?: string
+  skills?: string[]
+  worktree?: boolean
+  fresh?: boolean
+  native_agent?: boolean
+  fallback?: FallbackTarget[]
+  note?: string
   body: string
 }
 
@@ -613,7 +632,16 @@ export interface DeviceSettings {
   budget: Budget
   teams?: { auto_start: boolean }
   fallback?: FallbackSettings
+  auto_trust_projects?: boolean
   status: { awake: boolean; awake_error?: string; notify_error?: string }
+}
+
+export interface MCPAgentStatus {
+  agent: string
+  installed: boolean
+  connected: boolean
+  changed?: boolean
+  error?: string
 }
 
 export interface SettingsPatch {
@@ -622,6 +650,7 @@ export interface SettingsPatch {
   budget?: Partial<Omit<Budget, 'custom'>>
   teams?: { auto_start?: boolean }
   fallback?: Partial<FallbackSettings>
+  auto_trust_projects?: boolean
 }
 
 /** A secret file without its values (daemon/internal/files/secrets.go). */

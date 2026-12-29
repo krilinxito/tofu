@@ -44,8 +44,8 @@ Usage:
                                            clone or pull a project, set this device up for it
                                            and (--start) open its saved sessions
 
-  tofu integrate [--agent claude|agy] [--remove]
-                                           let agents report their state (hooks + statusline)
+  tofu integrate [--agent claude|agy|codex|opencode] [--remove] [--no-mcp]
+                                           let agents report their state (hooks + statusline + tofu mcp)
 
   tofu pair                                print a one-time link (5 min) that pairs a phone,
                                            browser or computer

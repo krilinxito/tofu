@@ -423,13 +423,17 @@
     min-width: 0;
   }
   .head {
+    container-type: inline-size;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 4px;
     padding: 8px 8px 8px 10px;
     border-bottom: 1px solid var(--line);
     flex: none;
+  }
+  .head > :global(.btn.icon) {
+    flex-shrink: 0;
   }
   .tabs {
     display: flex;
@@ -441,17 +445,22 @@
   .tabs button {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
+    gap: 4px;
     height: 30px;
-    padding: 0 8px;
+    padding: 0 6px;
     border: 0;
     border-bottom: 2px solid transparent;
     border-radius: 6px 6px 0 0;
     background: none;
     color: var(--muted);
-    font-size: 12px;
+    font-size: 11.5px;
     font-weight: 750;
     white-space: nowrap;
+  }
+  @container (max-width: 310px) {
+    .tabs button :global(svg) {
+      display: none;
+    }
   }
   .tabs button:hover {
     color: var(--fg);

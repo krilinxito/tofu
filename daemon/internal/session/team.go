@@ -549,7 +549,11 @@ func (r *Registry) deliverLocked(ctx context.Context, x store.Session, h *Handof
 		if !supportsClear(a.Kind) {
 			return fmt.Errorf("%w: %s does not support --fresh (only claude and agy)", errs.BadRequest, a.Kind)
 		}
-		msg := FirstMessage(m, h.Text)
+		// Native --agent survives /clear with zero brief re-injection (ADR 0036).
+		msg := h.Text
+		if !(m.NativeAgent && (a.Kind == "claude" || a.Kind == "agy")) {
+			msg = FirstMessage(m, h.Text)
+		}
 		if len(msg) > maxMessage {
 			return fmt.Errorf("%w: the task and %s's brief together are longer than %d characters", errs.BadRequest, m.Role, maxMessage)
 		}
