@@ -70,7 +70,7 @@
   let planFirst = $state(!!saved.planFirst)
   let factoryOn = $state(!!saved.factory)
   let factoryMode = $state<'bypass' | 'auto' | 'accept-edits'>('bypass')
-  let showCaps = $state(false)
+  let showOpts = $state(false)
   let verifyCmd = $state(saved.verifyCmd ?? '')
   let quietNight = $state(saved.quietNight ?? true)
   let claudeCap = $state(saved.claudeCap ?? 65)
@@ -114,6 +114,14 @@
   const hasSquadAgents = $derived(available.includes('claude') && available.includes('agy'))
   const selectedProject = $derived(projects.find((p) => p.id === projectID))
   const isGit = $derived(selectedProject ? selectedProject.vcs === 'git' : false)
+  const hasCustomOpts = $derived(
+    factoryOn
+      ? !!(verifyCmd.trim() || !quietNight || claudeCap !== 65 || agyCap !== 80 || (preset === 'solo' && effort))
+      : !!(
+          (preset === 'solo' && (effort || mode || (isGit && useWorktree))) ||
+          (preset !== 'solo' && planFirst)
+        ),
+  )
 
   $effect(() => {
     const d = dev
@@ -604,13 +612,13 @@
             <span>Factory</span>
           </button>
         </div>
-        <span class="mode-hint muted">
-          {#if factoryOn}
-            Worktree + verify gate + Sleep Safe 5h caps
-          {:else}
-            Interactive session with you in control
-          {/if}
-        </span>
+        {#if app.devices.length > 1}
+          <select class="ctl dev-pick" title="Device" bind:value={deviceURL}>
+            {#each app.devices as d (d.url)}
+              <option value={d.url} disabled={d.online === false}>{d.name || d.url}</option>
+            {/each}
+          </select>
+        {/if}
       </div>
 
       <!-- Axis 2: Single uncluttered composer -->
@@ -619,7 +627,6 @@
           <div class="mention-pal surface" role="listbox" aria-label="Mention agents or roles">
             <div class="mp-head">
               <strong>Agents &amp; Roles</strong>
-              <span class="muted small">@mention 2+ to launch a squad</span>
             </div>
             {#each homeMentionMatches as opt, idx (opt.handle)}
               <button
@@ -641,10 +648,10 @@
           bind:value={prompt}
           rows="2"
           placeholder={factoryOn
-            ? 'Describe the batch to run overnight (or @opus + @neon to spawn a Factory squad)…'
+            ? 'Describe the batch to run overnight…'
             : preset === 'solo'
-              ? 'What are we working on? Type @opus, @neon, or @coder to summon roles (Enter to start)'
-              : 'Describe the goal for the squad (Enter to start)…'}
+              ? 'What are we working on?'
+              : 'Describe the goal for the squad…'}
           disabled={busy || !dev || dev.online === false}
           onkeydown={onPromptKey}
           oninput={syncHomeCursor}
@@ -653,9 +660,9 @@
         ></textarea>
         {#if mentionedAgents.length > 0}
           <div class="mention-strip">
-            <span class="ms-lbl">{mentionedAgents.length >= 2 ? 'Auto-Squad:' : 'Target:'}</span>
+            <span class="ms-lbl">{mentionedAgents.length >= 2 ? 'Squad' : 'Target'}</span>
             {#each mentionedAgents as ma, idx (ma.handle)}
-              <span class="ms-chip">
+              <span class="ms-item">
                 <AgentIcon kind={ma.kind} size={12} />
                 <span class="mono">{ma.label}</span>
                 {#if mentionedAgents.length >= 2 && idx === 0}<span class="muted small">(lead)</span>{/if}
@@ -664,57 +671,90 @@
           </div>
         {/if}
 
-        {#if factoryOn}
-          <div class="factory-strip">
-            <select class="ctl factory-perm" title="Factory permission mode" bind:value={factoryMode}>
-              <option value="bypass">Turbo (Full Auto)</option>
-              <option value="auto">Auto</option>
-              <option value="accept-edits">Accept edits</option>
-            </select>
-            <Icon name="check" size={13} />
-            <input
-              class="verify-in mono"
-              placeholder="Verify command (e.g. pnpm test)"
-              bind:value={verifyCmd}
-            />
-            <button
-              type="button"
-              class="cap-summary"
-              title="Adjust Quiet Night and 5h Sleep Safe quota caps"
-              onclick={() => (showCaps = !showCaps)}
-            >
-              {quietNight ? 'Quiet' : 'Alerts'} · Claude ≤{claudeCap}% · Neon ≤{agyCap}%
-              <Icon name={showCaps ? 'chevron-down' : 'chevron-right'} size={12} />
-            </button>
+        {#if showOpts}
+          <div class="opt-drawer">
+            {#if factoryOn}
+              <div class="opt-row">
+                <Icon name="check" size={13} />
+                <input
+                  class="verify-in mono"
+                  placeholder="Verify command (e.g. pnpm test)"
+                  bind:value={verifyCmd}
+                />
+              </div>
+              <div class="opt-row">
+                <label class="chk">
+                  <input type="checkbox" bind:checked={quietNight} />
+                  <span>Quiet night</span>
+                </label>
+                <label class="cap-field">
+                  <span class="muted">Claude ≤</span>
+                  <input class="cap-in mono" type="number" min="0" max="100" bind:value={claudeCap} />%
+                </label>
+                <label class="cap-field">
+                  <span class="muted">Neon ≤</span>
+                  <input class="cap-in mono" type="number" min="0" max="100" bind:value={agyCap} />%
+                </label>
+                {#if preset === 'solo' && kind && kind !== 'shell' && kind !== 'opencode' && levels.length}
+                  <select class="ctl" title="Effort" value={at.fixed ?? effort} onchange={pickEffort}>
+                    {#if !at.fixed}<option value="">Effort</option>{/if}
+                    {#each levels as lv (lv)}
+                      <option value={lv}>{lv}</option>
+                    {/each}
+                  </select>
+                {/if}
+                <button type="button" class="ctl opt-link" onclick={openCustom}>Advanced…</button>
+              </div>
+            {:else}
+              <div class="opt-row">
+                {#if preset === 'solo'}
+                  {#if kind && kind !== 'shell' && kind !== 'opencode'}
+                    {#if levels.length}
+                      <select class="ctl" title="Effort" value={at.fixed ?? effort} onchange={pickEffort}>
+                        {#if !at.fixed}<option value="">Effort</option>{/if}
+                        {#each levels as lv (lv)}
+                          <option value={lv}>{lv}</option>
+                        {/each}
+                      </select>
+                    {/if}
+                    {#if modeList.length}
+                      <select class="ctl" title="Permissions" bind:value={mode}>
+                        {#each modeList as md (md.id)}
+                          <option value={md.id}>{md.name}</option>
+                        {/each}
+                      </select>
+                    {/if}
+                  {/if}
+                  {#if isGit && kind !== 'shell'}
+                    <button
+                      type="button"
+                      class="ctl toggle"
+                      class:on={useWorktree}
+                      title="Run in an isolated git worktree branch"
+                      onclick={() => (useWorktree = !useWorktree)}
+                    >
+                      <Icon name="git-branch" size={12} />Worktree
+                    </button>
+                  {/if}
+                {:else}
+                  <button
+                    type="button"
+                    class="ctl toggle"
+                    class:on={planFirst}
+                    title="Lead aligns on the plan with you before delegating"
+                    onclick={() => (planFirst = !planFirst)}
+                  >
+                    <Icon name="list-checks" size={12} />Plan first
+                  </button>
+                {/if}
+                <button type="button" class="ctl opt-link" onclick={openCustom}>Advanced…</button>
+              </div>
+            {/if}
           </div>
-          {#if showCaps}
-            <div class="cap-drawer">
-              <label class="chk">
-                <input type="checkbox" bind:checked={quietNight} />
-                <span>Quiet night (1 summary, no spam)</span>
-              </label>
-              <label class="cap-field">
-                <span class="muted">Claude ≤</span>
-                <input class="cap-in mono" type="number" min="0" max="100" bind:value={claudeCap} />%
-              </label>
-              <label class="cap-field">
-                <span class="muted">Neon ≤</span>
-                <input class="cap-in mono" type="number" min="0" max="100" bind:value={agyCap} />%
-              </label>
-            </div>
-          {/if}
         {/if}
 
         <div class="bar">
           <div class="controls">
-            {#if app.devices.length > 1}
-              <select class="ctl" title="Device" bind:value={deviceURL}>
-                {#each app.devices as d (d.url)}
-                  <option value={d.url} disabled={d.online === false}>{d.name || d.url}</option>
-                {/each}
-              </select>
-            {/if}
-
             <select class="ctl strong" title="Project" bind:value={projectID} disabled={!projects.length}>
               {#if !projects.length}
                 <option value="">Projects…</option>
@@ -725,63 +765,33 @@
               {/if}
             </select>
 
-            <span class="sep" aria-hidden="true"></span>
-
             <!-- Unified Who selector: Solo agents + Squads & Blueprints -->
-            <select class="ctl strong" title="Who runs this session" value={whoValue} onchange={pickWho}>
+            <select class="ctl strong" title="Agent or squad" value={whoValue} onchange={pickWho}>
               <optgroup label="Solo">
                 {#each available as k (k)}
-                  <option value={`solo:${k}`}>Solo · {kindLabel[k] ?? k}</option>
+                  <option value={`solo:${k}`}>{kindLabel[k] ?? k}</option>
                 {/each}
               </optgroup>
               {#if hasSquadAgents || blueprints.length > 0}
-                <optgroup label="Squads & Blueprints">
+                <optgroup label="Squads">
                   {#if hasSquadAgents}
-                    <option value="design-code">Squad · Design + Code</option>
+                    <option value="design-code">Design + Code</option>
                   {/if}
                   {#each blueprints as bp (bp.id)}
-                    <option value={`bp:${bp.id}`}>Team · {bp.name}</option>
+                    <option value={`bp:${bp.id}`}>{bp.name}</option>
                   {/each}
                 </optgroup>
               {/if}
             </select>
 
             {#if preset === 'solo'}
-              {#if kind && kind !== 'shell' && kind !== 'opencode'}
-                {#if choices.length}
-                  <select class="ctl" title="Model" value={at.choice?.key ?? model} onchange={pickModel}>
-                    <option value="">Default model</option>
-                    {#each choices as c (c.key)}
-                      <option value={c.key}>{c.name}</option>
-                    {/each}
-                  </select>
-                {/if}
-                {#if levels.length}
-                  <select class="ctl" title="Effort" value={at.fixed ?? effort} onchange={pickEffort}>
-                    {#if !at.fixed}<option value="">Effort</option>{/if}
-                    {#each levels as lv (lv)}
-                      <option value={lv}>{lv}</option>
-                    {/each}
-                  </select>
-                {/if}
-                {#if modeList.length}
-                  <select class="ctl" title="Permissions" bind:value={mode}>
-                    {#each modeList as md (md.id)}
-                      <option value={md.id}>{md.name}</option>
-                    {/each}
-                  </select>
-                {/if}
-              {/if}
-              {#if isGit && kind !== 'shell' && !factoryOn}
-                <button
-                  type="button"
-                  class="ctl toggle"
-                  class:on={useWorktree}
-                  title="Run in an isolated git worktree branch"
-                  onclick={() => (useWorktree = !useWorktree)}
-                >
-                  <Icon name="git-branch" size={12} />Worktree
-                </button>
+              {#if kind && kind !== 'shell' && kind !== 'opencode' && choices.length}
+                <select class="ctl" title="Model" value={at.choice?.key ?? model} onchange={pickModel}>
+                  <option value="">Default model</option>
+                  {#each choices as c (c.key)}
+                    <option value={c.key}>{c.name}</option>
+                  {/each}
+                </select>
               {/if}
             {:else}
               {@const sq = squadMembers()}
@@ -793,34 +803,34 @@
                   return acc
                 }, [])}
                 <span class="squad-meta muted" title="Roles in this squad">
-                  {#each sqKinds as gk, idx (gk.kind)}
-                    {#if idx > 0}·{/if}<AgentIcon kind={gk.kind} size={12} />{#if gk.count > 1}<span class="mono">×{gk.count}</span>{/if}
+                  {#each sqKinds as gk (gk.kind)}
+                    <span class="sq-item"><AgentIcon kind={gk.kind} size={12} />{#if gk.count > 1}<span class="mono">×{gk.count}</span>{/if}</span>
                   {/each}
                   <span>{sq.members.length} roles</span>
                 </span>
               {/if}
-              {#if !factoryOn}
-                <button
-                  type="button"
-                  class="ctl toggle"
-                  class:on={planFirst}
-                  title="Lead aligns on the plan with you before delegating"
-                  onclick={() => (planFirst = !planFirst)}
-                >
-                  <Icon name="list-checks" size={12} />Plan first
-                </button>
-              {/if}
             {/if}
 
-            <button
-              type="button"
-              class="ctl icon-only"
-              title="Customize agents, roles & team graph…"
-              onclick={openCustom}
-            >
-              <Icon name="settings" size={13} />
-            </button>
+            {#if factoryOn}
+              <select class="ctl" title="Factory permission mode" bind:value={factoryMode}>
+                <option value="bypass">Turbo</option>
+                <option value="auto">Auto</option>
+                <option value="accept-edits">Accept edits</option>
+              </select>
+            {/if}
           </div>
+
+          <button
+            type="button"
+            class="ctl icon-only opts-btn"
+            class:on={showOpts}
+            class:marked={hasCustomOpts}
+            title={factoryOn ? 'Verify command, quota caps & options' : 'Effort, permissions & options'}
+            aria-expanded={showOpts}
+            onclick={() => (showOpts = !showOpts)}
+          >
+            <Icon name="settings" size={14} />
+          </button>
 
           <button
             class="go"
@@ -889,9 +899,12 @@
   .mode-row {
     display: flex;
     align-items: center;
+    justify-content: space-between;
     gap: 12px;
-    flex-wrap: wrap;
     padding: 0 2px;
+  }
+  .dev-pick {
+    margin-left: auto;
   }
   .seg {
     display: inline-flex;
@@ -928,10 +941,6 @@
     background: var(--ink);
     color: var(--bg);
   }
-  .mode-hint {
-    font-size: 12.5px;
-    font-weight: 600;
-  }
 
   /* Axis 2: Single flat-surface Hobonichi cardstock composer */
   .composer {
@@ -964,17 +973,6 @@
     padding: 14px 16px 10px;
   }
 
-  /* Inline hairline Factory strip (cool aizome indigo tint) */
-  .factory-strip {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 7px 14px;
-    border-top: 1px solid var(--line);
-    background: color-mix(in srgb, var(--blue) 6%, transparent);
-    color: var(--fg-soft);
-    font-size: 12px;
-  }
   .mention-pal {
     position: absolute;
     left: 10px;
@@ -982,7 +980,7 @@
     bottom: calc(100% + 6px);
     z-index: 45;
     padding: 6px;
-    border-radius: 8px;
+    border-radius: 10px;
     display: flex;
     flex-direction: column;
     gap: 2px;
@@ -1005,7 +1003,7 @@
     width: 100%;
     padding: 5px 7px;
     border: 0;
-    border-radius: 5px;
+    border-radius: 6px;
     background: none;
     color: var(--fg);
     font: inherit;
@@ -1029,28 +1027,43 @@
     display: flex;
     align-items: center;
     flex-wrap: wrap;
-    gap: 6px;
-    padding: 5px 14px;
-    border-top: 1px dashed var(--line);
-    background: var(--bg-side);
-    font-size: 11.5px;
+    gap: 10px;
+    padding: 6px 14px;
+    border-top: 1px solid var(--line);
+    font-size: 12px;
   }
   .ms-lbl {
-    font-weight: 700;
-    color: var(--fg-soft);
+    font-weight: 650;
+    color: var(--muted);
   }
-  .ms-chip {
+  .ms-item {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    padding: 1px 6px;
-    border: 1px solid var(--line);
-    border-bottom: 2px solid var(--line-strong);
-    border-radius: 4px;
-    background: var(--bg-raise);
+    color: var(--fg);
+  }
+  .opt-drawer {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 8px 14px;
+    border-top: 1px solid var(--line);
+    background: var(--bg-side);
+    font-size: 12px;
+  }
+  .opt-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    color: var(--fg-soft);
+  }
+  .opt-link {
+    margin-left: auto;
+    cursor: pointer;
   }
   .verify-in {
-    flex: 1 1 160px;
+    flex: 1 1 180px;
     min-width: 0;
     border: 0;
     background: none;
@@ -1058,44 +1071,17 @@
     color: var(--fg);
     font-size: 12.5px;
   }
-  .cap-summary {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    border: 0;
-    background: none;
-    padding: 2px 6px;
-    border-radius: 6px;
-    color: var(--fg-soft);
-    font-size: 12px;
-    font-weight: 700;
-    white-space: nowrap;
-  }
-  .cap-summary:hover {
-    background: var(--bg-hover);
-    color: var(--fg);
-  }
-  .cap-drawer {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 14px;
-    padding: 8px 14px;
-    border-top: 1px solid var(--line);
-    font-size: 12px;
-    background: var(--bg-side);
-  }
   .chk {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    font-weight: 650;
+    font-weight: 600;
   }
   .cap-field {
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    font-weight: 700;
+    font-weight: 650;
   }
   .cap-in {
     width: 44px;
@@ -1109,12 +1095,12 @@
     text-align: center;
   }
 
-  /* Bottom unified toolbar (ghost controls, no pill soup) */
+  /* Bottom unified toolbar (single calm row, ghost controls only) */
   .bar {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 8px 10px 8px 12px;
+    gap: 6px;
+    padding: 7px 10px 7px 12px;
     border-top: 1px solid var(--line);
   }
   .controls {
@@ -1122,32 +1108,25 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
+    gap: 4px 8px;
     min-width: 0;
-  }
-  .sep {
-    width: 1px;
-    height: 16px;
-    background: var(--line);
-    margin: 0 3px;
   }
   .ctl {
     height: 28px;
-    padding: 0 8px;
-    border-radius: 8px;
-    border: 1px solid transparent;
+    padding: 0 6px;
+    border-radius: 6px;
+    border: 0;
     background: transparent;
     color: var(--fg-soft);
     font-size: 12.5px;
-    font-weight: 650;
+    font-weight: 600;
     max-width: 175px;
     outline: none;
-    transition: background 0.12s ease, color 0.12s ease, border-color 0.12s ease;
+    transition: background 0.12s ease, color 0.12s ease;
   }
   .ctl.strong {
     color: var(--fg);
-    font-weight: 750;
-    background: var(--bg-side);
+    font-weight: 700;
   }
   .ctl:hover:not(:disabled),
   .ctl:focus {
@@ -1162,23 +1141,43 @@
   }
   .ctl.toggle.on {
     background: var(--accent-soft);
-    border-color: color-mix(in srgb, var(--ink) 28%, transparent);
     color: var(--fg);
   }
   .ctl.icon-only {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     width: 28px;
     padding: 0;
+    cursor: pointer;
+  }
+  .opts-btn.on {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .opts-btn.marked::after {
+    content: '';
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--blue);
   }
   .squad-meta {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 0 6px;
+    gap: 7px;
+    padding: 0 4px;
     font-size: 12px;
-    font-weight: 700;
+    font-weight: 600;
+  }
+  .sq-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
   }
   .go {
     flex: none;
@@ -1212,9 +1211,6 @@
     .home {
       padding: 12px 12px 24px;
       justify-content: flex-start;
-    }
-    .mode-hint {
-      display: none;
     }
   }
 </style>
