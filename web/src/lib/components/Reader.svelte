@@ -14,8 +14,10 @@
     extractAttachments,
     formatFileSize,
     isSupportedAttachment,
+    isSupportedAudio,
     isSupportedImage,
     MAX_ATTACHMENT_BYTES,
+    stripAttachmentMentions,
   } from '../images'
   import {
     activeMention,
@@ -223,7 +225,7 @@
   let uploading = $state(false)
   let dragging = $state(false)
   let dragDepth = 0
-  let attached = $state<{ id: number; file: File; url?: string; name: string; isImage: boolean; size: number }[]>([])
+  let attached = $state<{ id: number; file: File; url?: string; name: string; isImage: boolean; isAudio: boolean; size: number }[]>([])
   let nextAtt = 0
   let copiedKey = $state('')
   let copyTimer = 0
@@ -443,7 +445,7 @@
     error = ''
     for (const file of files) {
       if (!isSupportedAttachment(file)) {
-        error = 'Unsupported file type (use PDF, Office docs, text, CSV, JSON, code or images)'
+        error = 'Unsupported file type (use PDF, Office docs, text, CSV, JSON, code, audio or images)'
         continue
       }
       if (file.size > MAX_ATTACHMENT_BYTES) {
@@ -451,14 +453,16 @@
         continue
       }
       const isImage = isSupportedImage(file)
+      const isAudio = !isImage && isSupportedAudio(file)
       attached = [
         ...attached,
         {
           id: ++nextAtt,
           file,
           url: isImage ? URL.createObjectURL(file) : undefined,
-          name: file.name || (isImage ? 'image.png' : 'document.txt'),
+          name: file.name || (isImage ? 'image.png' : isAudio ? 'audio.mp3' : 'document.txt'),
           isImage,
+          isAudio,
           size: file.size,
         },
       ]
@@ -850,10 +854,15 @@
           {:else if b.type === 'user'}
             {@const msgText = (b.item.text ?? '').trim()}
             {@const folded = splitSystemPrompt(msgText)}
-            {@const displayBody = folded.systemBlock ? folded.userBody : msgText}
+            {@const rawBody = folded.systemBlock ? folded.userBody : msgText}
+            {@const parsedAtt = stripAttachmentMentions(rawBody)}
+            {@const displayBody = parsedAtt.text}
+            {@const chipAtts = b.item.images ? parsedAtt.attachments.filter((a) => a.kind !== 'image') : parsedAtt.attachments}
+            {@const showGenericFile = !!b.item.files && chipAtts.length === 0}
+            {@const hasBubble = !!(displayBody || chipAtts.length || showGenericFile || b.item.cut)}
             {@const isLastUser = b.key === lastUserKey}
             {#if b.item.images}<div class="sent"><Shots {conv} shots={shots(b.item)} /></div>{/if}
-            {#if msgText || b.item.files}
+            {#if folded.systemBlock || hasBubble}
               <div class="user-wrap">
                 {#if folded.systemBlock}
                   <details class="sys-fold">
@@ -864,23 +873,40 @@
                     <pre class="sys-pre">{folded.systemBlock}</pre>
                   </details>
                 {/if}
-                {#if displayBody || b.item.files || !folded.systemBlock}
+                {#if hasBubble}
                   <div class="user" title={b.item.at ? new Date(b.item.at).toLocaleString() : undefined}>
-                    <span>{displayBody}</span>
-                    {#if b.item.files}<span class="attached"><Icon name="file" size={13} />{b.item.files > 1 ? `${b.item.files} files` : 'File'}</span>{/if}
+                    {#if chipAtts.length}
+                      <div class="user-atts">
+                        {#each chipAtts as att (att.path)}
+                          {#if onopenfile}
+                            <button type="button" class="user-att" title={att.path} onclick={() => onopenfile(att.path)}>
+                              <Icon name={att.kind === 'image' ? 'image' : att.kind === 'audio' ? 'volume-2' : 'file-text'} size={13} />
+                              <span>{att.label}</span>
+                            </button>
+                          {:else}
+                            <span class="user-att" title={att.path}>
+                              <Icon name={att.kind === 'image' ? 'image' : att.kind === 'audio' ? 'volume-2' : 'file-text'} size={13} />
+                              <span>{att.label}</span>
+                            </span>
+                          {/if}
+                        {/each}
+                      </div>
+                    {/if}
+                    {#if displayBody}<span class="user-text">{displayBody}</span>{/if}
+                    {#if showGenericFile}<span class="attached"><Icon name="file" size={13} />{b.item.files && b.item.files > 1 ? `${b.item.files} files` : 'File'}</span>{/if}
                     {#if b.item.cut}<span class="attached">Shortened</span>{/if}
                   </div>
                 {/if}
-                {#if displayBody || msgText}
+                {#if rawBody || msgText}
                   <div class="msg-acts right">
-                    <button class="act" title="Copy message" onclick={() => copyMsg(b.key, displayBody || msgText)}>
+                    <button class="act" title="Copy message" onclick={() => copyMsg(b.key, displayBody || rawBody || msgText)}>
                       <Icon name={copiedKey === b.key ? 'check' : 'copy'} size={13} />
                     </button>
                     {#if talks && !agent.stopped}
                       <button
                         class="act"
                         title={isLastUser && agent.state === 'working' ? 'Stop and edit message' : 'Edit and resend'}
-                        onclick={() => editMessage(displayBody || msgText, isLastUser && agent.state === 'working')}
+                        onclick={() => editMessage(rawBody || msgText, isLastUser && agent.state === 'working')}
                       >
                         <Icon name="pencil" size={13} />
                         {#if isLastUser && agent.state === 'working'}<span>Stop &amp; edit</span>{/if}
@@ -922,10 +948,23 @@
           {/if}
         {/each}
         {#each conv.pending as p (p.id)}
+          {@const pendingAtt = stripAttachmentMentions(p.text)}
           <div class="user-wrap">
-            <div class="user pending"><span>{p.text}</span></div>
+            <div class="user pending">
+              {#if pendingAtt.attachments.length}
+                <div class="user-atts">
+                  {#each pendingAtt.attachments as att (att.path)}
+                    <span class="user-att" title={att.path}>
+                      <Icon name={att.kind === 'image' ? 'image' : att.kind === 'audio' ? 'volume-2' : 'file-text'} size={13} />
+                      <span>{att.label}</span>
+                    </span>
+                  {/each}
+                </div>
+              {/if}
+              {#if pendingAtt.text}<span class="user-text">{pendingAtt.text}</span>{/if}
+            </div>
             <div class="msg-acts right">
-              <button class="act" title="Copy message" onclick={() => copyMsg(`p:${p.id}`, p.text)}>
+              <button class="act" title="Copy message" onclick={() => copyMsg(`p:${p.id}`, pendingAtt.text || p.text)}>
                 <Icon name={copiedKey === `p:${p.id}` ? 'check' : 'copy'} size={13} />
               </button>
               {#if talks && !agent.stopped}
@@ -1092,7 +1131,7 @@
                   </div>
                 {:else}
                   <div class="doc-chip" title={att.name}>
-                    <Icon name="file-text" size={14} />
+                    <Icon name={att.isAudio ? 'volume-2' : 'file-text'} size={14} />
                     <span class="doc-name">{att.name}</span>
                     <span class="muted doc-size">{formatFileSize(att.size)}</span>
                     <button type="button" class="doc-rm" title="Remove attachment" onclick={() => removeAttachment(att.id)}>
@@ -1115,7 +1154,7 @@
             <button
               type="button"
               class="attach"
-              title="Attach document or image (or paste / drop)"
+              title="Attach image, audio, or document (or paste / drop)"
               disabled={agent.stopped || uploading}
               onclick={() => fileInput?.click()}
             >
@@ -1484,8 +1523,42 @@
     background: var(--bg-active);
     color: var(--fg);
   }
-  .user > span:first-child {
+  .user-text {
+    display: block;
     white-space: pre-wrap;
+  }
+  .user-atts {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+  }
+  .user-atts + .user-text {
+    margin-top: 6px;
+  }
+  .user-att {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--fg-soft);
+    font-family: var(--mono);
+    font-size: 12px;
+    line-height: 1.35;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  button.user-att {
+    cursor: pointer;
+  }
+  button.user-att:hover {
+    color: var(--fg);
+    text-decoration: underline;
+    text-underline-offset: 2px;
   }
   .user.pending {
     opacity: 0.55;

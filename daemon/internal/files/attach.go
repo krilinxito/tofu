@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 )
@@ -46,6 +47,7 @@ var allowedDocExt = map[string]bool{
 	".svelte": true, ".vue": true, ".css": true, ".scss": true,
 	".diff": true, ".patch": true, ".proto": true,
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
+	".mp3": true, ".wav": true, ".ogg": true, ".m4a": true, ".webm": true,
 }
 
 // SaveImage validates and saves an uploaded image inside workDir (which must
@@ -87,7 +89,7 @@ func SaveAttachment(projectRoot, workDir, filename string, data []byte) (string,
 	base := baseOnly(filename)
 	ext := strings.ToLower(filepath.Ext(base))
 	if ext == "" || !allowedDocExt[ext] {
-		return "", fmt.Errorf("%w: unsupported file type %q (use PDF, Office docs, text, CSV, JSON, code or images)", errs.BadRequest, ext)
+		return "", fmt.Errorf("%w: unsupported file type %q (use PDF, Office docs, text, CSV, JSON, code, audio or images)", errs.BadRequest, ext)
 	}
 	// Guard against spoofing an image extension with non-image content.
 	if ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".gif" || ext == ".webp" {
@@ -244,4 +246,77 @@ func excludeAttachments(projectRoot string) {
 		_, _ = f.WriteString("\n")
 	}
 	_, _ = f.WriteString(rule + "\n")
+}
+
+// PruneAttachments removes regular files older than maxAge inside
+// <root>/.tofu/attachments (and any worktree attachment directories under
+// <root>/.tofu/worktrees/*/.tofu/attachments). Symlinks and junctions on any
+// path segment are refused without touching their targets (AGENTS.md rule 5).
+func PruneAttachments(root string, maxAge time.Duration, now time.Time) int {
+	if root == "" || maxAge <= 0 {
+		return 0
+	}
+	rootAbs, err := filepath.Abs(root)
+	if err != nil {
+		return 0
+	}
+	cutoff := now.Add(-maxAge)
+	deleted := pruneAttachDir(rootAbs, cutoff)
+
+	wtBase := filepath.Join(rootAbs, ".tofu", "worktrees")
+	if isRealDir(filepath.Join(rootAbs, ".tofu")) && isRealDir(wtBase) {
+		entries, err := os.ReadDir(wtBase)
+		if err == nil {
+			for _, e := range entries {
+				if e.Type()&os.ModeSymlink != 0 || !e.IsDir() {
+					continue
+				}
+				wtDir := filepath.Join(wtBase, e.Name())
+				if isRealDir(wtDir) {
+					deleted += pruneAttachDir(wtDir, cutoff)
+				}
+			}
+		}
+	}
+	return deleted
+}
+
+func pruneAttachDir(base string, cutoff time.Time) int {
+	tofuDir := filepath.Join(base, ".tofu")
+	if !isRealDir(tofuDir) {
+		return 0
+	}
+	attDir := filepath.Join(tofuDir, "attachments")
+	if !isRealDir(attDir) {
+		return 0
+	}
+	entries, err := os.ReadDir(attDir)
+	if err != nil {
+		return 0
+	}
+	deleted := 0
+	for _, e := range entries {
+		if e.Type()&os.ModeSymlink != 0 || !e.Type().IsRegular() {
+			continue
+		}
+		full := filepath.Join(attDir, e.Name())
+		fi, err := os.Lstat(full)
+		if err != nil || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !fi.Mode().IsRegular() {
+			continue
+		}
+		if fi.ModTime().Before(cutoff) {
+			if os.Remove(full) == nil {
+				deleted++
+			}
+		}
+	}
+	return deleted
+}
+
+func isRealDir(p string) bool {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 && fi.IsDir()
 }

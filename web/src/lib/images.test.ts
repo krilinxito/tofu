@@ -5,9 +5,11 @@ import {
   extractImages,
   formatFileSize,
   isSupportedAttachment,
+  isSupportedAudio,
   isSupportedImage,
   shouldInterceptAttachmentPaste,
   shouldInterceptPaste,
+  stripAttachmentMentions,
 } from './images'
 
 function fakeFile(name: string, type: string, size = 120): File {
@@ -39,6 +41,10 @@ describe('image & attachment helpers', () => {
     expect(isSupportedAttachment({ name: 'data.csv', type: 'text/csv' })).toBe(true)
     expect(isSupportedAttachment({ name: 'notes.md', type: 'text/markdown' })).toBe(true)
     expect(isSupportedAttachment({ name: 'shot.png', type: 'image/png' })).toBe(true)
+    expect(isSupportedAudio({ name: 'voice.mp3', type: 'audio/mpeg' })).toBe(true)
+    expect(isSupportedAudio({ name: 'clip.wav', type: '' })).toBe(true)
+    expect(isSupportedAudio({ name: 'note.ogg', type: 'audio/ogg' })).toBe(true)
+    expect(isSupportedAttachment({ name: 'voice.m4a', type: 'audio/mp4' })).toBe(true)
     expect(isSupportedAttachment({ name: 'evil.exe', type: '' })).toBe(false)
     expect(isSupportedAttachment({ name: 'xss.svg', type: 'image/svg+xml' })).toBe(false)
     expect(formatFileSize(500)).toBe('500 B')
@@ -87,5 +93,32 @@ describe('image & attachment helpers', () => {
     expect(composeWithImages('fix this', ['@.tofu/attachments/img-1.png', '@.tofu/attachments/spec-2.pdf'])).toBe(
       '@.tofu/attachments/img-1.png @.tofu/attachments/spec-2.pdf\nfix this',
     )
+  })
+
+  it('strips @.tofu/attachments/ mentions for display while keeping repo/agent mentions', () => {
+    const res1 = stripAttachmentMentions(
+      '@.tofu/attachments/mockup-abcd1234.png @.tofu/attachments/voice-12345678.mp3 @.tofu/attachments/spec-q4-deadbeef.pdf\nFix header in @src/App.svelte with @coder',
+    )
+    expect(res1.text).toBe('Fix header in @src/App.svelte with @coder')
+    expect(res1.attachments).toEqual([
+      { path: '.tofu/attachments/mockup-abcd1234.png', name: 'mockup-abcd1234.png', label: 'mockup.png', kind: 'image' },
+      { path: '.tofu/attachments/voice-12345678.mp3', name: 'voice-12345678.mp3', label: 'voice.mp3', kind: 'audio' },
+      { path: '.tofu/attachments/spec-q4-deadbeef.pdf', name: 'spec-q4-deadbeef.pdf', label: 'spec-q4.pdf', kind: 'file' },
+    ])
+
+    const imgOnly = stripAttachmentMentions('@.tofu/attachments/img-0123456789abcdef.png')
+    expect(imgOnly.text).toBe('')
+    expect(imgOnly.attachments).toEqual([
+      {
+        path: '.tofu/attachments/img-0123456789abcdef.png',
+        name: 'img-0123456789abcdef.png',
+        label: 'image.png',
+        kind: 'image',
+      },
+    ])
+
+    const plain = stripAttachmentMentions('Look at @src/lib/images.ts')
+    expect(plain.text).toBe('Look at @src/lib/images.ts')
+    expect(plain.attachments).toEqual([])
   })
 })

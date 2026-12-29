@@ -373,7 +373,7 @@ func TestClientMultiplexFiveSessionsAndPermissions(t *testing.T) {
 				return
 			}
 			promptText := fmt.Sprintf("NEED_PERM task-%d", idx)
-			_ = tw.WriteUser(promptText, 0)
+			_ = tw.WriteUser(promptText, nil, 0)
 			res, err := cli.SessionPrompt(ctx, SessionPromptParams{
 				SessionID: sr.SessionID,
 				Prompt:    []ContentBlock{{Type: "text", Text: promptText}},

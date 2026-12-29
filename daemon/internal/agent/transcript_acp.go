@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -10,11 +11,12 @@ import (
 // (ADR 0037). Keeping it self-contained lets transcript.Before/After,
 // transcript.Progress, and usage.File read ACP agents identically to claude/agy.
 type ACPRecord struct {
-	TofuACP int      `json:"tofu_acp"`
-	At      int64    `json:"at,omitempty"`
-	Item    *Item    `json:"item,omitempty"`
-	Plan    []Step   `json:"plan,omitempty"`
-	Usage   *ACPUsage `json:"usage,omitempty"`
+	TofuACP    int       `json:"tofu_acp"`
+	At         int64     `json:"at,omitempty"`
+	Item       *Item     `json:"item,omitempty"`
+	ImagePaths []string  `json:"image_paths,omitempty"`
+	Plan       []Step    `json:"plan,omitempty"`
+	Usage      *ACPUsage `json:"usage,omitempty"`
 }
 
 // ACPUsage records one model turn's token consumption for usage accounting.
@@ -40,7 +42,36 @@ func parseACPLine(line []byte) []Item {
 	if it.At == 0 {
 		it.At = rec.At
 	}
+	if len(rec.ImagePaths) > 0 {
+		it.Images = 0
+		for _, p := range rec.ImagePaths {
+			mime := imageMimeFromExt(p)
+			if mime == "" {
+				continue
+			}
+			rawURI, err := json.Marshal(p)
+			if err != nil {
+				continue
+			}
+			it.attach(mime, fields{"uri": rawURI})
+		}
+	}
 	return []Item{it}
+}
+
+func imageMimeFromExt(p string) string {
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	default:
+		return ""
+	}
 }
 
 func parseACPUsage(line []byte) (Call, bool) {

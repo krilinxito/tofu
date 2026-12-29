@@ -704,6 +704,25 @@ func (r *Registry) Prune(ctx context.Context, retentionDays int) (int, error) {
 	return n, err
 }
 
+// PruneAttachments removes orphaned files older than retentionDays inside each
+// registered project's .tofu/attachments/ (0 = keep).
+func (r *Registry) PruneAttachments(ctx context.Context, retentionDays int) int {
+	if retentionDays <= 0 {
+		return 0
+	}
+	projects, err := r.d.Store.ListProjects(ctx)
+	if err != nil {
+		return 0
+	}
+	maxAge := time.Duration(retentionDays) * 24 * time.Hour
+	now := r.d.Now()
+	total := 0
+	for _, p := range projects {
+		total += files.PruneAttachments(p.Root, maxAge, now)
+	}
+	return total
+}
+
 // syncSessionLocked ends a session whose agents have all ended, and reopens
 // an ended session that has a live agent again. A session it ends is
 // forgotten later if nothing happened in it (sweepLocked), unless the caller

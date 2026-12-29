@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 )
@@ -113,6 +114,14 @@ func TestSaveAttachment(t *testing.T) {
 		t.Fatalf("image via SaveAttachment: rel=%q err=%v", relImg, err)
 	}
 
+	// Audio files also work via SaveAttachment.
+	for _, ext := range []string{".mp3", ".wav", ".ogg", ".m4a", ".webm"} {
+		relAud, err := SaveAttachment(root, root, "voice-note"+ext, []byte("ID3audio"))
+		if err != nil || !strings.HasPrefix(relAud, AttachDir+"/voice-note-") || !strings.HasSuffix(relAud, ext) {
+			t.Fatalf("audio %s via SaveAttachment: rel=%q err=%v", ext, relAud, err)
+		}
+	}
+
 	// Workdir outside project root is refused.
 	outside := t.TempDir()
 	if _, err := SaveAttachment(root, outside, "spec.pdf", pdf); !errors.Is(err, errs.Forbidden) {
@@ -170,6 +179,83 @@ func TestSearchPaths(t *testing.T) {
 	for _, p := range all {
 		if strings.Contains(p, "node_modules") || strings.Contains(p, ".git") || strings.Contains(p, ".tofu") || strings.HasSuffix(p, ".env") || strings.HasSuffix(p, ".pem") {
 			t.Fatalf("ignored or secret path leaked: %q", p)
+		}
+	}
+}
+
+func TestPruneAttachments(t *testing.T) {
+	root := t.TempDir()
+	now := time.Now()
+	oldTime := now.Add(-31 * 24 * time.Hour)
+	newTime := now.Add(-2 * 24 * time.Hour)
+
+	attDir := filepath.Join(root, ".tofu", "attachments")
+	if err := os.MkdirAll(attDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldFile := filepath.Join(attDir, "old.png")
+	newFile := filepath.Join(attDir, "new.png")
+	subDir := filepath.Join(attDir, "nested")
+	os.WriteFile(oldFile, tinyPNG, 0o600)
+	os.WriteFile(newFile, tinyPNG, 0o600)
+	os.MkdirAll(subDir, 0o755)
+	os.Chtimes(oldFile, oldTime, oldTime)
+	os.Chtimes(newFile, newTime, newTime)
+
+	// Worktree attachment should also be pruned.
+	wtAtt := filepath.Join(root, ".tofu", "worktrees", "feat-a", ".tofu", "attachments")
+	os.MkdirAll(wtAtt, 0o755)
+	wtOld := filepath.Join(wtAtt, "wt-old.txt")
+	os.WriteFile(wtOld, []byte("hi"), 0o600)
+	os.Chtimes(wtOld, oldTime, oldTime)
+
+	// Symlink inside attachments pointing outside must NOT be deleted or followed.
+	outside := filepath.Join(t.TempDir(), "keep.txt")
+	os.WriteFile(outside, []byte("secret"), 0o600)
+	os.Chtimes(outside, oldTime, oldTime)
+	symPath := filepath.Join(attDir, "escape.txt")
+	hasSym := os.Symlink(outside, symPath) == nil
+
+	if n := PruneAttachments(root, 0, now); n != 0 {
+		t.Fatalf("maxAge=0 must not prune, got %d", n)
+	}
+	if n := PruneAttachments(root, 30*24*time.Hour, now); n != 2 {
+		t.Fatalf("expected 2 pruned files, got %d", n)
+	}
+	if _, err := os.Stat(oldFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("oldFile should be deleted, err=%v", err)
+	}
+	if _, err := os.Stat(wtOld); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("wtOld should be deleted, err=%v", err)
+	}
+	if _, err := os.Stat(newFile); err != nil {
+		t.Fatalf("newFile should stay: %v", err)
+	}
+	if _, err := os.Stat(subDir); err != nil {
+		t.Fatalf("subDir should stay: %v", err)
+	}
+	if hasSym {
+		if _, err := os.Stat(outside); err != nil {
+			t.Fatalf("symlink target outside root was touched: %v", err)
+		}
+		if _, err := os.Lstat(symPath); err != nil {
+			t.Fatalf("symlink itself should be skipped, err=%v", err)
+		}
+	}
+
+	// Symlinked .tofu/attachments directory must be refused entirely.
+	root2 := t.TempDir()
+	extDir := t.TempDir()
+	extOld := filepath.Join(extDir, "old.txt")
+	os.WriteFile(extOld, []byte("keep"), 0o600)
+	os.Chtimes(extOld, oldTime, oldTime)
+	os.MkdirAll(filepath.Join(root2, ".tofu"), 0o755)
+	if os.Symlink(extDir, filepath.Join(root2, ".tofu", "attachments")) == nil {
+		if n := PruneAttachments(root2, 30*24*time.Hour, now); n != 0 {
+			t.Fatalf("symlinked attachments dir must not be pruned, got %d", n)
+		}
+		if _, err := os.Stat(extOld); err != nil {
+			t.Fatalf("file behind symlinked attachments dir was deleted: %v", err)
 		}
 	}
 }

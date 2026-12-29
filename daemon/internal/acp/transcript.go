@@ -62,13 +62,22 @@ func (w *TranscriptWriter) SetPool(pool string) {
 }
 
 // WriteUser records a user prompt message at the start of a turn.
-func (w *TranscriptWriter) WriteUser(text string, images int) error {
+// imagePaths lists absolute paths to attached images under .tofu/attachments/
+// (keeping transcripts small without multi-MB base64); files counts non-image
+// attachments such as audio, documents, or embedded text files.
+func (w *TranscriptWriter) WriteUser(text string, imagePaths []string, files int) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.flushLocked()
 	it := agent.ClipText(agent.ItemUser, text, w.now().UnixMilli())
-	it.Images = images
-	return w.appendLocked(agent.ACPRecord{TofuACP: 1, At: it.At, Item: &it})
+	it.Images = len(imagePaths)
+	it.Files = files
+	return w.appendLocked(agent.ACPRecord{
+		TofuACP:    1,
+		At:         it.At,
+		Item:       &it,
+		ImagePaths: imagePaths,
+	})
 }
 
 // WriteNote records a system/status note (e.g. "Interrupted" or error message).

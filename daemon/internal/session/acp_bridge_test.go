@@ -1,8 +1,11 @@
 package session
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -47,7 +50,8 @@ func (m *mockACPDriver) Initialize(ctx context.Context) (acp.InitializeResult, e
 		ProtocolVersion: 1,
 		AgentInfo:       acp.AgentInfo{Name: "Mock ACP", Version: "1.0"},
 		AgentCapabilities: acp.AgentCapabilities{
-			LoadSession: true,
+			LoadSession:        true,
+			PromptCapabilities: json.RawMessage(`{"image":true,"audio":true,"embeddedContext":true}`),
 			Meta: map[string]any{
 				"antigravity": map[string]any{
 					"systemPrompt": map[string]any{"append": true},
@@ -352,5 +356,87 @@ func TestHybridACPMultiplexTurboInteractiveAndFallback(t *testing.T) {
 	time.Sleep(80 * time.Millisecond)
 	if c := usageCalls.Load(); c != 1 {
 		t.Fatalf("expected agy usage refresh throttled to 1 call, got %d", c)
+	}
+}
+
+func TestACPBridgeNativeAttachmentsAndThumbnail(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "tofu.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertProject(ctx, store.Project{ID: "p1", Name: "p1", Root: dir, Source: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	attDir := filepath.Join(dir, ".tofu", "attachments")
+	if err := os.MkdirAll(attDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(attDir, "shot-11111111.png"), acpTinyPNG, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(attDir, "spec-22222222.md"), []byte("# Spec\nHi"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	drv := newMockACPDriver()
+	reg := New(Deps{
+		Store:       st,
+		Mux:         mux.NewFake(),
+		Device:      "pc",
+		APIURL:      "http://127.0.0.1:47800",
+		DataDir:     dir,
+		TofuExe:     "tofu.exe",
+		Transcripts: transcript.Dirs{filepath.Join(dir, "acp-transcripts")},
+		Commands:    map[string]string{"agy": "agy"},
+		Runtime: func() settings.RuntimeSettings {
+			return settings.RuntimeSettings{Agy: settings.RuntimeACP}
+		},
+		StartACP: func(ctx context.Context, kind string) (acp.Driver, error) {
+			return drv, nil
+		},
+	})
+	defer reg.CloseACP()
+
+	v, err := reg.Create(ctx, CreateOpts{Project: "p1", Title: "acp-att", Agent: "agy", Mode: "bypass"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag := v.Agents[0]
+
+	msg := "@.tofu/attachments/shot-11111111.png @.tofu/attachments/spec-22222222.md\nReview this"
+	if err := reg.Input(ctx, v.ID, ag.ID, msg, true); err != nil {
+		t.Fatalf("input: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		drv.mu.Lock()
+		n := len(drv.lastPrompt.Prompt)
+		drv.mu.Unlock()
+		if n == 3 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	drv.mu.Lock()
+	blocks := append([]acp.ContentBlock(nil), drv.lastPrompt.Prompt...)
+	drv.mu.Unlock()
+	if len(blocks) != 3 || blocks[0].Type != "text" || blocks[1].Type != "image" || blocks[2].Type != "resource" {
+		t.Fatalf("expected [text, image, resource], got %+v", blocks)
+	}
+
+	page, err := reg.Transcript(ctx, v.ID, ag.ID, TranscriptQuery{Before: -1, After: -1})
+	if err != nil {
+		t.Fatalf("transcript: %v", err)
+	}
+	if len(page.Items) == 0 || page.Items[0].Images != 1 || page.Items[0].Files != 1 {
+		t.Fatalf("expected user item with 1 image and 1 file, got %+v", page.Items)
+	}
+	mime, data, err := reg.Image(ctx, v.ID, ag.ID, "", page.Conversation, page.Items[0].ID, 0)
+	if err != nil || mime != "image/png" || !bytes.Equal(data, acpTinyPNG) {
+		t.Fatalf("reg.Image failed: mime=%q len=%d err=%v", mime, len(data), err)
 	}
 }

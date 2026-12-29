@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krilinxito/tofu/daemon/internal/agent"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 )
 
@@ -76,6 +77,79 @@ func TestAgyImage(t *testing.T) {
 	up := put([]byte(`{"type":"GENERIC","media":[{"mime_type":"image/png","uri":"file:///`+strings.TrimPrefix(filepath.ToSlash(filepath.Join(home, "secret.png")), "/")+`"}]}`+"\n"), "brain", "c1", "t.jsonl")
 	if _, _, err := (Dirs{brain}).Image(Source{Path: up, Kind: "agy"}, "0.0", 0); !errors.Is(err, errs.Forbidden) {
 		t.Errorf("shallow transcript: %v", err)
+	}
+}
+
+// ACP user images live under <cwd>/.tofu/attachments/ and must never allow
+// escaping .tofu/attachments/ or following symlinks (AGENTS.md rule 5).
+func TestACPAttachmentImage(t *testing.T) {
+	acpDir := filepath.Join(t.TempDir(), "acp-transcripts")
+	cwd := t.TempDir()
+	attDir := filepath.Join(cwd, ".tofu", "attachments")
+	os.MkdirAll(acpDir, 0o755)
+	os.MkdirAll(attDir, 0o755)
+
+	writeFile := func(p string, b []byte) string {
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	goodImg := writeFile(filepath.Join(attDir, "shot-1234.png"), png)
+	fakeSvg := writeFile(filepath.Join(attDir, "xss.png"), []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`))
+	nestedImg := writeFile(filepath.Join(attDir, "sub", "deep.png"), png)
+	cwdImg := writeFile(filepath.Join(cwd, "secret.png"), png)
+	outsideImg := writeFile(filepath.Join(t.TempDir(), "outside.png"), png)
+
+	query := func(srcDir, imgPath string) (string, []byte, error) {
+		t.Helper()
+		rec := agent.ACPRecord{
+			TofuACP:    1,
+			At:         1000,
+			Item:       &agent.Item{Kind: agent.ItemUser, Text: "look", Images: 1},
+			ImagePaths: []string{imgPath},
+		}
+		raw, _ := json.Marshal(rec)
+		tPath := writeFile(filepath.Join(srcDir, "ag1.jsonl"), append(raw, '\n'))
+		return (Dirs{acpDir}).Image(Source{Path: tPath, Kind: "agy", Opts: agent.LineOpts{Cwd: cwd}}, "0.0", 0)
+	}
+
+	mime, data, err := query(acpDir, goodImg)
+	if err != nil || mime != "image/png" || string(data) != string(png) {
+		t.Fatalf("valid ACP attachment failed: mime=%q len=%d err=%v", mime, len(data), err)
+	}
+
+	for _, bad := range []string{
+		fakeSvg,
+		nestedImg,
+		cwdImg,
+		outsideImg,
+		filepath.Join(attDir, "..", "secret.png"),
+	} {
+		if _, _, err := query(acpDir, bad); !errors.Is(err, errs.Forbidden) {
+			t.Errorf("path %s should be forbidden, got %v", bad, err)
+		}
+	}
+
+	// Missing attachment inside .tofu/attachments/ yields NotFound (404).
+	if _, _, err := query(acpDir, filepath.Join(attDir, "pruned.png")); !errors.Is(err, errs.NotFound) {
+		t.Errorf("pruned attachment should be NotFound, got %v", err)
+	}
+
+	// Symlink inside .tofu/attachments/ pointing outside or inside cwd must be refused.
+	for _, target := range []string{outsideImg, cwdImg} {
+		sym := filepath.Join(attDir, "sym-"+filepath.Base(target))
+		if os.Symlink(target, sym) == nil {
+			if _, _, err := query(acpDir, sym); !errors.Is(err, errs.Forbidden) {
+				t.Errorf("symlink to %s should be forbidden, got %v", target, err)
+			}
+		}
+	}
+
+	// Untrusted transcript outside Dirs must be forbidden even if image path looks valid.
+	if _, _, err := query(t.TempDir(), goodImg); !errors.Is(err, errs.Forbidden) {
+		t.Errorf("untrusted transcript dir should be forbidden, got %v", err)
 	}
 }
 

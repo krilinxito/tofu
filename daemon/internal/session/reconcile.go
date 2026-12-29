@@ -151,6 +151,9 @@ func (r *Registry) Watch(ctx context.Context, every time.Duration, retentionDays
 			} else if n > 0 {
 				slog.Info("pruned ended sessions", "count", n, "retention_days", retentionDays)
 			}
+			if n := r.PruneAttachments(ctx, retentionDays); n > 0 {
+				slog.Info("pruned old attachments", "count", n, "retention_days", retentionDays)
+			}
 		}
 		select {
 		case <-ctx.Done():

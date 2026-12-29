@@ -444,7 +444,8 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 	s.turnCancel = turnCancel
 	s.mu.Unlock()
 
-	_ = s.tw.WriteUser(text, 0)
+	payload := buildACPPromptBlocks(a.Cwd, text, s.driver.Capabilities().AgentCapabilities)
+	_ = s.tw.WriteUser(text, payload.ImagePaths, payload.FileCount)
 
 	// Mark working immediately.
 	r.mu.Lock()
@@ -465,7 +466,7 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 		defer turnCancel()
 		res, err := s.driver.SessionPrompt(turnCtx, acp.SessionPromptParams{
 			SessionID: acpID,
-			Prompt:    []acp.ContentBlock{{Type: "text", Text: text}},
+			Prompt:    payload.Blocks,
 		})
 		s.mu.Lock()
 		s.turnActive = false

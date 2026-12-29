@@ -63,6 +63,31 @@ type AgentCapabilities struct {
 	Meta               map[string]any  `json:"_meta,omitempty"`
 }
 
+// PromptCapabilities describes which non-text content blocks the ACP server
+// accepts inside session/prompt requests.
+type PromptCapabilities struct {
+	Image           bool `json:"image"`
+	Audio           bool `json:"audio"`
+	EmbeddedContext bool `json:"embeddedContext"`
+}
+
+func (c AgentCapabilities) promptCaps() PromptCapabilities {
+	var pc PromptCapabilities
+	if len(c.PromptCapabilities) > 0 {
+		_ = json.Unmarshal(c.PromptCapabilities, &pc)
+	}
+	return pc
+}
+
+// SupportsImage reports whether session/prompt accepts native image blocks.
+func (c AgentCapabilities) SupportsImage() bool { return c.promptCaps().Image }
+
+// SupportsAudio reports whether session/prompt accepts native audio blocks.
+func (c AgentCapabilities) SupportsAudio() bool { return c.promptCaps().Audio }
+
+// SupportsEmbeddedContext reports whether session/prompt accepts native resource blocks.
+func (c AgentCapabilities) SupportsEmbeddedContext() bool { return c.promptCaps().EmbeddedContext }
+
 // SupportsSystemPromptAppend reports whether the server advertises
 // `_meta.antigravity.systemPrompt.append: true`.
 func (c AgentCapabilities) SupportsSystemPromptAppend() bool {
@@ -156,12 +181,20 @@ type SessionCloseParams struct {
 	SessionID string `json:"sessionId"`
 }
 
-// ContentBlock is one input block in session/prompt (text or base64 image).
-type ContentBlock struct {
-	Type     string `json:"type"`
-	Text     string `json:"text,omitempty"`
-	Data     string `json:"data,omitempty"`
+// EmbeddedResource carries inline UTF-8 file text inside an ACP `resource` block.
+type EmbeddedResource struct {
+	URI      string `json:"uri"`
 	MimeType string `json:"mimeType,omitempty"`
+	Text     string `json:"text"`
+}
+
+// ContentBlock is one input block in session/prompt (text, image, audio, or resource).
+type ContentBlock struct {
+	Type     string            `json:"type"`
+	Text     string            `json:"text,omitempty"`
+	Data     string            `json:"data,omitempty"`
+	MimeType string            `json:"mimeType,omitempty"`
+	Resource *EmbeddedResource `json:"resource,omitempty"`
 }
 
 // SessionPromptParams sends a user turn to an ACP session.

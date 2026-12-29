@@ -3,21 +3,41 @@ export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024
 
 export const ACCEPTED_IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 
+export const ACCEPTED_AUDIO = new Set([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/x-m4a',
+  'audio/m4a',
+  'audio/webm',
+])
+
 const EXT_RE = /\.(png|jpe?g|gif|webp)$/i
+
+const AUDIO_EXT_RE = /\.(mp3|wav|ogg|m4a|webm)$/i
 
 const DOC_EXT_RE =
   /\.(pdf|docx?|xlsx?|pptx?|odt|ods|odp|rtf|epub|txt|md|markdown|csv|tsv|json|jsonl|ya?ml|toml|xml|ini|conf|log|sql|graphql|tsx?|jsx?|mjs|cjs|py|go|rs|java|kt|[ch]|cpp|hpp|cs|rb|php|swift|luau?|svelte|vue|css|scss|diff|patch|proto)$/i
 
 export const ACCEPT_ATTACHMENTS =
-  'image/png,image/jpeg,image/gif,image/webp,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.epub,.txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.ini,.conf,.log,.sql,.graphql,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.kt,.c,.h,.cpp,.hpp,.cs,.rb,.php,.swift,.lua,.luau,.svelte,.vue,.css,.scss,.diff,.patch,.proto'
+  'image/png,image/jpeg,image/gif,image/webp,audio/mpeg,audio/wav,audio/ogg,audio/mp4,audio/webm,.mp3,.wav,.ogg,.m4a,.webm,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.epub,.txt,.md,.markdown,.csv,.tsv,.json,.jsonl,.yaml,.yml,.toml,.xml,.ini,.conf,.log,.sql,.graphql,.ts,.tsx,.js,.jsx,.py,.go,.rs,.java,.kt,.c,.h,.cpp,.hpp,.cs,.rb,.php,.swift,.lua,.luau,.svelte,.vue,.css,.scss,.diff,.patch,.proto'
 
 export function isSupportedImage(file: Pick<File, 'type' | 'name'>): boolean {
   if (file.type) return ACCEPTED_IMAGES.has(file.type.toLowerCase())
   return EXT_RE.test(file.name)
 }
 
+export function isSupportedAudio(file: Pick<File, 'type' | 'name'>): boolean {
+  if (AUDIO_EXT_RE.test(file.name)) return true
+  if (file.type) return ACCEPTED_AUDIO.has(file.type.toLowerCase())
+  return false
+}
+
 export function isSupportedAttachment(file: Pick<File, 'type' | 'name'>): boolean {
-  if (isSupportedImage(file)) return true
+  if (isSupportedImage(file) || isSupportedAudio(file)) return true
   return DOC_EXT_RE.test(file.name)
 }
 
@@ -87,4 +107,67 @@ export function composeWithImages(text: string, mentions: string[]): string {
   if (mentions.length === 0) return clean
   const prefix = mentions.join(' ')
   return clean ? `${prefix}\n${clean}` : prefix
+}
+
+export interface AttachmentMention {
+  path: string
+  name: string
+  label: string
+  kind: 'image' | 'audio' | 'file'
+}
+
+const ATTACH_MENTION_RE = /(^|[\s([\]])@(\.tofu\/attachments\/[A-Za-z0-9._-]+)/g
+
+function friendlyAttachmentLabel(name: string): string {
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0) return name
+  const ext = name.slice(dot)
+  const stem = name.slice(0, dot)
+  // SaveImage writes `img-<16 chars>.<ext>`; SaveAttachment writes `<stem>-<8 chars>.<ext>`.
+  const m = stem.match(/^(.+)-[a-z0-9]{8,16}$/i)
+  if (!m) return name
+  const base = m[1]
+  return base === 'img' ? `image${ext}` : `${base}${ext}`
+}
+
+/**
+ * Strips `@.tofu/attachments/<filename>` tokens from displayed user text while
+ * leaving regular repository `@src/...` and `@agent` mentions untouched.
+ */
+export function stripAttachmentMentions(text: string): {
+  text: string
+  attachments: AttachmentMention[]
+} {
+  if (!text.includes('@.tofu/attachments/')) {
+    return { text, attachments: [] }
+  }
+  const attachments: AttachmentMention[] = []
+  const seen = new Set<string>()
+
+  const stripped = text.replace(ATTACH_MENTION_RE, (full, lead: string, path: string) => {
+    const name = path.slice('.tofu/attachments/'.length)
+    if (!name || name === '.' || name === '..' || name.includes('..')) {
+      return full
+    }
+    if (!seen.has(path)) {
+      seen.add(path)
+      const kind: AttachmentMention['kind'] = EXT_RE.test(name)
+        ? 'image'
+        : AUDIO_EXT_RE.test(name)
+          ? 'audio'
+          : 'file'
+      attachments.push({ path, name, label: friendlyAttachmentLabel(name), kind })
+    }
+    return lead
+  })
+
+  if (attachments.length === 0) {
+    return { text, attachments }
+  }
+
+  // Collapse lines that contained only attachment mentions, while preserving user newlines.
+  const lines = stripped.split('\n').map((line) => line.replace(/[ \t]{2,}/g, ' ').trimEnd())
+  while (lines.length > 0 && lines[0].trim() === '') lines.shift()
+  while (lines.length > 0 && lines[lines.length - 1].trim() === '') lines.pop()
+  return { text: lines.join('\n').trim(), attachments }
 }

@@ -70,20 +70,50 @@ func itemAt(s Source, id string) (agent.Item, error) {
 	return agent.Item{}, errNoImage
 }
 
-// readImage reads a file agy keeps next to its transcript, which is in
-// <conversation>/.system_generated/logs. Nothing outside that conversation's
-// folder is read, whatever the transcript says (§12 S13).
+// readImage reads either:
+//  1. a file agy keeps next to its transcript (<conversation>/.system_generated/logs),
+//     staying strictly inside that conversation's folder (§12 S13), or
+//  2. an ACP user-attached image directly inside <s.Opts.Cwd>/.tofu/attachments/
+//     when the transcript itself resides inside d (AGENTS.md rule 5).
 func (d Dirs) readImage(s Source, path string) ([]byte, error) {
 	outside := fmt.Errorf("%w: the image is outside its conversation", errs.Forbidden)
-	conv := filepath.Dir(filepath.Dir(filepath.Dir(filepath.Clean(s.Path))))
-	if !d.holds(conv) {
-		return nil, outside
+	cleanSrc := filepath.Clean(s.Path)
+	cleanPath := filepath.Clean(path)
+
+	conv := filepath.Dir(filepath.Dir(filepath.Dir(cleanSrc)))
+	if d.holds(conv) {
+		if rel, err := filepath.Rel(conv, cleanPath); err == nil && filepath.IsLocal(rel) {
+			return readBoundedFromRoot(conv, rel)
+		}
 	}
-	rel, err := filepath.Rel(conv, filepath.Clean(path))
-	if err != nil || !filepath.IsLocal(rel) {
-		return nil, outside
+
+	if s.Opts.Cwd != "" && d.holds(cleanSrc) {
+		cwdClean := filepath.Clean(s.Opts.Cwd)
+		attDir := filepath.Join(cwdClean, ".tofu", "attachments")
+		if rel, err := filepath.Rel(attDir, cleanPath); err == nil &&
+			rel != "." && rel != ".." && filepath.IsLocal(rel) && !strings.ContainsAny(rel, `/\`) {
+			if !isPlainDir(filepath.Join(cwdClean, ".tofu")) || !isPlainDir(attDir) {
+				return nil, outside
+			}
+			fi, err := os.Lstat(cleanPath)
+			if err != nil {
+				if os.IsNotExist(err) {
+					return nil, errNoImage
+				}
+				return nil, outside
+			}
+			if fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 || !fi.Mode().IsRegular() {
+				return nil, outside
+			}
+			return readBoundedFromRoot(cwdClean, filepath.Join(".tofu", "attachments", rel))
+		}
 	}
-	root, err := os.OpenRoot(conv)
+
+	return nil, outside
+}
+
+func readBoundedFromRoot(rootDir, rel string) ([]byte, error) {
+	root, err := os.OpenRoot(rootDir)
 	if err != nil {
 		return nil, errNoImage
 	}
@@ -97,6 +127,14 @@ func (d Dirs) readImage(s Source, path string) ([]byte, error) {
 		return nil, errNoImage
 	}
 	return io.ReadAll(io.LimitReader(f, maxImage))
+}
+
+func isPlainDir(p string) bool {
+	fi, err := os.Lstat(p)
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 && fi.IsDir()
 }
 
 // holds tells whether path is strictly below one of the folders.
