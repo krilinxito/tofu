@@ -1184,7 +1184,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
-- **Unreleased:** Factory finishes without anyone there (ADR 0047): agents find `tofu`, Tofu's own MCP tools don't ask in Factory, a task can't
+- **v0.37.0:** Factory finishes without anyone there (ADR 0047): agents find `tofu`, Tofu's own MCP tools don't ask in Factory, a task can't
   be marked done before its work is in the checkout and, in a Factory worktree, committed; Claude no longer leaves at the trust dialog, and
   agents that start while panes are being listed are no longer taken for ended.
   Limits per session and for the account's week, a clearer limits panel, and no charge to an agent for what was used elsewhere before it started
