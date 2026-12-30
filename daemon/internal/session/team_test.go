@@ -88,7 +88,7 @@ func TestTeamStartsTheOrchestrator(t *testing.T) {
 	}
 	o := v.Agents[0]
 	p, _ := f.Get(o.MuxSession)
-	if o.Role != "orchestrator" || o.Model != "opus" || o.Effort != "high" || p.Opts.Command != "claude --model 'opus' --effort 'high'" {
+	if o.Role != "orchestrator" || o.Model != "opus" || o.Effort != "high" || p.Opts.Command != "claude --model 'opus' --effort 'high'"+claudeAllowed("") {
 		t.Fatalf("%+v %q", o, p.Opts.Command)
 	}
 	if len(keyOf(t, f, o)) != 64 || v.Team == nil || len(v.Team.Members) != 3 {
@@ -135,7 +135,7 @@ func TestModelAndEffort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p, _ := f.Get(v3.Agents[0].MuxSession); p.Opts.Command != "claude --model 'sonnet' --effort 'medium' --permission-mode 'acceptEdits'" {
+	if p, _ := f.Get(v3.Agents[0].MuxSession); p.Opts.Command != "claude --model 'sonnet' --effort 'medium'"+claudeAllowed("")+" --permission-mode 'acceptEdits'" {
 		t.Fatalf("%q", p.Opts.Command)
 	}
 	v4, err := r.Create(ctx, CreateOpts{Project: "proj", Agent: "claude", Mode: "bypass"})
@@ -257,7 +257,7 @@ func TestTeamHandoffs(t *testing.T) {
 		t.Fatalf("%+v %v", ok, err)
 	}
 	rv := agentOf(t, r, v.ID, ok.To)
-	if p, _ := f.Get(rv.MuxSession); rv.Role != "reviewer" || p.Opts.Command != "claude --model 'opus' --effort 'max'" {
+	if p, _ := f.Get(rv.MuxSession); rv.Role != "reviewer" || p.Opts.Command != "claude --model 'opus' --effort 'max'"+claudeAllowed("") {
 		t.Fatalf("%+v %q", rv, p.Opts.Command)
 	}
 	if _, err := r.Approve(ctx, v.ID, hr.ID, true, ""); !errors.Is(err, errs.Conflict) {

@@ -71,8 +71,11 @@ func TestMixedSession(t *testing.T) {
 		if !ok {
 			t.Fatalf("no mux session for %s", a.Kind)
 		}
-		o := p.Opts
-		if a.MuxSession != "tofu-proj-"+Short(a.ID) || o.Window != a.Kind+"-"+Short(a.ID) || o.Command != a.Kind ||
+		o, cmd := p.Opts, a.Kind
+		if a.Kind == "claude" {
+			cmd += claudeAllowed("")
+		}
+		if a.MuxSession != "tofu-proj-"+Short(a.ID) || o.Window != a.Kind+"-"+Short(a.ID) || o.Command != cmd ||
 			o.Cwd != `C:\code\proj` || o.Env["TOFU_SESSION_ID"] != v.ID || o.Env["TOFU_AGENT_ID"] != a.ID ||
 			o.Env["TOFU_PROJECT"] != "proj" || o.Env["TOFU_DEVICE"] != "pc" || o.Env["TOFU_API"] != "http://127.0.0.1:47800" {
 			t.Fatalf("%s: agent %+v opts %+v", a.Kind, a, o)

@@ -21,7 +21,7 @@ func TestTurboFlags(t *testing.T) {
 		{"agy", "", "", "auto", " --mode 'auto'"},
 		{"agy", "", "", "accept-edits", " --mode 'accept-edits'"},
 		{"claude", "opus", "high", "bypass", " --model 'opus' --effort 'high' --dangerously-skip-permissions"},
-		{"claude", "", "", "auto", " --permission-mode 'auto'"},
+		{"claude", "", "", "auto", claudeAllowed("auto") + " --permission-mode 'auto'"},
 		{"codex", "gpt-5-codex", "", "bypass", " --model 'gpt-5-codex' --dangerously-bypass-approvals-and-sandbox"},
 		{"codex", "", "", "auto", " -a never"},
 	}

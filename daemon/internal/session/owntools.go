@@ -3,21 +3,48 @@ package session
 import (
 	"context"
 	"regexp"
+	"slices"
+	"strings"
 
 	"github.com/krilinxito/tofu/daemon/internal/acp"
 )
 
-// Tofu's own MCP tools a Factory session may use without asking (ADR 0047):
-// nobody is there to answer. The value says whether the tool can run commands
-// (a card's check) or hand out work; those need mode "auto", where the agent
-// may run commands by itself anyway. team_compose and team_role still ask:
-// they change who works on the project.
-var factoryTools = map[string]bool{
+// Tofu's own MCP tools, which agents use without asking (ADR 0050). The value
+// says whether a tool runs the project's scripts or writes its role files:
+// those need mode "auto", where the agent may do that by itself anyway.
+// team_compose is always allowed because Tofu asks with its own card.
+var ownTools = map[string]bool{
 	"workspace_info": false, "spec_read": false, "spec_write": false,
 	"mem_search": false, "mem_get": false, "mem_save": false,
 	"task_ready": false, "task_claim": false, "task_block": false,
 	"team_status": false, "team_wait": false, "team_note": false, "team_msg": false, "team_diff": false,
-	"task_done": true, "project_check": true, "team_ask": true, "team_merge": true,
+	"team_ask": false, "team_compose": false,
+	"task_done": true, "project_check": true, "team_merge": true, "team_role": true,
+}
+
+// The same for the CLI, which Claude can also use from its shell.
+var (
+	ownCommands     = []string{"spec", "mem", "usage", "team ask", "team wait", "team msg", "team inbox", "team note", "team diff"}
+	ownCommandsAuto = []string{"tasks", "check", "team merge"}
+)
+
+// claudeAllowed is Claude's own flag that allows them, by the mode it starts in.
+func claudeAllowed(mode string) string {
+	var rules []string
+	for tool, auto := range ownTools {
+		if !auto || mode == "auto" {
+			rules = append(rules, "mcp__tofu__"+tool)
+		}
+	}
+	slices.Sort(rules)
+	cmds := ownCommands
+	if mode == "auto" {
+		cmds = slices.Concat(cmds, ownCommandsAuto)
+	}
+	for _, c := range cmds {
+		rules = append(rules, "Bash(tofu "+c+":*)")
+	}
+	return " --allowedTools='" + strings.Join(rules, ",") + "'"
 }
 
 // agy adds a suffix to the server Tofu gives a session.
@@ -34,7 +61,7 @@ func ownTool(req acp.RequestPermissionParams) string {
 	}
 	server, _ := in["ServerName"].(string)
 	tool, _ := in["ToolName"].(string)
-	if _, known := factoryTools[tool]; !known || !ownServer.MatchString(server) {
+	if _, known := ownTools[tool]; !known || !ownServer.MatchString(server) {
 		return ""
 	}
 	return tool
@@ -46,14 +73,10 @@ func (s *acpSession) ownToolAllowed(req acp.RequestPermissionParams) bool {
 	if tool == "" {
 		return false
 	}
-	bg := context.Background()
-	x, err := s.reg.d.Store.GetSession(bg, s.sessionID)
-	if err != nil || x.Factory == nil || !x.Factory.Enabled {
-		return false
-	}
-	if !factoryTools[tool] {
+	if !ownTools[tool] {
 		return true
 	}
+	bg := context.Background()
 	a, err := s.reg.d.Store.GetAgent(bg, s.agentID)
 	return err == nil && s.reg.modeOf(bg, a) == "auto"
 }

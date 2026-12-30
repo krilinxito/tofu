@@ -348,7 +348,8 @@ pools (including external sessions outside Tofu so outside work never distorts T
 - **Factory Mode (Overnight):** toggle **Factory (Night)** in Home's quick composer to run Solo or Squad sessions in isolated git worktrees
   with a local **Verification Gate** (`verify_cmd`), **Quiet Night** notifications (suppresses intermediate alerts and sends 1 summary when
   done or capped), **Sleep Safe** caps on each provider's whole 5-hour account quota (`Claude ≤ 65%`, `Neon ≤ 80%`, also counting use outside Tofu), and a **Morning Report** banner in the session.
-  In Factory, Tofu's own tools (tasks, memory, team) don't ask for permission. A task can only be marked done where its work is: a team's
+  Tofu's own tools (specs, memory, tasks, team messages) don't ask for permission, in Factory or Co-Pilot; those that run your project's scripts
+  or edit its roles skip the question only in mode `auto`. A task can only be marked done where its work is: a team's
   branch must be merged first, and work in a worktree must be committed.
 - **Keep awake:** prevents the host computer from sleeping while agents work or wait on you, releasing 2 minutes after everything is idle
   (**Settings → Power**).

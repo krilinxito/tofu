@@ -260,7 +260,7 @@ func TestResume(t *testing.T) {
 	}
 	b := get()
 	p, ok := f.Get(a.MuxSession)
-	if !ok || p.Opts.Command != "claude --resume "+conv || p.Opts.Env["TOFU_AGENT_ID"] != a.ID || p.Opts.Cwd != a.Cwd {
+	if !ok || p.Opts.Command != "claude"+claudeAllowed("")+" --resume "+conv || p.Opts.Env["TOFU_AGENT_ID"] != a.ID || p.Opts.Cwd != a.Cwd {
 		t.Fatalf("%+v", p.Opts)
 	}
 	if b.ID != a.ID || b.EndedAt != 0 || b.State != StateStarting || b.Resumable || b.Conversation != conv {
