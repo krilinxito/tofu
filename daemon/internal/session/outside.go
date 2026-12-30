@@ -45,12 +45,9 @@ func (r *Registry) accountReading(ctx context.Context, quota []agent.Quota, now 
 	if err := r.expireWindows(ctx, now); err != nil {
 		return err
 	}
-	rise := false
-	for _, q := range quota {
-		if q.Resets > 0 && q.Resets < now.Unix()-600 {
-			continue
-		}
-		rise = rise || r.usage.Changed(q, now)
+	rise, err := r.heard(ctx, quota, now)
+	if err != nil {
+		return err
 	}
 	if !rise {
 		return nil

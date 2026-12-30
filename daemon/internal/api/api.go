@@ -120,6 +120,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST "+v1+"/wol", s.sendWOL)
 	api.HandleFunc("GET "+v1+"/peers", s.peers)
 	api.HandleFunc("GET "+v1+"/usage", s.usage)
+	api.HandleFunc("POST "+v1+"/usage/refresh", s.usageRefresh)
 	api.HandleFunc("GET "+v1+"/usage/audit", s.usageAudit)
 	api.Handle("POST "+v1+"/stop", loopbackOnly(http.HandlerFunc(s.stop)))
 	api.HandleFunc("GET "+v1+"/settings", s.getSettings)

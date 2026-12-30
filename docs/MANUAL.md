@@ -318,6 +318,8 @@ Each project has a **Board** (todo, doing, review, done) and a **Roadmap** store
 
 **Usage** (gauge icon) tracks what actually matters on subscription plans: your **5-hour** and **weekly** windows across Claude and Antigravity
 pools (including external sessions outside Tofu so outside work never distorts Tofu's per-agent attribution).
+- **Fresh numbers:** opening Usage reads Antigravity again, and so does **Refresh** (at most once a minute); it sends no message. Claude says its
+  numbers only when it answers in a terminal, in Tofu or outside it. *No recent data* means the window was renewed since the last reading.
 - Every agent has a **limits button** in its header with what is left of your account (`28% left`). Open it to see who used it (this agent, Tofu's
   other agents, or something outside Tofu) and to set when this agent stops. Shares (`≈`) are estimates.
 - **By the agent's own share** (default: warn at **15%**, stop at **30%** of the 5-hour window; subagents warn at **5%**). Set `0` to disable.

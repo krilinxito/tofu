@@ -179,6 +179,12 @@ func (t *Tracker) Changed(q agent.Quota, at time.Time) bool {
 	return w == nil || !w.stale(q, at) && (w.used != q.Used || w.resets != q.Resets)
 }
 
+// Old reports a reading that says less than what is known: see stale.
+func (t *Tracker) Old(q agent.Quota, at time.Time) bool {
+	w := t.windows[q.Pool+"/"+q.Window]
+	return w != nil && w.stale(q, at)
+}
+
 func (w *window) isReset(q agent.Quota, at time.Time) bool {
 	if w.resets == 0 {
 		return false

@@ -119,3 +119,14 @@ func TestV31TriageCatchUpAndAuditEndpoints(t *testing.T) {
 		t.Fatalf("audit: %d %+v", code, audit)
 	}
 }
+
+func TestUsageRefreshReadsAntigravity(t *testing.T) {
+	e := newEnv(t)
+	var rep session.Report
+	if code := e.do(t, "POST", "/usage/refresh", nil, &rep); code != 200 || len(rep.Windows) != 1 {
+		t.Fatalf("refresh: %d %+v", code, rep.Windows)
+	}
+	if w := rep.Windows[0]; w.Pool != "agy-gemini" || w.Used < 71 || w.Used > 73 || w.Unknown {
+		t.Fatalf("window: %+v", w)
+	}
+}

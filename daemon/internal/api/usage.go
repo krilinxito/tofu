@@ -14,6 +14,16 @@ func (s *Server) usage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, rep)
 }
 
+// usageRefresh reads the windows that can be read without an agent, then
+// answers like GET /usage.
+func (s *Server) usageRefresh(w http.ResponseWriter, r *http.Request) {
+	if err := s.Registry.RefreshQuota(r.Context()); err != nil {
+		writeFail(w, err)
+		return
+	}
+	s.usage(w, r)
+}
+
 func (s *Server) usageAudit(w http.ResponseWriter, r *http.Request) {
 	days := 30
 	if raw := r.URL.Query().Get("days"); raw != "" {

@@ -68,12 +68,9 @@ func (r *Registry) measure(ctx context.Context, a store.Agent, quota []agent.Quo
 	if err := r.expireWindows(ctx, now); err != nil {
 		return err
 	}
-	rise := false
-	for _, q := range quota {
-		if q.Resets > 0 && q.Resets < now.Unix()-600 {
-			continue
-		}
-		rise = rise || r.usage.Changed(q, now)
+	rise, err := r.heard(ctx, quota, now)
+	if err != nil {
+		return err
 	}
 	agents := []store.Agent{a}
 	if rise {
@@ -137,6 +134,36 @@ func (r *Registry) split(ctx context.Context, l *ledger, quota []agent.Quota, no
 		return err
 	}
 	return r.accountMoved(ctx, moved)
+}
+
+// heard keeps when the windows were read and reports whether any of them says
+// something new.
+func (r *Registry) heard(ctx context.Context, quota []agent.Quota, now time.Time) (bool, error) {
+	rise := false
+	for _, q := range quota {
+		if q.Resets > 0 && q.Resets < now.Unix()-600 {
+			continue
+		}
+		if err := r.noteRead(ctx, q, now); err != nil {
+			return false, err
+		}
+		rise = rise || r.usage.Changed(q, now)
+	}
+	return rise, nil
+}
+
+// noteRead keeps when each window was last heard of, at most once a minute
+// unless it changed.
+func (r *Registry) noteRead(ctx context.Context, q agent.Quota, now time.Time) error {
+	key := q.Pool + "/" + q.Window
+	if r.usage.Old(q, now) || !r.usage.Changed(q, now) && now.Sub(r.quotaRead[key]) < time.Minute {
+		return nil
+	}
+	if r.quotaRead == nil {
+		r.quotaRead = map[string]time.Time{}
+	}
+	r.quotaRead[key] = now
+	return r.d.Store.QuotaRead(ctx, q.Pool, q.Window, now.Unix())
 }
 
 // expireWindows resets any subscription window whose reset time has already
@@ -828,6 +855,13 @@ type Report struct {
 type WindowUse struct {
 	store.QuotaReading
 	Tofu float64 `json:"tofu"`
+	// Unknown: the window was renewed after the provider last said its use, so
+	// Used is only a guess (0).
+	Unknown bool `json:"unknown,omitempty"`
+}
+
+func unknownQuota(q store.QuotaReading, now int64) bool {
+	return q.At > q.ReadAt || q.Resets == 0 && now-q.ReadAt > windowLength[q.Window]
 }
 
 // windowUses reads the account's windows and adds up the agents' shares.
@@ -842,7 +876,7 @@ func (r *Registry) windowUses(ctx context.Context) ([]WindowUse, error) {
 	}
 	out := make([]WindowUse, 0, len(qs))
 	for _, q := range qs {
-		w := WindowUse{QuotaReading: q}
+		w := WindowUse{QuotaReading: q, Unknown: unknownQuota(q, r.d.Now().Unix())}
 		for _, s := range shares {
 			// Those that ended in an earlier window don't count in this one.
 			if r.poolOf(store.Agent{ID: s.AgentID, Kind: s.Kind, Model: s.Model}) != q.Pool ||

@@ -85,6 +85,9 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.reg = session.New(session.Deps{Store: st, Mux: f, Transcripts: transcript.Dirs{filepath.Join(dir, "logs")},
+		FetchAgyUsage: func(context.Context) ([]byte, error) {
+			return []byte(`{"command":{"data":{"groups":[{"buckets":[{"id":"gemini-weekly","remaining_fraction":0.28}]}]}}}`), nil
+		},
 		Commands: map[string]string{"claude": "claude", "agy": "agy", "shell": ""},
 		Budget: func() store.Budget {
 			b := set.Get().Budget

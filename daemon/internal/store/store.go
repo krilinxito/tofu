@@ -266,6 +266,10 @@ ALTER TABLE agents ADD COLUMN week_warn_pct REAL;
 ALTER TABLE agents ADD COLUMN week_stop_pct REAL;
 `, `
 ALTER TABLE agents ADD COLUMN account_stop_pct REAL;
+`, `
+CREATE TABLE quota_read (pool TEXT NOT NULL, bucket TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (pool, bucket));
+INSERT INTO quota_read SELECT pool, bucket, MAX(ts) FROM account_quota
+  WHERE NOT (used_pct = 0 AND COALESCE(resets_at, 0) = 0) GROUP BY pool, bucket;
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

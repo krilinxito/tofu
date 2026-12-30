@@ -65,6 +65,12 @@ export const poolName: Record<string, string> = {
   'agy-3p': 'Antigravity · other models',
 }
 
+/** How to get a recent reading of a subscription. */
+export const refreshHint = (pool: string): string =>
+  pool === 'claude'
+    ? 'Claude says it only when it answers in a terminal, in Tofu or outside it.'
+    : 'Press Refresh. If it stays like this, open Antigravity and check that you are signed in.'
+
 export type Level = 'ok' | 'warn' | 'over'
 
 /** Where an agent stands against its own limits and its account's. */

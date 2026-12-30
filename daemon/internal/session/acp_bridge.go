@@ -1151,7 +1151,7 @@ func (r *Registry) requestAgyUsage() {
 		r.agyUsageMu.Lock()
 		r.agyTimer, r.lastAgyUsage = nil, r.d.Now()
 		r.agyUsageMu.Unlock()
-		r.readAgyUsage(cmdStr)
+		_ = r.readAgyUsage(context.Background(), cmdStr)
 		if r.agyTurnOpen() {
 			r.requestAgyUsage()
 		}
@@ -1172,8 +1172,27 @@ func (r *Registry) agyTurnOpen() bool {
 	return false
 }
 
-func (r *Registry) readAgyUsage(cmdStr string) {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+// RefreshQuota reads Antigravity's windows when the user looks at them, at most
+// once a minute: `agy usage` sends no message and spends nothing. Claude has no
+// such command, so its windows wait for an agent to report them (ADR 0046).
+func (r *Registry) RefreshQuota(ctx context.Context) error {
+	rawCmd, ok := r.commandFor("agy")
+	cmdStr := strings.TrimSpace(rawCmd)
+	if (!ok || cmdStr == "") && r.d.FetchAgyUsage == nil {
+		return nil
+	}
+	r.agyUsageMu.Lock()
+	if r.d.Now().Sub(r.lastAgyUsage) < agyUsageMinRefresh {
+		r.agyUsageMu.Unlock()
+		return nil
+	}
+	r.lastAgyUsage = r.d.Now()
+	r.agyUsageMu.Unlock()
+	return r.readAgyUsage(ctx, cmdStr)
+}
+
+func (r *Registry) readAgyUsage(ctx context.Context, cmdStr string) error {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	var (
 		raw []byte
@@ -1186,15 +1205,17 @@ func (r *Registry) readAgyUsage(cmdStr string) {
 	}
 	if err != nil {
 		slog.Debug("agy usage refresh failed", "err", err)
-		return
+		return fmt.Errorf("%w: Antigravity didn't say its quota", errs.Conflict)
 	}
 	quotas := agent.ParseAgyUsageJSON(raw)
 	if len(quotas) == 0 {
-		return
+		return fmt.Errorf("%w: Antigravity didn't say its quota", errs.Conflict)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.accountReading(ctx, quotas, r.d.Now()); err != nil {
 		slog.Debug("acp agy usage measure", "err", err)
+		return err
 	}
+	return nil
 }

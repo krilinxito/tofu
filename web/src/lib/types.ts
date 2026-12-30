@@ -128,6 +128,8 @@ export interface QuotaWindow {
   Used: number
   Resets: number // unix s, 0 = unknown
   at: number
+  read_at?: number // when the provider last said it, 0 = never (daemon 0.36)
+  unknown?: boolean // renewed since then: Used is only a guess
   tofu?: number // how much of Used Tofu's agents used, estimated
 }
 

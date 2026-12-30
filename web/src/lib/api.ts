@@ -502,6 +502,10 @@ export class Daemon {
   usage(project = '') {
     return this.json<UsageReport>('GET', '/usage' + (project ? `?project=${enc(project)}` : ''))
   }
+  /** Like usage(), after reading what can be read without an agent. */
+  refreshUsage() {
+    return this.json<UsageReport>('POST', '/usage/refresh')
+  }
   /** Deterministic 0-token efficiency & loop-hotspot audit over the selected window (ADR 0039). */
   usageAudit(days = 30, project = '') {
     const q = new URLSearchParams({ days: String(days) })

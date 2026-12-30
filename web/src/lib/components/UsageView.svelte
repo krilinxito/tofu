@@ -1,9 +1,9 @@
 <script lang="ts">
   import Loading from './Loading.svelte'
   import { app, type Dev } from '../state.svelte'
-  import { ago, kindLabel } from '../sessions'
+  import { ago, kindLabel, since } from '../sessions'
   import type { AuditReport, QuotaWindow, UsageReport } from '../types'
-  import { fill, level, parsePct, pct, poolName, resetsIn, splitWindow, tokenCount } from '../usage'
+  import { fill, level, parsePct, pct, poolName, refreshHint, resetsIn, splitWindow, tokenCount } from '../usage'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
@@ -25,6 +25,20 @@
     }
   }
 
+  // Antigravity can be read without an agent; an older daemon can't do it.
+  let refreshing = $state<Record<string, boolean>>({})
+  async function refresh(d: Dev, asked = false) {
+    refreshing[d.url] = true
+    try {
+      reports[d.url] = await d.api.refreshUsage()
+    } catch (e) {
+      if (asked) app.notify(e instanceof Error ? e.message : String(e), 'grumpy')
+    } finally {
+      refreshing[d.url] = false
+    }
+  }
+  const opened = new Set<string>()
+
   async function loadAudit(d: Dev, days: number, proj: string) {
     try {
       audits[d.url] = await d.api.usageAudit(days, proj)
@@ -38,6 +52,10 @@
     for (const d of list) {
       if (!d.projects) app.loadProjects(d).catch(() => {})
       load(d)
+      if (!opened.has(d.url)) {
+        opened.add(d.url)
+        refresh(d)
+      }
     }
     const t = setInterval(() => {
       if (!app.hidden) list.forEach(load)
@@ -183,28 +201,44 @@
         <p class="error">{r}</p>
       {:else}
         <section>
-          <h3 class="label">Your subscriptions</h3>
+          <div class="sub-head">
+            <h3 class="label">Your subscriptions</h3>
+            <button class="btn" title="Reads Antigravity again without sending any message, at most once a minute" disabled={!!refreshing[d.url]} onclick={() => refresh(d, true)}>
+              <Icon name="refresh-cw" size={13} />{refreshing[d.url] ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
           {#each pools(r.windows) as p (p.pool)}
+            {@const ws = [p.five, p.week].filter((w) => !!w)}
+            {@const readAt = Math.max(...ws.map((w) => w.read_at ?? w.at))}
+            {@const lost = ws.every((w) => w.unknown)}
             <div class="pool">
-              <span class="pool-name">{poolName[p.pool] ?? p.pool}</span>
-              {#each [['5 hours', p.five], ['Week', p.week]] as const as [label, w] (label)}
-                {#if w}
-                  <div class="win">
-                    <span class="muted small">{label}</span>
-                    <div class="bar two" title="≈ {pct(w.tofu ?? 0)} by Tofu's agents, the rest outside Tofu or unknown">
-                      <span style:width="{splitWindow(w, 0).others}%" class:hot={w.Used >= 80}></span><span
-                        class="rest"
-                        style:width="{splitWindow(w, 0).rest}%"
-                      ></span>
+              <div class="pool-head">
+                <span class="pool-name">{poolName[p.pool] ?? p.pool}</span>
+                <span class="muted small">{lost ? 'No recent data · ' : ''}{readAt ? `last read ${since(readAt)}` : 'never read'}</span>
+              </div>
+              {#if !lost}
+                {#each [['5 hours', p.five], ['Week', p.week]] as const as [label, w] (label)}
+                  {#if w?.unknown}
+                    <div class="win">
+                      <span class="muted small">{label}</span>
+                      <span class="muted small gone">Renewed since the last reading</span>
                     </div>
-                    <span class="num">{Math.round(w.Used)} %</span>
-                    <span class="muted small reset">
-                      {#if resetsIn(w)}resets {resetsIn(w)}{/if}
-                      {#if w.at} {ago(w.at)}{/if}
-                    </span>
-                  </div>
-                {/if}
-              {/each}
+                  {:else if w}
+                    <div class="win">
+                      <span class="muted small">{label}</span>
+                      <div class="bar two" title="≈ {pct(w.tofu ?? 0)} by Tofu's agents, the rest outside Tofu or unknown">
+                        <span style:width="{splitWindow(w, 0).others}%" class:hot={w.Used >= 80}></span><span
+                          class="rest"
+                          style:width="{splitWindow(w, 0).rest}%"
+                        ></span>
+                      </div>
+                      <span class="num">{Math.round(w.Used)} % used</span>
+                      <span class="muted small reset">{#if resetsIn(w)}resets {resetsIn(w)}{/if}</span>
+                    </div>
+                  {/if}
+                {/each}
+              {/if}
+              {#if ws.some((w) => w.unknown)}<p class="muted small hint">{refreshHint(p.pool)}</p>{/if}
             </div>
           {:else}
             <p class="muted small">Nothing yet: agents report it while they work.</p>
@@ -575,12 +609,25 @@
   .pool {
     padding: 6px 0;
   }
+  .sub-head,
+  .pool-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .gone {
+    grid-column: 2 / -1;
+  }
+  .hint {
+    margin: 4px 0 0;
+  }
   .pool-name {
     font-weight: 700;
   }
   .win {
     display: grid;
-    grid-template-columns: 60px 1fr 44px 140px;
+    grid-template-columns: 60px 1fr 78px 120px;
     align-items: center;
     gap: 10px;
     margin-top: 6px;
@@ -727,7 +774,7 @@
       padding: 8px 16px 40px;
     }
     .win {
-      grid-template-columns: 52px 1fr 40px;
+      grid-template-columns: 52px 1fr 78px;
     }
     .reset {
       display: none;

@@ -312,7 +312,7 @@ Rules: parse JSON loosely (unknown fields ignored, missing fields tolerated). Ev
 | Statusline | In `~/.gemini/antigravity-cli/settings.json`: `"statusLine": {"type":"command","command":"tofu statusline agy --chain \"<previous>\"","stack_with_default":true}`. Run via `sh -c` (`cmd /c` on Windows), sent whenever agent state changes. |
 | Statusline fields used | `conversation_id`, `conversation_title`, `transcript_path`, `model.id`, `workspace.current_dir`, `version`, `context_window.*` (same shape as Claude), `agent_state` (`idle`, `working`, `tool_use`, `reviewing`, `authenticating`, `initializing`, `error`), `tool_confirmation_pending`, `pending_input_count`, `subagents[]`, `task_count`, `quota.<bucket>.{remaining_fraction\|remaining_amount, reset_time, reset_in_seconds}`, `cost.{total_usd, estimated}`, `email`, `plan_tier`. |
 | Needs-input signal | `tool_confirmation_pending == true`, also set when a subagent asks. (`pending_input_count` counts messages the user queued, so it is not a signal.) Questions (`ask_question`) only show as `tool_use`, so while agy works the screen is checked for a dialog too (§9.6). |
-| Account quota | From the statusline's `quota` (§18). `agy usage --json` (agy ≥ 1.5.22) gives the same buckets (`gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`) and is not polled. agy reports no cost. |
+| Account quota | From the statusline's `quota` (§18). `agy usage --json` (agy ≥ 1.5.22) gives the same buckets (`gemini-5h`, `gemini-weekly`, `3p-5h`, `3p-weekly`), sends no message and spends no tokens. Read around ACP turns (ADR 0043) and when the user opens Usage (ADR 0046); never polled in the background. agy reports no cost. |
 | Transcript | `transcript_path` (`~/.gemini/antigravity-cli/brain/<conversation-id>/.system_generated/logs/`): the hook gives `transcript_full.jsonl`, next to it is a shortened `transcript.jsonl` with the arguments JSON-encoded twice; the parser reads both. The results of a step's *n* calls are the next *n* steps. Format undocumented → fixtures + loose parser. |
 | Resume | `agy --conversation <id>` (verified on 1.5.30; it reports the same conversation id again). |
 | Input | The input box drops `“ ” ’ — … • → €` and similar; Tofu replaces them (ADR 0008). |
@@ -535,6 +535,7 @@ CREATE TABLE usage (                -- one row per agent ('' owner) and per suba
   PRIMARY KEY (agent_id, owner)
 );
 CREATE TABLE account_quota (pool TEXT, bucket TEXT, ts INTEGER, used_pct REAL, resets_at INTEGER); -- bucket = 5h | week
+CREATE TABLE quota_read (pool TEXT, bucket TEXT, at INTEGER, PRIMARY KEY (pool, bucket)); -- when the provider last said it
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- changes made in the app (ADR 0009)
 CREATE TABLE phones (endpoint TEXT PRIMARY KEY, key TEXT, auth TEXT, device TEXT, name TEXT, created INTEGER,
   paired_device TEXT);                -- push (ADR 0014); paired_device = who registered it (ADR 0019)
@@ -630,6 +631,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST …/cards/{id}/start` | `{kind, worktree?, warn_pct?, stop_pct?}` → `{session, card}`: a session titled with the card, an agent with the card as its task (own worktree `tofu/<slug>` if asked), the card moves to `doing` |
 | `GET/PUT /projects/{p}/roadmap` | `{text, etag, milestones: [{title, items: [{text, done}]}]}`; PUT `{text}` with `If-Match` ("" when there is no file) |
 | `GET /projects/{p}/worktrees` · `POST …` `{name}` · `DELETE …/{name}?force=1` | Tofu's worktrees (`.tofu/worktrees/`) · add · remove (409 while a live agent works there; `force` drops changes) |
+| `POST /usage/refresh` | Reads Antigravity's windows again (at most once a minute), then answers like `GET /usage`; `409` if agy didn't say them (ADR 0046) |
 | `GET /usage?project=` | `{windows, running, past, budget}`: account windows, running tasks with their share, tasks of the last 30 days (§18) |
 | `GET /extensions` | `{agents, items: [{agent, type, name, description, managed?, local, hash}]}`: skills, MCP servers and plugins of the agents installed here (§19.1). `hash` compares copies across devices |
 | `GET /extensions/{agent}/{type}/{name}` | export one item: a skill's files, an MCP server with the **names** of its env variables and headers, a plugin's id and marketplace. 403 if kept on this device or synced by the agent |
@@ -920,6 +922,8 @@ The user is on subscriptions, so the unit is the account's own: **the 5-hour win
 - **Account windows:** Claude's statusline `rate_limits.five_hour` / `seven_day` (`used_percentage`, `resets_at`); agy's `quota.<group>-5h` /
   `-weekly` (`1 - remaining_fraction`, `reset_time`). One pool per window family: `claude`, `agy-gemini`, `agy-3p` (an agy model is `gemini` or not).
   Each reading is stored in `account_quota`.
+- **Old readings (ADR 0046):** a window renewed after its last reading is `unknown`: the 0 Tofu keeps for it is a guess, so Usage and `tofu usage`
+  say there is no recent data. Opening Usage, or its Refresh button, reads Antigravity again. Claude's windows wait for its next answer in a terminal.
 - **Tokens:** read from the transcripts, incrementally, the agent's and each subagent's (Claude `message.usage`, the last line of a `message.id`
   wins; agy `input_tokens`, `cache_read_tokens`, `output_tokens` per step). Only files inside the agents' own transcript folders.
 - **Share (an estimate):** each rise of a window is split among the agents and subagents of that pool that worked since the last reading, by
@@ -1172,6 +1176,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **Next:** Usage reads Antigravity's quota when it is opened and has a Refresh button; a window renewed since its last reading says there is no
+  recent data instead of 0 % (§18, ADR 0046).
 - **v0.35.1:** The installer updates the daemon also while an agent uses `tofu mcp` (ADR 0015): the file in use is set aside, not overwritten.
 - **v0.35.0:** Clearer controls (§13.0): what is used all the time has a name instead of only an icon, the rest is in menus that say what each
   option does; messages between agents fold into one line that says who wrote to whom, with each agent's place in the team (ADR 0045);

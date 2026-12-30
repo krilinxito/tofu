@@ -69,14 +69,14 @@ var poolNames = map[string]string{"claude": "Claude", "agy-gemini": "Antigravity
 
 func printUsage(w io.Writer, r session.Report, now time.Time) {
 	fmt.Fprintln(w, "Subscription windows")
-	windows := map[string]map[string]store.QuotaReading{}
+	windows := map[string]map[string]session.WindowUse{}
 	var pools []string
 	for _, q := range r.Windows {
 		if windows[q.Pool] == nil {
-			windows[q.Pool] = map[string]store.QuotaReading{}
+			windows[q.Pool] = map[string]session.WindowUse{}
 			pools = append(pools, q.Pool)
 		}
-		windows[q.Pool][q.Window] = q.QuotaReading
+		windows[q.Pool][q.Window] = q
 	}
 	if len(pools) == 0 {
 		fmt.Fprintln(w, "  nothing reported yet (agents report it while they work)")
@@ -86,7 +86,9 @@ func printUsage(w io.Writer, r session.Report, now time.Time) {
 		for _, win := range []struct{ key, name string }{{agent.Window5h, "5-hour"}, {agent.WindowWeek, "week"}} {
 			if q, ok := windows[p][win.key]; ok {
 				s := fmt.Sprintf("%s %.0f %% used", win.name, q.Used)
-				if q.Resets > now.Unix() {
+				if q.Unknown {
+					s = win.name + " unknown (renewed since the last reading)"
+				} else if q.Resets > now.Unix() {
 					s += ", resets in " + until(time.Unix(q.Resets, 0).Sub(now))
 				}
 				parts = append(parts, s)
