@@ -90,7 +90,7 @@ func (s *Server) addSessionMessage(w http.ResponseWriter, r *http.Request) {
 // --- Internal CLI/MCP API (loopback + TOFU_TEAM_KEY) ---
 
 func (s *Server) internalMemList(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -107,7 +107,7 @@ func (s *Server) internalMemList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) internalMemGet(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -122,7 +122,7 @@ func (s *Server) internalMemGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) internalMemAdd(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -146,7 +146,7 @@ func (s *Server) internalMemAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) internalMemDelete(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -160,7 +160,7 @@ func (s *Server) internalMemDelete(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) teamSendMsg(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -182,7 +182,7 @@ func (s *Server) teamSendMsg(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) teamInbox(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)

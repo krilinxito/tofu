@@ -496,8 +496,11 @@ func (p *CLIProbe) Connect(ctx context.Context, targetAgents []string) []CLIStat
 
 	statuses := p.Status(ctx, true)
 	for i := range statuses {
-		if msg, ok := errsByKind[statuses[i].Agent]; ok {
-			statuses[i].Error = msg
+		st := &statuses[i]
+		if msg, ok := errsByKind[st.Agent]; ok {
+			st.Error = msg
+		} else if slices.Contains(connectedKinds, st.Agent) && !st.MCPConnected && st.Error == "" {
+			st.Error = "Tofu was added, but " + st.Agent + " doesn't list it yet. Check again in a moment."
 		}
 	}
 	return statuses

@@ -11,6 +11,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/board"
@@ -302,18 +303,30 @@ func runMCP(args []string) error {
 	}
 	base, id, key := os.Getenv("TOFU_API"), os.Getenv("TOFU_AGENT_ID"), os.Getenv("TOFU_TEAM_KEY")
 	tc := teamClient{base: base, id: id, key: key}
-	return serveMCP(os.Stdin, os.Stdout, func(name string, raw json.RawMessage) (string, bool) {
-		if base == "" || id == "" || key == "" {
+	return serveMCP(os.Stdin, os.Stdout, func(name string, raw json.RawMessage, conversation string) (string, bool) {
+		if base == "" || (id == "" && conversation == "") || key == "" {
 			return "tofu mcp tools require a live Tofu session (TOFU_API/TOFU_AGENT_ID/TOFU_TEAM_KEY)", true
+		}
+		tc := tc
+		if id == "" {
+			tc.conversation = conversation
 		}
 		return execMCPTool(tc, name, raw)
 	})
 }
 
-func serveMCP(in io.Reader, out io.Writer, call func(name string, args json.RawMessage) (string, bool)) error {
+func serveMCP(in io.Reader, out io.Writer, call func(name string, args json.RawMessage, conversation string) (string, bool)) error {
 	sc := bufio.NewScanner(in)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	var mu sync.Mutex // guards out
 	enc := json.NewEncoder(out)
+	reply := func(res rpcRes) error {
+		mu.Lock()
+		defer mu.Unlock()
+		return enc.Encode(res)
+	}
+	var calls sync.WaitGroup
+	defer calls.Wait()
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
@@ -321,7 +334,7 @@ func serveMCP(in io.Reader, out io.Writer, call func(name string, args json.RawM
 		}
 		var req rpcReq
 		if err := json.Unmarshal([]byte(line), &req); err != nil {
-			_ = enc.Encode(rpcRes{JSONRPC: "2.0", Error: &rpcErr{Code: -32700, Message: "parse error"}})
+			_ = reply(rpcRes{JSONRPC: "2.0", Error: &rpcErr{Code: -32700, Message: "parse error"}})
 			continue
 		}
 		// Notifications have no id and expect no reply.
@@ -344,20 +357,33 @@ func serveMCP(in io.Reader, out io.Writer, call func(name string, args json.RawM
 			var p struct {
 				Name      string          `json:"name"`
 				Arguments json.RawMessage `json:"arguments"`
+				Meta      struct {
+					Conversation string `json:"ai.opencode/sessionID"`
+				} `json:"_meta"`
 			}
 			if err := json.Unmarshal(req.Params, &p); err != nil {
 				res.Error = &rpcErr{Code: -32602, Message: "invalid params"}
 			} else {
-				text, isErr := call(p.Name, p.Arguments)
-				res.Result = map[string]any{
-					"content": []map[string]any{{"type": "text", "text": text}},
-					"isError": isErr,
+				run := func() rpcRes {
+					text, isErr := call(p.Name, p.Arguments, p.Meta.Conversation)
+					res.Result = map[string]any{
+						"content": []map[string]any{{"type": "text", "text": text}},
+						"isError": isErr,
+					}
+					return res
 				}
+				// Agents that share this server must not wait for each other:
+				// one may be in team_wait for the other (ADR 0051).
+				if p.Meta.Conversation != "" {
+					calls.Go(func() { _ = reply(run()) })
+					continue
+				}
+				res = run()
 			}
 		default:
 			res.Error = &rpcErr{Code: -32601, Message: "method not found: " + req.Method}
 		}
-		if err := enc.Encode(res); err != nil {
+		if err := reply(res); err != nil {
 			return err
 		}
 	}

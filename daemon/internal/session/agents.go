@@ -37,6 +37,8 @@ type AddOpts struct {
 	WeekWarnPct      *float64 `json:"week_warn_pct,omitempty"`
 	WeekStopPct      *float64 `json:"week_stop_pct,omitempty"`
 	AccountStopPct   *float64 `json:"account_stop_pct,omitempty"`
+	StopTokens       *int64   `json:"stop_tokens,omitempty"`
+	StopUSD          *float64 `json:"stop_usd,omitempty"`
 }
 
 func (o *AddOpts) check() error {
@@ -56,7 +58,7 @@ func (o *AddOpts) check() error {
 			return fmt.Errorf("%w: a budget is a percentage from 0 to 1000", errs.BadRequest)
 		}
 	}
-	return nil
+	return checkOwnTotals(o.StopTokens, o.StopUSD)
 }
 
 // AddAgent starts an agent in a session, reopening the session if it ended.
@@ -102,6 +104,7 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 		MuxSession: MuxName(proj.ID, id), MuxWindow: WindowName(o.Kind, id), Cwd: proj.Root,
 		Task: o.Task, WarnPct: o.WarnPct, StopPct: o.StopPct, SubWarnPct: o.SubWarnPct,
 		WeekWarnPct: o.WeekWarnPct, WeekStopPct: o.WeekStopPct, AccountStopPct: o.AccountStopPct,
+		StopTokens: o.StopTokens, StopUSD: o.StopUSD,
 		Model: o.Model, Effort: o.Effort, Mode: o.Mode, Role: o.Role,
 		CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
 	}

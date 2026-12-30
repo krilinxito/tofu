@@ -94,7 +94,7 @@ func (s *Server) runChecks(w http.ResponseWriter, r *http.Request) {
 // --- Internal Agent API (/internal/checks) ---
 
 func (s *Server) internalChecksRun(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)

@@ -2163,7 +2163,13 @@ func (r *Registry) ComposeTeam(ctx context.Context, agentID, key string, opts Co
 		if m != "" {
 			return m
 		}
-		if callerMode == "" || kind == "opencode" || kind == "shell" {
+		if callerMode == "" || kind == "shell" {
+			return ""
+		}
+		if kind == "opencode" {
+			if callerMode == "bypass" || callerMode == "plan" {
+				return callerMode
+			}
 			return ""
 		}
 		if kind == "codex" && callerMode == "accept-edits" {

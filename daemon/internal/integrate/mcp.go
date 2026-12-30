@@ -4,8 +4,10 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
 )
 
 // MCPAgents are the agent CLIs that Tofu can register `tofu mcp` with using
@@ -81,7 +83,14 @@ func (g Integrator) EnsureMCP(ctx context.Context, kind string, remove, force bo
 		switch kind {
 		case "claude":
 			rmArgs = []string{"mcp", "remove", "--scope", "user", "tofu"}
-		case "agy", "codex", "opencode":
+		case "opencode":
+			// It has no "mcp remove", and Tofu doesn't edit its config.
+			if already {
+				st.Connected = true
+				st.Error = `OpenCode has no command to remove a server: delete "tofu" from its opencode.json`
+			}
+			return st
+		case "agy", "codex":
 			rmArgs = []string{"mcp", "remove", "tofu"}
 		default:
 			st.Error = fmt.Sprintf("unsupported MCP agent %q", kind)
@@ -126,10 +135,9 @@ func (g Integrator) EnsureMCP(ctx context.Context, kind string, remove, force bo
 		}
 		addArgs = []string{"mcp", "add", "tofu", "--", exe, "mcp"}
 	case "opencode":
-		if already {
-			_, _ = opts.run(ctx, bin, "mcp", "remove", "tofu")
-		}
-		addArgs = []string{"mcp", "add", "tofu", "--", exe, "mcp"}
+		// Without --global it writes to the folder the daemon runs in. Adding
+		// again replaces the entry.
+		addArgs = []string{"mcp", "add", "--global", "tofu", "--", exe, "mcp"}
 	default:
 		st.Error = fmt.Sprintf("unsupported MCP agent %q", kind)
 		return st
@@ -152,7 +160,9 @@ func checkMCPRegistered(ctx context.Context, kind, bin string, opts MCPOpts) (bo
 			return true, nil
 		}
 		return false, nil
-	case "agy", "codex", "opencode":
+	case "opencode":
+		return checkOpenCode(ctx, bin, opts)
+	case "agy", "codex":
 		out, err := opts.run(ctx, bin, "mcp", "list")
 		if err != nil {
 			return false, err
@@ -163,9 +173,40 @@ func checkMCPRegistered(ctx context.Context, kind, bin string, opts MCPOpts) (bo
 	}
 }
 
+// openCodeRetry is the pause before asking OpenCode again.
+var openCodeRetry = 700 * time.Millisecond
+
+// checkOpenCode asks up to three times: OpenCode loads a folder's servers in
+// the background, and until then it says that there are none.
+func checkOpenCode(ctx context.Context, bin string, opts MCPOpts) (bool, error) {
+	for try := 1; ; try++ {
+		out, err := opts.run(ctx, bin, "mcp", "list")
+		if err != nil {
+			return false, err
+		}
+		if hasTofuServerLine(string(out)) {
+			return true, nil
+		}
+		if try == 3 {
+			return false, nil
+		}
+		select {
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(openCodeRetry):
+		}
+	}
+}
+
+var ansiCode = regexp.MustCompile(`\x1b\[[0-9;]*m`)
+
+// hasTofuServerLine finds a line about "tofu", also after a status mark, as
+// in OpenCode's "✓ tofu  connected".
 func hasTofuServerLine(out string) bool {
 	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(strings.ToLower(strings.TrimSpace(line)))
+		line = ansiCode.ReplaceAllString(line, "")
+		line = strings.TrimLeftFunc(line, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+		fields := strings.Fields(strings.ToLower(line))
 		if len(fields) == 0 {
 			continue
 		}

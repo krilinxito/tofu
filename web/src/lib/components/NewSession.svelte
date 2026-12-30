@@ -22,7 +22,7 @@
     type AgentMentionOption,
     type ParsedMention,
   } from '../mentions'
-  import { efforts, modelsLoading, modelsOf, modesFor } from '../models.svelte'
+  import { efforts, modeForKind, modelsLoading, modelsOf, modesFor } from '../models.svelte'
   import { allRolePresets } from '../roles'
   import { kindLabel } from '../sessions'
   import { brief, fromTemplate, ORCHESTRATOR, roleSlug, teamProblem, templates, withBriefs } from '../team'
@@ -440,12 +440,6 @@
     return clean ? `${clean}-${suffix}` : `work-${suffix}`
   }
 
-  function modeForFactory(k: string): string | undefined {
-    if (k === 'codex') return factoryMode === 'accept-edits' ? 'auto' : factoryMode
-    if (k === 'claude' || k === 'agy') return factoryMode
-    return undefined
-  }
-
   async function start() {
     if (!dev || !projectID || problem || busy || dev.online === false) return
     busy = true
@@ -471,13 +465,6 @@
 
       const mentionSquad = !useCustomTeam && mentionedAgents.length >= 2 ? membersFromMentions(mentionedAgents) : null
       let session
-
-      const modeForKind = (k: string, chosen: string): string | undefined => {
-        if (!chosen) return undefined
-        if (k === 'codex') return chosen === 'accept-edits' ? 'auto' : chosen
-        if (k === 'claude' || k === 'agy') return chosen
-        return undefined
-      }
 
       if (useCustomTeam || mentionSquad) {
         const rawMembers = useCustomTeam ? members : mentionSquad!
@@ -511,8 +498,8 @@
         const effModel = soloHit?.model || (effKind === kind ? model : '')
         const effEffort = soloHit?.effort || (effKind === kind ? effort : '')
         const effMode =
-          effKind === 'claude' || effKind === 'agy' || effKind === 'codex'
-            ? soloHit?.mode || (factoryOn ? modeForFactory(effKind) : modeForKind(effKind, permMode)) || undefined
+          effKind !== 'shell'
+            ? soloHit?.mode || (factoryOn ? modeForKind(effKind, factoryMode) : modeForKind(effKind, permMode)) || undefined
             : undefined
         const wt =
           (useWorktree || factoryOn || soloHit?.worktree) && isGit && effKind !== 'shell'
@@ -523,7 +510,7 @@
           project: projectID,
           agent: effKind,
           model: effKind === 'shell' ? undefined : effModel || undefined,
-          effort: effKind === 'shell' || effKind === 'opencode' ? undefined : effEffort || undefined,
+          effort: effKind === 'shell' ? undefined : effEffort || undefined,
           mode: effMode,
           worktree: wt,
           task: taskText,

@@ -91,3 +91,62 @@ func TestEnsureMCPIdempotentAndOfficialCommands(t *testing.T) {
 		t.Fatalf("claude remove: %+v", stRm)
 	}
 }
+
+func TestOpenCodeMCP(t *testing.T) {
+	old := openCodeRetry
+	openCodeRetry = 0
+	defer func() { openCodeRetry = old }()
+	g := Integrator{Home: t.TempDir(), Exe: `C:\Tofu\tofu.exe`}
+	var added []string
+	cold := 0 // how many times it still says "none" after adding
+	opts := MCPOpts{
+		LookPath: func(string) (string, error) { return "/bin/opencode", nil },
+		RunCmd: func(_ context.Context, _ string, args ...string) ([]byte, error) {
+			switch args[1] {
+			case "add":
+				added = args
+				return []byte("added"), nil
+			case "list":
+				if added == nil || cold > 0 {
+					cold--
+					return []byte("No MCP servers configured\r\n"), nil
+				}
+				return []byte("✓ tofu  connected\r\n"), nil
+			}
+			return nil, errors.New("OpenCode has no mcp " + args[1])
+		},
+	}
+	ctx := context.Background()
+	if st := g.CheckMCP(ctx, "opencode", opts); st.Connected || st.Error != "" {
+		t.Fatalf("before: %+v", st)
+	}
+	if st := g.EnsureMCP(ctx, "opencode", false, true, opts); !st.Connected || st.Error != "" {
+		t.Fatalf("add: %+v", st)
+	}
+	if want := []string{"mcp", "add", "--global", "tofu", "--", g.Exe, "mcp"}; !reflect.DeepEqual(added, want) {
+		t.Fatalf("add argv = %v", added)
+	}
+	cold = 2
+	if st := g.CheckMCP(ctx, "opencode", opts); !st.Connected {
+		t.Fatalf("cold start taken for not connected: %+v", st)
+	}
+	if st := g.EnsureMCP(ctx, "opencode", true, false, opts); !st.Connected || st.Changed || st.Error == "" {
+		t.Fatalf("remove must say that it can't: %+v", st)
+	}
+}
+
+func TestHasTofuServerLine(t *testing.T) {
+	for out, want := range map[string]bool{
+		"tofu  stdio  enabled":              true,
+		"✗ tofu  failed: Connection closed": true,
+		"\x1b[32m✓\x1b[39m tofu connected":  true,
+		"tofu: tofu.exe mcp":                true,
+		"✓ tofu_other connected":            false,
+		"✓ github  runs near tofu":          false,
+		"No MCP servers configured":         false,
+	} {
+		if got := hasTofuServerLine(out); got != want {
+			t.Errorf("%q: %v", out, got)
+		}
+	}
+}

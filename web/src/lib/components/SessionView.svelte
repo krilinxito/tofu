@@ -12,7 +12,7 @@
   import { buildAgentMentions, type ParsedMention } from '../mentions'
   import { allRolePresets } from '../roles'
   import { FALLBACK_KINDS, formatTargetLabel, nextFallbackTarget, normalizeFallback } from '../fallback'
-  import { modelsOf } from '../models.svelte'
+  import { efforts, modeForKind, modelsOf, opencodeModes } from '../models.svelte'
   import { modelText, pct, poolName, raiseTarget, saveBudget, sessionUse, stopReason } from '../usage'
   import { pick, recall, remember, target } from '../tabs'
   import { canClear, clearAsk, clearCommand } from '../clear'
@@ -411,7 +411,7 @@
   }
 
   function relayLabelFor(t: FallbackTarget): string {
-    const ms = dev && (t.kind === 'claude' || t.kind === 'agy') ? modelsOf(dev.api, dev.url, t.kind) : undefined
+    const ms = dev && (t.kind === 'claude' || t.kind === 'agy' || t.kind === 'opencode') ? modelsOf(dev.api, dev.url, t.kind) : undefined
     return formatTargetLabel(t, ms)
   }
 
@@ -653,7 +653,7 @@
     const modeForSpawn =
       target.mode ||
       (s.factory?.enabled
-        ? target.kind === 'claude' || target.kind === 'agy' || target.kind === 'codex'
+        ? target.kind !== 'shell'
           ? 'bypass'
           : undefined
         : undefined)
@@ -727,15 +727,7 @@
       }
       await dev.api.setSessionFactory(s.id, fc)
       if (s.team) {
-        const permFor = (k: string) =>
-          k === 'codex'
-            ? modePerm === 'accept-edits'
-              ? 'auto'
-              : modePerm
-            : k === 'claude' || k === 'agy'
-              ? modePerm
-              : undefined
-        const nextMembers = s.team.members.map((m) => ({ ...m, mode: permFor(m.kind) ?? m.mode }))
+        const nextMembers = s.team.members.map((m) => ({ ...m, mode: modeForKind(m.kind, modePerm) ?? m.mode }))
         await dev.api.updateTeam(s.id, {
           ...s.team,
           claude_auto: modeAutoClaude ? true : s.team.claude_auto,
@@ -764,7 +756,7 @@
   // (without Turbo/bypass) so the user can upgrade them in 1 click without losing context.
   const interactiveInFactory = $derived(
     s?.factory?.enabled
-      ? agents.filter((a) => a.state !== 'ended' && !a.stopped && (a.kind === 'claude' || a.kind === 'agy' || a.kind === 'codex') && a.mode !== 'bypass')
+      ? agents.filter((a) => a.state !== 'ended' && !a.stopped && a.kind !== 'shell' && a.mode !== 'bypass')
       : [],
   )
 
@@ -778,11 +770,9 @@
     if (!dev || !s?.team || modeBusy) return
     modeBusy = true
     try {
-      const permFor = (k: string) =>
-        k === 'codex' ? (next === 'accept-edits' ? 'auto' : next) : k === 'claude' || k === 'agy' ? next : undefined
       await dev.api.updateTeam(s.id, {
         ...s.team,
-        members: s.team.members.map((m) => ({ ...m, mode: permFor(m.kind) ?? m.mode })),
+        members: s.team.members.map((m) => ({ ...m, mode: modeForKind(m.kind, next) ?? m.mode })),
       })
       await app.refreshDev(dev)
       app.notify(`Factory permissions set to ${next === 'bypass' ? 'Turbo (Full Auto)' : next}`, 'happy')
@@ -1758,7 +1748,17 @@
               </select>
             </label>
           {/if}
-          {#if current.kind === 'agy'}
+          {#if current.kind === 'opencode'}
+            <label class="acp-row">
+              <span class="small muted">Effort (if the model has it)</span>
+              <select class="field" bind:value={acpCfgEffort}>
+                <option value="">Current</option>
+                {#each efforts.opencode as e (e)}
+                  <option value={e}>{e}</option>
+                {/each}
+              </select>
+            </label>
+          {:else if current.kind === 'agy'}
             <label class="acp-row">
               <span class="small muted">Effort</span>
               <select class="field" bind:value={acpCfgEffort}>
@@ -1773,11 +1773,17 @@
           <label class="acp-row">
             <span class="small muted">Permissions</span>
             <select class="field" bind:value={acpCfgMode}>
-              <option value="default">Default</option>
-              <option value="accept-edits">Accept edits</option>
-              <option value="auto">Auto</option>
-              <option value="plan">Plan</option>
-              <option value="bypass">Turbo (Full Auto)</option>
+              {#if current.kind === 'opencode'}
+                {#each opencodeModes as m (m.id)}
+                  <option value={m.id || 'default'}>{m.name}</option>
+                {/each}
+              {:else}
+                <option value="default">Default</option>
+                <option value="accept-edits">Accept edits</option>
+                <option value="auto">Auto</option>
+                <option value="plan">Plan</option>
+                <option value="bypass">Turbo (Full Auto)</option>
+              {/if}
             </select>
           </label>
           <div class="acp-actions">

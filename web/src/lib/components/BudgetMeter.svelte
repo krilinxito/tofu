@@ -3,18 +3,23 @@
   import type { Agent, BudgetPatch, QuotaWindow } from '../types'
   import {
     chipLabel,
+    amount,
     compactPct,
     level,
     nextStop,
     parsePct,
+    parseTokens,
+    parseUsd,
     poolName,
     reportsQuota,
     resetsIn,
     saveBudget,
+    short,
     splitWindow,
     subOver,
     tightest,
     tokenCount,
+    usd,
   } from '../usage'
   import { kindLabel, since } from '../sessions'
   import Icon from './Icon.svelte'
@@ -104,6 +109,15 @@
   }
 
   type BudgetKey = 'warn_pct' | 'stop_pct' | 'week_warn_pct' | 'week_stop_pct' | 'sub_warn_pct' | 'account_stop_pct' | 'session_stop_pct' | 'account_week_stop_pct'
+  // Limits in tokens and dollars, for providers without quota (ADR 0051).
+  function total(key: 'stop_tokens' | 'stop_usd', e: Event) {
+    const el = e.currentTarget as HTMLInputElement
+    const v = key === 'stop_tokens' ? parseTokens(el.value) : parseUsd(el.value)
+    const current = b?.[key] ?? 0
+    if (v === null) el.value = current ? String(current) : ''
+    else if (v !== current) save({ [key]: v })
+  }
+
   function field(key: BudgetKey, e: Event) {
     const el = e.currentTarget as HTMLInputElement
     const v = el.value.trim() ? parsePct(el.value) : 0
@@ -120,7 +134,7 @@
   <button
     bind:this={btnEl}
     class="chip {lv}"
-    title={known ? "What is left of your subscription, and when this agent stops" : "This provider does not report its quota"}
+    title={known ? "What is left of your subscription, and when this agent stops" : "What this agent used, and when it stops"}
     aria-expanded={open}
     onclick={() => (open = !open)}
   >
@@ -154,10 +168,32 @@
       {/snippet}
 
       {#if !known}
-        <p class="muted hint">
-          {kindLabel[agent.kind] ?? agent.kind} doesn't report its quota, so Tofu can't show what is left or stop it at a limit. This agent used
-          {tokenCount(agent.usage?.tokens)} tokens.
-        </p>
+        <section class="sec">
+          <div class="row"><span>Tokens used</span><strong>{tokenCount(agent.usage?.tokens)}</strong></div>
+          {#if agent.kind === 'opencode'}
+            <div class="row"><span>Cost it reports</span><strong>{usd(agent.cost_usd ?? 0)}</strong></div>
+          {/if}
+          <div class="sec-head"><span>Stop this agent when</span></div>
+          {#if next}
+            <p class="next small" class:over={next.used >= next.at}>
+              {next.used >= next.at ? 'Stopped' : 'Next stop'}: {next.of}, {amount(next.key, next.used)} of {amount(next.key, next.at)}.
+            </p>
+          {/if}
+          <label class="limit">
+            <span>it used this many tokens</span>
+            <span class="in"><input class="wide" placeholder="off" title="For example 200k or 1.5M" value={b?.stop_tokens ? short(b.stop_tokens) : ''} onchange={(e) => total('stop_tokens', e)} /></span>
+          </label>
+          {#if agent.kind === 'opencode'}
+            <label class="limit">
+              <span>it cost this much</span>
+              <span class="in">$ <input class="wide" inputmode="decimal" placeholder="off" value={b?.stop_usd || ''} onchange={(e) => total('stop_usd', e)} /></span>
+            </label>
+          {/if}
+          <p class="muted small hint">
+            Empty = off. {kindLabel[agent.kind] ?? agent.kind} doesn't say how much of a plan is left, and tells its use at the end of each turn: a limit
+            stops it then, not in the middle.
+          </p>
+        </section>
       {:else}
         <section class="sec">
           {#if five && parts}
@@ -463,6 +499,9 @@
     font: inherit;
     font-variant-numeric: tabular-nums;
     text-align: right;
+  }
+  .limit input.wide {
+    width: 84px;
   }
   details {
     margin-top: 9px;

@@ -22,11 +22,15 @@ var (
 	efforts    = map[string][]string{
 		"claude": {"low", "medium", "high", "xhigh", "max"},
 		"agy":    {"none", "low", "medium", "high", "xhigh", "max"},
+		// Each OpenCode model takes some of them (ADR 0051).
+		"opencode": {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
 	}
 	modesByKind = map[string][]string{
 		"agy":    {"default", "accept-edits", "auto", "plan", "bypass"},
 		"claude": {"default", "accept-edits", "auto", "plan", "bypass"},
 		"codex":  {"default", "auto", "bypass"},
+		// OpenCode asks by its own configuration; Tofu only answers for it in bypass.
+		"opencode": {"default", "plan", "bypass"},
 	}
 	claudeModeFlag = map[string]string{
 		"accept-edits": "acceptEdits",
@@ -59,9 +63,6 @@ func isCodingAgent(kind string) bool {
 func checkSpec(kind, model, effort, mode string) error {
 	if kind == "shell" && model+effort+mode != "" {
 		return fmt.Errorf("%w: a shell has no model", errs.BadRequest)
-	}
-	if kind == "opencode" && effort+mode != "" {
-		return fmt.Errorf("%w: opencode does not take effort or permission mode flags", errs.BadRequest)
 	}
 	if model != "" && (!modelName.MatchString(model) || strings.Contains(model, "..")) {
 		return fmt.Errorf("%w: %q is not a model name", errs.BadRequest, model)
@@ -110,7 +111,10 @@ func specEffort(kind, model, effort string) string {
 // flags are the command-line flags for a model, effort and permission mode,
 // quoted for the shell the command runs in. An effort the model fixes isn't sent.
 func flags(kind, model, effort, mode string) string {
-	if kind == "opencode" {
+	if kind == "opencode" { // in a terminal it takes no model or effort
+		if mode == "bypass" {
+			return " --auto"
+		}
 		return ""
 	}
 	effort = specEffort(kind, model, effort)

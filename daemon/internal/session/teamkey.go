@@ -6,6 +6,8 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"errors"
+	"log/slog"
 
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
@@ -16,6 +18,33 @@ func newTeamKey() string {
 	b := make([]byte, 32)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
+}
+
+// agentKey is the key an ACP agent's MCP server gets. OpenCode keeps one MCP
+// server per name and folder: a second agent with another key would replace
+// the first one's in the middle of a call. So its agents share a key and each
+// call says which conversation it comes from (ADR 0051).
+func (r *Registry) agentKey(kind string) string {
+	if kind == "opencode" {
+		return r.sharedKey
+	}
+	return newTeamKey()
+}
+
+// SharedCaller is the agent id behind a conversation, for agents that share
+// an MCP server; "" when there is none.
+func (r *Registry) SharedCaller(ctx context.Context, conversation string) string {
+	if conversation == "" {
+		return ""
+	}
+	a, err := r.d.Store.LiveAgentByConversation(ctx, "opencode", conversation)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			slog.Warn("shared mcp caller", "err", err)
+		}
+		return ""
+	}
+	return a.ID
 }
 
 func hashKey(key string) string {

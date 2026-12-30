@@ -19,6 +19,10 @@ import (
 // (ADR 0024).
 const HeaderKey = "X-Tofu-Key"
 
+// HeaderConversation says which conversation calls, from an MCP server that
+// several agents share (OpenCode, ADR 0051).
+const HeaderConversation = "X-Tofu-Conversation"
+
 // Model is one model an agent can be started with.
 type Model struct {
 	ID   string `json:"id"`
@@ -29,13 +33,18 @@ type Model struct {
 	Effort string `json:"effort,omitempty"`
 }
 
-func caller(r *http.Request) (string, string) {
-	return r.Header.Get(HeaderAgent), r.Header.Get(HeaderKey)
+// caller is who an internal call says it is; the registry checks the key.
+func (s *Server) caller(r *http.Request) (string, string) {
+	id, key := r.Header.Get(HeaderAgent), r.Header.Get(HeaderKey)
+	if id == "" {
+		id = s.Registry.SharedCaller(r.Context(), r.Header.Get(HeaderConversation))
+	}
+	return id, key
 }
 
 // teamList is `tofu team list`.
 func (s *Server) teamList(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	v, err := s.Registry.Team(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -55,7 +64,7 @@ func (s *Server) teamAsk(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	id, key := caller(r)
+	id, key := s.caller(r)
 	h, err := s.Registry.AskWithOpts(r.Context(), id, key, session.AskOpts{
 		To: body.To, Text: body.Text, Fresh: body.Fresh, Worktree: body.Worktree,
 	})
@@ -72,7 +81,7 @@ func (s *Server) teamWait(w http.ResponseWriter, r *http.Request) {
 	if v, err := strconv.Atoi(r.URL.Query().Get("timeout")); err == nil && v > 0 {
 		timeout = time.Duration(v) * time.Second
 	}
-	id, key := caller(r)
+	id, key := s.caller(r)
 	q := r.URL.Query()
 	if raw := strings.TrimSpace(q.Get("ids")); raw != "" {
 		ids := strings.Split(raw, ",")
@@ -99,7 +108,7 @@ func (s *Server) teamClear(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	id, key := caller(r)
+	id, key := s.caller(r)
 	if err := s.Registry.ClearMember(r.Context(), id, key, body.Agent); err != nil {
 		writeFail(w, err)
 		return
@@ -113,7 +122,7 @@ func (s *Server) teamCancel(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	id, key := caller(r)
+	id, key := s.caller(r)
 	h, err := s.Registry.CancelHandoff(r.Context(), id, key, body.ID)
 	if err != nil {
 		writeFail(w, err)
@@ -124,7 +133,7 @@ func (s *Server) teamCancel(w http.ResponseWriter, r *http.Request) {
 
 // teamDiff is `tofu team diff <handoff|agent|worktree> [path]`.
 func (s *Server) teamDiff(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	q := r.URL.Query()
 	res, err := s.Registry.TeamDiff(r.Context(), id, key, q.Get("target"), q.Get("path"))
 	if err != nil {
@@ -144,7 +153,7 @@ func (s *Server) teamMerge(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	id, key := caller(r)
+	id, key := s.caller(r)
 	res, err := s.Registry.TeamMergeWithOpts(r.Context(), id, key, body.Target, body.Remove, body.SkipChecks)
 	if err != nil {
 		writeFail(w, err)
@@ -159,7 +168,7 @@ func (s *Server) teamAddNote(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	id, key := caller(r)
+	id, key := s.caller(r)
 	n, err := s.Registry.AddTeamNote(r.Context(), id, key, body.Text)
 	if err != nil {
 		writeFail(w, err)
@@ -170,7 +179,7 @@ func (s *Server) teamAddNote(w http.ResponseWriter, r *http.Request) {
 
 // teamDeleteNote is `tofu team note rm <id>`.
 func (s *Server) teamDeleteNote(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	if err := s.Registry.DeleteTeamNote(r.Context(), id, key, r.PathValue("id")); err != nil {
 		writeFail(w, err)
 		return
@@ -207,7 +216,7 @@ func (s *Server) teamStop(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	id, key := caller(r)
+	id, key := s.caller(r)
 	if err := s.Registry.StopMember(r.Context(), id, key, body.Agent); err != nil {
 		writeFail(w, err)
 		return
@@ -267,7 +276,7 @@ func (s *Server) teamStart(w http.ResponseWriter, r *http.Request) {
 	if body.Timeout > 0 {
 		timeout = time.Duration(body.Timeout) * time.Second
 	}
-	id, key := caller(r)
+	id, key := s.caller(r)
 	res, err := s.Registry.StartTeam(r.Context(), id, key, body.Blueprint, body.Reason, timeout)
 	if err != nil {
 		writeFail(w, err)
@@ -278,7 +287,7 @@ func (s *Server) teamStart(w http.ResponseWriter, r *http.Request) {
 
 // teamDisband is `tofu team disband` (ADR 0029).
 func (s *Server) teamDisband(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	if err := s.Registry.DisbandTeam(r.Context(), id, key); err != nil {
 		writeFail(w, err)
 		return
@@ -453,7 +462,7 @@ func (s *Server) installedCodingKinds() []string {
 // internalWorkspace answers GET /internal/workspace for both Solo and Orchestra
 // sessions so agents know the exact local CLIs, models, skills, and roles.
 func (s *Server) internalWorkspace(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -543,7 +552,7 @@ func (s *Server) teamCompose(w http.ResponseWriter, r *http.Request) {
 	if body.Timeout > 0 {
 		timeout = time.Duration(body.Timeout) * time.Second
 	}
-	id, key := caller(r)
+	id, key := s.caller(r)
 	res, err := s.Registry.ComposeTeam(r.Context(), id, key, session.ComposeTeamOpts{
 		Name:           body.Name,
 		Reason:         body.Reason,

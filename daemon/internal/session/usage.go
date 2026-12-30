@@ -435,6 +435,12 @@ func (r *Registry) budgetOf(ctx context.Context, a store.Agent) store.Budget {
 	if a.AccountStopPct != nil {
 		b.AccountStopPct, b.Custom = *a.AccountStopPct, true
 	}
+	if a.StopTokens != nil {
+		b.StopTokens = *a.StopTokens
+	}
+	if a.StopUSD != nil {
+		b.StopUSD = *a.StopUSD
+	}
 	return b
 }
 
@@ -522,7 +528,35 @@ func (r *Registry) overStop(ctx context.Context, a store.Agent, b store.Budget, 
 			return fmt.Sprintf("session 5h limit %g%% reached", b.SessionStopPct)
 		}
 	}
+	return r.overOwnTotals(ctx, a, b)
+}
+
+// overOwnTotals is overStop for the limits in tokens and dollars.
+func (r *Registry) overOwnTotals(ctx context.Context, a store.Agent, b store.Budget) string {
+	if b.StopUSD > 0 && a.CostUSD >= b.StopUSD {
+		return fmt.Sprintf("cost limit $%g reached", b.StopUSD)
+	}
+	if b.StopTokens > 0 {
+		rows, err := r.d.Store.AgentUsage(ctx, a.ID)
+		if err != nil {
+			return ""
+		}
+		var n int64
+		for _, u := range rows {
+			n += u.Tokens.Input + u.Tokens.Output + u.Tokens.CacheRead + u.Tokens.CacheWrite
+		}
+		if n >= b.StopTokens {
+			return fmt.Sprintf("limit of %d tokens reached", b.StopTokens)
+		}
+	}
 	return ""
+}
+
+func checkOwnTotals(tokens *int64, usd *float64) error {
+	if tokens != nil && *tokens < 0 || usd != nil && !(*usd >= 0 && *usd <= 1e6) {
+		return fmt.Errorf("%w: a limit in tokens or dollars can't be negative or that big", errs.BadRequest)
+	}
+	return nil
 }
 
 func (r *Registry) sharesOf(ctx context.Context, id string) (share5h, shareWeek float64, err error) {
@@ -728,10 +762,13 @@ type BudgetPatch struct {
 	WeekStopPct *float64 `json:"week_stop_pct"`
 	// AccountStopPct: stop once the whole account used this much of 5 hours.
 	AccountStopPct *float64 `json:"account_stop_pct"`
-	Default        bool     `json:"default"` // go back to the default budget first
-	Model          *string  `json:"model,omitempty"`
-	Effort         *string  `json:"effort,omitempty"`
-	Mode           *string  `json:"mode,omitempty"`
+	// StopTokens and StopUSD: stop at a total of its own (ADR 0051).
+	StopTokens *int64   `json:"stop_tokens"`
+	StopUSD    *float64 `json:"stop_usd"`
+	Default    bool     `json:"default"` // go back to the default budget first
+	Model      *string  `json:"model,omitempty"`
+	Effort     *string  `json:"effort,omitempty"`
+	Mode       *string  `json:"mode,omitempty"`
 }
 
 // LimitsPatch changes a session's limits; nil fields stay.
@@ -808,6 +845,9 @@ func (r *Registry) SetBudget(ctx context.Context, sessionRef, agentRef string, p
 			return store.Agent{}, fmt.Errorf("%w: a budget is a percentage from 0 to 1000", errs.BadRequest)
 		}
 	}
+	if err := checkOwnTotals(p.StopTokens, p.StopUSD); err != nil {
+		return store.Agent{}, err
+	}
 	if p.Task != nil && len(*p.Task) > maxTask {
 		return store.Agent{}, fmt.Errorf("%w: the task is too long", errs.BadRequest)
 	}
@@ -820,7 +860,13 @@ func (r *Registry) SetBudget(ctx context.Context, sessionRef, agentRef string, p
 	old := a
 	if p.Default {
 		a.WarnPct, a.StopPct, a.SubWarnPct, a.WeekWarnPct, a.WeekStopPct = nil, nil, nil, nil, nil
-		a.AccountStopPct = nil
+		a.AccountStopPct, a.StopTokens, a.StopUSD = nil, nil, nil
+	}
+	if p.StopTokens != nil {
+		a.StopTokens = p.StopTokens
+	}
+	if p.StopUSD != nil {
+		a.StopUSD = p.StopUSD
 	}
 	if p.Task != nil {
 		a.Task = *p.Task
@@ -982,7 +1028,7 @@ func (r *Registry) fill(ctx context.Context, a store.Agent) (store.Agent, error)
 }
 
 // Usual context windows, when the agent hasn't reported its own.
-var usualWindow = map[string]int64{"claude": 200_000, "agy": 1_048_576}
+var usualWindow = map[string]int64{"claude": 200_000, "agy": 1_048_576, "opencode": 200_000}
 
 // contextOf is how full the context window was at an owner's last call
 // (nil before its first). Subagents may run on another model than their

@@ -19,3 +19,5 @@ workspace `.agents/hooks.json`. Check the result for personal data before commit
   `~/.claude.json` after `claude mcp add-json --scope user`), `agy/mcp_config.json` (after `agy mcp add`), `claude/plugin-list.json`
   (`claude plugin list --json`) and `claude/marketplace-list.json` (`claude plugin marketplace list --json`). Made in a temporary home
   folder with example values; the plugin lists are rewritten with example names.
+- `acp/opencode_turn.jsonl`: OpenCode 2.3.0 over `opencode acp` with a free model, 2026-12-30 (ADR 0051): its options, a file written, a shell
+  command, a script that lists tools, and what the turn used and cost.

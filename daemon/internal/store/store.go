@@ -272,6 +272,11 @@ INSERT INTO quota_read SELECT pool, bucket, MAX(ts) FROM account_quota
   WHERE NOT (used_pct = 0 AND COALESCE(resets_at, 0) = 0) GROUP BY pool, bucket;
 `, `
 ALTER TABLE sessions ADD COLUMN limits TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE agents ADD COLUMN stop_tokens INTEGER;
+ALTER TABLE agents ADD COLUMN stop_usd REAL;
+ALTER TABLE agents ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
+ALTER TABLE agents ADD COLUMN cost_conv REAL NOT NULL DEFAULT 0;
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

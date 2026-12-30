@@ -15,7 +15,7 @@
   import { pairError, parseLink } from '../pairing'
   import { kindLabel } from '../sessions'
   import { choiceOf, groupModels, idFor } from '../efforts'
-  import { efforts, modelsOf, modesFor } from '../models.svelte'
+  import { efforts, modeForKind, modelsOf, modesFor } from '../models.svelte'
   import { remember } from '../tabs'
   import { ORCHESTRATOR, brief, fromTemplate, roleSlug, templates, withBriefs } from '../team'
   import {
@@ -590,12 +590,6 @@
       const sq = mentionSq ?? squadMembers()
       const factory = buildFactoryConfig()
       let session
-      const modeForKind = (k: string, chosen: string): string | undefined => {
-        if (!chosen) return undefined
-        if (k === 'codex') return chosen === 'accept-edits' ? 'auto' : chosen
-        if (k === 'claude' || k === 'agy') return chosen
-        return undefined
-      }
       if (sq) {
         const inherited = factory ? factoryMode : mode
         const teamMembers = sq.members.map((mem) => ({
@@ -630,7 +624,7 @@
             ? makeWorktreeSlug(prompt || 'factory')
             : undefined
         const effectiveMode =
-          effKind === 'claude' || effKind === 'agy' || effKind === 'codex'
+          effKind !== 'shell'
             ? soloHit?.mode || modeForKind(effKind, factory ? factoryMode : mode) || undefined
             : undefined
         const taskText = effKind === 'shell' ? undefined : factoryDirective(composedPrompt, factory) || undefined
@@ -638,7 +632,7 @@
           project: projectID,
           agent: effKind,
           model: effKind === 'shell' ? undefined : effModel || undefined,
-          effort: effKind === 'shell' || effKind === 'opencode' ? undefined : effEffort || undefined,
+          effort: effKind === 'shell' ? undefined : effEffort || undefined,
           mode: effectiveMode,
           worktree: wt,
           factory,
@@ -990,7 +984,7 @@
                   <span class="muted">Neon ≤</span>
                   <input class="cap-in mono" type="number" min="0" max="100" bind:value={agyCap} />%
                 </label>
-                {#if preset === 'solo' && kind && kind !== 'shell' && kind !== 'opencode' && levels.length}
+                {#if preset === 'solo' && kind && kind !== 'shell' && levels.length}
                   <select class="ctl" title="Effort" value={at.fixed ?? effort} onchange={pickEffort}>
                     {#if !at.fixed}<option value="">Effort</option>{/if}
                     {#each levels as lv (lv)}
@@ -1003,7 +997,7 @@
             {:else}
               <div class="opt-row">
                 {#if preset === 'solo'}
-                  {#if kind && kind !== 'shell' && kind !== 'opencode'}
+                  {#if kind && kind !== 'shell'}
                     {#if levels.length}
                       <select class="ctl" title="Effort" value={at.fixed ?? effort} onchange={pickEffort}>
                         {#if !at.fixed}<option value="">Effort</option>{/if}

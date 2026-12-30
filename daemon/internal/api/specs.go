@@ -79,7 +79,7 @@ func (s *Server) deleteSpec(w http.ResponseWriter, r *http.Request) {
 // --- Internal Agent API (/internal/specs) ---
 
 func (s *Server) internalSpecsList(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -94,7 +94,7 @@ func (s *Server) internalSpecsList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) internalSpecGet(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -109,7 +109,7 @@ func (s *Server) internalSpecGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) internalSpecPut(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)

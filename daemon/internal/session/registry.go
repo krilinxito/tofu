@@ -140,6 +140,7 @@ type Registry struct {
 
 	// Hybrid ACP runtime state (ADR 0037).
 	acpDriverMu    sync.Mutex
+	sharedKey      string                 // OpenCode agents' key (agentKey)
 	acpDrivers     map[string]acp.Driver  // kind -> shared multiplexed driver
 	acpSessions    map[string]*acpSession // agentID -> live ACP session; guarded by mu
 	acpClosing     atomic.Bool            // the daemon is stopping: its ACP agents go on after the restart
@@ -185,7 +186,7 @@ func New(d Deps) *Registry {
 		teamReqs: map[string]*teamReqEntry{}, failoverNotified: map[string]bool{},
 		relayLineage: map[string]*relayChain{}, relayedFrom: map[string]bool{}, autoTrusted: map[string]bool{}, born: map[string]time.Time{},
 		lastUserAt: map[string]int64{},
-		acpDrivers: map[string]acp.Driver{}, acpSessions: map[string]*acpSession{}, preFactoryMode: map[string]string{},
+		sharedKey: newTeamKey(), acpDrivers: map[string]acp.Driver{}, acpSessions: map[string]*acpSession{}, preFactoryMode: map[string]string{},
 		hnotify: make(chan struct{}),
 	}
 }

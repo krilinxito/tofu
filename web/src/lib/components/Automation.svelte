@@ -821,12 +821,12 @@
               <option value={k}>{kindLabel[k] ?? k}</option>
             {/each}
           </select>
-          {#if cronModal.kind === 'claude' || cronModal.kind === 'agy' || cronModal.kind === 'codex'}
+          {#if cronModal.kind === 'claude' || cronModal.kind === 'agy' || cronModal.kind === 'codex' || cronModal.kind === 'opencode'}
             <select class="field" aria-label="Permissions" bind:value={cronModal.agentMode}>
               <option value="">Default permissions</option>
               <option value="bypass">Turbo (Full Auto)</option>
-              <option value="auto">Auto</option>
-              {#if cronModal.kind !== 'codex'}<option value="accept-edits">Accept edits</option>{/if}
+              {#if cronModal.kind !== 'opencode'}<option value="auto">Auto</option>{/if}
+              {#if cronModal.kind !== 'codex' && cronModal.kind !== 'opencode'}<option value="accept-edits">Accept edits</option>{/if}
             </select>
           {/if}
         {:else if blueprints.length || cronModal.existingTeam}

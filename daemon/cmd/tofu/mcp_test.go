@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/board"
 	"github.com/krilinxito/tofu/daemon/internal/session"
@@ -24,7 +25,7 @@ func TestServeMCPProtocol(t *testing.T) {
 	}, "\n") + "\n"
 
 	var out bytes.Buffer
-	err := serveMCP(strings.NewReader(in), &out, func(name string, raw json.RawMessage) (string, bool) {
+	err := serveMCP(strings.NewReader(in), &out, func(name string, raw json.RawMessage, _ string) (string, bool) {
 		if name == "mem_search" {
 			return "[m-1] (design) Jump physics", false
 		}
@@ -54,6 +55,30 @@ func TestServeMCPProtocol(t *testing.T) {
 	}
 	if !strings.Contains(lines[3], `-32601`) {
 		t.Fatalf("unknown method: %s", lines[3])
+	}
+}
+
+// Two conversations on one server: a call that waits doesn't hold the other's.
+func TestServeMCPShared(t *testing.T) {
+	line := func(id, name, conv string) string {
+		return `{"jsonrpc":"2.0","id":` + id + `,"method":"tools/call","params":{"name":"` + name + `","arguments":{},"_meta":{"ai.opencode/sessionID":"` + conv + `"}}}` + "\n"
+	}
+	released := make(chan struct{})
+	var out bytes.Buffer
+	err := serveMCP(strings.NewReader(line("1", "wait", "ses_a")+line("2", "free", "ses_b")), &out, func(name string, _ json.RawMessage, conv string) (string, bool) {
+		if name == "free" {
+			close(released)
+			return "from " + conv, false
+		}
+		select {
+		case <-released:
+			return "from " + conv, false
+		case <-time.After(5 * time.Second):
+			return "held", true
+		}
+	})
+	if err != nil || strings.Contains(out.String(), "held") || !strings.Contains(out.String(), "from ses_a") || !strings.Contains(out.String(), "from ses_b") {
+		t.Fatalf("%v\n%s", err, out.String())
 	}
 }
 

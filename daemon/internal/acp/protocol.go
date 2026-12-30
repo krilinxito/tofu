@@ -262,6 +262,12 @@ type ToolContentItem struct {
 	NewText string `json:"newText,omitempty"`
 }
 
+// Cost is what a conversation cost up to now, in a usage_update.
+type Cost struct {
+	Amount   float64 `json:"amount"`
+	Currency string  `json:"currency"`
+}
+
 // SessionUpdate is the payload inside a `session/update` notification.
 type SessionUpdate struct {
 	SessionUpdate     string             `json:"sessionUpdate"`
@@ -281,6 +287,7 @@ type SessionUpdate struct {
 	CurrentModeID     string             `json:"currentModeId,omitempty"`
 	Used              int64              `json:"used,omitempty"`
 	Size              int64              `json:"size,omitempty"`
+	Cost              *Cost              `json:"cost,omitempty"`
 	Meta              map[string]any     `json:"_meta,omitempty"`
 }
 

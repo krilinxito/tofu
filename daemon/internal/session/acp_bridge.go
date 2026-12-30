@@ -55,6 +55,7 @@ type acpSession struct {
 	commands     []store.AgentCommand
 	ctxUsed      int64
 	ctxSize      int64
+	cost         *float64 // USD, of the whole conversation; nil until reported
 	turnCancel   context.CancelFunc
 	turnActive   bool
 	queued       []string
@@ -248,6 +249,9 @@ func (r *Registry) acpMCPServers(a store.Agent, projID, teamKey string) []acp.MC
 		{Name: "TOFU_PROJECT", Value: projID},
 		{Name: "TOFU_API", Value: r.d.APIURL},
 	}
+	if a.Kind == "opencode" { // the same for all of them, or they'd replace each other's (agentKey)
+		env = []acp.EnvVar{{Name: "TOFU_DEVICE", Value: r.d.Device}, {Name: "TOFU_API", Value: r.d.APIURL}}
+	}
 	if teamKey != "" {
 		env = append(env, acp.EnvVar{Name: "TOFU_TEAM_KEY", Value: teamKey})
 	}
@@ -267,7 +271,7 @@ func (r *Registry) startACPLocked(ctx context.Context, a store.Agent, proj store
 	if err != nil {
 		return a, err
 	}
-	key := newTeamKey()
+	key := r.agentKey(a.Kind)
 	a.TeamKey = hashKey(key)
 	mcpServers := r.acpMCPServers(a, proj.ID, key)
 
@@ -289,7 +293,10 @@ func (r *Registry) startACPLocked(ctx context.Context, a store.Agent, proj store
 	}
 
 	// Apply initial model, thought_level, and mode in ~20-60 ms.
-	applyACPConfig(callCtx, drv, res.SessionID, a.Kind, o.Model, o.Effort, o.Mode)
+	opts := applyACPConfig(callCtx, drv, res.SessionID, a.Kind, o.Model, o.Effort, o.Mode)
+	if len(opts) == 0 {
+		opts = res.ConfigOptions
+	}
 
 	pool := acpPoolFor(a.Kind, o.Model)
 	tPath := filepath.Join(r.acpTranscriptDir(), a.ID+".jsonl")
@@ -313,7 +320,7 @@ func (r *Registry) startACPLocked(ctx context.Context, a store.Agent, proj store
 	}
 	r.acpSessions[a.ID] = s
 	drv.BindSession(res.SessionID, s)
-	r.updateACPRunningFromOptions(a.ID, res.ConfigOptions)
+	r.updateACPRunningFromOptions(a.ID, opts)
 	if o.Mode != "" {
 		a.Mode = o.Mode
 		r.agentModes.Store(a.ID, o.Mode)
@@ -352,7 +359,7 @@ func (r *Registry) resumeACPLocked(ctx context.Context, a store.Agent, proj stor
 	if err != nil {
 		return a, err
 	}
-	key := newTeamKey()
+	key := r.agentKey(a.Kind)
 	a.TeamKey = hashKey(key)
 	mcpServers := r.acpMCPServers(a, proj.ID, key)
 
@@ -366,7 +373,10 @@ func (r *Registry) resumeACPLocked(ctx context.Context, a store.Agent, proj stor
 	if err != nil {
 		return a, fmt.Errorf("acp session/resume %s: %w", a.Kind, err)
 	}
-	applyACPConfig(callCtx, drv, res.SessionID, a.Kind, a.Model, a.Effort, mode)
+	opts := applyACPConfig(callCtx, drv, res.SessionID, a.Kind, a.Model, a.Effort, mode)
+	if len(opts) == 0 {
+		opts = res.ConfigOptions
+	}
 
 	tPath := a.Transcript
 	if tPath == "" {
@@ -390,7 +400,7 @@ func (r *Registry) resumeACPLocked(ctx context.Context, a store.Agent, proj stor
 	}
 	r.acpSessions[a.ID] = s
 	drv.BindSession(res.SessionID, s)
-	r.updateACPRunningFromOptions(a.ID, res.ConfigOptions)
+	r.updateACPRunningFromOptions(a.ID, opts)
 	if mode != "" {
 		a.Mode = mode
 		r.agentModes.Store(a.ID, mode)
@@ -450,6 +460,7 @@ func (r *Registry) freshACPLocked(ctx context.Context, a store.Agent) (store.Age
 	s.mu.Lock()
 	s.acpID = res.SessionID
 	s.ctxUsed = 0
+	s.cost, a.CostConv = nil, 0
 	s.queued = nil
 	s.mu.Unlock()
 	drv.BindSession(res.SessionID, s)
@@ -600,6 +611,7 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 			cur, gerr := r.d.Store.GetAgent(bg, a.ID)
 			stoppedOrEnded := gerr != nil || cur.EndedAt != 0 || cur.Stopped
 			if gerr == nil && cur.EndedAt == 0 {
+				r.saveCost(bg, s, &cur)
 				_ = r.scanAgent(bg, cur, r.d.Now())
 				if updated, uerr := r.d.Store.GetAgent(bg, a.ID); uerr == nil {
 					cur = updated
@@ -662,6 +674,25 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 		}
 	}()
 	return nil
+}
+
+// saveCost adds what the turn cost to its agent. The agent reports its whole
+// conversation's cost, so only the rise counts. Called with r.mu held.
+func (r *Registry) saveCost(ctx context.Context, s *acpSession, a *store.Agent) {
+	s.mu.Lock()
+	cost := s.cost
+	s.mu.Unlock()
+	if cost == nil || *cost == a.CostConv {
+		return
+	}
+	rise := *cost - a.CostConv
+	if rise < 0 { // it started counting again
+		rise = *cost
+	}
+	a.CostUSD, a.CostConv = a.CostUSD+rise, *cost
+	if err := r.d.Store.UpdateAgent(ctx, *a); err != nil {
+		slog.Warn("saving an agent's cost", "agent", a.ID, "err", err)
+	}
 }
 
 // cancelACP interrupts the active turn and any open permission dialog on an
@@ -789,7 +820,11 @@ func (r *Registry) setACPConfigLocked(ctx context.Context, a *store.Agent, model
 
 	callCtx, cancel := context.WithTimeout(ctx, acpCallTimeout)
 	defer cancel()
-	opts := applyACPConfig(callCtx, drv, acpID, a.Kind, nextModel, nextEffort, nextMode)
+	sendMode := nextMode
+	if a.Kind == "opencode" && mode != nil && nextMode == "" {
+		sendMode = "default" // out of plan mode
+	}
+	opts := applyACPConfig(callCtx, drv, acpID, a.Kind, nextModel, nextEffort, sendMode)
 
 	a.Model = nextModel
 	a.Effort = specEffort(a.Kind, nextModel, nextEffort)
@@ -832,6 +867,9 @@ func (s *acpSession) OnUpdate(u acp.SessionUpdate) {
 		}
 		if u.Size > 0 {
 			s.ctxSize = u.Size
+		}
+		if u.Cost != nil && u.Cost.Currency == "USD" {
+			s.cost = &u.Cost.Amount
 		}
 		s.mu.Unlock()
 		if u.Size > 0 {
@@ -993,7 +1031,7 @@ func applyACPConfig(ctx context.Context, drv acp.Driver, sid, kind, model, effor
 		}
 	}
 	if effort != "" && effort != "none" {
-		if opts, err := drv.SetConfigOption(ctx, sid, "thought_level", effort); err == nil && len(opts) > 0 {
+		if opts, err := drv.SetConfigOption(ctx, sid, effortOption(kind), effort); err == nil && len(opts) > 0 {
 			last = opts
 		}
 	}
@@ -1002,11 +1040,22 @@ func applyACPConfig(ctx context.Context, drv acp.Driver, sid, kind, model, effor
 		if mode == "bypass" {
 			acpMode = "auto" // Tofu auto-approves remaining permissions in OnPermission (< 1 ms)
 		}
+		if kind == "opencode" && mode != "plan" {
+			acpMode = "build" // its only other mode
+		}
 		if opts, err := drv.SetConfigOption(ctx, sid, "mode", acpMode); err == nil && len(opts) > 0 {
 			last = opts
 		}
 	}
 	return last
+}
+
+// effortOption is the id of the option that sets the effort.
+func effortOption(kind string) string {
+	if kind == "opencode" {
+		return "effort"
+	}
+	return "thought_level"
 }
 
 // splitAgyModelEffort separates combined model IDs like "gemini-helium-medium"
@@ -1052,14 +1101,18 @@ func (r *Registry) updateACPRunningFromOptions(agentID string, opts []acp.Config
 				}
 				run.Model = clip(name, 60)
 			}
-		case "thought_level":
+		case "thought_level", "effort":
 			if o.CurrentValue != "" {
 				run.Effort = clip(o.CurrentValue, 20)
 			}
 		case "mode":
 			if o.CurrentValue != "" {
+				mode := o.CurrentValue
+				if mode == "build" {
+					mode = "" // OpenCode's usual one
+				}
 				if cur, ok := r.agentModes.Load(agentID); !ok || cur.(string) != "bypass" {
-					r.agentModes.Store(agentID, o.CurrentValue)
+					r.agentModes.Store(agentID, mode)
 				}
 			}
 		}

@@ -28,15 +28,17 @@ const (
 )
 
 var (
-	modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,79}$`)
+	modelName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,119}$`)
 	efforts   = map[string][]string{
-		"claude": {"low", "medium", "high", "xhigh", "max"},
-		"agy":    {"none", "low", "medium", "high", "xhigh", "max"},
+		"claude":   {"low", "medium", "high", "xhigh", "max"},
+		"agy":      {"none", "low", "medium", "high", "xhigh", "max"},
+		"opencode": {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
 	}
 	modesByKind = map[string][]string{
-		"agy":    {"default", "accept-edits", "auto", "plan", "bypass"},
-		"claude": {"default", "accept-edits", "auto", "plan", "bypass"},
-		"codex":  {"default", "auto", "bypass"},
+		"agy":      {"default", "accept-edits", "auto", "plan", "bypass"},
+		"claude":   {"default", "accept-edits", "auto", "plan", "bypass"},
+		"codex":    {"default", "auto", "bypass"},
+		"opencode": {"default", "plan", "bypass"},
 	}
 )
 
@@ -166,9 +168,6 @@ func validateAgentOrTeam(kind, model, effort, mode *string, team *store.Team) er
 	case "claude", "agy", "opencode", "codex":
 	default:
 		return fmt.Errorf("%w: agent kind must be one of claude, agy, opencode, codex (got %q)", errs.BadRequest, *kind)
-	}
-	if *kind == "opencode" && *model+*effort+*mode != "" {
-		return fmt.Errorf("%w: opencode selects its model inside the session", errs.BadRequest)
 	}
 	if *model != "" && !modelName.MatchString(*model) {
 		return fmt.Errorf("%w: %q is not a valid model name", errs.BadRequest, *model)

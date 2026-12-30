@@ -6,9 +6,12 @@ import {
   contextLevel,
   fill,
   level,
+  limitsOf,
   modelText,
   nextStop,
   parsePct,
+  parseTokens,
+  parseUsd,
   pct,
   raiseTarget,
   resetsIn,
@@ -96,7 +99,7 @@ describe('limits', () => {
     expect(chipLabel({ kind: 'claude', account })).toBe('28% left')
     expect(chipLabel({ kind: 'claude', account: { ...account, used_week: 95 } })).toBe('Week 5% left')
     expect(chipLabel({ kind: 'claude' })).toBe('Limits')
-    expect(chipLabel({ kind: 'codex' })).toBe('No quota data')
+    expect(chipLabel({ kind: 'codex' })).toBe('0 tokens')
   })
   it('says who used it', () => {
     const w = { Pool: 'claude', Window: '5h', Used: 72, Resets: 0, at: 0, tofu: 57 }
@@ -173,5 +176,28 @@ describe('turnTokensText', () => {
     expect(turnTokensText({ input: 0, output: 0, cache_read: 0, cache_write: 0 })).toBeNull()
     expect(turnTokensText({ input: 100, output: 1400, cache_read: 10_000, cache_write: 1900 })?.label).toBe('↑ 12k · ↓ 1k')
     expect(turnTokensText({ input: 0, output: 250, cache_read: 0, cache_write: 0 })?.label).toBe('↓ 250')
+  })
+})
+
+describe('limits in tokens and dollars', () => {
+  const tokens = { input: 90_000, output: 1000, cache_read: 9000, cache_write: 0 }
+  const oc = { kind: 'opencode', usage: { tokens, share_5h: 0, share_week: 0 }, budget: { ...budget, stop_tokens: 100_000, stop_usd: 2 }, cost_usd: 0.5 }
+
+  it('stops at the first one reached, and ignores percentages', () => {
+    expect(limitsOf(oc).map((l) => l.key)).toEqual(['stop_tokens', 'stop_usd'])
+    expect(nextStop(oc)?.key).toBe('stop_tokens')
+    expect(stopReason(oc)).toBe('this agent’s tokens reached 100k tokens')
+    expect(raiseTarget(oc)).toEqual({ patch: { stop_tokens: 150_000 }, label: 'Raise its limit to 150k tokens' })
+    expect(level(oc)).toBe('over')
+  })
+
+  it('says what was used instead of what is left', () => {
+    expect(chipLabel({ kind: 'opencode', usage: oc.usage })).toBe('100k tokens')
+    expect(chipLabel({ kind: 'opencode', usage: oc.usage, cost_usd: 0.5 })).toBe('$0.50')
+  })
+
+  it('reads typed amounts', () => {
+    expect(['200k', '1.5M', '1200', '', 'x', '-1'].map(parseTokens)).toEqual([200_000, 1_500_000, 1200, 0, null, null])
+    expect(['$1.50', '0,5', '', 'x', '-1'].map(parseUsd)).toEqual([1.5, 0.5, 0, null, null])
   })
 })

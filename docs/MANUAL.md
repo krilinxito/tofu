@@ -86,11 +86,11 @@ Press **New session** (`+` in the sidebar, or `+` next to any project):
    **Scratch** is always available for quick chats.
 3. **How it works:** **Solo** (faster for small linear tasks) or **Orchestra** (parallel or multi-model teamwork).
 4. **Solo options:** choose one or more agents (`claude`, `agy`, `opencode`, `codex`, `shell`), pick each agent's **Model**, **Effort**, and
-   (for agy) **Permissions** mode (`asks first`, `accept-edits`, `auto`, `plan`), and optionally write a first message and title.
+   **Permissions** mode (`asks first`, `accept-edits`, `auto`, `plan`; OpenCode has its own rules, `plan` and `turbo`), and optionally write a first message and title.
 
 ### Chat view vs. Terminal view
 
-- **Claude Code** and **Antigravity (`agy`)** open in the structured **Chat reader** by default, built directly from their conversation logs:
+- **Claude Code**, **Antigravity (`agy`)** and **OpenCode** open in the structured **Chat reader** by default, built directly from their conversation logs:
   - Tool calls (reads, edits, shell commands) fold cleanly into expandable rows with syntax-highlighted diffs and outputs.
   - **Goal & Steps** stay pinned in a dedicated side panel when the agent maintains a plan.
   - **Documents & Images:** paste (`Ctrl+V`), drag-and-drop, or use **+ → Attach files** in the message box to attach PDFs, Office docs (`.docx`, `.xlsx`,
@@ -112,7 +112,7 @@ Press **New session** (`+` in the sidebar, or `+` next to any project):
     buttons directly in the composer (also on your phone).
   - **Waiting vs. Working:** while an agent waits on a running shell command (like `pytest` or a build) or its team, Tofu shows a calm
     **Waiting: …** state instead of a working cat, and displays live **turn tokens** (`↑ … · ↓ …`) while tokens are actually being generated.
-- **OpenCode**, **Codex**, and **Shell** open directly in the full **Terminal view** (`xterm.js`), also equipped with image paste and a `/`
+- **Codex** and **Shell** open directly in the full **Terminal view** (`xterm.js`), also equipped with image paste and a `/`
   CLI command menu. You can switch between Chat and Terminal at any time for Claude and agy.
 
 ### Multiple agents & git worktrees in one session
@@ -328,7 +328,8 @@ pools (including external sessions outside Tofu so outside work never distorts T
   work this way. **Settings → Default agent limits** sets a weekly stop for every session; it is off until you set it.
 - The panel says which limit comes **next**, and a stopped agent says which one it reached, with a button to raise it. Empty = off. A new session
   takes its limits under **Advanced**.
-- **Codex and OpenCode** don't report their quota, so Tofu can't show it or stop them at a limit.
+- **OpenCode and Codex** don't say how much of a plan is left. Their limits are in **tokens** (`200k`, `1.5M`) and, for OpenCode, in **dollars** as it
+  reports them. They say what they used when a turn ends, so a limit stops them then, not in the middle.
 - **Stop budget:** when reached, Tofu sends Escape once and holds new messages until you raise the cap (you can still type directly in the
   terminal anytime — it's a guardrail, not a lock).
 
@@ -407,7 +408,7 @@ Run in any terminal on the host computer. Sessions and agents accept full IDs or
 | **Can't reach** / computer offline | Check the PC is on, Tofu/daemon is running, Tailscale is connected on both devices, and `tailscale serve --bg 47800` was run. |
 | **Token rejected: pair again** | The device was revoked or reset. Forget the computer in Settings and pair with a fresh code. |
 | **That code was used or has expired** | Codes are single-use and valid for 5 minutes — generate a new one. |
-| An agent only shows "Open terminal" (no chat) | Run `tofu integrate` on that host and start a fresh agent. (OpenCode, Codex, and Shell always use terminal view.) |
+| An agent only shows "Open terminal" (no chat) | Run `tofu integrate` on that host and start a fresh agent. (Codex and Shell always use terminal view.) |
 | `psmux` missing on Windows | Run `winget install marlocarlo.psmux` and restart Tofu. |
 | No phone notifications | Check **Settings → This phone → Notifications**, verify ntfy is installed & unrestricted (Xiaomi: section 14), and send a test. |
 | Something else | Run `tofu doctor` and check `%LOCALAPPDATA%\tofu\daemon.log`. |

@@ -13,7 +13,7 @@ import (
 // Internal Task Graph API for `tofu tasks` & `tofu mcp` (ADR 0031).
 
 func (s *Server) internalTasksList(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -46,7 +46,7 @@ func (s *Server) internalTasksList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) internalTasksAdd(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -84,7 +84,7 @@ func (s *Server) internalTasksAdd(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) internalTasksClaim(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -99,7 +99,7 @@ func (s *Server) internalTasksClaim(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) internalTasksDone(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -139,7 +139,7 @@ func (s *Server) internalTasksDone(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) internalTasksBlock(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)

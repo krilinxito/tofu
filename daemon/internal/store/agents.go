@@ -47,6 +47,14 @@ type Agent struct {
 	// AccountStopPct stops it once the whole account used this much of the
 	// 5-hour window, whoever used it; nil = its session's Factory cap.
 	AccountStopPct *float64 `json:"-"`
+	// StopTokens and StopUSD stop an agent whose provider reports no quota
+	// (ADR 0051); nil = no limit.
+	StopTokens *int64   `json:"-"`
+	StopUSD    *float64 `json:"-"`
+	// CostUSD is what it cost, as it reports; CostConv, the part of its
+	// current conversation.
+	CostUSD  float64 `json:"cost_usd,omitempty"`
+	CostConv float64 `json:"-"`
 	// Stopped: it reached its budget, and Tofu refuses to send it anything.
 	Stopped bool `json:"stopped,omitempty"`
 	// Alert is a budget warning the user hasn't seen: "warn" (the agent's)
@@ -109,7 +117,10 @@ type Budget struct {
 	// SessionStopPct and AccountWeekStopPct are its session's (SessionLimits).
 	SessionStopPct     float64 `json:"session_stop_pct"`
 	AccountWeekStopPct float64 `json:"account_week_stop_pct"`
-	Custom             bool    `json:"custom,omitempty"` // set for this agent, not the defaults
+	// StopTokens and StopUSD are its own totals, for providers without quota.
+	StopTokens int64   `json:"stop_tokens,omitempty"`
+	StopUSD    float64 `json:"stop_usd,omitempty"`
+	Custom     bool    `json:"custom,omitempty"` // set for this agent, not the defaults
 }
 
 // Account is how much of an agent's subscription windows is used, by anyone.
@@ -125,14 +136,15 @@ const agentCols = `id, session_id, kind, state, COALESCE(attention,0),
 COALESCE(mux_session,''), COALESCE(mux_window,''), COALESCE(mux_pane,''), COALESCE(cwd,''),
 COALESCE(agent_session_id,''), COALESCE(transcript_path,''), COALESCE(task,''), COALESCE(worktree,''), COALESCE(branch,''),
 warn_pct, stop_pct, sub_warn_pct, week_warn_pct, week_stop_pct, account_stop_pct, stopped, alert, COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0),
-model, effort, role, team_key, COALESCE(runtime,'pty'), COALESCE(mode,'')`
+model, effort, role, team_key, COALESCE(runtime,'pty'), COALESCE(mode,''), stop_tokens, stop_usd, cost_usd, cost_conv`
 
 func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 	var a Agent
 	err := sc.Scan(&a.ID, &a.SessionID, &a.Kind, &a.State, &a.Attention,
 		&a.MuxSession, &a.MuxWindow, &a.MuxPane, &a.Cwd, &a.Conversation, &a.Transcript,
 		&a.Task, &a.Worktree, &a.Branch, &a.WarnPct, &a.StopPct, &a.SubWarnPct, &a.WeekWarnPct, &a.WeekStopPct, &a.AccountStopPct, &a.Stopped, &a.Alert,
-		&a.CreatedAt, &a.UpdatedAt, &a.EndedAt, &a.Model, &a.Effort, &a.Role, &a.TeamKey, &a.Runtime, &a.Mode)
+		&a.CreatedAt, &a.UpdatedAt, &a.EndedAt, &a.Model, &a.Effort, &a.Role, &a.TeamKey, &a.Runtime, &a.Mode,
+		&a.StopTokens, &a.StopUSD, &a.CostUSD, &a.CostConv)
 	if a.Runtime == "" {
 		a.Runtime = "pty"
 	}
@@ -146,11 +158,11 @@ func (s *Store) InsertAgent(ctx context.Context, a Agent) error {
 	}
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO agents (id, session_id, kind, state, attention, mux_session, mux_window, mux_pane, cwd,
-  task, worktree, branch, warn_pct, stop_pct, sub_warn_pct, week_warn_pct, week_stop_pct, account_stop_pct, created_at, updated_at, ended_at, model, effort, role, runtime, mode)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?)`,
+  task, worktree, branch, warn_pct, stop_pct, sub_warn_pct, week_warn_pct, week_stop_pct, account_stop_pct, created_at, updated_at, ended_at, model, effort, role, runtime, mode, stop_tokens, stop_usd)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.SessionID, a.Kind, a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Cwd,
 		a.Task, a.Worktree, a.Branch, a.WarnPct, a.StopPct, a.SubWarnPct, a.WeekWarnPct, a.WeekStopPct, a.AccountStopPct, a.CreatedAt, a.UpdatedAt, a.EndedAt,
-		a.Model, a.Effort, a.Role, rt, a.Mode)
+		a.Model, a.Effort, a.Role, rt, a.Mode, a.StopTokens, a.StopUSD)
 	return err
 }
 
@@ -164,9 +176,11 @@ func (s *Store) UpdateAgent(ctx context.Context, a Agent) error {
 UPDATE agents SET state = ?, attention = ?, mux_session = ?, mux_window = ?, mux_pane = ?,
   agent_session_id = ?, transcript_path = ?, task = NULLIF(?, ''), warn_pct = ?, stop_pct = ?, sub_warn_pct = ?,
   week_warn_pct = ?, week_stop_pct = ?, account_stop_pct = ?,
-  stopped = ?, alert = ?, updated_at = ?, ended_at = NULLIF(?, 0), model = ?, effort = ?, role = ?, team_key = ?, runtime = ?, mode = ? WHERE id = ?`,
+  stopped = ?, alert = ?, updated_at = ?, ended_at = NULLIF(?, 0), model = ?, effort = ?, role = ?, team_key = ?, runtime = ?, mode = ?,
+  stop_tokens = ?, stop_usd = ?, cost_usd = ?, cost_conv = ? WHERE id = ?`,
 		a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Conversation, a.Transcript,
-		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.WeekWarnPct, a.WeekStopPct, a.AccountStopPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.Model, a.Effort, a.Role, a.TeamKey, rt, a.Mode, a.ID)
+		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.WeekWarnPct, a.WeekStopPct, a.AccountStopPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.Model, a.Effort, a.Role, a.TeamKey, rt, a.Mode,
+		a.StopTokens, a.StopUSD, a.CostUSD, a.CostConv, a.ID)
 	if err != nil {
 		return err
 	}
@@ -178,6 +192,17 @@ UPDATE agents SET state = ?, attention = ?, mux_session = ?, mux_window = ?, mux
 
 func (s *Store) GetAgent(ctx context.Context, id string) (Agent, error) {
 	a, err := scanAgent(s.db.QueryRowContext(ctx, `SELECT `+agentCols+` FROM agents WHERE id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return a, ErrNotFound
+	}
+	return a, err
+}
+
+// LiveAgentByConversation finds the running agent of a kind that has this
+// conversation.
+func (s *Store) LiveAgentByConversation(ctx context.Context, kind, conversation string) (Agent, error) {
+	a, err := scanAgent(s.db.QueryRowContext(ctx, `SELECT `+agentCols+` FROM agents
+		WHERE kind = ? AND agent_session_id = ? AND ended_at IS NULL ORDER BY created_at DESC LIMIT 1`, kind, conversation))
 	if errors.Is(err, sql.ErrNoRows) {
 		return a, ErrNotFound
 	}

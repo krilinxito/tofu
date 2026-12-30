@@ -350,11 +350,13 @@ func (r *Registry) executeRelayLocked(ctx context.Context, x store.Session, a st
 
 	// Don't carry over an outgoing provider's custom stop cap if switching providers
 	// (e.g. Claude 65% cap shouldn't clamp Agy 80% Factory cap); let Factory/default apply.
-	var warnPct, stopPct, weekWarnPct, weekStopPct, accountStopPct *float64
+	var warnPct, stopPct, weekWarnPct, weekStopPct, accountStopPct, stopUSD *float64
+	var stopTokens *int64
 	if strings.EqualFold(a.Kind, cand.Kind) {
 		warnPct, stopPct = a.WarnPct, a.StopPct
 		weekWarnPct, weekStopPct = a.WeekWarnPct, a.WeekStopPct
 		accountStopPct = a.AccountStopPct
+		stopTokens, stopUSD = a.StopTokens, a.StopUSD
 	} else {
 		warnPct = a.WarnPct
 		weekWarnPct = a.WeekWarnPct
@@ -380,6 +382,8 @@ func (r *Registry) executeRelayLocked(ctx context.Context, x store.Session, a st
 		WeekWarnPct:      weekWarnPct,
 		WeekStopPct:      weekStopPct,
 		AccountStopPct:   accountStopPct,
+		StopTokens:       stopTokens,
+		StopUSD:          stopUSD,
 	})
 	if err != nil {
 		return store.Agent{}, err

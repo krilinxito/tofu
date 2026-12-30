@@ -74,7 +74,7 @@ export const refreshHint = (pool: string): string =>
 export type Level = 'ok' | 'warn' | 'over'
 
 /** Where an agent stands against its own limits and its account's. */
-export function level(a: Pick<Agent, 'usage' | 'budget' | 'stopped' | 'account'>): Level {
+export function level(a: Limited & Pick<Agent, 'stopped'>): Level {
   const used5h = a.usage?.share_5h ?? 0
   const usedWk = a.usage?.share_week ?? 0
   const b = a.budget
@@ -114,9 +114,18 @@ export function tightest(a: Pick<Agent, 'account'>): { week: boolean; used: numb
   return used_week > used_5h ? { week: true, used: used_week } : { week: false, used: used_5h }
 }
 
-/** The limits button: what is left of the account, "28% left". */
-export function chipLabel(a: Pick<Agent, 'account' | 'kind'>): string {
-  if (!reportsQuota(a.kind)) return 'No quota data'
+/** Dollars, short: "$0", "$0.004", "$1.20". */
+export function usd(v: number): string {
+  if (!v) return '$0'
+  return v < 0.01 ? `$${Number(v.toPrecision(1))}` : `$${v.toFixed(2)}`
+}
+
+const allTokens = (t?: Tokens) => (t ? t.input + t.output + t.cache_read + t.cache_write : 0)
+
+/** The limits button: what is left of the account, "28% left"; for a
+ *  provider without quota, what the agent used. */
+export function chipLabel(a: Pick<Agent, 'account' | 'kind'> & Partial<Pick<Agent, 'usage' | 'cost_usd'>>): string {
+  if (!reportsQuota(a.kind)) return a.cost_usd ? usd(a.cost_usd) : `${short(allTokens(a.usage?.tokens))} tokens`
   const t = tightest(a)
   if (!t) return 'Limits'
   const left = `${Math.max(0, 100 - Math.round(t.used))}% left`
@@ -133,8 +142,8 @@ export function splitWindow(w: QuotaWindow, share: number, session = 0): { mine:
   return { mine, session: together - mine, others: tofu - together, rest: used - tofu, left: 100 - used }
 }
 
-type StopKey = 'stop_pct' | 'week_stop_pct' | 'session_stop_pct' | 'account_stop_pct' | 'account_week_stop_pct'
-type Limited = Pick<Agent, 'usage' | 'budget' | 'account'>
+type StopKey = 'stop_tokens' | 'stop_usd' | 'stop_pct' | 'week_stop_pct' | 'session_stop_pct' | 'account_stop_pct' | 'account_week_stop_pct'
+type Limited = Pick<Agent, 'usage' | 'budget' | 'account'> & { kind?: string; cost_usd?: number }
 
 /** A limit that is on: where it stops the agent and how much is used. */
 export interface Limit {
@@ -147,28 +156,43 @@ export interface Limit {
 /** The limits that can stop an agent. */
 export function limitsOf(a: Limited): Limit[] {
   const b = a.budget
-  const all: [StopKey, number | undefined, string][] = [
+  const own: [StopKey, number | undefined, string][] = [
+    ['stop_tokens', allTokens(a.usage?.tokens), 'this agent’s tokens'],
+    ['stop_usd', a.cost_usd ?? 0, 'this agent’s cost'],
+  ]
+  const pcts: [StopKey, number | undefined, string][] = [
     ['stop_pct', a.usage?.share_5h ?? 0, 'this agent’s share of 5 hours'],
     ['week_stop_pct', a.usage?.share_week ?? 0, 'this agent’s share of the week'],
     ['session_stop_pct', a.account?.session_5h, 'this session’s share of 5 hours'],
     ['account_stop_pct', a.account?.used_5h, 'the account’s 5 hours'],
     ['account_week_stop_pct', a.account?.used_week, 'the account’s week'],
   ]
+  const all = a.kind && !reportsQuota(a.kind) ? own : [...pcts, ...own]
   return all.flatMap(([key, used, of]) => (b?.[key] && used !== undefined ? [{ key, at: b[key]!, used, of }] : []))
 }
 
+/** An amount of a limit, in its unit: "20%", "200k tokens", "$1.50". */
+export function amount(key: StopKey, v: number): string {
+  return key === 'stop_tokens' ? `${short(v)} tokens` : key === 'stop_usd' ? usd(v) : compactPct(v)
+}
+
+// What is left before a limit, as points of a hundred.
+const left = (l: Limit) => (l.key === 'stop_tokens' || l.key === 'stop_usd' ? 100 - (100 * l.used) / l.at : l.at - l.used)
+
 /** The limit with the least left before it stops the agent. */
 export function nextStop(a: Limited): Limit | null {
-  return limitsOf(a).sort((x, y) => x.at - x.used - (y.at - y.used))[0] ?? null
+  return limitsOf(a).sort((x, y) => left(x) - left(y))[0] ?? null
 }
 
 /** Why an agent is stopped: "this session’s share of 5 hours reached 20%". */
 export function stopReason(a: Limited): string {
   const hit = limitsOf(a).filter((l) => l.used >= l.at)
-  return hit.map((l) => `${l.of} reached ${compactPct(l.at)}`).join(' and ')
+  return hit.map((l) => `${l.of} reached ${amount(l.key, l.at)}`).join(' and ')
 }
 
 const raiseLabel: Record<StopKey, [string, string]> = {
+  stop_tokens: ['Raise its limit to', ''],
+  stop_usd: ['Raise its limit to', ''],
   stop_pct: ['Raise its 5h limit to', ''],
   week_stop_pct: ['Raise its weekly limit to', ''],
   session_stop_pct: ['Raise the session limit to', ''],
@@ -178,16 +202,18 @@ const raiseLabel: Record<StopKey, [string, string]> = {
 
 /** A stopped agent's way on: raise each limit it reached. */
 export function raiseTarget(a: Limited): { patch: BudgetPatch; label: string } {
-  const up = (v: number) => Math.ceil(v + 10)
+  // Half as much again in tokens and dollars, ten points in percent.
+  const up = (key: StopKey, v: number) =>
+    key === 'stop_tokens' ? Math.ceil((v * 1.5) / 1000) * 1000 : key === 'stop_usd' ? Math.ceil(v * 150) / 100 : Math.ceil(v + 10)
   const hit = limitsOf(a).filter((l) => l.used >= l.at)
   if (!hit.length) hit.push({ key: 'stop_pct', at: 0, used: a.usage?.share_5h ?? 0, of: '' })
   const patch: BudgetPatch = {}
   for (const { key, used } of hit) {
     // Past 100 % of the account nothing can be used anyway: 0 takes the limit away.
-    patch[key] = raiseLabel[key][1] && up(used) >= 100 ? 0 : up(used)
+    patch[key] = raiseLabel[key][1] && up(key, used) >= 100 ? 0 : up(key, used)
   }
   const key = hit[0].key
-  const label = patch[key] ? `${raiseLabel[key][0]} ${patch[key]}%` : raiseLabel[key][1]
+  const label = patch[key] ? `${raiseLabel[key][0]} ${amount(key, patch[key]!)}` : raiseLabel[key][1]
   return { patch, label: hit.length > 1 ? 'Raise its limits' : label }
 }
 
@@ -257,4 +283,18 @@ export async function saveBudget(
 export function parsePct(s: string): number | null {
   const v = Number(s.replace('%', '').replace(',', '.').trim())
   return s.trim() !== '' && Number.isFinite(v) && v >= 0 && v <= 1000 ? v : null
+}
+
+/** Takes a typed number of tokens: "200000", "200k", "1.5M"; '' is 0, off. */
+export function parseTokens(s: string): number | null {
+  const m = /^(\d+(?:[.,]\d+)?)\s*([km]?)$/i.exec(s.trim())
+  if (!s.trim()) return 0
+  if (!m) return null
+  return Math.round(Number(m[1].replace(',', '.')) * ({ k: 1e3, m: 1e6 }[m[2].toLowerCase()] ?? 1))
+}
+
+/** Takes typed dollars: "2", "$1.50", "0,5"; '' is 0, off. */
+export function parseUsd(s: string): number | null {
+  const v = Number(s.replace('$', '').replace(',', '.').trim())
+  return Number.isFinite(v) && v >= 0 && v <= 1e6 ? v : null
 }

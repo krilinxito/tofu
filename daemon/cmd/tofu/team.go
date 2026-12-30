@@ -499,6 +499,7 @@ func parseMergeArgs(args []string) (target string, remove bool, skipChecks bool,
 
 type teamClient struct {
 	base, id, key string
+	conversation  string // instead of id, from an MCP server agents share
 	timeout       time.Duration
 }
 
@@ -515,6 +516,9 @@ func (t teamClient) do(method, path string, body, out any) error {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(api.HeaderAgent, t.id)
 	req.Header.Set(api.HeaderKey, t.key)
+	if t.conversation != "" {
+		req.Header.Set(api.HeaderConversation, t.conversation)
+	}
 	c := http.Client{Timeout: max(t.timeout, 15*time.Second), Transport: &http.Transport{Proxy: nil}}
 	res, err := c.Do(req)
 	if err != nil {

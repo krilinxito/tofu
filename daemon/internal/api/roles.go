@@ -77,7 +77,7 @@ func (s *Server) deleteRole(w http.ResponseWriter, r *http.Request) {
 // --- Internal Agent API (/internal/roles) for `tofu mcp` (ADR 0036) ---
 
 func (s *Server) internalRolesList(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -92,7 +92,7 @@ func (s *Server) internalRolesList(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) internalRoleGet(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -107,7 +107,7 @@ func (s *Server) internalRoleGet(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) internalRolePut(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)
@@ -133,7 +133,7 @@ func (s *Server) internalRolePut(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) internalRoleDelete(w http.ResponseWriter, r *http.Request) {
-	id, key := caller(r)
+	id, key := s.caller(r)
 	ci, err := s.Registry.VerifyCaller(r.Context(), id, key)
 	if err != nil {
 		writeFail(w, err)

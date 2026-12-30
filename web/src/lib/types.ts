@@ -86,6 +86,8 @@ export interface Budget {
   account_stop_pct?: number // of the whole account's 5 hours, not the agent's share
   session_stop_pct?: number // what its session's agents may use of 5 hours together (ADR 0048)
   account_week_stop_pct?: number // of the whole account's week
+  stop_tokens?: number // the agent's own totals, for providers without quota (ADR 0051)
+  stop_usd?: number
   custom?: boolean // the agent's own, not the defaults
 }
 
@@ -97,6 +99,8 @@ export interface BudgetPatch {
   week_warn_pct?: number
   week_stop_pct?: number
   account_stop_pct?: number
+  stop_tokens?: number
+  stop_usd?: number
   default?: boolean
   // The session's, sent to it (LimitsPatch).
   session_stop_pct?: number
@@ -200,6 +204,7 @@ export interface Agent {
   stopped?: boolean // reached its budget: Tofu sends it nothing until it is raised
   alert?: 'warn' | 'sub' | string // a budget warning the user hasn't seen
   usage: Use
+  cost_usd?: number // what it cost, as OpenCode reports it
   budget: Budget
   account?: Account // unknown until the agent's provider reports it
   context?: Context

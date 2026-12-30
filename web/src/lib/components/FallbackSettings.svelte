@@ -38,7 +38,7 @@
     const out: Record<string, Model[]> = {}
     if (!dev) return out
     for (const k of allKinds) {
-      if (k === 'claude' || k === 'agy') out[k] = modelsOf(dev.api, dev.url, k)
+      if (k === 'claude' || k === 'agy' || k === 'opencode') out[k] = modelsOf(dev.api, dev.url, k)
     }
     return out
   })

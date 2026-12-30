@@ -23,10 +23,11 @@ type TranscriptWriter struct {
 	f       *os.File
 	now     func() time.Time
 	seq     int
-	seenTC  map[string]bool // tool calls already emitted as ItemTool
-	doneTC  map[string]bool // tool calls already emitted as ItemResult
-	bufKind string          // "" | agent.ItemText | agent.ItemThinking
-	bufMsg  string          // messageId of current buffered chunk
+	waitTC  map[string]SessionUpdate // calls announced before what they do is known
+	seenTC  map[string]bool          // tool calls already emitted as ItemTool
+	doneTC  map[string]bool          // tool calls already emitted as ItemResult
+	bufKind string                   // "" | agent.ItemText | agent.ItemThinking
+	bufMsg  string                   // messageId of current buffered chunk
 	bufText strings.Builder
 }
 
@@ -45,6 +46,7 @@ func NewTranscriptWriter(path, cwd, pool string) (*TranscriptWriter, error) {
 		pool:   pool,
 		f:      f,
 		now:    time.Now,
+		waitTC: map[string]SessionUpdate{},
 		seenTC: map[string]bool{},
 		doneTC: map[string]bool{},
 	}, nil
@@ -126,9 +128,24 @@ func (w *TranscriptWriter) HandleUpdate(u SessionUpdate) {
 
 	case "tool_call":
 		w.flushLocked()
+		// OpenCode names a tool first and says what it is for in an update.
+		if u.Status == "pending" && u.ToolCallID != "" && u.Name != "" && u.Title == u.Name {
+			w.waitTC[u.ToolCallID] = u
+			return
+		}
 		w.emitToolCallLocked(u, at)
 
 	case "tool_call_update":
+		if first, ok := w.waitTC[u.ToolCallID]; ok {
+			delete(w.waitTC, u.ToolCallID)
+			if len(u.RawInput) > 0 {
+				first.RawInput = u.RawInput
+			}
+			if u.Title != "" {
+				first.Title = u.Title
+			}
+			w.emitToolCallLocked(first, at)
+		}
 		if u.ToolCallID != "" && !w.seenTC[u.ToolCallID] && u.Name != "" {
 			w.flushLocked()
 			w.emitToolCallLocked(u, at)
@@ -177,6 +194,7 @@ func (w *TranscriptWriter) EndTurn(usage *TurnUsage, stopReason string) {
 	defer w.mu.Unlock()
 	w.flushLocked()
 	at := w.now().UnixMilli()
+	clear(w.waitTC) // announced, never run
 	if stopReason == "cancelled" || stopReason == "canceled" {
 		it := agent.Item{Kind: agent.ItemNote, Text: "Interrupted", At: at}
 		_ = w.appendLocked(agent.ACPRecord{TofuACP: 1, At: at, Item: &it})

@@ -512,6 +512,8 @@ CREATE TABLE agents (
   transcript_path TEXT, cwd TEXT, worktree TEXT, branch TEXT,
   task TEXT,                          -- typed in once the agent is ready (§18)
   warn_pct REAL, stop_pct REAL, sub_warn_pct REAL, -- its own budget; NULL = the default
+  stop_tokens INTEGER, stop_usd REAL, -- limits for agents without a quota (§18, ADR 0051)
+  cost_usd REAL NOT NULL DEFAULT 0, cost_conv REAL NOT NULL DEFAULT 0, -- reported cost: in all · of this conversation
   stopped INTEGER NOT NULL DEFAULT 0, -- reached its budget
   alert TEXT NOT NULL DEFAULT '',     -- warn | sub: past a warning, until the user looks
   model TEXT NOT NULL DEFAULT '', effort TEXT NOT NULL DEFAULT '', -- asked for at start; '' = the agent's default
@@ -613,9 +615,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST /sessions/{s}/end` | kill all its agents; session becomes history, or is deleted if nothing happened in it (§10.0) |
 | `POST /sessions/{s}/seen` | the user has it on screen: clears `attention` |
 | `DELETE /sessions/{s}` | delete an ended session from history (409 if live) |
-| `POST /sessions/{s}/agents` | `{kind, model?, effort?, mode?, task?, worktree?, warn_pct?, stop_pct?, sub_warn_pct?}` → add an agent (reopens an ended session). `worktree` = a name: the agent starts in `.tofu/worktrees/<name>` on branch `tofu/<name>` |
+| `POST /sessions/{s}/agents` | `{kind, model?, effort?, mode?, task?, worktree?, warn_pct?, stop_pct?, sub_warn_pct?, stop_tokens?, stop_usd?}` → add an agent (reopens an ended session). `worktree` = a name: the agent starts in `.tofu/worktrees/<name>` on branch `tofu/<name>` |
 | `GET /sessions/{s}/agents/{a}` · `DELETE …/agents/{a}` | detail (with its budget, usage and subagents, like in the session) · kill that agent's multiplexer session |
-| `PATCH /sessions/{s}/agents/{a}` | `{task?, warn_pct?, stop_pct?, sub_warn_pct?, default?}`: its budget, live. Raised past what it used, a stopped agent may go on |
+| `PATCH /sessions/{s}/agents/{a}` | `{task?, warn_pct?, stop_pct?, sub_warn_pct?, stop_tokens?, stop_usd?, default?}`: its budget, live. Raised past what it used, a stopped agent may go on |
 | `POST …/agents/{a}/input` | `{text, submit: true}` → typed, line breaks included, then Enter. 409 while a dialog is open or the agent reached its budget |
 | `POST …/agents/{a}/keys` | `{keys: ["Escape"]}` (allow-listed key names; only `Escape` and `C-c` once it reached its budget) |
 | `GET …/agents/{a}/transcript?sub=&conversation=&before=&after=&limit=&wait=` | `{items, start, end, conversation, reset, progress}` (§9.6): the latest page, the one before `before`, or what came after `after`. `wait` (s, max 25) holds the request until there is something new. `sub` = a subagent |
@@ -939,7 +941,7 @@ The user is on subscriptions, so the unit is the account's own: **the 5-hour win
   to the local daemon without `X-Tofu-Agent`. The daemon records only the account window percentages and reads only token counts from their
   transcripts (still restricted to the agents' own transcript folders, S12) so their work takes its share of any rise instead of charging Tofu's
   agents; nothing else about those sessions is stored. The agent's limits panel shows what is left of the account's 5-hour window and week, and who
-  used it: this agent, Tofu's others, and the rest. Codex and OpenCode report no quota, and the panel says so.
+  used it: this agent, Tofu's others, and the rest. Codex and OpenCode report no quota: the panel shows their tokens, and OpenCode's cost, instead.
 - **Context window** (ADR 0023): how full it was at the last call, the tokens that call read (input + cache read + cache write) against the
   window size the statusline reports (`context_window.context_window_size`, both agents). Shown per agent and per subagent. Before a
   report, and for subagents (which may run on another model), the size is the agent's usual one (Claude 200k, agy 1M) or the agent's
@@ -954,6 +956,8 @@ The user is on subscriptions, so the unit is the account's own: **the 5-hour win
   - **Session limit** (`session_stop_pct`, ADR 0048): stops a session's agents of a subscription once their shares of the 5 hours, ended agents
     included, add up to it. **Weekly cap** (`account_week_stop_pct`): stops agents once the account used that much of its week, whoever used it;
     per session, with a device default (0 = off). Both are in `sessions.limits`.
+  - **Limits in tokens and dollars** (`stop_tokens`, `stop_usd`, ADR 0051): for agents that report no quota, per agent, 0 or empty = off. Checked when
+    a turn ends, which is when those agents say what they used, so a turn can go past them. Dollars are the ones OpenCode reports.
   - **Subagents only warn:** stopping one would need a decision hook (§20, AGENTS.md rule 2).
 - **Parallel work:** "Add agent" takes a task (typed in once the agent is ready), an optional worktree and a budget, so a job can be split into
   agents that can each be stopped. A worktree is `.tofu/worktrees/<name>` on branch `tofu/<name>` (`[a-z0-9-]`, ≤ 40), listed in
@@ -1184,6 +1188,10 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **Unreleased:** "Connect OpenCode" really connects it (ADR 0036): Tofu is added to its global config, not to the folder the daemon runs in, and its
+  list of servers is read right, so the notice goes away.
+  OpenCode is managed like Antigravity (ADR 0051): its model, effort and mode are chosen at the start and live, in teams and schedules too; limits in
+  tokens and dollars; its tools show their file or command; and several OpenCode agents in one folder each use Tofu's tools as themselves.
 - **v0.37.0:** Factory finishes without anyone there (ADR 0047): agents find `tofu`, Tofu's own MCP tools don't ask in Factory, a task can't
   be marked done before its work is in the checkout and, in a Factory worktree, committed; Claude no longer leaves at the trust dialog, and
   agents that start while panes are being listed are no longer taken for ended.

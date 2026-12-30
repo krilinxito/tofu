@@ -3,6 +3,8 @@ package agent
 import (
 	"encoding/json"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -180,6 +182,9 @@ func FormatACPTool(name, acpKind, title string, rawInput map[string]any, o LineO
 		}
 		return t
 	}
+	if t := openCodeTool(name, in, o); t != nil {
+		return t
+	}
 	// Map standard ACP tool kind values (read, edit, delete, move, search, execute, think, fetch, other).
 	k := "other"
 	switch strings.ToLower(acpKind) {
@@ -202,6 +207,42 @@ func FormatACPTool(name, acpKind, title string, rawInput map[string]any, o LineO
 	}
 	if title != "" {
 		t.Title = firstLine(o.rel(title))
+	}
+	return t
+}
+
+var tofuCall = regexp.MustCompile(`tools\.tofu\.([a-z_]+)`)
+
+// openCodeTool shows OpenCode's own tools like the other agents'; nil for
+// any other tool, or one without the input it is known by.
+func openCodeTool(name string, in fields, o LineOpts) *Tool {
+	path := o.rel(in.str("path"))
+	t := &Tool{Name: name, Title: path}
+	switch {
+	case name == "shell" && in.str("command") != "":
+		t.Kind, t.Title, t.Detail = "run", firstLine(in.str("command")), detail(in.str("command"))
+	case name == "read" && path != "":
+		t.Kind = "read"
+	case name == "write" && path != "":
+		t.Kind, t.Edits = "write", []Edit{{New: detail(in.str("content"))}}
+	case name == "edit" && path != "":
+		t.Kind, t.Edits = "edit", []Edit{{detail(in.str("oldString")), detail(in.str("newString"))}}
+	case (name == "grep" || name == "glob") && in.str("pattern") != "":
+		t.Kind, t.Title = "search", firstLine(in.str("pattern"))
+	case name == "execute" && in.str("code") != "":
+		// A script that calls connected tools: name Tofu's.
+		t.Kind, t.Title, t.Detail = "other", firstLine(in.str("code")), detail(in.str("code"))
+		var own []string
+		for _, m := range tofuCall.FindAllStringSubmatch(in.str("code"), -1) {
+			if !slices.Contains(own, m[1]) {
+				own = append(own, m[1])
+			}
+		}
+		if len(own) > 0 {
+			t.Title = "tofu: " + strings.Join(own, ", ")
+		}
+	default:
+		return nil
 	}
 	return t
 }

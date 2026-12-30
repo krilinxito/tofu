@@ -6,6 +6,7 @@ import type { Model } from './types'
 export const efforts: Record<string, string[]> = {
   claude: ['low', 'medium', 'high', 'xhigh', 'max'],
   agy: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+  opencode: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], // each model takes some of them
 }
 
 /** Permission modes supported by agy and claude (ADR 0031, ADR 0036). */
@@ -25,9 +26,23 @@ export const codexModes: { id: string; name: string }[] = [
   { id: 'bypass', name: 'Turbo (Full Auto)' },
 ]
 
+export const opencodeModes: { id: string; name: string }[] = [
+  { id: '', name: "OpenCode's own rules" },
+  { id: 'plan', name: 'Plans only' },
+  { id: 'bypass', name: 'Turbo (Full Auto)' },
+]
+
+/** A permission mode picked for a whole session, as one kind of agent takes it. */
+export function modeForKind(kind: string, chosen: string | undefined): string | undefined {
+  if (!chosen) return undefined
+  if (kind === 'codex' && chosen === 'accept-edits') return 'auto'
+  return modesFor(kind).some((m) => m.id === chosen) ? chosen : undefined
+}
+
 export function modesFor(kind: string): { id: string; name: string }[] {
   if (kind === 'claude' || kind === 'agy') return modes
   if (kind === 'codex') return codexModes
+  if (kind === 'opencode') return opencodeModes
   return []
 }
 
