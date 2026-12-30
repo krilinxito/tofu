@@ -168,6 +168,7 @@ func (r *Registry) startLocked(ctx context.Context, a store.Agent, proj store.Pr
 		a.State, a.EndedAt = StateError, r.d.Now().Unix()
 	} else {
 		a.MuxPane = pane.PaneID
+		r.born[a.ID] = time.Now()
 	}
 	if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
 		return a, err

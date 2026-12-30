@@ -36,7 +36,7 @@ When the `tofu` MCP server is available in your tool list, **always prefer its n
 - Environment & Composition: `workspace_info`, `team_compose`
 - Memory: `mem_search`, `mem_get`, `mem_save`
 - Specs & Checks: `spec_read`, `project_check`
-- Tasks: `task_ready`, `task_claim`, `task_done`
+- Tasks: `task_ready`, `task_claim`, `task_done`, `task_block`
 - Team, Orchestra & Roles: `team_status`, `team_ask`, `team_wait`, `team_note`, `team_msg`, `team_role`
 
 Fall back to the Bash CLI commands below only if `tofu` MCP tools are not present or for commands without an MCP wrapper (`tofu team diff`, `tofu team merge`, `tofu team clear`, `tofu team disband`, `tofu spec write`).
@@ -84,7 +84,8 @@ Coordinate parallel work over `.tofu/cards/` with dependency locking, determinis
 - `tofu tasks ready [--role <r>]` — list `todo` tasks whose dependencies are all `done`.
 - `tofu tasks add "<title>" [--role <r>] [--depends id1,id2] [--verify "<cmd>"] [--body "<spec>"]` — add a task card.
 - `tofu tasks claim <id>` — atomically lock a ready task (`todo` → `doing`).
-- `tofu tasks done <id> [--note "..."]` — runs Tofu's mechanical diff gate (enforces your role's `owns` paths, blocks merge-conflict markers `<<<<<<<`/`>>>>>>>`, and warns on added debug statements, new `TODO`/`FIXME`, or oversized diffs) AND runs the card/factory `verify_cmd` locally. Marks `done` only when both pass.
+- `tofu tasks done <id> [--note "..."]` — runs Tofu's mechanical diff gate (enforces your role's `owns` paths, blocks merge-conflict markers `<<<<<<<`/`>>>>>>>`, and warns on added debug statements, new `TODO`/`FIXME`, or oversized diffs) AND runs the card/factory `verify_cmd` locally. Marks `done` only when both pass. The work must be in the checkout you run it from: merge a worker's branch first, and in Factory commit your own worktree. If a task needed no file changes, add `--no-changes` (MCP `no_changes`).
+- Never edit the files in `.tofu/cards/` to change a task's status: that skips the gates. If your shell says `tofu tasks` doesn't work there, use the MCP tools.
 - `tofu tasks block <id> "<reason>"` — mark blocked after hitting max attempts so workers move on instead of looping.
 - **Factory Provider Failover:** If a sibling provider hits its 5h Sleep Safe cap (`[Tofu Failover]` / Mailbox notice), active roles on other providers keep claiming independent `tofu tasks ready` items and save decisions to `tofu mem`, leaving paused-role reviews for the user's Morning Report.
 
@@ -142,4 +143,4 @@ If the user explicitly asks to activate one of their saved team blueprints:
 - **Do not** kill `psmux`/`tmux` sessions or run `tofu stop` / `tofu end` unless the user explicitly asks you to.
 - Respect role ownership (`owns`) and git worktrees in team sessions; commit your worktree changes cleanly before finishing a worktree handoff.
 
-<!-- tofu-bundled-skill: v7 -->
+<!-- tofu-bundled-skill: v8 -->

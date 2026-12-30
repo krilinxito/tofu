@@ -75,8 +75,9 @@ func Ready(root, role string) ([]Card, error) {
 	return out, nil
 }
 
-// Claim atomically locks a ready todo card for an agent/role, transitioning it to doing.
-func Claim(root, id, owner, sessionID, branch string) (Card, error) {
+// Claim atomically locks a ready todo card for an agent/role, transitioning it
+// to doing. base is the commit its checkout is on (Head), "" outside git.
+func Claim(root, id, owner, sessionID, branch, base string) (Card, error) {
 	taskMu.Lock()
 	defer taskMu.Unlock()
 
@@ -112,7 +113,7 @@ func Claim(root, id, owner, sessionID, branch string) (Card, error) {
 		if branch != "" {
 			c.Branch = branch
 		}
-		c.BlockedReason = ""
+		c.BlockedReason, c.Base = "", base
 	})
 }
 
@@ -140,6 +141,16 @@ func Complete(ctx context.Context, root, cwd, id, fallbackVerifyCmd string, fall
 }
 
 func CompleteWithScope(ctx context.Context, root, cwd, id, fallbackVerifyCmd string, fallbackMaxAttempts int, owns, note string) (VerifyResult, error) {
+	return CompleteTask(ctx, root, cwd, id, fallbackVerifyCmd, fallbackMaxAttempts, owns, note, DoneOpts{})
+}
+
+// DoneOpts are the rules about the work itself, beyond the gates (ADR 0047).
+type DoneOpts struct {
+	NoChanges  bool // the agent says the task needed no file changes
+	MustCommit bool // work in a tofu/* worktree must be committed first
+}
+
+func CompleteTask(ctx context.Context, root, cwd, id, fallbackVerifyCmd string, fallbackMaxAttempts int, owns, note string, o DoneOpts) (VerifyResult, error) {
 	c, err := Get(root, id)
 	if err != nil {
 		return VerifyResult{}, err
@@ -158,6 +169,15 @@ func CompleteWithScope(ctx context.Context, root, cwd, id, fallbackVerifyCmd str
 	workDir := cwd
 	if workDir == "" {
 		workDir = root
+	}
+
+	// 0. The work must be here: a passing test run says nothing about code that
+	// is still on a worker's branch. These refusals are not failed attempts.
+	if err := checkWork(ctx, workDir, c, o); err != nil {
+		return VerifyResult{}, err
+	}
+	if o.NoChanges {
+		note = strings.TrimSpace(note + "\n(Marked as needing no file changes.)")
 	}
 
 	// 1. Mechanical Scope & Anti-Slop Diff Gate (Lauren Tan "Code over Prose").

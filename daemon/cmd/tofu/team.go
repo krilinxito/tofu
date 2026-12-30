@@ -62,7 +62,7 @@ func runTeam(args []string) error {
 		return nil
 	}
 	if base == "" || id == "" || key == "" {
-		return errors.New("tofu team works only inside a live coding agent started by Tofu")
+		return errOutsideAgent("tofu team", "team_status, team_ask, team_wait, team_msg")
 	}
 	t := teamClient{base: base, id: id, key: key}
 	switch {

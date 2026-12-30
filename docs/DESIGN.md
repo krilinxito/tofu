@@ -572,6 +572,7 @@ milestone: v0.2
 session: 01JF...        # optional link
 device: pc              # optional
 branch: tofu/pdf-viewer # optional
+base: 3f2a...           # commit of the claimer's checkout (ADR 0047)
 created: 2026-12-13
 ---
 Free-form notes, acceptance criteria, links.
@@ -1176,6 +1177,9 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **Unreleased:** Factory finishes without anyone there (ADR 0047): agents find `tofu`, Tofu's own MCP tools don't ask in Factory, a task can't
+  be marked done before its work is in the checkout and, in a Factory worktree, committed; Claude no longer leaves at the trust dialog, and
+  agents that start while panes are being listed are no longer taken for ended.
 - **v0.36.0:** Usage reads Antigravity's quota when it is opened and has a Refresh button; a window renewed since its last reading says there is no
   recent data instead of 0 % (§18, ADR 0046).
 - **v0.35.1:** The installer updates the daemon also while an agent uses `tofu mcp` (ADR 0015): the file in use is set aside, not overwritten.

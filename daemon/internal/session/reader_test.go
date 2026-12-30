@@ -17,10 +17,11 @@ import (
 )
 
 func fastKeys(t *testing.T) {
-	old := []time.Duration{enterDelay, screenPoll, screenWait, answerDelay, transcriptPoll}
+	old := []time.Duration{enterDelay, screenPoll, screenWait, answerDelay, transcriptPoll, trustSteady}
 	enterDelay, screenPoll, screenWait, answerDelay, transcriptPoll = 0, time.Millisecond, 60*time.Millisecond, time.Millisecond, time.Millisecond
+	trustSteady = 20 * time.Millisecond
 	t.Cleanup(func() {
-		enterDelay, screenPoll, screenWait, answerDelay, transcriptPoll = old[0], old[1], old[2], old[3], old[4]
+		enterDelay, screenPoll, screenWait, answerDelay, transcriptPoll, trustSteady = old[0], old[1], old[2], old[3], old[4], old[5]
 	})
 }
 

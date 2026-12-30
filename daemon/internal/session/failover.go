@@ -94,7 +94,7 @@ func (r *Registry) onProviderPausedLocked(ctx context.Context, a store.Agent, re
 	}
 	for _, sib := range idleSiblings {
 		prompt := fmt.Sprintf(
-			"[Tofu Failover] %s (%s) hit its 5h cap%s and is paused safely. Keep working on independent tasks that do not need %s: check `tofu tasks ready`, verify your changes, save decisions via `tofu mem add`, and leave %s-dependent reviews for the Morning Report.",
+			"[Tofu Failover] %s (%s) hit its 5h cap%s and is paused safely. Keep working on independent tasks that do not need %s: look for the next ready task (`task_ready`, or `tofu tasks ready`), verify your changes, save key decisions, and leave %s-dependent reviews for the Morning Report.",
 			role, a.Kind, resetSuffix, role, role,
 		)
 		go r.dispatchFailoverPrompt(x.ID, sib.ID, prompt)

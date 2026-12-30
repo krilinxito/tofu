@@ -344,6 +344,8 @@ pools (including external sessions outside Tofu so outside work never distorts T
 - **Factory Mode (Overnight):** toggle **Factory (Night)** in Home's quick composer to run Solo or Squad sessions in isolated git worktrees
   with a local **Verification Gate** (`verify_cmd`), **Quiet Night** notifications (suppresses intermediate alerts and sends 1 summary when
   done or capped), **Sleep Safe** caps on each provider's whole 5-hour account quota (`Claude ≤ 65%`, `Neon ≤ 80%`, also counting use outside Tofu), and a **Morning Report** banner in the session.
+  In Factory, Tofu's own tools (tasks, memory, team) don't ask for permission. A task can only be marked done where its work is: a team's
+  branch must be merged first, and work in a worktree must be committed.
 - **Keep awake:** prevents the host computer from sleeping while agents work or wait on you, releasing 2 minutes after everything is idle
   (**Settings → Power**).
 
@@ -374,7 +376,7 @@ Run in any terminal on the host computer. Sessions and agents accept full IDs or
 | `tofu team clear <agent>` · `cancel <id>` · `stop <agent>` | Clear an idle worker's context · cancel an open handoff · stop an agent |
 | `tofu team start <blueprint> [--reason "..."]` · `tofu team disband` | Activate a saved blueprint as a temporary team on a solo session · disband it back to solo |
 | `tofu mem search "<q>"` · `list` · `add [--topic t] "<t>" "<b>"` · `rm <id>` | Persistent SQLite FTS5 project memory shared across turns and agents |
-| `tofu tasks ready` · `list` · `add` · `claim <id>` · `done <id>` · `block <id>` | Executable Task Graph over `.tofu/cards/` with deterministic local Verification Gates |
+| `tofu tasks ready` · `list` · `add` · `claim <id>` · `done <id>` · `block <id>` | Executable Task Graph over `.tofu/cards/` with deterministic local Verification Gates. `done --no-changes`: the task needed no file changes |
 | `tofu mcp` | Local stdio MCP server exposing memory, tasks, and mailbox (`mem_search`, `mem_save`, `task_*`, `team_msg`) |
 | `tofu project ls` · `add <path>` · `rm <slug>` | Manage registered projects (never deletes files on disk) |
 | `tofu init` · `tofu layout` · `tofu restore` | Initialize `.tofu/` board, save session layout, or restore on another PC |

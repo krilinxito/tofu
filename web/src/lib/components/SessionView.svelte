@@ -704,8 +704,8 @@
     modeAutoClaude = s.team ? !s.team.claude_auto : false
     modeSendHandoff = !isFactory
     modeHandoffText = s.team
-      ? 'Switching to Factory mode. Work through the remaining plan / open tasks (`tofu tasks ready`), verify each change before marking done, save key decisions with `tofu mem add`, and stop cleanly for the Morning Report.'
-      : 'Switching to Factory mode. Finish the remaining agreed steps autonomously, verify your changes (tests/build), summarize what changed, and stop cleanly when done.'
+      ? 'Switching to Factory mode. Work through the remaining plan / open tasks (`task_ready` in the tofu tools, or `tofu tasks ready`), commit and verify each change before marking it done, save key decisions, and stop cleanly for the Morning Report.'
+      : 'Switching to Factory mode. Finish the remaining agreed steps autonomously, verify your changes (tests/build), commit them if you work in your own worktree, summarize what changed, and stop cleanly when done.'
     modeOpen = true
   }
 

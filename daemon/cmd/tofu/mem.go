@@ -30,7 +30,7 @@ func runMem(args []string) error {
 	}
 	base, id, key := os.Getenv("TOFU_API"), os.Getenv("TOFU_AGENT_ID"), os.Getenv("TOFU_TEAM_KEY")
 	if base == "" || id == "" || key == "" {
-		return errors.New("tofu mem works inside a live coding agent started by Tofu")
+		return errOutsideAgent("tofu mem", "mem_search, mem_get, mem_save")
 	}
 	t := teamClient{base: base, id: id, key: key}
 

@@ -27,7 +27,7 @@ func runSpec(args []string) error {
 	}
 	base, id, key := os.Getenv("TOFU_API"), os.Getenv("TOFU_AGENT_ID"), os.Getenv("TOFU_TEAM_KEY")
 	if base == "" || id == "" || key == "" {
-		return errors.New("tofu spec works inside a live coding agent started by Tofu")
+		return errOutsideAgent("tofu spec", "spec_read")
 	}
 	t := teamClient{base: base, id: id, key: key}
 
