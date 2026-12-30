@@ -217,6 +217,45 @@ func GetSpec(root, slug string) (Spec, error) {
 	return parseSpecMarkdown(clean, b), nil
 }
 
+// UpdateSpec is SaveSpec for an agent: what it leaves out (title, status,
+// body) stays as it was, so `--status done` alone closes a spec. The header
+// that reading a spec prints, or the file's own, is not part of the body.
+func UpdateSpec(root string, s Spec) (Spec, error) {
+	var head Spec
+	s.Body, head = splitSpecHeader(s.Body)
+	old, err := GetSpec(root, s.Slug)
+	if err != nil && !errors.Is(err, errs.NotFound) {
+		return Spec{}, err
+	}
+	first := func(vals ...string) string {
+		for _, v := range vals {
+			if strings.TrimSpace(v) != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	s.Title = first(s.Title, head.Title, old.Title)
+	s.Status = first(s.Status, head.Status, old.Status)
+	s.Body = first(s.Body, old.Body)
+	return SaveSpec(root, s)
+}
+
+// The line `tofu spec get` and spec_read print above a spec.
+var specPrintedRe = regexp.MustCompile(`^# (.*) \[[a-z0-9-]+\] \((draft|approved|done)\)(?:\n|$)`)
+
+func splitSpecHeader(body string) (string, Spec) {
+	body = strings.TrimSpace(strings.ReplaceAll(body, "\r\n", "\n"))
+	if m := specPrintedRe.FindStringSubmatch(body); m != nil {
+		return strings.TrimSpace(body[len(m[0]):]), Spec{Title: m[1], Status: m[2]}
+	}
+	if head, _, ok := strings.Cut(strings.TrimPrefix(body, "---\n"), "\n---"); ok && strings.HasPrefix(body, "---\n") && strings.Contains("\n"+head, "\nstatus:") {
+		f := parseSpecMarkdown("", []byte(body))
+		return f.Body, f
+	}
+	return body, Spec{}
+}
+
 // SaveSpec writes or updates <project>/.tofu/specs/<slug>.md cleanly.
 func SaveSpec(root string, s Spec) (Spec, error) {
 	clean, p, err := specFilePath(root, s.Slug, true)

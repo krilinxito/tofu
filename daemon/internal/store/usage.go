@@ -137,10 +137,19 @@ type AgentShare struct {
 
 // Shares lists what running agents, and those that ended since then, used.
 func (s *Store) Shares(ctx context.Context, endedSince int64) ([]AgentShare, error) {
+	return s.shares(ctx, "", endedSince)
+}
+
+// SessionShares is Shares for one session.
+func (s *Store) SessionShares(ctx context.Context, session string, endedSince int64) ([]AgentShare, error) {
+	return s.shares(ctx, session, endedSince)
+}
+
+func (s *Store) shares(ctx context.Context, session string, endedSince int64) ([]AgentShare, error) {
 	rows, err := s.db.QueryContext(ctx, `
 SELECT a.id, a.kind, a.model, COALESCE(a.ended_at, 0), SUM(u.share_5h), SUM(u.share_week)
 FROM agents a JOIN usage u ON u.agent_id = a.id
-WHERE COALESCE(a.ended_at, 0) = 0 OR a.ended_at >= ? GROUP BY a.id`, endedSince)
+WHERE (? = '' OR a.session_id = ?) AND (COALESCE(a.ended_at, 0) = 0 OR a.ended_at >= ?) GROUP BY a.id`, session, session, endedSince)
 	if err != nil {
 		return nil, err
 	}

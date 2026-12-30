@@ -23,6 +23,7 @@ import type {
   ExtList,
   ExtType,
   FactoryConfig,
+  LimitsPatch,
   Blueprint,
   Cron,
   CronRun,
@@ -473,6 +474,10 @@ export class Daemon {
   /** Switches a live session between Co-Pilot and Factory mode in place (ADR 0031). */
   setSessionFactory(id: string, factory: FactoryConfig) {
     return this.json<Session>('PATCH', `/sessions/${enc(id)}`, { factory })
+  }
+  /** Changes what a session's agents may use together (ADR 0048). */
+  setSessionLimits(id: string, limits: LimitsPatch) {
+    return this.json<Session>('PATCH', `/sessions/${enc(id)}`, { limits })
   }
   /** Updates DB-synced Inbox triage state (pin, snooze, settle) across devices (ADR 0039). */
   triageSession(id: string, patch: { pinned?: boolean; snoozed_until?: number; settled?: boolean }) {

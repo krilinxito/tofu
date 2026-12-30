@@ -170,6 +170,7 @@ func (s *Server) patchSession(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Title        *string              `json:"title"`
 		Factory      *store.FactoryConfig `json:"factory"`
+		Limits       *session.LimitsPatch `json:"limits"`
 		Pinned       *bool                `json:"pinned"`
 		SnoozedUntil *int64               `json:"snoozed_until"`
 		Settled      *bool                `json:"settled"`
@@ -189,6 +190,9 @@ func (s *Server) patchSession(w http.ResponseWriter, r *http.Request) {
 	if err == nil && body.Factory != nil {
 		v, err = s.Registry.SetFactory(r.Context(), ref, body.Factory)
 	}
+	if err == nil && body.Limits != nil {
+		v, err = s.Registry.SetLimits(r.Context(), ref, *body.Limits)
+	}
 	if err == nil && hasTriage {
 		v, err = s.Registry.SetTriage(r.Context(), ref, session.TriagePatch{
 			Pinned:       body.Pinned,
@@ -196,7 +200,7 @@ func (s *Server) patchSession(w http.ResponseWriter, r *http.Request) {
 			Settled:      body.Settled,
 		})
 	}
-	if err == nil && body.Title == nil && body.Factory == nil && !hasTriage {
+	if err == nil && body.Title == nil && body.Factory == nil && body.Limits == nil && !hasTriage {
 		v, err = s.Registry.Get(r.Context(), ref)
 	}
 	if err != nil {

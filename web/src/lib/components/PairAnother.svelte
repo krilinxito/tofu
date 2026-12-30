@@ -22,6 +22,8 @@
 
   const pairDev = $derived(app.dev(pairURL) ?? app.devices.find((d) => d.info?.url) ?? app.devices[0])
   const activeURL = $derived(pairDev?.url ?? '')
+  // The daemon's own port, when this page talks to it directly.
+  const port = $derived(/^http:\/\/(?:127\.0\.0\.1|localhost):(\d+)/.exec(activeURL)?.[1] ?? '47800')
   const live = $derived(code && code.url === activeURL && code.expires > now ? code : null)
   // Phones reach a computer through `tailscale serve` (DESIGN §12 S4).
   // Fall back to the device URL itself when it is already a Tailscale Serve HTTPS URL.
@@ -160,7 +162,7 @@
     </div>
   {/if}
   {#if error}<p class="error">{error}</p>{/if}
-  <p class="muted small">On the computer, run <code>tailscale serve --bg 47800</code> once.</p>
+  <p class="muted small">On the computer, run <code>tailscale serve --bg {port}</code> once.</p>
 
   {#if list?.length}
     <h4 class="label">Paired with {pairDev?.name}</h4>

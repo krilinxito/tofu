@@ -35,11 +35,11 @@ When the `tofu` MCP server is available in your tool list, **always prefer its n
 
 - Environment & Composition: `workspace_info`, `team_compose`
 - Memory: `mem_search`, `mem_get`, `mem_save`
-- Specs & Checks: `spec_read`, `project_check`
+- Specs & Checks: `spec_read`, `spec_write`, `project_check`
 - Tasks: `task_ready`, `task_claim`, `task_done`, `task_block`
-- Team, Orchestra & Roles: `team_status`, `team_ask`, `team_wait`, `team_note`, `team_msg`, `team_role`
+- Team, Orchestra & Roles: `team_status`, `team_ask`, `team_wait`, `team_note`, `team_msg`, `team_diff`, `team_merge`, `team_role`
 
-Fall back to the Bash CLI commands below only if `tofu` MCP tools are not present or for commands without an MCP wrapper (`tofu team diff`, `tofu team merge`, `tofu team clear`, `tofu team disband`, `tofu spec write`).
+Fall back to the Bash CLI commands below only if `tofu` MCP tools are not present or for commands without an MCP wrapper (`tofu team clear`, `tofu team disband`).
 
 ## Useful Commands Inside Tofu
 
@@ -67,7 +67,7 @@ Use `.tofu/specs/<slug>.md` **only for the WHAT** (Goal, Out of Scope, Contracts
 
 - `tofu spec list` — list project specs (`slug`, `status`, `title`).
 - `tofu spec get <slug>` — read a spec's full markdown contract.
-- `tofu spec write <slug> "<markdown>"` (or `--file <path|->`) — create or update `.tofu/specs/<slug>.md`.
+- `tofu spec write <slug> "<markdown>"` (or `--file <path|->`) / `spec_write` — create or update `.tofu/specs/<slug>.md`. `--status approved|done` alone changes only the status.
 
 ### Deterministic Checks (`.tofu/checks/` — 0-Token Guardrails)
 
@@ -94,7 +94,7 @@ Coordinate parallel work over `.tofu/cards/` with dependency locking, determinis
 When your session is an **Orchestra** (or a composed/temporary team), use `tofu mcp` (preferred) or `tofu team` in your shell:
 
 - `tofu team` / `team_status` — read-only overview of roles, live agents (context %, tokens, worktree/branch), shared board notes, and handoffs with files changed. Available to **all** roles.
-- `tofu team msg <role|all> "<text>"` / `team_msg` — send a non-blocking async mailbox message to another role without freezing in `wait`.
+- `tofu team msg <role|all> "<text>"` / `team_msg` — send a non-blocking async mailbox message to another role without freezing in `wait`. To ask your lead something while you work on a task, send it and end your turn: the answer comes as a new task.
 - `tofu team inbox [--all]` — read unread (or all) mailbox messages addressed to your role.
 - `tofu team note "<text>"` / `team_note` — pin a short shared contract, interface, asset path, or decision on the session board so every role and the user can see it.
 - `tofu team note rm <id>` — remove a note you (or your report) pinned.
@@ -143,4 +143,4 @@ If the user explicitly asks to activate one of their saved team blueprints:
 - **Do not** kill `psmux`/`tmux` sessions or run `tofu stop` / `tofu end` unless the user explicitly asks you to.
 - Respect role ownership (`owns`) and git worktrees in team sessions; commit your worktree changes cleanly before finishing a worktree handoff.
 
-<!-- tofu-bundled-skill: v8 -->
+<!-- tofu-bundled-skill: v9 -->

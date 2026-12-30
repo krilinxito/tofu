@@ -109,7 +109,7 @@
   }
   const change = (p: SettingsPatch) => act(async () => show(await api!.changeSettings(p)))
 
-  type BudgetKey = 'warn_pct' | 'stop_pct' | 'week_warn_pct' | 'week_stop_pct' | 'sub_warn_pct'
+  type BudgetKey = 'warn_pct' | 'stop_pct' | 'week_warn_pct' | 'week_stop_pct' | 'account_week_stop_pct' | 'sub_warn_pct'
   function budgetField(key: BudgetKey, e: Event) {
     const el = e.currentTarget as HTMLInputElement
     const v = parsePct(el.value)
@@ -284,6 +284,10 @@
           <label class="budget-row">
             <span>Stop at</span>
             <span class="pct-input"><input class="field" inputmode="decimal" disabled={busy} value={s.budget.week_stop_pct ?? 0} onchange={(e) => budgetField('week_stop_pct', e)} /> %</span>
+          </label>
+          <label class="budget-row">
+            <span>Stop all when the account is at</span>
+            <span class="pct-input"><input class="field" inputmode="decimal" disabled={busy} value={s.budget.account_week_stop_pct ?? 0} onchange={(e) => budgetField('account_week_stop_pct', e)} /> %</span>
           </label>
         </div>
       </div>

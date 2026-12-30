@@ -111,6 +111,7 @@ type Registry struct {
 	// waits are the handoffs each agent waits for in `tofu team wait`
 	// (agent id → handoff ids, one per call); guarded by hmu.
 	waits map[string][]string
+	grace time.Duration // tests shorten questionGrace
 	// sessionSnaps keeps a baseline disk snapshot for non-git orchestra
 	// sessions so `tofu team diff` works without git; guarded by hmu.
 	sessionSnaps map[string]files.Snapshot
@@ -207,6 +208,7 @@ type CreateOpts struct {
 	Worktree string               `json:"worktree,omitempty"` // optional git worktree for solo first agent
 	Task     string               `json:"task,omitempty"`     // typed in once the first agent is ready
 	Factory  *store.FactoryConfig `json:"factory,omitempty"`  // overnight/autonomous Factory mode config (ADR 0031)
+	Limits   *store.SessionLimits `json:"limits,omitempty"`   // what its agents may use together (ADR 0048)
 	// Team makes it an orchestra (DESIGN §9.7): the first agent is the
 	// orchestrator, started as its member says (Agent, Model… are ignored).
 	Team *store.Team `json:"team,omitempty"`
@@ -220,6 +222,11 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 		return View{}, fmt.Errorf("%w: unknown project %q", errs.BadRequest, o.Project)
 	} else if err != nil {
 		return View{}, err
+	}
+	if o.Limits != nil {
+		if err := checkLimits(&o.Limits.SessionStopPct, o.Limits.AccountWeekStopPct); err != nil {
+			return View{}, err
+		}
 	}
 	first := AddOpts{Kind: o.Agent, Model: o.Model, Effort: o.Effort, Mode: o.Mode, Worktree: o.Worktree, Task: o.Task}
 	if o.Team != nil {
@@ -256,7 +263,7 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 		c := normalizeFactory(*o.Factory)
 		fc = &c
 	}
-	x := store.Session{ID: NewULID(now), ProjectID: proj.ID, Title: o.Title, CreatedAt: now.Unix(), UpdatedAt: now.Unix(), Team: o.Team, Factory: fc}
+	x := store.Session{ID: NewULID(now), ProjectID: proj.ID, Title: o.Title, CreatedAt: now.Unix(), UpdatedAt: now.Unix(), Team: o.Team, Factory: fc, Limits: o.Limits}
 	if err := r.d.Store.InsertSession(ctx, x); err != nil {
 		return View{}, err
 	}

@@ -168,3 +168,37 @@ func TestWindowResetWithoutResetTimeAndExpire(t *testing.T) {
 		t.Fatalf("second expire = %+v", exp2)
 	}
 }
+
+// Seen in a real session: an agent that had just started got the 3 points
+// the account had used elsewhere since Tofu's last reading.
+func TestColdStartIsNotChargedForUseElsewhere(t *testing.T) {
+	t0 := time.Unix(1_800_000_000, 0)
+	a := Key{"A", ""}
+	for _, c := range []struct {
+		name           string
+		pool           string
+		quiet, reading time.Duration
+		want           float64
+	}{
+		{"just started after a quiet time", "claude", 10 * time.Minute, 5 * time.Second, 1},
+		{"worked for a while", "claude", 10 * time.Minute, 5 * time.Minute, 3},
+		{"no quiet time", "claude", time.Minute, 5 * time.Second, 3},
+		{"read at the end of a turn", "agy-gemini", 10 * time.Minute, 5 * time.Second, 3},
+	} {
+		tr := NewTracker()
+		q := agent.Quota{Pool: c.pool, Window: agent.Window5h, Used: 12, Resets: 1_800_090_000}
+		tr.Read(q, t0)
+		began := t0.Add(c.quiet)
+		tr.Work(c.pool, a, 100, began)
+		q.Used = 15
+		if got, _ := tr.Read(q, began.Add(c.reading)); !near(got[a], c.want) {
+			t.Errorf("%s: %v, want %v", c.name, got[a], c.want)
+		}
+		// The next rise counts whole again.
+		tr.Work(c.pool, a, 100, began.Add(c.reading+time.Second))
+		q.Used = 17
+		if got, _ := tr.Read(q, began.Add(c.reading+2*time.Second)); !near(got[a], 2) {
+			t.Errorf("%s, next: %v", c.name, got[a])
+		}
+	}
+}

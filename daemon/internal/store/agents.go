@@ -106,7 +106,10 @@ type Budget struct {
 	// AccountStopPct is about the whole account's 5-hour window, not the
 	// agent's share of it.
 	AccountStopPct float64 `json:"account_stop_pct"`
-	Custom         bool    `json:"custom,omitempty"` // set for this agent, not the defaults
+	// SessionStopPct and AccountWeekStopPct are its session's (SessionLimits).
+	SessionStopPct     float64 `json:"session_stop_pct"`
+	AccountWeekStopPct float64 `json:"account_week_stop_pct"`
+	Custom             bool    `json:"custom,omitempty"` // set for this agent, not the defaults
 }
 
 // Account is how much of an agent's subscription windows is used, by anyone.
@@ -114,6 +117,8 @@ type Account struct {
 	Pool     string  `json:"pool"`
 	Used5h   float64 `json:"used_5h"`
 	UsedWeek float64 `json:"used_week"`
+	// Session5h is what the agent's session used of the 5 hours (an estimate).
+	Session5h float64 `json:"session_5h"`
 }
 
 const agentCols = `id, session_id, kind, state, COALESCE(attention,0),

@@ -32,6 +32,18 @@ type Session struct {
 	Settled      bool           `json:"settled,omitempty"`
 	Team         *Team          `json:"team,omitempty"`    // nil: no team (DESIGN §9.7)
 	Factory      *FactoryConfig `json:"factory,omitempty"` // nil: normal Co-Pilot mode (ADR 0031)
+	Limits       *SessionLimits `json:"limits,omitempty"`  // nil: none of its own (ADR 0048)
+}
+
+// SessionLimits stop a session's agents together, in percent of a
+// subscription window (ADR 0048).
+type SessionLimits struct {
+	// SessionStopPct: what its agents may use of 5 hours, added up. Each
+	// subscription (Claude, Antigravity) counts on its own.
+	SessionStopPct float64 `json:"session_stop_pct,omitempty"`
+	// AccountWeekStopPct: stop once the whole account used this much of the
+	// week, whoever used it. nil: the device's default; 0: off.
+	AccountWeekStopPct *float64 `json:"account_week_stop_pct,omitempty"`
 }
 
 // Team is a session in "orchestra" mode (DESIGN §9.7): an org chart of
@@ -168,13 +180,13 @@ func (t *Team) Member(role string) (Member, bool) {
 	return Member{}, false
 }
 
-const sessionCols = `id, project_id, COALESCE(title,''), COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0), COALESCE(pinned,0), COALESCE(snoozed_until,0), COALESCE(settled,0), team, factory`
+const sessionCols = `id, project_id, COALESCE(title,''), COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0), COALESCE(pinned,0), COALESCE(snoozed_until,0), COALESCE(settled,0), team, factory, limits`
 
 func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 	var x Session
 	var pinned, settled int
-	var team, factory string
-	err := sc.Scan(&x.ID, &x.ProjectID, &x.Title, &x.CreatedAt, &x.UpdatedAt, &x.EndedAt, &pinned, &x.SnoozedUntil, &settled, &team, &factory)
+	var team, factory, limits string
+	err := sc.Scan(&x.ID, &x.ProjectID, &x.Title, &x.CreatedAt, &x.UpdatedAt, &x.EndedAt, &pinned, &x.SnoozedUntil, &settled, &team, &factory, &limits)
 	x.Pinned = pinned != 0
 	x.Settled = settled != 0
 	if err == nil && team != "" {
@@ -189,6 +201,12 @@ func scanSession(sc interface{ Scan(...any) error }) (Session, error) {
 			x.Factory = &f
 		}
 	}
+	if err == nil && limits != "" {
+		var l SessionLimits
+		if json.Unmarshal([]byte(limits), &l) == nil {
+			x.Limits = &l
+		}
+	}
 	return x, err
 }
 
@@ -201,14 +219,14 @@ func boolInt(b bool) int {
 
 func (s *Store) InsertSession(ctx context.Context, x Session) error {
 	_, err := s.db.ExecContext(ctx, `
-INSERT INTO sessions (id, project_id, title, created_at, updated_at, ended_at, pinned, snoozed_until, settled, team, factory) VALUES (?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?)`,
-		x.ID, x.ProjectID, x.Title, x.CreatedAt, x.UpdatedAt, x.EndedAt, boolInt(x.Pinned), x.SnoozedUntil, boolInt(x.Settled), teamJSON(x.Team), factoryJSON(x.Factory))
+INSERT INTO sessions (id, project_id, title, created_at, updated_at, ended_at, pinned, snoozed_until, settled, team, factory, limits) VALUES (?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?, ?)`,
+		x.ID, x.ProjectID, x.Title, x.CreatedAt, x.UpdatedAt, x.EndedAt, boolInt(x.Pinned), x.SnoozedUntil, boolInt(x.Settled), teamJSON(x.Team), factoryJSON(x.Factory), limitsJSON(x.Limits))
 	return err
 }
 
 func (s *Store) UpdateSession(ctx context.Context, x Session) error {
-	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET title = ?, updated_at = ?, ended_at = NULLIF(?, 0), pinned = ?, snoozed_until = ?, settled = ?, team = ?, factory = ? WHERE id = ?`,
-		x.Title, x.UpdatedAt, x.EndedAt, boolInt(x.Pinned), x.SnoozedUntil, boolInt(x.Settled), teamJSON(x.Team), factoryJSON(x.Factory), x.ID)
+	res, err := s.db.ExecContext(ctx, `UPDATE sessions SET title = ?, updated_at = ?, ended_at = NULLIF(?, 0), pinned = ?, snoozed_until = ?, settled = ?, team = ?, factory = ?, limits = ? WHERE id = ?`,
+		x.Title, x.UpdatedAt, x.EndedAt, boolInt(x.Pinned), x.SnoozedUntil, boolInt(x.Settled), teamJSON(x.Team), factoryJSON(x.Factory), limitsJSON(x.Limits), x.ID)
 	if err != nil {
 		return err
 	}
@@ -298,6 +316,14 @@ func teamJSON(t *Team) string {
 		return ""
 	}
 	b, _ := json.Marshal(t)
+	return string(b)
+}
+
+func limitsJSON(l *SessionLimits) string {
+	if l == nil || *l == (SessionLimits{}) {
+		return ""
+	}
+	b, _ := json.Marshal(l)
 	return string(b)
 }
 

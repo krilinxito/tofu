@@ -190,7 +190,11 @@ class App {
       }
     }
     this.#route = fromHash(location.hash)
-    const syncRoute = () => (this.#route = fromHash(location.hash))
+    const syncRoute = () => {
+      // A pairing link opened where Tofu already is only changes the hash: start over with it.
+      if (!onPhone && parseFragment(location.hash)) location.reload()
+      else this.#route = fromHash(location.hash)
+    }
     window.addEventListener('popstate', syncRoute)
     window.addEventListener('hashchange', syncRoute)
     if (!onPhone && !inApp && 'serviceWorker' in navigator) {

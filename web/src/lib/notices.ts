@@ -13,7 +13,7 @@ const LONG_TURN = 30_000
 const SAYS = {
   needs: 'needs you',
   auth: 'needs you to sign in',
-  limit: 'reached its budget',
+  limit: 'reached a limit',
   error: 'hit an error',
   done: 'finished',
   budget: 'is past its budget warning',

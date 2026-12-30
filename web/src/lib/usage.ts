@@ -1,6 +1,6 @@
 // How usage and budgets read (DESIGN §18). Shares are percentage points of
 // a subscription window, estimated by the daemon.
-import type { Agent, Budget, BudgetPatch, Context, QuotaWindow, Subagent, Tokens } from './types'
+import type { Agent, Budget, BudgetPatch, Context, LimitsPatch, QuotaWindow, Session, Subagent, Tokens } from './types'
 
 export function pct(v: number): string {
   if (!v) return '0 %'
@@ -78,8 +78,7 @@ export function level(a: Pick<Agent, 'usage' | 'budget' | 'stopped' | 'account'>
   const used5h = a.usage?.share_5h ?? 0
   const usedWk = a.usage?.share_week ?? 0
   const b = a.budget
-  if (a.stopped || (b?.stop_pct && used5h >= b.stop_pct) || (b?.week_stop_pct && usedWk >= b.week_stop_pct)) return 'over'
-  if (b?.account_stop_pct && a.account && a.account.used_5h >= b.account_stop_pct) return 'over'
+  if (a.stopped || limitsOf(a).some((l) => l.used >= l.at)) return 'over'
   if ((tightest(a)?.used ?? 0) >= 90) return 'warn'
   if ((b?.warn_pct && used5h >= b.warn_pct) || (b?.week_warn_pct && usedWk >= b.week_warn_pct)) return 'warn'
   return 'ok'
@@ -124,37 +123,80 @@ export function chipLabel(a: Pick<Agent, 'account' | 'kind'>): string {
   return t.week ? `Week ${left}` : left
 }
 
-/** Who used a window, in points of it: this agent, Tofu's others, the rest. */
-export function splitWindow(w: QuotaWindow, share: number): { mine: number; others: number; rest: number; left: number } {
+/** Who used a window, in points of it: this agent, the others of its
+ *  session, Tofu's others, the rest. */
+export function splitWindow(w: QuotaWindow, share: number, session = 0): { mine: number; session: number; others: number; rest: number; left: number } {
   const used = Math.min(100, Math.max(0, w.Used))
   const mine = Math.min(used, share)
-  const tofu = Math.min(used, Math.max(mine, w.tofu ?? 0))
-  return { mine, others: tofu - mine, rest: used - tofu, left: 100 - used }
+  const together = Math.min(used, Math.max(mine, session))
+  const tofu = Math.min(used, Math.max(together, w.tofu ?? 0))
+  return { mine, session: together - mine, others: tofu - together, rest: used - tofu, left: 100 - used }
+}
+
+type StopKey = 'stop_pct' | 'week_stop_pct' | 'session_stop_pct' | 'account_stop_pct' | 'account_week_stop_pct'
+type Limited = Pick<Agent, 'usage' | 'budget' | 'account'>
+
+/** A limit that is on: where it stops the agent and how much is used. */
+export interface Limit {
+  key: StopKey
+  at: number
+  used: number
+  of: string // what it is a part of: "this session's 5 hours"
+}
+
+/** The limits that can stop an agent. */
+export function limitsOf(a: Limited): Limit[] {
+  const b = a.budget
+  const all: [StopKey, number | undefined, string][] = [
+    ['stop_pct', a.usage?.share_5h ?? 0, 'this agent’s share of 5 hours'],
+    ['week_stop_pct', a.usage?.share_week ?? 0, 'this agent’s share of the week'],
+    ['session_stop_pct', a.account?.session_5h, 'this session’s share of 5 hours'],
+    ['account_stop_pct', a.account?.used_5h, 'the account’s 5 hours'],
+    ['account_week_stop_pct', a.account?.used_week, 'the account’s week'],
+  ]
+  return all.flatMap(([key, used, of]) => (b?.[key] && used !== undefined ? [{ key, at: b[key]!, used, of }] : []))
+}
+
+/** The limit with the least left before it stops the agent. */
+export function nextStop(a: Limited): Limit | null {
+  return limitsOf(a).sort((x, y) => x.at - x.used - (y.at - y.used))[0] ?? null
+}
+
+/** Why an agent is stopped: "this session’s share of 5 hours reached 20%". */
+export function stopReason(a: Limited): string {
+  const hit = limitsOf(a).filter((l) => l.used >= l.at)
+  return hit.map((l) => `${l.of} reached ${compactPct(l.at)}`).join(' and ')
+}
+
+const raiseLabel: Record<StopKey, [string, string]> = {
+  stop_pct: ['Raise its 5h limit to', ''],
+  week_stop_pct: ['Raise its weekly limit to', ''],
+  session_stop_pct: ['Raise the session limit to', ''],
+  account_stop_pct: ['Raise the account limit to', 'Remove the account limit'],
+  account_week_stop_pct: ['Raise the week limit to', 'Remove the week limit'],
 }
 
 /** A stopped agent's way on: raise each limit it reached. */
-export function raiseTarget(a: Pick<Agent, 'usage' | 'budget' | 'account'>): { patch: BudgetPatch; label: string } {
+export function raiseTarget(a: Limited): { patch: BudgetPatch; label: string } {
   const up = (v: number) => Math.ceil(v + 10)
-  const b = a.budget
+  const hit = limitsOf(a).filter((l) => l.used >= l.at)
+  if (!hit.length) hit.push({ key: 'stop_pct', at: 0, used: a.usage?.share_5h ?? 0, of: '' })
   const patch: BudgetPatch = {}
-  const labels: string[] = []
-  const used5h = a.usage?.share_5h ?? 0
-  const usedWk = a.usage?.share_week ?? 0
-  const acct = a.account?.used_5h ?? 0
-  if (b?.week_stop_pct && usedWk >= b.week_stop_pct) {
-    patch.week_stop_pct = up(usedWk)
-    labels.push(`Raise weekly cap to ${patch.week_stop_pct}%`)
+  for (const { key, used } of hit) {
+    // Past 100 % of the account nothing can be used anyway: 0 takes the limit away.
+    patch[key] = raiseLabel[key][1] && up(used) >= 100 ? 0 : up(used)
   }
-  if (b?.account_stop_pct && acct >= b.account_stop_pct) {
-    // Past 100 % nothing can be used anyway: 0 takes the cap away.
-    patch.account_stop_pct = up(acct) >= 100 ? 0 : up(acct)
-    labels.push(patch.account_stop_pct ? `Raise account cap to ${patch.account_stop_pct}%` : 'Remove account cap')
-  }
-  if ((b?.stop_pct && used5h >= b.stop_pct) || !labels.length) {
-    patch.stop_pct = up(used5h)
-    labels.push(`Raise 5h cap to ${patch.stop_pct}%`)
-  }
-  return { patch, label: labels.length > 1 ? 'Raise caps (+10%)' : labels[0] }
+  const key = hit[0].key
+  const label = patch[key] ? `${raiseLabel[key][0]} ${patch[key]}%` : raiseLabel[key][1]
+  return { patch, label: hit.length > 1 ? 'Raise its limits' : label }
+}
+
+/** What a session used of each subscription's 5 hours. They don't add up:
+ *  each is a part of another account. */
+export function sessionUse(agents: Pick<Agent, 'account'>[]): { pool: string; used: number }[] {
+  const by = new Map<string, number>()
+  for (const { account } of agents) if (account) by.set(account.pool, Math.max(by.get(account.pool) ?? 0, account.session_5h ?? 0))
+  return [...by].map(([pool, used]) => ({ pool, used })).sort((x, y) => x.pool.localeCompare(y.pool))
 }
 
 /** A worktree name from a task: short, lowercase, letters, digits and -. */
@@ -188,22 +230,30 @@ export function resetsIn(w: QuotaWindow, now = Date.now() / 1000): string {
   return h ? `in ${h}h ${m}m` : `in ${m}m`
 }
 
-/** Takes a typed percentage: "20", "20 %", "7,5". */
-/** Sends an agent's new budget, then hands the changed agent to onchange.
- *  (Written as `onchange?.(await api.changeAgent(…))`, nothing was sent at
- *  all without an onchange: `?.()` skips its arguments.) */
+/** Sends changed limits, the session's to the session and the rest to the
+ *  agent, then hands the changed agent to onchange. */
 export async function saveBudget(
-  api: { changeAgent(session: string, agent: string, p: BudgetPatch): Promise<Agent> },
+  api: {
+    changeAgent(session: string, agent: string, p: BudgetPatch): Promise<Agent>
+    setSessionLimits(session: string, p: LimitsPatch): Promise<Session>
+  },
   session: string,
   agent: string,
   p: BudgetPatch,
   onchange?: (a: Agent) => void,
-): Promise<Agent> {
-  const a = await api.changeAgent(session, agent, p)
-  onchange?.(a)
+): Promise<Agent | undefined> {
+  const { session_stop_pct, account_week_stop_pct, ...own } = p
+  const limits: LimitsPatch = {}
+  if (session_stop_pct !== undefined) limits.session_stop_pct = session_stop_pct
+  if (account_week_stop_pct !== undefined) limits.account_week_stop_pct = account_week_stop_pct
+  let a: Agent | undefined
+  if (Object.keys(limits).length) a = (await api.setSessionLimits(session, limits)).agents.find((x) => x.id === agent)
+  if (Object.keys(own).length) a = await api.changeAgent(session, agent, own)
+  if (a) onchange?.(a)
   return a
 }
 
+/** Takes a typed percentage: "20", "20 %", "7,5". */
 export function parsePct(s: string): number | null {
   const v = Number(s.replace('%', '').replace(',', '.').trim())
   return s.trim() !== '' && Number.isFinite(v) && v >= 0 && v <= 1000 ? v : null

@@ -32,7 +32,7 @@ describe('notices', () => {
       '',
       'Claude Code is past its budget warning | Fix login · web',
       '',
-      'Claude Code reached its budget | Fix login · web',
+      'Claude Code reached a limit | Fix login · web',
       'clear s1',
     ])
   })

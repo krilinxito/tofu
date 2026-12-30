@@ -94,6 +94,27 @@ type window struct {
 	prevResets int64 // reset time of the previous window, so late repeats stay stale
 	since      time.Time
 	pending    map[Key]float64
+	first      time.Time // when the pending work began
+}
+
+// restart takes a reading as the base: work counts from here on.
+func (w *window) restart(used float64, at time.Time) {
+	w.used, w.since, w.pending, w.first = used, at, map[Key]float64{}, time.Time{}
+}
+
+// Claude tells its use right after an agent's first answer. When nobody in
+// Tofu worked for quietFor before that, most of what such a reading rose is
+// from elsewhere (claude.ai, another computer), so at most coldRise points
+// count as the agent's (ADR 0048). Antigravity's comes at the end of a turn,
+// whose work can be large, so it isn't held to this.
+const (
+	quietFor  = 5 * time.Minute
+	coldStart = time.Minute
+	coldRise  = 1.0
+)
+
+func (w *window) cold(pool string, at time.Time) bool {
+	return pool == "claude" && !w.first.IsZero() && w.first.Sub(w.since) >= quietFor && at.Sub(w.first) <= coldStart
 }
 
 // newWindow is how far a reset time may move before it is a new window:
@@ -146,6 +167,9 @@ func (t *Tracker) add(pool string, k Key, weight float64, at time.Time) {
 	for _, name := range []string{agent.Window5h, agent.WindowWeek} {
 		if w := t.windows[pool+"/"+name]; w != nil && !at.Before(w.since) {
 			w.pending[k] = max(0, w.pending[k]+weight)
+			if weight > 0 && (w.first.IsZero() || at.Before(w.first)) {
+				w.first = at
+			}
 		}
 	}
 }
@@ -164,9 +188,7 @@ func (t *Tracker) Expire(now time.Time) []agent.Quota {
 		}
 		w.prevResets = w.resets
 		w.resets = 0
-		w.used = 0
-		w.since = now
-		w.pending = map[Key]float64{}
+		w.restart(0, now)
 		out = append(out, agent.Quota{Pool: pool, Window: win, Used: 0, Resets: 0})
 	}
 	return out
@@ -230,7 +252,7 @@ func (t *Tracker) Read(q agent.Quota, at time.Time) (map[Key]float64, bool) {
 		w.resets = q.Resets
 		rise = q.Used // a new window started from nothing
 		if rise <= 0 {
-			w.used, w.since, w.pending = q.Used, at, map[Key]float64{}
+			w.restart(q.Used, at)
 			return nil, true
 		}
 	} else if q.Resets != 0 {
@@ -239,6 +261,9 @@ func (t *Tracker) Read(q agent.Quota, at time.Time) (map[Key]float64, bool) {
 	if rise <= 0 {
 		w.used = q.Used
 		return nil, false
+	}
+	if w.cold(q.Pool, at) {
+		rise = min(rise, coldRise)
 	}
 	var total float64
 	for _, v := range w.pending {
@@ -251,6 +276,6 @@ func (t *Tracker) Read(q agent.Quota, at time.Time) (map[Key]float64, bool) {
 			out[k] = rise * v / total
 		}
 	}
-	w.used, w.since, w.pending = q.Used, at, map[Key]float64{}
+	w.restart(q.Used, at)
 	return out, reset
 }

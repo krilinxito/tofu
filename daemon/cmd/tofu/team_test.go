@@ -107,7 +107,7 @@ func TestPrintTeamAndWaitOutput(t *testing.T) {
 		t.Fatalf("expected dirty worktree warning:\n%s", buf.String())
 	}
 	for reason, want := range map[string]string{
-		session.ReasonBudget:   "5h budget limit",
+		session.ReasonBudget:   "stopped by a limit",
 		session.ReasonAuth:     "sign in",
 		session.ReasonQuestion: "asking the user",
 	} {

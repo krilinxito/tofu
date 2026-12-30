@@ -7,12 +7,15 @@ import {
   fill,
   level,
   modelText,
+  nextStop,
   parsePct,
   pct,
   raiseTarget,
   resetsIn,
   saveBudget,
+  sessionUse,
   short,
+  stopReason,
   splitWindow,
   subOver,
   tokenCount,
@@ -97,9 +100,10 @@ describe('limits', () => {
   })
   it('says who used it', () => {
     const w = { Pool: 'claude', Window: '5h', Used: 72, Resets: 0, at: 0, tofu: 57 }
-    expect(splitWindow(w, 22)).toEqual({ mine: 22, others: 35, rest: 15, left: 28 })
+    expect(splitWindow(w, 22)).toEqual({ mine: 22, session: 0, others: 35, rest: 15, left: 28 })
+    expect(splitWindow(w, 22, 30)).toEqual({ mine: 22, session: 8, others: 27, rest: 15, left: 28 })
     // Estimates never add up to more than what was reported.
-    expect(splitWindow({ ...w, tofu: undefined }, 90)).toEqual({ mine: 72, others: 0, rest: 0, left: 28 })
+    expect(splitWindow({ ...w, tofu: undefined }, 90)).toEqual({ mine: 72, session: 0, others: 0, rest: 0, left: 28 })
   })
   it('raises the limits that were reached', () => {
     expect(raiseTarget({ usage: use(31), budget }).patch).toEqual({ stop_pct: 41 })
@@ -107,8 +111,33 @@ describe('limits', () => {
     expect(raiseTarget({ usage: use(2), budget: { ...budget, account_stop_pct: 65 }, account }).patch).toEqual({ account_stop_pct: 82 })
     expect(raiseTarget({ usage: use(2), budget: { ...budget, account_stop_pct: 65 }, account: { ...account, used_5h: 93 } })).toEqual({
       patch: { account_stop_pct: 0 },
-      label: 'Remove account cap',
+      label: 'Remove the account limit',
     })
+    const acc = { ...account, session_5h: 21 }
+    const own = { ...budget, session_stop_pct: 20, account_week_stop_pct: 40 }
+    expect(raiseTarget({ usage: use(2), budget: { ...budget, session_stop_pct: 20 }, account: acc })).toEqual({
+      patch: { session_stop_pct: 31 },
+      label: 'Raise the session limit to 31%',
+    })
+    expect(raiseTarget({ usage: use(2), budget: own, account: acc }).patch).toEqual({ session_stop_pct: 31, account_week_stop_pct: 51 })
+    expect(stopReason({ usage: use(2), budget: { ...budget, session_stop_pct: 20 }, account: acc })).toBe('this session’s share of 5 hours reached 20%')
+  })
+  it('says which limit comes first', () => {
+    const acc = { ...account, session_5h: 18 }
+    expect(nextStop({ usage: use(2), budget: { ...budget, session_stop_pct: 20 }, account: acc })?.key).toBe('session_stop_pct')
+    expect(nextStop({ usage: use(2), budget: { warn_pct: 15, stop_pct: 0, sub_warn_pct: 0 } })).toBe(null)
+  })
+  it('keeps subscriptions apart', () => {
+    const agents = [
+      { account: { ...account, session_5h: 4 } },
+      { account: { ...account, session_5h: 4 } },
+      { account: { pool: 'agy-gemini', used_5h: 1, used_week: 1, session_5h: 1 } },
+      {},
+    ]
+    expect(sessionUse(agents)).toEqual([
+      { pool: 'agy-gemini', used: 1 },
+      { pool: 'claude', used: 4 },
+    ])
   })
 })
 
@@ -127,9 +156,11 @@ describe('saveBudget', () => {
   // nobody listened for the change (`onchange?.(await …)` skips its argument).
   it('sends the change even without onchange', async () => {
     const sent: unknown[] = []
-    const api = { changeAgent: async (s: string, a: string, p: object) => (sent.push([s, a, p]), { id: a } as never) }
+    const api = { changeAgent: async (s: string, a: string, p: object) => (sent.push([s, a, p]), { id: a } as never), setSessionLimits: async (s: string, p: object) => (sent.push([s, p]), { agents: [{ id: 'a1' }] } as never) }
     await saveBudget(api, 's1', 'a1', { stop_pct: 40 })
     expect(sent).toEqual([['s1', 'a1', { stop_pct: 40 }]])
+    await saveBudget(api, 's1', 'a1', { session_stop_pct: 20 })
+    expect(sent.pop()).toEqual(['s1', { session_stop_pct: 20 }])
     let got = ''
     await saveBudget(api, 's1', 'a2', { warn_pct: 10 }, (a) => (got = a.id))
     expect(got).toBe('a2')

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/krilinxito/tofu/daemon/internal/gitenv"
 )
 
 // maxSnapEntries bounds a non-git directory walk so huge folders stay fast.
@@ -157,7 +159,7 @@ func gitChanges(ctx context.Context, root string) (ChangesReport, bool) {
 	gctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(gctx, "git", "-C", root, "status", "--porcelain=v1", "-uall", "-z")
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "MSYS_NO_PATHCONV=1")
+	cmd.Env = gitenv.Env()
 	out, err := cmd.Output()
 	if err != nil {
 		return ChangesReport{}, false

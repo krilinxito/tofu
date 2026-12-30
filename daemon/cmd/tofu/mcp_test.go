@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -39,13 +40,13 @@ func TestServeMCPProtocol(t *testing.T) {
 	if !strings.Contains(lines[0], `"protocolVersion"`) {
 		t.Fatalf("init: %s", lines[0])
 	}
-	for _, want := range []string{"workspace_info", "team_compose", "mem_search", "mem_get", "mem_save", "spec_read", "task_ready", "task_claim", "task_done", "task_block", "team_msg", "team_status", "team_ask", "team_wait", "team_note", "team_role"} {
+	for _, want := range []string{"workspace_info", "team_compose", "mem_search", "mem_get", "mem_save", "spec_read", "spec_write", "team_diff", "team_merge", "task_ready", "task_claim", "task_done", "task_block", "team_msg", "team_status", "team_ask", "team_wait", "team_note", "team_role"} {
 		if !strings.Contains(lines[1], `"`+want+`"`) {
 			t.Fatalf("tools/list missing %s: %s", want, lines[1])
 		}
 	}
-	// Keep tools/list compact (< 1100 tokens ~ < 4400 chars JSON).
-	if len(lines[1]) > 4400 {
+	// Keep tools/list compact (~1200 tokens, 4950 chars JSON).
+	if len(lines[1]) > 4950 {
 		t.Fatalf("tools/list too verbose (%d chars)", len(lines[1]))
 	}
 	if !strings.Contains(lines[2], `Jump physics`) || !strings.Contains(lines[2], `"isError":false`) {
@@ -219,5 +220,45 @@ func TestMCPWorkspaceInfoAndTeamCompose(t *testing.T) {
 	out, isErr = execMCPTool(tc, "team_compose", json.RawMessage(`{"name":"Web Squad","reason":"UI polish","roles":[{"role":"frontend","kind":"claude","model":"sonnet","skills":["unslop-ui"],"instructions":"Keep it minimal."}]}`))
 	if isErr || !strings.Contains(out, "Team approved and active (Web Squad)") || !strings.Contains(out, "frontend (claude sonnet)") {
 		t.Fatalf("team_compose: err=%v out=%q", isErr, out)
+	}
+}
+
+// Agents over ACP have only these tools: no `tofu` in their shell (ADR 0049).
+func TestMCPSpecDiffMergeAndMessages(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, r.Method+" "+r.URL.String()+" "+strings.TrimSpace(string(b)))
+		switch r.URL.Path {
+		case "/internal/specs/slug":
+			_, _ = w.Write([]byte(`{"slug":"slug","title":"Slug","status":"done"}`))
+		case "/internal/team/diff":
+			_, _ = w.Write([]byte(`{"branch":"tofu/x","base":"main","files":[{"path":"a.js","status":"A","added":3}],"diff":"+++ a.js"}`))
+		case "/internal/team/merge":
+			_, _ = w.Write([]byte(`{"branch":"tofu/x","into":"main","summary":"1 file changed"}`))
+		case "/internal/team/msg":
+			_, _ = w.Write([]byte(`{"id":"msg-1","to":"coder"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	tc := teamClient{base: srv.URL, id: "a1", key: "k1"}
+	for _, c := range []struct{ tool, args, out, sent string }{
+		{"spec_write", `{"slug":"slug","status":"done"}`, "(done)", `PUT /internal/specs/slug {"body":"","status":"done","title":""}`},
+		{"team_diff", `{"target":"x"}`, "a.js (+3 -0)", "GET /internal/team/diff?target=x "},
+		{"team_diff", `{"target":"x","full":true}`, "+++ a.js", "GET /internal/team/diff?target=x "},
+		{"team_merge", `{"target":"x"}`, "Merged tofu/x into main.", `POST /internal/team/merge {"remove":false,"target":"x"}`},
+		{"team_msg", `{"to":"coder","text":"40"}`, "Sent msg-1", `POST /internal/team/msg {"body":"40","to":"coder"}`},
+	} {
+		got = nil
+		out, isErr := execMCPTool(tc, c.tool, json.RawMessage(c.args))
+		if isErr || !strings.Contains(out, c.out) || len(got) != 1 || got[0] != c.sent {
+			t.Errorf("%s %s: err=%v out=%q sent=%q", c.tool, c.args, isErr, out, got)
+		}
+	}
+	got = nil
+	if out, isErr := execMCPTool(tc, "team_msg", json.RawMessage(`{"to":"coder","message":"40"}`)); !isErr || len(got) != 0 {
+		t.Errorf("a message without a body must fail, not read the inbox: %q %q", out, got)
 	}
 }

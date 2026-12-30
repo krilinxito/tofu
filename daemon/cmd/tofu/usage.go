@@ -159,6 +159,12 @@ func budgetLine(b store.Budget, used float64) string {
 	if b.AccountStopPct > 0 {
 		parts = append(parts, "it stops once the whole account is at "+pct(b.AccountStopPct))
 	}
+	if b.SessionStopPct > 0 {
+		parts = append(parts, "it stops once its session used "+pct(b.SessionStopPct))
+	}
+	if b.AccountWeekStopPct > 0 {
+		parts = append(parts, "it stops once the account's week is at "+pct(b.AccountWeekStopPct))
+	}
 	if len(parts) == 0 {
 		return "none"
 	}

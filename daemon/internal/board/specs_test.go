@@ -120,3 +120,31 @@ func TestSpecsFrontmatterEdgeCasesAndJunctionSafety(t *testing.T) {
 		}
 	}
 }
+
+// What `tofu spec get` prints can be written back, and what an agent leaves
+// out stays as it was.
+func TestUpdateSpecKeepsWhatIsLeftOut(t *testing.T) {
+	root := t.TempDir()
+	if _, err := UpdateSpec(root, Spec{Slug: "slug", Title: "Slugify", Status: "approved", Body: "# slugify\n\n## Goal\nShort."}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		name   string
+		in     Spec
+		status string
+	}{
+		{"as printed", Spec{Body: "# Slugify [slug] (approved)\n\n# slugify\n\n## Goal\nShort."}, "approved"},
+		{"as the file is", Spec{Body: "---\r\ntitle: Slugify\r\nstatus: approved\r\n---\r\n\r\n# slugify\r\n\r\n## Goal\r\nShort."}, "approved"},
+		{"only the text", Spec{Body: "# slugify\n\n## Goal\nShort."}, "approved"},
+		{"only the status", Spec{Status: "done"}, "done"},
+	} {
+		c.in.Slug = "slug"
+		got, err := UpdateSpec(root, c.in)
+		if err != nil || got.Title != "Slugify" || got.Status != c.status || got.Body != "# slugify\n\n## Goal\nShort." {
+			t.Errorf("%s: %+v %v", c.name, got, err)
+		}
+	}
+	if _, err := UpdateSpec(root, Spec{Slug: "new", Status: "done"}); err == nil {
+		t.Error("a new spec needs a body")
+	}
+}

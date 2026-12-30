@@ -38,6 +38,9 @@ func (s *Server) patchSettings(w http.ResponseWriter, r *http.Request) {
 		writeFail(w, err)
 		return
 	}
+	if p.Budget != (settings.Patch{}).Budget && s.Registry != nil {
+		s.Registry.RecheckBudgets(r.Context())
+	}
 	s.writeSettings(w, x)
 }
 

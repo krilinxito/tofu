@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/board"
+	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/session"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
@@ -169,6 +170,20 @@ var mcpTools = []map[string]any{
 		},
 	},
 	{
+		"name":        "spec_write",
+		"description": "Create or update a spec (status draft|approved|done); omitted fields stay.",
+		"inputSchema": map[string]any{
+			"type":     "object",
+			"required": []string{"slug"},
+			"properties": map[string]any{
+				"slug":   map[string]any{"type": "string"},
+				"title":  map[string]any{"type": "string"},
+				"status": map[string]any{"type": "string"},
+				"body":   map[string]any{"type": "string"},
+			},
+		},
+	},
+	{
 		"name":        "project_check",
 		"description": "Run deterministic .tofu/checks/ scripts at 0 tokens (optional single name).",
 		"inputSchema": map[string]any{
@@ -218,6 +233,30 @@ var mcpTools = []map[string]any{
 				"any":     map[string]any{"type": "boolean"},
 				"timeout": map[string]any{"type": "integer"},
 				"full":    map[string]any{"type": "boolean"},
+			},
+		},
+	},
+	{
+		"name":        "team_diff",
+		"description": "Worker's diff (handoff, agent or worktree): summary, or full.",
+		"inputSchema": map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"target": map[string]any{"type": "string"},
+				"path":   map[string]any{"type": "string"},
+				"full":   map[string]any{"type": "boolean"},
+			},
+		},
+	},
+	{
+		"name":        "team_merge",
+		"description": "Lead: run checks, merge a worker's branch.",
+		"inputSchema": map[string]any{
+			"type":     "object",
+			"required": []string{"target"},
+			"properties": map[string]any{
+				"target": map[string]any{"type": "string"},
+				"remove": map[string]any{"type": "boolean"},
 			},
 		},
 	},
@@ -564,13 +603,74 @@ func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) 
 		b.WriteString("Call spec_read(slug) for the full contract.")
 		return strings.TrimSpace(b.String()), false
 
+	case "spec_write":
+		var p struct {
+			Slug   string `json:"slug"`
+			Title  string `json:"title"`
+			Status string `json:"status"`
+			Body   string `json:"body"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil || strings.TrimSpace(p.Slug) == "" {
+			return "slug is required", true
+		}
+		var s board.Spec
+		if err := t.do("PUT", "/internal/specs/"+url.PathEscape(strings.TrimSpace(p.Slug)), map[string]string{
+			"title": p.Title, "status": p.Status, "body": p.Body,
+		}, &s); err != nil {
+			return err.Error(), true
+		}
+		return fmt.Sprintf("Saved spec .tofu/specs/%s.md (%s): %s", s.Slug, s.Status, s.Title), false
+
+	case "team_diff":
+		var p struct {
+			Target string `json:"target"`
+			Path   string `json:"path"`
+			Full   bool   `json:"full"`
+		}
+		_ = json.Unmarshal(raw, &p)
+		q := url.Values{}
+		if p.Target != "" {
+			q.Set("target", p.Target)
+		}
+		if p.Path != "" {
+			q.Set("path", p.Path)
+		}
+		var res project.DiffResult
+		if err := t.do("GET", "/internal/team/diff?"+q.Encode(), nil, &res); err != nil {
+			return err.Error(), true
+		}
+		var b bytes.Buffer
+		printDiff(&b, res, p.Full || p.Path != "")
+		return strings.TrimSpace(b.String()), false
+
+	case "team_merge":
+		var p struct {
+			Target string `json:"target"`
+			Remove bool   `json:"remove"`
+		}
+		if err := json.Unmarshal(raw, &p); err != nil || strings.TrimSpace(p.Target) == "" {
+			return "target is required", true
+		}
+		var res project.MergeResult
+		if err := t.do("POST", "/internal/team/merge", map[string]any{"target": strings.TrimSpace(p.Target), "remove": p.Remove}, &res); err != nil {
+			return err.Error(), true
+		}
+		return strings.TrimSpace(fmt.Sprintf("Merged %s into %s.\n%s", res.Branch, res.Into, res.Summary)), false
+
 	case "team_msg":
 		var p struct {
 			To   string `json:"to"`
 			Body string `json:"body"`
+			Text string `json:"text"` // what team_ask and team_note call it
 			All  bool   `json:"all"`
 		}
 		_ = json.Unmarshal(raw, &p)
+		if strings.TrimSpace(p.Body) == "" {
+			p.Body = p.Text
+		}
+		if strings.TrimSpace(p.Body) == "" && strings.TrimSpace(p.To) != "" {
+			return "nothing was sent: body is required with to (leave both out to read your inbox)", true
+		}
 		if strings.TrimSpace(p.Body) != "" {
 			var m store.TeamMessage
 			if err := t.do("POST", "/internal/team/msg", map[string]string{"to": p.To, "body": p.Body}, &m); err != nil {

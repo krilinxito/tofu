@@ -34,7 +34,7 @@ export interface HomeMood {
 
 const trouble: Partial<Record<AgentState, string>> = {
   auth_required: 'needs you to sign in',
-  over_limit: 'reached its budget',
+  over_limit: 'reached a limit',
   error: 'hit an error',
 }
 

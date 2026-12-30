@@ -812,7 +812,7 @@
   const trouble: Record<string, string> = {
     error: 'Something went wrong',
     auth_required: 'Sign in from the terminal',
-    over_limit: 'Stopped at its budget',
+    over_limit: 'Stopped at a limit',
   }
   // Detect an open shell command in the live transcript too, so waiting works
   // immediately even if PreToolUse wasn't integrated yet.
@@ -1280,7 +1280,7 @@
               bind:value={text}
               rows="1"
               placeholder={agent.stopped
-                ? 'Raise budget to continue'
+                ? 'Raise the limit to continue'
                 : agent.state === 'working'
                   ? `Next message for ${name}…`
                   : `Message ${name}…`}

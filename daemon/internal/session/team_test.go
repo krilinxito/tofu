@@ -559,6 +559,16 @@ func TestTeamWorktree(t *testing.T) {
 		t.Fatalf("expected isolated worktree cwds: a1=%q a2=%q repo=%q", a1.Cwd, a2.Cwd, repo)
 	}
 
+	// Both slots are taken, but the first worker is free: say where it is.
+	a1.State = StateIdle
+	if err := r.d.Store.UpdateAgent(ctx, a1); err != nil {
+		t.Fatal(err)
+	}
+	r.hset(func() { r.handoffs[0].State = HandDone })
+	if _, err := r.AskWithOpts(ctx, o.ID, key, AskOpts{To: "worker", Text: "Part C", Worktree: "feat-c"}); !errors.Is(err, errs.Conflict) || !strings.Contains(err.Error(), "is free, but works in worktree") {
+		t.Fatalf("free in another worktree: %v", err)
+	}
+
 	// Uncommitted change in a2's worktree: TeamDiff sees it, TeamMerge refuses until committed.
 	if err := os.WriteFile(filepath.Join(a2.Cwd, "feature.txt"), []byte("hello worktree\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -906,5 +916,43 @@ func TestTeamSoftPause(t *testing.T) {
 	}
 	if states[h2.ID] != HandApproval {
 		t.Fatalf("h2 (claude) after resume: want %s, got %s", HandApproval, states[h2.ID])
+	}
+}
+
+// A wait goes on while the user answers a worker's question (ADR 0049).
+func TestWaitOutlastsAShortQuestion(t *testing.T) {
+	r, f, st, _ := setup(t)
+	v, err := r.Create(ctx, CreateOpts{Project: "proj", Team: &store.Team{Members: []store.Member{
+		{Role: "orchestrator", Kind: "claude"},
+		{Role: "worker", Kind: "agy"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := v.Agents[0]
+	key := keyOf(t, f, o)
+	h, err := r.Ask(ctx, o.ID, key, "worker", "Do it")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.hset(func() { r.handoffs[0].State = HandWorking })
+	w := agentOf(t, r, v.ID, h.To)
+	w.State = StateNeedsInput
+	if err := st.UpdateAgent(ctx, w); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		grace   time.Duration
+		outlast bool
+	}{{time.Minute, true}, {-1, false}} {
+		r.grace = c.grace
+		began := time.Now()
+		got, _, err := r.Wait(ctx, o.ID, key, h.ID, time.Second)
+		if err != nil || got.State != HandNeeds || got.Reason != ReasonQuestion {
+			t.Fatalf("wait: %+v %v", got, err)
+		}
+		if whole := time.Since(began) >= 900*time.Millisecond; whole != c.outlast {
+			t.Errorf("grace %v: waited %v", c.grace, time.Since(began))
+		}
 	}
 }

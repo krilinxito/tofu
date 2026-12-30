@@ -17,6 +17,7 @@ const specHelp = `tofu spec: lightweight Spec-Driven contracts stored in .tofu/s
   tofu spec get <slug>                    read a spec contract in full
   tofu spec write <slug> [--title "..."] [--status draft|approved|done] [--file <path|->] ["<markdown>"]
                                           create or update .tofu/specs/<slug>.md
+                                          (--status alone keeps the text)
 
 Keep specs crisp with 4 sections: Goal, Out of Scope, Contracts & Files, Verification Criteria.`
 
@@ -27,7 +28,7 @@ func runSpec(args []string) error {
 	}
 	base, id, key := os.Getenv("TOFU_API"), os.Getenv("TOFU_AGENT_ID"), os.Getenv("TOFU_TEAM_KEY")
 	if base == "" || id == "" || key == "" {
-		return errOutsideAgent("tofu spec", "spec_read")
+		return errOutsideAgent("tofu spec", "spec_read, spec_write")
 	}
 	t := teamClient{base: base, id: id, key: key}
 
@@ -103,7 +104,7 @@ func runSpec(args []string) error {
 			}
 			body = strings.TrimSpace(string(raw))
 		}
-		if body == "" {
+		if body == "" && (filePath != "" || title == "" && status == "") {
 			return errors.New("spec body is empty (pass inline markdown or --file <path|->)")
 		}
 		var saved board.Spec

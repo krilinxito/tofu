@@ -32,7 +32,11 @@ func (r *Registry) onProviderPausedLocked(ctx context.Context, a store.Agent, re
 	if role == "" {
 		role = a.Kind
 	}
-	resetSuffix := r.quotaResetHintLocked(ctx, a)
+	window := agent.Window5h
+	if strings.Contains(reason, "week") {
+		window = agent.WindowWeek
+	}
+	resetSuffix := r.quotaResetHintLocked(ctx, a, window)
 
 	agents, err := r.d.Store.ListAgents(ctx, x.ID)
 	if err != nil {
@@ -62,12 +66,12 @@ func (r *Registry) onProviderPausedLocked(ctx context.Context, a store.Agent, re
 	var body string
 	if len(otherRoles) > 0 {
 		body = fmt.Sprintf(
-			"Provider paused: %s (%s) hit its 5h Sleep Safe cap (%s%s). Active roles (%s): continue independent tasks (`tofu tasks ready`), save decisions to `tofu mem`, and leave %s-dependent items in review for the Morning Report.",
+			"Provider paused: %s (%s) reached its limit (%s%s). Active roles (%s): continue independent tasks (`tofu tasks ready`), save decisions to `tofu mem`, and leave %s-dependent items in review for the Morning Report.",
 			role, a.Kind, reason, resetSuffix, strings.Join(otherRoles, ", "), role,
 		)
 	} else {
 		body = fmt.Sprintf(
-			"Provider paused: %s (%s) hit its 5h Sleep Safe cap (%s%s). Paused safely until the 5h window resets.",
+			"Provider paused: %s (%s) reached its limit (%s%s) and is paused.",
 			role, a.Kind, reason, resetSuffix,
 		)
 	}
@@ -94,7 +98,7 @@ func (r *Registry) onProviderPausedLocked(ctx context.Context, a store.Agent, re
 	}
 	for _, sib := range idleSiblings {
 		prompt := fmt.Sprintf(
-			"[Tofu Failover] %s (%s) hit its 5h cap%s and is paused safely. Keep working on independent tasks that do not need %s: look for the next ready task (`task_ready`, or `tofu tasks ready`), verify your changes, save key decisions, and leave %s-dependent reviews for the Morning Report.",
+			"[Tofu Failover] %s (%s) reached its limit%s and is paused. Keep working on independent tasks that do not need %s: look for the next ready task (`task_ready`, or `tofu tasks ready`), verify your changes, save key decisions, and leave %s-dependent reviews for the Morning Report.",
 			role, a.Kind, resetSuffix, role, role,
 		)
 		go r.dispatchFailoverPrompt(x.ID, sib.ID, prompt)
@@ -129,7 +133,7 @@ func (r *Registry) onProviderResetLocked(ctx context.Context, a store.Agent) {
 		Session: x.ID,
 		From:    "tofu",
 		To:      "all",
-		Body:    fmt.Sprintf("Quota reset: %s (%s) 5h window is open again. Ready for user to resume review in Morning Report.", role, a.Kind),
+		Body:    fmt.Sprintf("Quota reset: %s (%s) can go on: its window was renewed. Ready for user to resume review in Morning Report.", role, a.Kind),
 		At:      now.Unix(),
 	}
 	if err := r.d.Store.AddTeamMessage(ctx, msg); err != nil {
@@ -138,18 +142,22 @@ func (r *Registry) onProviderResetLocked(ctx context.Context, a store.Agent) {
 	r.publish(ctx, EventUpdated, x.ID)
 }
 
-func (r *Registry) quotaResetHintLocked(ctx context.Context, a store.Agent) string {
+func (r *Registry) quotaResetHintLocked(ctx context.Context, a store.Agent, window string) string {
 	qs, err := r.d.Store.LatestQuota(ctx)
 	if err != nil {
 		return ""
 	}
 	now := r.d.Now().Unix()
 	for _, q := range qs {
-		if q.Window != agent.Window5h || q.Resets <= now {
+		if q.Window != window || q.Resets <= now {
 			continue
 		}
 		if r.agentMatchesPool(a, q.Pool) {
-			return fmt.Sprintf(", resets %s", time.Unix(q.Resets, 0).Format("15:04"))
+			layout := "15:04"
+			if window == agent.WindowWeek {
+				layout = "Mon 15:04"
+			}
+			return fmt.Sprintf(", resets %s", time.Unix(q.Resets, 0).Format(layout))
 		}
 	}
 	return ""
