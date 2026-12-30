@@ -1192,6 +1192,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
   diffs and merge (`spec_write`, `team_diff`, `team_merge`), messages and spec status aren't lost, and an orchestrator keeps waiting while you
   answer a worker. Web: a team's tab stays put when the daemon restarts, a pairing link works in a tab that is already open, the limits panel
   fits the screen, and agent names aren't cut.
+  Agents use Tofu's own tools without asking, in every session; those that run the project's scripts only in mode `auto` (ADR 0050).
 - **v0.36.0:** Usage reads Antigravity's quota when it is opened and has a Refresh button; a window renewed since its last reading says there is no
   recent data instead of 0 % (§18, ADR 0046).
 - **v0.35.1:** The installer updates the daemon also while an agent uses `tofu mcp` (ADR 0015): the file in use is set aside, not overwritten.

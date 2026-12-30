@@ -120,6 +120,9 @@ func flags(kind, model, effort, mode string) string {
 			fmt.Fprintf(&b, " %s '%s'", f[0], f[1]) // checked: no quotes in them
 		}
 	}
+	if kind == "claude" && mode != "bypass" {
+		b.WriteString(claudeAllowed(mode))
+	}
 	if mode != "" && mode != "default" {
 		switch kind {
 		case "claude":

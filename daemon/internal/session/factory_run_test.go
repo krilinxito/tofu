@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/krilinxito/tofu/daemon/internal/acp"
@@ -97,7 +98,7 @@ func TestOwnTool(t *testing.T) {
 		{"run_command", "tofu", "task_ready", ""},
 		{"call_mcp_tool", "tofu_evil", "task_ready", ""},
 		{"call_mcp_tool", "github", "task_ready", ""},
-		{"call_mcp_tool", "tofu", "team_compose", ""},
+		{"call_mcp_tool", "tofu", "team_compose", "team_compose"},
 		{"call_mcp_tool", "tofu", "anything", ""},
 	} {
 		if got := ownTool(req(tc.name, tc.server, tc.tool)); got != tc.want {
@@ -106,7 +107,7 @@ func TestOwnTool(t *testing.T) {
 	}
 }
 
-func TestFactoryAllowsOwnTools(t *testing.T) {
+func TestOwnToolsDontAsk(t *testing.T) {
 	r, _, st, _ := setup(t)
 	allowed := func(factory bool, mode, tool string) bool {
 		t.Helper()
@@ -135,7 +136,10 @@ func TestFactoryAllowsOwnTools(t *testing.T) {
 		{true, "auto", "task_done", true},
 		{true, "accept-edits", "task_claim", true},
 		{true, "accept-edits", "task_done", false}, // runs a command
-		{false, "auto", "task_ready", false},       // the user is there to answer
+		{false, "auto", "task_done", true},
+		{false, "", "team_msg", true},
+		{false, "plan", "team_ask", true},
+		{false, "", "team_merge", false},
 	} {
 		if got := allowed(tc.factory, tc.mode, tc.tool); got != tc.want {
 			t.Errorf("%+v: %v", tc, got)
@@ -143,5 +147,22 @@ func TestFactoryAllowsOwnTools(t *testing.T) {
 	}
 	if allowOnce([]acp.PermissionOption{{OptionID: "deny", Kind: "reject_once"}}) != "" {
 		t.Error("nothing to allow")
+	}
+}
+
+func TestClaudeAllowedByMode(t *testing.T) {
+	plain, auto := claudeAllowed(""), claudeAllowed("auto")
+	for _, want := range []string{"mcp__tofu__team_msg", "mcp__tofu__team_compose", "Bash(tofu spec:*)"} {
+		if !strings.Contains(plain, want) || !strings.Contains(auto, want) {
+			t.Errorf("missing %s", want)
+		}
+	}
+	for _, runs := range []string{"mcp__tofu__team_merge", "mcp__tofu__project_check", "mcp__tofu__team_role", "Bash(tofu check:*)", "Bash(tofu team merge:*)"} {
+		if strings.Contains(plain, runs) || !strings.Contains(auto, runs) {
+			t.Errorf("%s belongs to auto only", runs)
+		}
+	}
+	if strings.Contains(flags("claude", "", "", "bypass"), "allowedTools") {
+		t.Error("bypass needs no list")
 	}
 }

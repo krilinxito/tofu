@@ -1,6 +1,6 @@
 # ADR 0047: Factory runs without anyone there
 
-- **Status:** accepted
+- **Status:** accepted; its rule on Tofu's own MCP tools is widened by ADR 0050
 - **Date:** 2026-12-30
 
 ## Context

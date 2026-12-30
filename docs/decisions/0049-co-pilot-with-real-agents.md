@@ -30,4 +30,4 @@ check did stop the merge. What went wrong on the way:
 ## Consequences
 - The second run ended with the work merged, the tests passing and the spec done.
 - The list of MCP tools grew by about 180 tokens.
-- In Co-Pilot, Antigravity still asks for each of Tofu's own tools: 18 times in the second run. Allowing the harmless ones is the user's decision.
+- In Co-Pilot, Antigravity still asks for each of Tofu's own tools: 18 times in the second run. Changed in ADR 0050.
