@@ -103,6 +103,12 @@ func runDaemon(args []string) error {
 	if err := projects.Bootstrap(ctx, e.cfg.Projects); err != nil {
 		return err
 	}
+	// Before touching any agent: a second daemon must leave the first one's alone.
+	ln, err := net.Listen("tcp", e.cfg.Listen)
+	if err != nil {
+		return fmt.Errorf("listen %s (is another daemon running?): %w", e.cfg.Listen, err)
+	}
+	defer ln.Close()
 	mx, err := e.backend()
 	if err != nil {
 		return err
@@ -242,10 +248,6 @@ func runDaemon(args []string) error {
 		Device: api.DeviceInfo{
 			Name: e.cfg.Device.Name, Version: Version, Tags: e.cfg.Device.Tags, Mux: mx.Name(), Agents: agents, URL: tsCache.URL(),
 		},
-	}
-	ln, err := net.Listen("tcp", e.cfg.Listen)
-	if err != nil {
-		return fmt.Errorf("listen %s (is another daemon running?): %w", e.cfg.Listen, err)
 	}
 	hs := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
