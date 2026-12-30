@@ -32,3 +32,8 @@ repo on GitHub.
 ## Not yet
 
 - The Android app is updated by installing the new APK (Tauri's updater is desktop only).
+
+## Update (2026-12-29): updating while agents use Tofu's tools
+Coding agents keep `tofu mcp` (ADR 0036) running from the installed `tofu.exe`. The installer stops only the daemon, so with an agent open it
+couldn't replace the file: the app was updated and the daemon was not. It now renames a `tofu.exe` in use to `tofu.exe.old<n>` and installs the
+new one. Agents keep the old one until they close, and the next update deletes it.

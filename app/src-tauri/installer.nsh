@@ -22,15 +22,38 @@ FunctionEnd
   ${EndIf}
 !macroend
 
+; Coding agents keep `tofu mcp` running from the same file (ADR 0036), and
+; stopping it would take their tools away. Windows can't overwrite a program in
+; use but can rename it: they go on with the old one until they close, and the
+; next update deletes it.
+!macro TOFU_ASIDE
+  Delete "$INSTDIR\tofu.exe.old*"
+  ${If} ${FileExists} "$INSTDIR\tofu.exe"
+    ClearErrors
+    Delete "$INSTDIR\tofu.exe"
+    ${If} ${Errors}
+      StrCpy $0 0
+      ${Do}
+        IntOp $0 $0 + 1
+      ${LoopWhile} ${FileExists} "$INSTDIR\tofu.exe.old$0"
+      ClearErrors
+      Rename "$INSTDIR\tofu.exe" "$INSTDIR\tofu.exe.old$0"
+    ${EndIf}
+  ${EndIf}
+  ClearErrors
+!macroend
+
 ; …and in a silent install, which has none.
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro TOFU_FOLDER
   SetOutPath $INSTDIR
   !insertmacro TOFU_STOP
+  !insertmacro TOFU_ASIDE
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
   !insertmacro TOFU_STOP
+  Delete "$INSTDIR\tofu.exe.old*"
   ${If} $UpdateMode <> 1
     ; "Open when you sign in"
     DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Tofu"
