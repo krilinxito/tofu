@@ -1188,7 +1188,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
-- **Unreleased:** "Connect OpenCode" really connects it (ADR 0036): Tofu is added to its global config, not to the folder the daemon runs in, and its
+- **v0.38.0:** "Connect OpenCode" really connects it (ADR 0036): Tofu is added to its global config, not to the folder the daemon runs in, and its
   list of servers is read right, so the notice goes away.
   OpenCode is managed like Antigravity (ADR 0051): its model, effort and mode are chosen at the start and live, in teams and schedules too; limits in
   tokens and dollars; its tools show their file or command; and several OpenCode agents in one folder each use Tofu's tools as themselves.
