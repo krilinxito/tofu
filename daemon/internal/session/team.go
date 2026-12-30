@@ -811,7 +811,11 @@ func (r *Registry) CancelHandoff(ctx context.Context, agentID, key, id string) (
 		delete(r.dispatching, h.To)
 		delete(r.clearing, h.To)
 		if a, err := r.d.Store.GetAgent(ctx, h.To); err == nil && a.EndedAt == 0 && (a.State == StateWorking || a.State == StateNeedsInput) {
-			interruptMux = a.MuxSession
+			if a.Runtime == settings.RuntimeACP {
+				r.cancelACPLocked(a)
+			} else {
+				interruptMux = a.MuxSession
+			}
 		}
 	}
 	r.hset(func() {

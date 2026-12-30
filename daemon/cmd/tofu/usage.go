@@ -76,7 +76,7 @@ func printUsage(w io.Writer, r session.Report, now time.Time) {
 			windows[q.Pool] = map[string]store.QuotaReading{}
 			pools = append(pools, q.Pool)
 		}
-		windows[q.Pool][q.Window] = q
+		windows[q.Pool][q.Window] = q.QuotaReading
 	}
 	if len(pools) == 0 {
 		fmt.Fprintln(w, "  nothing reported yet (agents report it while they work)")
@@ -153,6 +153,9 @@ func budgetLine(b store.Budget, used float64) string {
 	}
 	if b.StopPct > 0 {
 		parts = append(parts, fmt.Sprintf("it stops at %s (%s left)", pct(b.StopPct), pct(max(b.StopPct-used, 0))))
+	}
+	if b.AccountStopPct > 0 {
+		parts = append(parts, "it stops once the whole account is at "+pct(b.AccountStopPct))
 	}
 	if len(parts) == 0 {
 		return "none"

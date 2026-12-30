@@ -916,12 +916,13 @@ The user is on subscriptions, so the unit is the account's own: **the 5-hour win
 - **Share (an estimate):** each rise of a window is split among the agents and subagents of that pool that worked since the last reading, by
   weighted tokens (input + 1.25 × cache write + 0.1 × cache read + 5 × output). A reset (later `resets_at`) starts the window from 0. A lower
   reading in the same window is stale (an idle session repeats the last numbers it heard) and is ignored: taken as the base, it made the next
-  real reading look like a big rise. With one agent running, its share is exact.
+  real reading look like a big rise. With one agent running, its share is exact. ACP Antigravity turns report tokens only at their end, so until
+  then they count by the time they worked (ADR 0043).
 - **Sessions outside Tofu:** agents started outside Tofu (e.g. in the user's own terminal) still run the integrated `tofu statusline`, which posts
   to the local daemon without `X-Tofu-Agent`. The daemon records only the account window percentages and reads only token counts from their
   transcripts (still restricted to the agents' own transcript folders, S12) so their work takes its share of any rise instead of charging Tofu's
-  agents; nothing else about those sessions is stored. The agent's budget popover shows both the task's share and the whole account's 5-hour
-  window (with reset time, and a warning at ≥ 90 % that the agent stops on its own at 100 % regardless of its budget).
+  agents; nothing else about those sessions is stored. The agent's limits panel shows what is left of the account's 5-hour window and week, and who
+  used it: this agent, Tofu's others, and the rest. Codex and OpenCode report no quota, and the panel says so.
 - **Context window** (ADR 0023): how full it was at the last call, the tokens that call read (input + cache read + cache write) against the
   window size the statusline reports (`context_window.context_window_size`, both agents). Shown per agent and per subagent. Before a
   report, and for subagents (which may run on another model), the size is the agent's usual one (Claude 200k, agy 1M) or the agent's
@@ -931,6 +932,8 @@ The user is on subscriptions, so the unit is the account's own: **the 5-hour win
   - **Warn:** `alert` set, notification once, cleared when the user opens the session.
   - **Stop:** `Escape` sent once, `stopped`, state `over_limit`; Tofu refuses input (except Escape and C-c) until the budget is raised. (The user can
     still type in the terminal; Tofu is a guard rail, not a jail.)
+  - **Whole-account stop** (`account_stop_pct`, ADR 0043): stops the agent once the account used that much of the 5-hour window, whoever used it.
+    By default the session's Factory cap for its provider (then the default `stop_pct` doesn't apply); 0 elsewhere.
   - **Subagents only warn:** stopping one would need a decision hook (§20, AGENTS.md rule 2).
 - **Parallel work:** "Add agent" takes a task (typed in once the agent is ready), an optional worktree and a budget, so a job can be split into
   agents that can each be stopped. A worktree is `.tofu/worktrees/<name>` on branch `tofu/<name>` (`[a-z0-9-]`, ≤ 40), listed in
@@ -1160,6 +1163,11 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **Next:** Daemon fixes (ADR 0042): simultaneous ACP permission requests are answered one by one, `CancelHandoff` and budgets really stop ACP
+  workers (a budget stop no longer freezes the daemon), files outside `owns` only warn in a shared checkout and are compared with the
+  worktree's real base, and a slow cron no longer holds the others.
+  Limits (ADR 0043): Factory caps are for the whole account (`account_stop_pct`), Antigravity's quota is also read during turns and open turns
+  take their part of a rise, resuming clears shares of old windows, and the panel shows what is left, who used it and when the agent stops (§18).
 - **v0.32:** **Chat-First `@mentions`, Factory Turbo Default, Default `tofu mcp`, Lightweight Roles & UI Stability** (v0.29.0, ADR 0036):
   - **UI & Reader Stability Fixes:** Keyed `Conversation` via `ConversationSlot` strictly on `(api, session, agentId, subId)` and `isEnded` so SSE `session.updated` events never reset chat feeds, lose `older()` scroll history, or unmount `<Viewer>` (which no longer mutates `window.history`); isolated `CatLounge` stacking context (`isolation: isolate; z-index: 0`) and standardized global modal/popover z-index layers; fixed `BudgetMeter`/`ContextMeter` popovers with `position: fixed`, dedicated `.fb-btn` styling for Factory Banner buttons, and `@container` responsive icons for `MemoryPanel` (`Memory | Specs | Mailbox`).
   - **Factory Turbo (Full Auto) Default & Registered Project Auto-Trust:** Mapped `mode: "bypass"` to `agy --dangerously-skip-permissions`, `claude --permission-mode 'bypassPermissions'`, and `codex --dangerously-bypass-approvals-and-sandbox` (`codex` `auto` → `-a never`); made Turbo the default in Factory Mode (with visible `Turbo | Auto | Accept edits` selector and 1-click Turbo Relay for live interactive agents); added strict `agent.IsTrustFolderPrompt` auto-confirmation (`settings.auto_trust_projects`, default `true`) strictly scoped to registered Tofu project roots and `.tofu/worktrees/*`.

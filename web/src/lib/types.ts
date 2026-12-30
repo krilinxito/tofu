@@ -83,6 +83,7 @@ export interface Budget {
   sub_warn_pct: number
   week_warn_pct?: number
   week_stop_pct?: number
+  account_stop_pct?: number // of the whole account's 5 hours, not the agent's share
   custom?: boolean // the agent's own, not the defaults
 }
 
@@ -93,6 +94,7 @@ export interface BudgetPatch {
   sub_warn_pct?: number
   week_warn_pct?: number
   week_stop_pct?: number
+  account_stop_pct?: number
   default?: boolean
   model?: string
   effort?: string
@@ -126,6 +128,14 @@ export interface QuotaWindow {
   Used: number
   Resets: number // unix s, 0 = unknown
   at: number
+  tofu?: number // how much of Used Tofu's agents used, estimated
+}
+
+/** How much of an agent's subscription is used, by anyone. */
+export interface Account {
+  pool: string
+  used_5h: number
+  used_week: number
 }
 
 export interface RunningTask {
@@ -176,6 +186,7 @@ export interface Agent {
   alert?: 'warn' | 'sub' | string // a budget warning the user hasn't seen
   usage: Use
   budget: Budget
+  account?: Account // unknown until the agent's provider reports it
   context?: Context
   model?: string // asked for at start; '' = the agent's default
   effort?: string

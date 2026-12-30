@@ -862,13 +862,13 @@
             <div class="adv-row caps">
               {#if available.includes('claude')}
                 <label class="cap-in">
-                  <span class="muted small">Claude 5h cap</span>
+                  <span class="muted small" title="Counts everyone using the account, also outside Tofu">Pause at Claude account 5h</span>
                   <input class="field mono num" type="number" min="0" max="100" bind:value={claudeCap} />%
                 </label>
               {/if}
               {#if available.includes('agy')}
                 <label class="cap-in">
-                  <span class="muted small">Agy 5h cap</span>
+                  <span class="muted small" title="Counts everyone using the account, also outside Tofu">Pause at Agy account 5h</span>
                   <input class="field mono num" type="number" min="0" max="100" bind:value={agyCap} />%
                 </label>
               {/if}

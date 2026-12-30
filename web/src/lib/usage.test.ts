@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  budgetChipLabel,
-  budgetFill,
+  chipLabel,
   compactPct,
   contextFill,
   contextLevel,
@@ -10,9 +9,11 @@ import {
   modelText,
   parsePct,
   pct,
+  raiseTarget,
   resetsIn,
   saveBudget,
   short,
+  splitWindow,
   subOver,
   tokenCount,
   turnTokensText,
@@ -44,17 +45,16 @@ describe('usage', () => {
     expect(fill(15, budget)).toBe(0.5)
     expect(fill(60, budget)).toBe(1)
     expect(fill(5, { warn_pct: 10, stop_pct: 0, sub_warn_pct: 0 })).toBe(0.5)
-    // Weekly limits also trigger warn/over and budgetFill picks the tighter window.
+    // Weekly limits also trigger warn/over .
     expect(level({ usage: use(2, 10), budget })).toBe('warn')
     expect(level({ usage: use(2, 20), budget })).toBe('over')
-    expect(budgetFill({ usage: use(3, 10), budget })).toBe(0.5)
-    // Plain chip labels for 5h, weekly, capped, and uncapped states.
+    // The account's cap counts whoever used it.
+    const account = { pool: 'claude', used_5h: 66, used_week: 10 }
+    expect(level({ usage: use(1), budget: { ...budget, account_stop_pct: 65 }, account })).toBe('over')
+    expect(level({ usage: use(1), budget: { ...budget, account_stop_pct: 70 }, account })).toBe('ok')
+    expect(level({ usage: use(1), budget, account: { ...account, used_5h: 91 } })).toBe('warn')
     expect(compactPct(7.64)).toBe('7.6%')
     expect(compactPct(25)).toBe('25%')
-    expect(budgetChipLabel({ usage: use(0, 0), budget: { warn_pct: 0, stop_pct: 0, sub_warn_pct: 0 } })).toBe('Limits')
-    expect(budgetChipLabel({ usage: use(7.6, 0), budget: { warn_pct: 0, stop_pct: 0, sub_warn_pct: 0 } })).toBe('5h 7.6%')
-    expect(budgetChipLabel({ usage: use(7.6, 1), budget: { warn_pct: 15, stop_pct: 25, sub_warn_pct: 5 } })).toBe('5h 7.6% / 25%')
-    expect(budgetChipLabel({ usage: use(2, 12), budget })).toBe('Wk 12% / 20%')
   })
   it('names worktrees after tasks', () => {
     expect(worktreeSlug('Arregla el login de Google, ¡ya!')).toBe('arregla-el-login-de-google-ya')
@@ -84,6 +84,31 @@ describe('usage', () => {
     expect(contextLevel({ used: 100_000, size: 200_000 })).toBe('ok')
     expect(contextLevel({ used: 130_000, size: 200_000 })).toBe('warn')
     expect(contextLevel({ used: 180_000, size: 200_000 })).toBe('over')
+  })
+})
+
+describe('limits', () => {
+  const account = { pool: 'claude', used_5h: 72, used_week: 41 }
+  it('says what is left of the account', () => {
+    expect(chipLabel({ kind: 'claude', account })).toBe('28% left')
+    expect(chipLabel({ kind: 'claude', account: { ...account, used_week: 95 } })).toBe('Week 5% left')
+    expect(chipLabel({ kind: 'claude' })).toBe('Limits')
+    expect(chipLabel({ kind: 'codex' })).toBe('No quota data')
+  })
+  it('says who used it', () => {
+    const w = { Pool: 'claude', Window: '5h', Used: 72, Resets: 0, at: 0, tofu: 57 }
+    expect(splitWindow(w, 22)).toEqual({ mine: 22, others: 35, rest: 15, left: 28 })
+    // Estimates never add up to more than what was reported.
+    expect(splitWindow({ ...w, tofu: undefined }, 90)).toEqual({ mine: 72, others: 0, rest: 0, left: 28 })
+  })
+  it('raises the limits that were reached', () => {
+    expect(raiseTarget({ usage: use(31), budget }).patch).toEqual({ stop_pct: 41 })
+    expect(raiseTarget({ usage: use(2, 20), budget }).patch).toEqual({ week_stop_pct: 30 })
+    expect(raiseTarget({ usage: use(2), budget: { ...budget, account_stop_pct: 65 }, account }).patch).toEqual({ account_stop_pct: 82 })
+    expect(raiseTarget({ usage: use(2), budget: { ...budget, account_stop_pct: 65 }, account: { ...account, used_5h: 93 } })).toEqual({
+      patch: { account_stop_pct: 0 },
+      label: 'Remove account cap',
+    })
   })
 })
 

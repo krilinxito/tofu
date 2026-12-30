@@ -67,12 +67,14 @@ export const poolName: Record<string, string> = {
 
 export type Level = 'ok' | 'warn' | 'over'
 
-/** Where an agent stands against its 5-hour and weekly budgets. */
-export function level(a: Pick<Agent, 'usage' | 'budget' | 'stopped'>): Level {
+/** Where an agent stands against its own limits and its account's. */
+export function level(a: Pick<Agent, 'usage' | 'budget' | 'stopped' | 'account'>): Level {
   const used5h = a.usage?.share_5h ?? 0
   const usedWk = a.usage?.share_week ?? 0
   const b = a.budget
   if (a.stopped || (b?.stop_pct && used5h >= b.stop_pct) || (b?.week_stop_pct && usedWk >= b.week_stop_pct)) return 'over'
+  if (b?.account_stop_pct && a.account && a.account.used_5h >= b.account_stop_pct) return 'over'
+  if ((tightest(a)?.used ?? 0) >= 90) return 'warn'
   if ((b?.warn_pct && used5h >= b.warn_pct) || (b?.week_warn_pct && usedWk >= b.week_warn_pct)) return 'warn'
   return 'ok'
 }
@@ -89,15 +91,6 @@ export function fill(used: number, b?: Budget): number {
   return Math.min(1, Math.max(0, used / top))
 }
 
-/** Highest cap fill ratio across 5-hour and weekly windows (0..1). */
-export function budgetFill(a: Pick<Agent, 'usage' | 'budget'>): number {
-  const b = a.budget
-  const f5h = fill(a.usage?.share_5h ?? 0, b)
-  const wTop = b?.week_stop_pct || b?.week_warn_pct || 0
-  const fWk = wTop ? Math.min(1, Math.max(0, (a.usage?.share_week ?? 0) / wTop)) : 0
-  return Math.max(f5h, fWk)
-}
-
 /** Compact percentage without spaces: "0%", "<0.1%", "7.6%", "25%". */
 export function compactPct(v: number): string {
   if (!v) return '0%'
@@ -106,29 +99,56 @@ export function compactPct(v: number): string {
   return `${Math.round(v)}%`
 }
 
-/** Plain literal trigger label for the limits chip in the agent toolbar. */
-export function budgetChipLabel(a: Pick<Agent, 'usage' | 'budget' | 'stopped'>): string {
+/** Whether an agent's provider says how much of the subscription is used. */
+export const reportsQuota = (kind: string) => kind === 'claude' || kind === 'agy'
+
+/** The window of the account with the least left. */
+export function tightest(a: Pick<Agent, 'account'>): { week: boolean; used: number } | null {
+  if (!a.account) return null
+  const { used_5h, used_week } = a.account
+  return used_week > used_5h ? { week: true, used: used_week } : { week: false, used: used_5h }
+}
+
+/** The limits button: what is left of the account, "28% left". */
+export function chipLabel(a: Pick<Agent, 'account' | 'kind'>): string {
+  if (!reportsQuota(a.kind)) return 'No quota data'
+  const t = tightest(a)
+  if (!t) return 'Limits'
+  const left = `${Math.max(0, 100 - Math.round(t.used))}% left`
+  return t.week ? `Week ${left}` : left
+}
+
+/** Who used a window, in points of it: this agent, Tofu's others, the rest. */
+export function splitWindow(w: QuotaWindow, share: number): { mine: number; others: number; rest: number; left: number } {
+  const used = Math.min(100, Math.max(0, w.Used))
+  const mine = Math.min(used, share)
+  const tofu = Math.min(used, Math.max(mine, w.tofu ?? 0))
+  return { mine, others: tofu - mine, rest: used - tofu, left: 100 - used }
+}
+
+/** A stopped agent's way on: raise each limit it reached. */
+export function raiseTarget(a: Pick<Agent, 'usage' | 'budget' | 'account'>): { patch: BudgetPatch; label: string } {
+  const up = (v: number) => Math.ceil(v + 10)
+  const b = a.budget
+  const patch: BudgetPatch = {}
+  const labels: string[] = []
   const used5h = a.usage?.share_5h ?? 0
   const usedWk = a.usage?.share_week ?? 0
-  const b = a.budget
-  const stop5h = b?.stop_pct ?? 0
-  const stopWk = b?.week_stop_pct ?? 0
-  const ratio5h = stop5h > 0 ? used5h / stop5h : 0
-  const ratioWk = stopWk > 0 ? usedWk / stopWk : 0
-
-  if (stopWk > 0 && (ratioWk > ratio5h || (stop5h === 0 && (usedWk > 0 || used5h === 0)))) {
-    return `Wk ${compactPct(usedWk)} / ${compactPct(stopWk)}`
+  const acct = a.account?.used_5h ?? 0
+  if (b?.week_stop_pct && usedWk >= b.week_stop_pct) {
+    patch.week_stop_pct = up(usedWk)
+    labels.push(`Raise weekly cap to ${patch.week_stop_pct}%`)
   }
-  if (stop5h > 0) {
-    return `5h ${compactPct(used5h)} / ${compactPct(stop5h)}`
+  if (b?.account_stop_pct && acct >= b.account_stop_pct) {
+    // Past 100 % nothing can be used anyway: 0 takes the cap away.
+    patch.account_stop_pct = up(acct) >= 100 ? 0 : up(acct)
+    labels.push(patch.account_stop_pct ? `Raise account cap to ${patch.account_stop_pct}%` : 'Remove account cap')
   }
-  if (used5h > 0) {
-    return `5h ${compactPct(used5h)}`
+  if ((b?.stop_pct && used5h >= b.stop_pct) || !labels.length) {
+    patch.stop_pct = up(used5h)
+    labels.push(`Raise 5h cap to ${patch.stop_pct}%`)
   }
-  if (usedWk > 0) {
-    return `Wk ${compactPct(usedWk)}`
-  }
-  return 'Limits'
+  return { patch, label: labels.length > 1 ? 'Raise caps (+10%)' : labels[0] }
 }
 
 /** A worktree name from a task: short, lowercase, letters, digits and -. */

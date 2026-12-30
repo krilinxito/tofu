@@ -36,8 +36,17 @@ func (r *Registry) ObserveOutside(ctx context.Context, kind string, b agent.Batc
 		return err
 	}
 	r.outsideWork(kind, b.Transcript, now)
+	return r.accountReading(ctx, b.Quota, now)
+}
+
+// accountReading applies a reading of the account that didn't come from one
+// of Tofu's agents. Called with r.mu held.
+func (r *Registry) accountReading(ctx context.Context, quota []agent.Quota, now time.Time) error {
+	if err := r.expireWindows(ctx, now); err != nil {
+		return err
+	}
 	rise := false
-	for _, q := range b.Quota {
+	for _, q := range quota {
 		if q.Resets > 0 && q.Resets < now.Unix()-600 {
 			continue
 		}
@@ -54,7 +63,7 @@ func (r *Registry) ObserveOutside(ctx context.Context, kind string, b agent.Batc
 	for _, x := range live {
 		r.scan(ctx, l, x, now) // a transcript that can't be read counts nothing
 	}
-	return r.split(ctx, l, b.Quota, now)
+	return r.split(ctx, l, quota, now)
 }
 
 // outsideWork counts what an outside agent did since its last report: only

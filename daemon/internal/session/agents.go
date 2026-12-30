@@ -36,6 +36,7 @@ type AddOpts struct {
 	SubWarnPct       *float64 `json:"sub_warn_pct,omitempty"`
 	WeekWarnPct      *float64 `json:"week_warn_pct,omitempty"`
 	WeekStopPct      *float64 `json:"week_stop_pct,omitempty"`
+	AccountStopPct   *float64 `json:"account_stop_pct,omitempty"`
 }
 
 func (o *AddOpts) check() error {
@@ -50,7 +51,7 @@ func (o *AddOpts) check() error {
 		return err
 	}
 	o.Effort = specEffort(o.Kind, o.Model, o.Effort)
-	for _, v := range []*float64{o.WarnPct, o.StopPct, o.SubWarnPct, o.WeekWarnPct, o.WeekStopPct} {
+	for _, v := range []*float64{o.WarnPct, o.StopPct, o.SubWarnPct, o.WeekWarnPct, o.WeekStopPct, o.AccountStopPct} {
 		if v != nil && !(*v >= 0 && *v <= 1000) {
 			return fmt.Errorf("%w: a budget is a percentage from 0 to 1000", errs.BadRequest)
 		}
@@ -96,15 +97,11 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 	if err != nil {
 		return store.Agent{}, err
 	}
-	stopPct := o.StopPct
-	if x.Factory != nil && x.Factory.Enabled && o.Kind != "shell" {
-		stopPct = applyFactoryCap(*x.Factory, o.Kind, stopPct)
-	}
 	a := store.Agent{
 		ID: id, SessionID: x.ID, Kind: o.Kind, State: StateStarting,
 		MuxSession: MuxName(proj.ID, id), MuxWindow: WindowName(o.Kind, id), Cwd: proj.Root,
-		Task: o.Task, WarnPct: o.WarnPct, StopPct: stopPct, SubWarnPct: o.SubWarnPct,
-		WeekWarnPct: o.WeekWarnPct, WeekStopPct: o.WeekStopPct,
+		Task: o.Task, WarnPct: o.WarnPct, StopPct: o.StopPct, SubWarnPct: o.SubWarnPct,
+		WeekWarnPct: o.WeekWarnPct, WeekStopPct: o.WeekStopPct, AccountStopPct: o.AccountStopPct,
 		Model: o.Model, Effort: o.Effort, Mode: o.Mode, Role: o.Role,
 		CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
 	}
@@ -237,6 +234,9 @@ func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (sto
 		return a, err
 	}
 	delete(r.tracks, a.ID)
+	if err := r.forgetOldShares(ctx, &a); err != nil {
+		return a, err
+	}
 	now := r.d.Now().Unix()
 	a.State, a.EndedAt, a.UpdatedAt, a.Attention = StateStarting, 0, now, false
 	mode := r.modeOf(ctx, a)

@@ -32,7 +32,7 @@ type Agent struct {
 	// Role is its part in the session's team (DESIGN §9.7), "" for none.
 	Model   string `json:"model,omitempty"`
 	Effort  string `json:"effort,omitempty"`
-	Mode    string `json:"mode,omitempty"`    // permission mode launched with (e.g. bypass, auto, accept-edits)
+	Mode    string `json:"mode,omitempty"` // permission mode launched with (e.g. bypass, auto, accept-edits)
 	Role    string `json:"role,omitempty"`
 	Runtime string `json:"runtime,omitempty"` // "pty" (default) | "acp" (ADR 0037)
 	// TeamKey is the SHA-256 of the key the agent was started with
@@ -44,6 +44,9 @@ type Agent struct {
 	SubWarnPct  *float64 `json:"-"`
 	WeekWarnPct *float64 `json:"-"`
 	WeekStopPct *float64 `json:"-"`
+	// AccountStopPct stops it once the whole account used this much of the
+	// 5-hour window, whoever used it; nil = its session's Factory cap.
+	AccountStopPct *float64 `json:"-"`
 	// Stopped: it reached its budget, and Tofu refuses to send it anything.
 	Stopped bool `json:"stopped,omitempty"`
 	// Alert is a budget warning the user hasn't seen: "warn" (the agent's)
@@ -57,6 +60,7 @@ type Agent struct {
 	Resumable bool       `json:"resumable,omitempty"` // ended, but its conversation can go on
 	Usage     Use        `json:"usage"`               // its own and its subagents' together
 	Budget    Budget     `json:"budget"`              // with the defaults filled in
+	Account   *Account   `json:"account,omitempty"`   // the subscription it runs on, if known
 	Context   *Context   `json:"context,omitempty"`   // how full its context window is
 	Running   *Running   `json:"running,omitempty"`   // the model it reports using
 	Approvals int        `json:"approvals,omitempty"` // its handoffs waiting for the user
@@ -99,20 +103,30 @@ type Budget struct {
 	SubWarnPct  float64 `json:"sub_warn_pct"`
 	WeekWarnPct float64 `json:"week_warn_pct"`
 	WeekStopPct float64 `json:"week_stop_pct"`
-	Custom      bool    `json:"custom,omitempty"` // set for this agent, not the defaults
+	// AccountStopPct is about the whole account's 5-hour window, not the
+	// agent's share of it.
+	AccountStopPct float64 `json:"account_stop_pct"`
+	Custom         bool    `json:"custom,omitempty"` // set for this agent, not the defaults
+}
+
+// Account is how much of an agent's subscription windows is used, by anyone.
+type Account struct {
+	Pool     string  `json:"pool"`
+	Used5h   float64 `json:"used_5h"`
+	UsedWeek float64 `json:"used_week"`
 }
 
 const agentCols = `id, session_id, kind, state, COALESCE(attention,0),
 COALESCE(mux_session,''), COALESCE(mux_window,''), COALESCE(mux_pane,''), COALESCE(cwd,''),
 COALESCE(agent_session_id,''), COALESCE(transcript_path,''), COALESCE(task,''), COALESCE(worktree,''), COALESCE(branch,''),
-warn_pct, stop_pct, sub_warn_pct, week_warn_pct, week_stop_pct, stopped, alert, COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0),
+warn_pct, stop_pct, sub_warn_pct, week_warn_pct, week_stop_pct, account_stop_pct, stopped, alert, COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0),
 model, effort, role, team_key, COALESCE(runtime,'pty'), COALESCE(mode,'')`
 
 func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 	var a Agent
 	err := sc.Scan(&a.ID, &a.SessionID, &a.Kind, &a.State, &a.Attention,
 		&a.MuxSession, &a.MuxWindow, &a.MuxPane, &a.Cwd, &a.Conversation, &a.Transcript,
-		&a.Task, &a.Worktree, &a.Branch, &a.WarnPct, &a.StopPct, &a.SubWarnPct, &a.WeekWarnPct, &a.WeekStopPct, &a.Stopped, &a.Alert,
+		&a.Task, &a.Worktree, &a.Branch, &a.WarnPct, &a.StopPct, &a.SubWarnPct, &a.WeekWarnPct, &a.WeekStopPct, &a.AccountStopPct, &a.Stopped, &a.Alert,
 		&a.CreatedAt, &a.UpdatedAt, &a.EndedAt, &a.Model, &a.Effort, &a.Role, &a.TeamKey, &a.Runtime, &a.Mode)
 	if a.Runtime == "" {
 		a.Runtime = "pty"
@@ -127,10 +141,10 @@ func (s *Store) InsertAgent(ctx context.Context, a Agent) error {
 	}
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO agents (id, session_id, kind, state, attention, mux_session, mux_window, mux_pane, cwd,
-  task, worktree, branch, warn_pct, stop_pct, sub_warn_pct, week_warn_pct, week_stop_pct, created_at, updated_at, ended_at, model, effort, role, runtime, mode)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?)`,
+  task, worktree, branch, warn_pct, stop_pct, sub_warn_pct, week_warn_pct, week_stop_pct, account_stop_pct, created_at, updated_at, ended_at, model, effort, role, runtime, mode)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?)`,
 		a.ID, a.SessionID, a.Kind, a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Cwd,
-		a.Task, a.Worktree, a.Branch, a.WarnPct, a.StopPct, a.SubWarnPct, a.WeekWarnPct, a.WeekStopPct, a.CreatedAt, a.UpdatedAt, a.EndedAt,
+		a.Task, a.Worktree, a.Branch, a.WarnPct, a.StopPct, a.SubWarnPct, a.WeekWarnPct, a.WeekStopPct, a.AccountStopPct, a.CreatedAt, a.UpdatedAt, a.EndedAt,
 		a.Model, a.Effort, a.Role, rt, a.Mode)
 	return err
 }
@@ -144,10 +158,10 @@ func (s *Store) UpdateAgent(ctx context.Context, a Agent) error {
 	res, err := s.db.ExecContext(ctx, `
 UPDATE agents SET state = ?, attention = ?, mux_session = ?, mux_window = ?, mux_pane = ?,
   agent_session_id = ?, transcript_path = ?, task = NULLIF(?, ''), warn_pct = ?, stop_pct = ?, sub_warn_pct = ?,
-  week_warn_pct = ?, week_stop_pct = ?,
+  week_warn_pct = ?, week_stop_pct = ?, account_stop_pct = ?,
   stopped = ?, alert = ?, updated_at = ?, ended_at = NULLIF(?, 0), model = ?, effort = ?, role = ?, team_key = ?, runtime = ?, mode = ? WHERE id = ?`,
 		a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Conversation, a.Transcript,
-		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.WeekWarnPct, a.WeekStopPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.Model, a.Effort, a.Role, a.TeamKey, rt, a.Mode, a.ID)
+		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.WeekWarnPct, a.WeekStopPct, a.AccountStopPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.Model, a.Effort, a.Role, a.TeamKey, rt, a.Mode, a.ID)
 	if err != nil {
 		return err
 	}
