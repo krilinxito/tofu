@@ -1176,7 +1176,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
-- **Next:** Usage reads Antigravity's quota when it is opened and has a Refresh button; a window renewed since its last reading says there is no
+- **v0.36.0:** Usage reads Antigravity's quota when it is opened and has a Refresh button; a window renewed since its last reading says there is no
   recent data instead of 0 % (§18, ADR 0046).
 - **v0.35.1:** The installer updates the daemon also while an agent uses `tofu mcp` (ADR 0015): the file in use is set aside, not overwritten.
 - **v0.35.0:** Clearer controls (§13.0): what is used all the time has a name instead of only an icon, the rest is in menus that say what each
