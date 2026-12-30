@@ -498,6 +498,7 @@ func (r *Registry) killACPLocked(ctx context.Context, a store.Agent) {
 // CloseACP shuts down all open ACP transcript writers and multiplexed drivers
 // (called on daemon shutdown or test cleanup; never touches psmux/tmux).
 func (r *Registry) CloseACP() {
+	r.acpClosing.Store(true)
 	r.agyUsageMu.Lock()
 	if r.agyTimer != nil {
 		r.agyTimer.Stop()
@@ -577,6 +578,9 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 				SessionID: acpID,
 				Prompt:    payload.Blocks,
 			})
+			if r.acpClosing.Load() {
+				return // still "working" in the store: the next daemon says the turn was cut
+			}
 
 			bg := context.Background()
 			cancelled := errors.Is(err, context.Canceled) || strings.EqualFold(res.StopReason, "cancelled") || strings.EqualFold(res.StopReason, "canceled")
@@ -953,7 +957,7 @@ func (s *acpSession) OnExit(err error) {
 		bg := context.Background()
 		s.reg.mu.Lock()
 		defer s.reg.mu.Unlock()
-		if s.reg.acpSessions[s.agentID] != s {
+		if s.reg.acpClosing.Load() || s.reg.acpSessions[s.agentID] != s {
 			return
 		}
 		delete(s.reg.acpSessions, s.agentID)

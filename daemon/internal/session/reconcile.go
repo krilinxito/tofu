@@ -42,14 +42,22 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 	}
 	claimed := map[string]bool{}
 	touched := map[string]bool{}
-	var alive []store.Agent
+	var alive, lost []store.Agent
 	for _, a := range live {
 		if a.Runtime == settings.RuntimeACP {
+			if r.acpClosing.Load() {
+				continue
+			}
 			s := r.acpSessions[a.ID]
 			if s == nil || !s.driver.Alive() {
-				// ACP process is gone (e.g. daemon restart): end cleanly so it becomes 1-click Resumable.
+				// Its process is gone. If it went with the daemon that ran it,
+				// the agent is resumed below (ADR 0044).
+				before := a
 				if err := r.endAgent(ctx, &a); err != nil {
 					return err
+				}
+				if s == nil {
+					lost = append(lost, before)
 				}
 				touched[a.SessionID] = true
 				continue
@@ -118,6 +126,9 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 	r.umu.Lock()
 	r.untracked = untracked
 	r.umu.Unlock()
+	if len(lost) > 0 {
+		go r.resumeLost(ctx, lost)
+	}
 	return r.sweepLocked(ctx)
 }
 

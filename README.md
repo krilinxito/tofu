@@ -31,7 +31,7 @@ Instead of juggling ten terminal windows or giving up your official CLIs for a w
 ### Core principles
 - **A window, not a harness:** Agents always run as their official, unmodified CLIs inside real multiplexer panes. You can attach from any terminal at any time.
 - **Zero credential touching:** Tofu never reads, copies, or proxies agent auth files or model APIs. Agent hooks are observe-only by default (opt-in guardrails only for Factory verification).
-- **Sessions survive everything:** Closing the app, restarting the daemon, updating Tofu, or losing Wi-Fi never kills a running agent.
+- **Sessions survive everything:** Closing the app, restarting the daemon, updating Tofu, or losing Wi-Fi never loses a session. Claude keeps working; Antigravity, OpenCode and Codex are resumed after a daemon restart.
 - **Private by default:** The daemon binds `127.0.0.1` only, requires per-device bearer tokens, and enforces Tailscale owner identity on remote access.
 - **Tuned for \$20 subscriptions & zero slop:** Engram-style upsert memory (`tofu mem --key` + progressive search index), lightweight `.tofu/specs/` contracts, mechanical Scope & Anti-Slop Diff Gates (`owns` + conflict/debug checks), Context Rot Guard (`≥60%` Save & `/clear`), per-provider Sleep Safe 5h quota caps, and local deterministic verification gates keep both token burn and code quality tight.
 

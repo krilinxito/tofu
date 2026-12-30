@@ -12,7 +12,9 @@ and **Git Bash shells** — that you can steer from the same desktop, your lapto
 
 - **Real CLIs, never a wrapper:** Agents run unmodified in real terminals inside a multiplexer (**psmux** on Windows, **tmux** on Linux/macOS).
   Tofu never reads your logins, never calls Anthropic or Google APIs, and never injects hidden system prompts.
-- **Sessions survive everything:** Closing the app, restarting the daemon, installing a Tofu update, or dropping Wi-Fi never stops a running agent.
+- **Sessions survive everything:** Closing the app, restarting the daemon, installing a Tofu update, or dropping Wi-Fi never stops an agent running in a
+  terminal, like Claude. Antigravity, OpenCode and Codex restart with the daemon: Tofu resumes their conversations by itself, but a turn in progress
+  is cut short and you have to tell the agent to go on.
 - **Private across devices:** Each host computer runs a tiny local daemon (`tofu.exe`) listening on `127.0.0.1`. Your laptop and phone reach it
   exclusively over **Tailscale** using per-device tokens — nothing is exposed to the public internet.
 

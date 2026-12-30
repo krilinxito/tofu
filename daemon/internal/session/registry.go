@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/acp"
@@ -136,6 +137,7 @@ type Registry struct {
 	acpDriverMu    sync.Mutex
 	acpDrivers     map[string]acp.Driver  // kind -> shared multiplexed driver
 	acpSessions    map[string]*acpSession // agentID -> live ACP session; guarded by mu
+	acpClosing     atomic.Bool            // the daemon is stopping: its ACP agents go on after the restart
 	preFactoryMode map[string]string      // agentID -> mode before Factory switch; guarded by mu
 	agyUsageMu     sync.Mutex
 	lastAgyUsage   time.Time

@@ -136,6 +136,7 @@ Git Bash gotchas the code and docs MUST account for:
 ### 5.3 Process model
 - **One binary**, `tofu`, with subcommands (§22). `tofu daemon` is long-running; `tofu hook …` and `tofu statusline …` are short-lived processes started by the agents that forward JSON to the daemon over localhost.
 - **The multiplexer owns the agent processes.** Restarting the daemon MUST NOT kill agents; on start the daemon re-discovers sessions from psmux/tmux (§8.4).
+  ACP agents (ADR 0037) are the exception: their processes end with the daemon, which resumes them when it starts again (ADR 0044).
 - **Binary name.** `tofu` collides with OpenTofu's CLI (`tofu`). [DECISION] Keep `tofu`; the name is a build constant, so it can be renamed (e.g. `tofud`) if OpenTofu is ever installed.
 
 ---
@@ -1168,6 +1169,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
   worktree's real base, and a slow cron no longer holds the others.
   Limits (ADR 0043): Factory caps are for the whole account (`account_stop_pct`), Antigravity's quota is also read during turns and open turns
   take their part of a rise, resuming clears shares of old windows, and the panel shows what is left, who used it and when the agent stops (§18).
+  Restarts (ADR 0044): ACP agents that ran when the daemon stopped are resumed at its next start, and the port is taken before touching agents.
 - **v0.32:** **Chat-First `@mentions`, Factory Turbo Default, Default `tofu mcp`, Lightweight Roles & UI Stability** (v0.29.0, ADR 0036):
   - **UI & Reader Stability Fixes:** Keyed `Conversation` via `ConversationSlot` strictly on `(api, session, agentId, subId)` and `isEnded` so SSE `session.updated` events never reset chat feeds, lose `older()` scroll history, or unmount `<Viewer>` (which no longer mutates `window.history`); isolated `CatLounge` stacking context (`isolation: isolate; z-index: 0`) and standardized global modal/popover z-index layers; fixed `BudgetMeter`/`ContextMeter` popovers with `position: fixed`, dedicated `.fb-btn` styling for Factory Banner buttons, and `@container` responsive icons for `MemoryPanel` (`Memory | Specs | Mailbox`).
   - **Factory Turbo (Full Auto) Default & Registered Project Auto-Trust:** Mapped `mode: "bypass"` to `agy --dangerously-skip-permissions`, `claude --permission-mode 'bypassPermissions'`, and `codex --dangerously-bypass-approvals-and-sandbox` (`codex` `auto` → `-a never`); made Turbo the default in Factory Mode (with visible `Turbo | Auto | Accept edits` selector and 1-click Turbo Relay for live interactive agents); added strict `agent.IsTrustFolderPrompt` auto-confirmation (`settings.auto_trust_projects`, default `true`) strictly scoped to registered Tofu project roots and `.tofu/worktrees/*`.
