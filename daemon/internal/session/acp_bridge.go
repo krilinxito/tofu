@@ -888,6 +888,12 @@ func (s *acpSession) OnPermission(ctx context.Context, req acp.RequestPermission
 		}
 	}
 
+	if s.ownToolAllowed(req) {
+		if id := allowOnce(req.Options); id != "" {
+			return acp.PermissionOutcome{Outcome: "selected", OptionID: id}
+		}
+	}
+
 	prompt := acpPermissionToPrompt(req)
 	ch := make(chan acp.PermissionOutcome, 1)
 	s.mu.Lock()

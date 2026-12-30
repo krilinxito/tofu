@@ -18,8 +18,16 @@ const tasksHelp = `tofu tasks: executable Task Graph over .tofu/cards with Verif
   tofu tasks add "<title>" [--role <r>] [--depends <id1,id2>] [--verify "<cmd>"] [--body "<spec>"]
                                           create a task card in .tofu/cards/
   tofu tasks claim <id>                   atomically lock a ready task (todo -> doing)
-  tofu tasks done <id> [--note "..."]     run Verification Gate (if set) and mark task done
+  tofu tasks done <id> [--note "..."] [--no-changes]
+                                          run Verification Gate (if set) and mark task done;
+                                          --no-changes: the task needed no file changes
   tofu tasks block <id> "<reason>"        mark task blocked so workers move on instead of looping`
+
+// errOutsideAgent: agents that run over ACP share one process, so their shell
+// doesn't say which agent it is; their `tofu` MCP tools do (ADR 0047).
+func errOutsideAgent(cmd, tools string) error {
+	return fmt.Errorf("%s works inside a live coding agent started by Tofu. If you are one, call the tofu MCP tools instead (%s); don't edit .tofu/ files by hand", cmd, tools)
+}
 
 func runTasks(args []string) error {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
@@ -28,7 +36,7 @@ func runTasks(args []string) error {
 	}
 	base, id, key := os.Getenv("TOFU_API"), os.Getenv("TOFU_AGENT_ID"), os.Getenv("TOFU_TEAM_KEY")
 	if base == "" || id == "" || key == "" {
-		return errors.New("tofu tasks works inside a live coding agent started by Tofu")
+		return errOutsideAgent("tofu tasks", "task_ready, task_claim, task_done")
 	}
 	t := teamClient{base: base, id: id, key: key}
 
@@ -154,12 +162,14 @@ func runTasks(args []string) error {
 
 	case "done":
 		if len(args) < 2 {
-			return errors.New("usage: tofu tasks done <id> [--note \"...\"]")
+			return errors.New("usage: tofu tasks done <id> [--note \"...\"] [--no-changes]")
 		}
 		taskID := args[1]
-		note := ""
+		note, noChanges := "", false
 		for i := 2; i < len(args); i++ {
-			if args[i] == "--note" && i+1 < len(args) {
+			if args[i] == "--no-changes" {
+				noChanges = true
+			} else if args[i] == "--note" && i+1 < len(args) {
 				note = args[i+1]
 				i++
 			} else if v, ok := strings.CutPrefix(args[i], "--note="); ok {
@@ -168,7 +178,7 @@ func runTasks(args []string) error {
 		}
 		t.timeout = 4 * time.Minute // verify command may run tests/build
 		var res board.VerifyResult
-		if err := t.do("POST", "/internal/tasks/"+url.PathEscape(taskID)+"/done", map[string]string{"note": note}, &res); err != nil {
+		if err := t.do("POST", "/internal/tasks/"+url.PathEscape(taskID)+"/done", map[string]any{"note": note, "no_changes": noChanges}, &res); err != nil {
 			return err
 		}
 		if res.Passed {

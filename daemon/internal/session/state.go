@@ -520,7 +520,7 @@ func (r *Registry) isInRegisteredProject(ctx context.Context, cwd string) bool {
 func (r *Registry) autoTrustConfirm(a store.Agent, promptID string, optionIdx int) {
 	bg, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if _, err := r.Answer(bg, a.SessionID, a.ID, Answer{ID: promptID, Option: optionIdx}); err != nil {
+	if _, err := r.Answer(bg, a.SessionID, a.ID, Answer{ID: promptID, Option: optionIdx, steady: trustSteady}); err != nil {
 		slog.Warn("auto-trust registered project folder failed", "agent", a.ID, "cwd", a.Cwd, "err", err)
 		return
 	}

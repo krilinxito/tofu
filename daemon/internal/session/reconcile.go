@@ -21,6 +21,7 @@ import (
 //
 // If the multiplexer can't be listed, nothing is changed.
 func (r *Registry) Reconcile(ctx context.Context) error {
+	listed := time.Now()
 	panes, err := r.d.Mux.ListPanes(ctx)
 	if err != nil {
 		return err
@@ -68,11 +69,15 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 		p, ok := byMux[a.MuxSession]
 		if ok {
 			claimed[a.MuxSession] = true
+			delete(r.born, a.ID)
 		}
 		switch {
+		case !ok && r.born[a.ID].After(listed):
+			// Started while the panes were being listed: the next list has it.
 		case !ok || p.Dead:
 			wasActive := a.State == StateWorking || a.State == StateNeedsInput || a.State == StateError || r.hasOpenHandoffLocked(a.ID)
 			prevAgent := a
+			delete(r.born, a.ID)
 			if err := r.endAgent(ctx, &a); err != nil {
 				return err
 			}

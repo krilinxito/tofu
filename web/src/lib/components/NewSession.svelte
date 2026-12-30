@@ -26,6 +26,7 @@
   import { allRolePresets } from '../roles'
   import { kindLabel } from '../sessions'
   import { brief, fromTemplate, ORCHESTRATOR, roleSlug, teamProblem, templates, withBriefs } from '../team'
+  import { factoryDirective } from '../factory'
   import type { Blueprint, FactoryConfig, Member, Project, RoleFile } from '../types'
   import AgentIcon from './AgentIcon.svelte'
   import Icon from './Icon.svelte'
@@ -432,17 +433,6 @@
     if (k === 'codex') return factoryMode === 'accept-edits' ? 'auto' : factoryMode
     if (k === 'claude' || k === 'agy') return factoryMode
     return undefined
-  }
-
-  function factoryDirective(base: string, fc?: FactoryConfig): string {
-    if (!fc?.enabled) return base
-    const lines = [
-      base.trim(),
-      '',
-      '[Factory mode: work autonomously on `.tofu/cards` via `tofu tasks ready` / `claim` / `done` (or `tofu mcp`), save key decisions to `tofu mem`, and call `tofu tasks block <id> "<reason>"` if verification fails 3 times rather than looping.]',
-    ]
-    if (fc.verify_cmd) lines.push(`[Verification gate: \`${fc.verify_cmd}\`]`)
-    return lines.filter((x, i) => i > 0 || x).join('\n')
   }
 
   async function start() {

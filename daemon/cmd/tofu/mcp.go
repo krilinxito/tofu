@@ -142,8 +142,21 @@ var mcpTools = []map[string]any{
 			"type":     "object",
 			"required": []string{"id"},
 			"properties": map[string]any{
-				"id":   map[string]any{"type": "string"},
-				"note": map[string]any{"type": "string"},
+				"id":         map[string]any{"type": "string"},
+				"note":       map[string]any{"type": "string"},
+				"no_changes": map[string]any{"type": "boolean", "description": "the task needed no file changes"},
+			},
+		},
+	},
+	{
+		"name":        "task_block",
+		"description": "Mark a task blocked, with the reason.",
+		"inputSchema": map[string]any{
+			"type":     "object",
+			"required": []string{"id", "reason"},
+			"properties": map[string]any{
+				"id":     map[string]any{"type": "string"},
+				"reason": map[string]any{"type": "string"},
 			},
 		},
 	},
@@ -483,17 +496,29 @@ func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) 
 		}
 		return out, false
 
+	case "task_block":
+		var p struct{ ID, Reason string }
+		if err := json.Unmarshal(raw, &p); err != nil || p.ID == "" || p.Reason == "" {
+			return "id and reason are required", true
+		}
+		var c board.Card
+		if err := t.do("POST", "/internal/tasks/"+url.PathEscape(p.ID)+"/block", map[string]string{"reason": p.Reason}, &c); err != nil {
+			return err.Error(), true
+		}
+		return fmt.Sprintf("Task %s marked blocked.", c.ID), false
+
 	case "task_done":
 		var p struct {
-			ID   string `json:"id"`
-			Note string `json:"note"`
+			ID        string `json:"id"`
+			Note      string `json:"note"`
+			NoChanges bool   `json:"no_changes"`
 		}
 		if err := json.Unmarshal(raw, &p); err != nil || p.ID == "" {
 			return "id is required", true
 		}
 		t.timeout = 4 * time.Minute
 		var res board.VerifyResult
-		if err := t.do("POST", "/internal/tasks/"+url.PathEscape(p.ID)+"/done", map[string]string{"note": p.Note}, &res); err != nil {
+		if err := t.do("POST", "/internal/tasks/"+url.PathEscape(p.ID)+"/done", map[string]any{"note": p.Note, "no_changes": p.NoChanges}, &res); err != nil {
 			return err.Error(), true
 		}
 		if res.Passed {

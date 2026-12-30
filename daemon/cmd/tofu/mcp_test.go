@@ -39,7 +39,7 @@ func TestServeMCPProtocol(t *testing.T) {
 	if !strings.Contains(lines[0], `"protocolVersion"`) {
 		t.Fatalf("init: %s", lines[0])
 	}
-	for _, want := range []string{"workspace_info", "team_compose", "mem_search", "mem_get", "mem_save", "spec_read", "task_ready", "task_claim", "task_done", "team_msg", "team_status", "team_ask", "team_wait", "team_note", "team_role"} {
+	for _, want := range []string{"workspace_info", "team_compose", "mem_search", "mem_get", "mem_save", "spec_read", "task_ready", "task_claim", "task_done", "task_block", "team_msg", "team_status", "team_ask", "team_wait", "team_note", "team_role"} {
 		if !strings.Contains(lines[1], `"`+want+`"`) {
 			t.Fatalf("tools/list missing %s: %s", want, lines[1])
 		}

@@ -175,6 +175,7 @@ const (
 var (
 	enterDelay  = 120 * time.Millisecond // so Enter isn't taken as part of the text
 	screenPoll  = 60 * time.Millisecond
+	trustSteady = 600 * time.Millisecond  // the trust dialog is redrawn as the agent starts
 	screenWait  = 1500 * time.Millisecond // for a key to show its effect
 	answerDelay = 250 * time.Millisecond  // for the next dialog to appear
 )
@@ -312,6 +313,8 @@ type Answer struct {
 	Text   string `json:"text"`   // for options that take text
 	Submit bool   `json:"submit"` // done choosing checkboxes (Prompt.Submit)
 	Cancel bool   `json:"cancel"` // Escape instead of choosing
+	// steady is how long the cursor must stay on the option before Enter.
+	steady time.Duration
 }
 
 var errDialogChanged = fmt.Errorf("%w: the question changed; look again", errs.Conflict)
@@ -368,6 +371,9 @@ func (r *Registry) Answer(ctx context.Context, sessionRef, agentRef string, ans 
 	if err := r.moveTo(ctx, a, p, ans.Option); err != nil {
 		return nil, err
 	}
+	if err := r.holdOn(ctx, a, p, ans.Option, ans.steady); err != nil {
+		return nil, err
+	}
 	switch {
 	case opt.Input:
 		err = r.answerText(ctx, a, p, text)
@@ -406,6 +412,33 @@ func (r *Registry) moveTo(ctx context.Context, a store.Agent, p agent.Prompt, op
 			return fmt.Errorf("%w: couldn't select that option; use the terminal", errs.Conflict)
 		}
 	}
+}
+
+// holdOn waits until the cursor stayed on an option for a while, moving it
+// back if the dialog is drawn anew: Claude does so while it starts, with the
+// cursor on "No, exit" again (ADR 0047).
+func (r *Registry) holdOn(ctx context.Context, a store.Agent, p agent.Prompt, option int, steady time.Duration) error {
+	since := time.Now()
+	for deadline := since.Add(steady + 2*screenWait); time.Since(since) < steady; time.Sleep(screenPoll) {
+		now, ok, err := r.prompt(ctx, a)
+		switch {
+		case err != nil:
+			return err
+		case !ok:
+			since = time.Now() // between two drawings
+		case now.ID != p.ID:
+			return errDialogChanged
+		case now.Cursor != option:
+			if err := r.moveTo(ctx, a, now, option); err != nil {
+				return err
+			}
+			since = time.Now()
+		}
+		if time.Now().After(deadline) {
+			return errDialogChanged
+		}
+	}
+	return nil
 }
 
 // answerText fills in an option that takes free text. Claude types into the

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -118,6 +119,8 @@ func runDaemon(args []string) error {
 	}
 
 	exePath, _ := os.Executable()
+	// Agents run `tofu` in their shells; the installer doesn't put it on PATH (ADR 0047).
+	os.Setenv("PATH", pathWithTofu(os.Getenv("PATH"), exePath))
 	mcpIntegrator := integrate.Integrator{Home: userHome(), Exe: exePath, ClaudeDir: os.Getenv("CLAUDE_CONFIG_DIR")}
 	cliProbe := newCLIProbe(e.cfg, mcpIntegrator)
 	agents := cliProbe.InstalledAgents(true)
@@ -264,6 +267,23 @@ func runDaemon(args []string) error {
 	// Agents keep running in the multiplexer (AGENTS.md hard rule 3).
 	slog.Info("daemon stopped; agent sessions left running")
 	return nil
+}
+
+// pathWithTofu puts the folder of this tofu first on PATH, so the agents the
+// daemon starts run the version it speaks with. A binary by another name (a
+// development build) adds nothing: `tofu` wouldn't find it.
+func pathWithTofu(path, exe string) string {
+	name := strings.ToLower(filepath.Base(exe))
+	if name != "tofu" && name != "tofu.exe" {
+		return path
+	}
+	dir := filepath.Dir(exe)
+	if list := filepath.SplitList(path); len(list) > 0 && strings.EqualFold(filepath.Clean(list[0]), dir) {
+		return path
+	} else if len(list) == 0 {
+		return dir
+	}
+	return dir + string(os.PathListSeparator) + path
 }
 
 // watchSessions keeps notifications and the device's sleep in step with what

@@ -58,6 +58,7 @@ type Card struct {
 	Attempts      int         `json:"attempts,omitempty"`
 	MaxAttempts   int         `json:"max_attempts,omitempty"`
 	BlockedReason string      `json:"blocked_reason,omitempty"`
+	Base          string      `json:"base,omitempty"` // the commit the claiming agent's checkout was on (ADR 0047)
 	Body          string      `json:"body"`
 	ETag          string      `json:"etag"`
 	Extra         [][2]string `json:"-"`
@@ -67,7 +68,8 @@ type Card struct {
 // body; it never fails.
 func Parse(id string, b []byte) Card {
 	c := Card{ID: id, Status: Todo, ETag: etag(b)}
-	s := strings.ReplaceAll(string(b), "\r\n", "\n")
+	// Windows PowerShell writes a BOM when an agent or the user edits a card.
+	s := strings.TrimPrefix(strings.ReplaceAll(string(b), "\r\n", "\n"), "\ufeff")
 	rest, ok := strings.CutPrefix(s, "---\n")
 	head, body, closed := strings.Cut(rest, "\n---")
 	if !ok || !closed {
@@ -121,6 +123,8 @@ func Parse(id string, b []byte) Card {
 			}
 		case "blocked_reason":
 			c.BlockedReason = v
+		case "base":
+			c.Base = v
 		default:
 			c.Extra = append(c.Extra, [2]string{k, v})
 		}
@@ -193,6 +197,7 @@ func (c Card) Bytes() []byte {
 		line("max_attempts", strconv.Itoa(c.MaxAttempts))
 	}
 	line("blocked_reason", c.BlockedReason)
+	line("base", c.Base)
 	for _, kv := range c.Extra {
 		line(kv[0], kv[1])
 	}

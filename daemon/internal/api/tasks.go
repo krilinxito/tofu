@@ -90,7 +90,7 @@ func (s *Server) internalTasksClaim(w http.ResponseWriter, r *http.Request) {
 		writeFail(w, err)
 		return
 	}
-	c, err := board.Claim(ci.Project.Root, r.PathValue("id"), ci.Role, ci.Session.ID, ci.Agent.Branch)
+	c, err := board.Claim(ci.Project.Root, r.PathValue("id"), ci.Role, ci.Session.ID, ci.Agent.Branch, board.Head(r.Context(), ci.Agent.Cwd))
 	if err != nil {
 		writeFail(w, err)
 		return
@@ -106,7 +106,8 @@ func (s *Server) internalTasksDone(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Note string `json:"note"`
+		Note      string `json:"note"`
+		NoChanges bool   `json:"no_changes"`
 	}
 	if r.Body != nil {
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body)
@@ -128,7 +129,8 @@ func (s *Server) internalTasksDone(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	res, err := board.CompleteWithScope(r.Context(), ci.Project.Root, ci.Agent.Cwd, r.PathValue("id"), fallbackCmd, fallbackMax, owns, body.Note)
+	res, err := board.CompleteTask(r.Context(), ci.Project.Root, ci.Agent.Cwd, r.PathValue("id"), fallbackCmd, fallbackMax, owns, body.Note,
+		board.DoneOpts{NoChanges: body.NoChanges, MustCommit: ci.Session.Factory != nil && ci.Session.Factory.Enabled})
 	if err != nil {
 		writeFail(w, err)
 		return

@@ -31,16 +31,16 @@ func TestTaskGraphAndVerifyGate(t *testing.T) {
 	if err != nil || len(ready) != 1 || ready[0].ID != c1.ID {
 		t.Fatalf("ready initial: %+v %v", ready, err)
 	}
-	if _, err := Claim(root, c2.ID, "coder-1", "s1", ""); !errors.Is(err, errs.Conflict) {
+	if _, err := Claim(root, c2.ID, "coder-1", "s1", "", ""); !errors.Is(err, errs.Conflict) {
 		t.Fatalf("expected dependency conflict, got %v", err)
 	}
 
 	// Claim c1 atomically; second claim conflicts.
-	claimed, err := Claim(root, c1.ID, "coder-1", "s1", "tofu/c1")
+	claimed, err := Claim(root, c1.ID, "coder-1", "s1", "tofu/c1", "")
 	if err != nil || claimed.Status != Doing || claimed.Owner != "coder-1" {
 		t.Fatalf("claim c1: %+v %v", claimed, err)
 	}
-	if _, err := Claim(root, c1.ID, "coder-2", "s1", ""); !errors.Is(err, errs.Conflict) {
+	if _, err := Claim(root, c1.ID, "coder-2", "s1", "", ""); !errors.Is(err, errs.Conflict) {
 		t.Fatalf("expected double-claim conflict, got %v", err)
 	}
 
@@ -55,7 +55,7 @@ func TestTaskGraphAndVerifyGate(t *testing.T) {
 	if err != nil || len(ready) != 1 || ready[0].ID != c2.ID {
 		t.Fatalf("ready after c1 done: %+v %v", ready, err)
 	}
-	if _, err := Claim(root, c2.ID, "coder-1", "s1", ""); err != nil {
+	if _, err := Claim(root, c2.ID, "coder-1", "s1", "", ""); err != nil {
 		t.Fatal(err)
 	}
 

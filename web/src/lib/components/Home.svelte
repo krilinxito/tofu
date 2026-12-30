@@ -30,6 +30,7 @@
     type ParsedMention,
   } from '../mentions'
   import { allRolePresets } from '../roles'
+  import { factoryDirective } from '../factory'
   import type { Blueprint, FactoryConfig, Member, Project, RoleFile } from '../types'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
@@ -507,17 +508,6 @@
       claude_cap_pct: claudeCap > 0 ? claudeCap : undefined,
       agy_cap_pct: agyCap > 0 ? agyCap : undefined,
     }
-  }
-
-  function factoryDirective(base: string, fc?: FactoryConfig): string {
-    if (!fc?.enabled) return base
-    const lines = [
-      base.trim(),
-      '',
-      '[Factory mode: work autonomously on `.tofu/cards` via `tofu tasks ready` / `claim` / `done` (or `tofu mcp`), save key decisions to `tofu mem`, and call `tofu tasks block <id> "<reason>"` if verification fails 3 times rather than looping.]',
-    ]
-    if (fc.verify_cmd) lines.push(`[Verification gate: \`${fc.verify_cmd}\`]`)
-    return lines.filter((x, i) => i > 0 || x).join('\n')
   }
 
   function addFiles(list: File[]) {

@@ -128,6 +128,9 @@ type Registry struct {
 	// autoTrusted tracks agent IDs whose startup folder-trust prompt was already
 	// confirmed once, preventing any repeat loop (ADR 0036); guarded by mu.
 	autoTrusted map[string]bool
+	// born is when each agent's pane was made, so a list of panes read before
+	// that doesn't end it (ADR 0047); guarded by mu.
+	born map[string]time.Time
 	// lastUserAt tracks the latest unix timestamp of direct user input per
 	// session, used to scope multi-model review loop caps (ADR 0039); guarded by mu.
 	lastUserAt map[string]int64
@@ -179,7 +182,7 @@ func New(d Deps) *Registry {
 		outside: map[string]*usage.File{}, tasks: map[string]string{}, dispatching: map[string]bool{}, clearing: map[string]string{},
 		ended: map[string]time.Time{}, waits: map[string][]string{}, sessionSnaps: map[string]files.Snapshot{},
 		teamReqs: map[string]*teamReqEntry{}, failoverNotified: map[string]bool{},
-		relayLineage: map[string]*relayChain{}, relayedFrom: map[string]bool{}, autoTrusted: map[string]bool{},
+		relayLineage: map[string]*relayChain{}, relayedFrom: map[string]bool{}, autoTrusted: map[string]bool{}, born: map[string]time.Time{},
 		lastUserAt: map[string]int64{},
 		acpDrivers: map[string]acp.Driver{}, acpSessions: map[string]*acpSession{}, preFactoryMode: map[string]string{},
 		hnotify: make(chan struct{}),
