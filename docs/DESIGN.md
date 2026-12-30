@@ -1172,7 +1172,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
-- **Next:** Clearer controls (§13.0): what is used all the time has a name instead of only an icon, the rest is in menus that say what each
+- **v0.35.0:** Clearer controls (§13.0): what is used all the time has a name instead of only an icon, the rest is in menus that say what each
   option does; messages between agents fold into one line that says who wrote to whom, with each agent's place in the team (ADR 0045);
   an ACP agent waiting on a connected tool names it instead of "mcp"; the message box has one **+** menu, sessions say their state in words, and the phone's session header is a title and one menu.
 - **v0.34.0:** Daemon fixes (ADR 0042): simultaneous ACP permission requests are answered one by one, `CancelHandoff` and budgets really stop ACP
