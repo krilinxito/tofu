@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 (cd web && pnpm install --frozen-lockfile && pnpm build)
 
 ui=daemon/internal/api/ui
-find "$ui" -mindepth 1 ! -name .gitkeep -exec rm -rf {} +
+find "$ui" -mindepth 1 -maxdepth 1 ! -name .gitkeep -exec rm -rf {} +
 cp -r web/dist/. "$ui/"
 
 version="$(sed -n 's/^  "version": "\(.*\)",$/\1/p' app/src-tauri/tauri.conf.json)"
