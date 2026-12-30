@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
+	"github.com/krilinxito/tofu/daemon/internal/usage"
 )
 
 const (
@@ -48,13 +50,105 @@ type acpSession struct {
 	acpID        string
 	systemAppend string
 	mcpServers   []acp.MCPServer
-	pending      *pendingACPPerm
+	pending      []*pendingACPPerm // open permission requests, oldest first; the UI shows the first
+	permSeq      int               // makes each request's dialog id unique
 	commands     []store.AgentCommand
 	ctxUsed      int64
 	ctxSize      int64
 	turnCancel   context.CancelFunc
 	turnActive   bool
 	queued       []string
+	workFrom     time.Time     // since when the model works; zero while it waits for the user
+	worked       time.Duration // work not yet estimated
+	turnWork     time.Duration // work already estimated in this turn
+}
+
+// answerAllLocked gives every open permission request the outcome pick returns
+// for it; requests pick skips stay open. Called with s.mu held.
+func (s *acpSession) answerAllLocked(pick func(*pendingACPPerm) (acp.PermissionOutcome, bool)) {
+	var open []*pendingACPPerm
+	for _, p := range s.pending {
+		out, ok := pick(p)
+		if !ok {
+			open = append(open, p)
+			continue
+		}
+		p.ch <- out // buffered, and answered only once: it leaves pending here
+	}
+	s.pending = open
+	s.clockLocked()
+}
+
+// clockLocked counts the time the turn worked and goes on counting unless it
+// ended or waits for the user. Called with s.mu held.
+func (s *acpSession) clockLocked() {
+	now := s.reg.d.Now()
+	if !s.workFrom.IsZero() {
+		s.worked += max(0, now.Sub(s.workFrom))
+	}
+	s.workFrom = time.Time{}
+	if s.turnActive && len(s.pending) == 0 {
+		s.workFrom = now
+	}
+}
+
+// defaultACPRate is the weighted tokens per second assumed for a turn until
+// one has ended and shown it. It only matters against other agents' work.
+const defaultACPRate = 500
+
+// estimateOpenTurns counts the work of Antigravity turns that haven't ended,
+// by how long they worked: their tokens are only reported at the end, and
+// until then a rise would land on whoever finished first. Called with r.mu held.
+func (r *Registry) estimateOpenTurns(ctx context.Context, now time.Time) {
+	for id, s := range r.acpSessions {
+		if s.kind != "agy" {
+			continue
+		}
+		s.mu.Lock()
+		var d time.Duration
+		if s.turnActive {
+			s.clockLocked()
+			d, s.worked = s.worked, 0
+			s.turnWork += d
+		}
+		s.mu.Unlock()
+		if d <= 0 {
+			continue
+		}
+		if a, err := r.d.Store.GetAgent(ctx, id); err == nil {
+			rate := r.acpRate
+			if rate == 0 {
+				rate = defaultACPRate
+			}
+			r.usage.Estimate(r.poolOf(a), usage.Key{Agent: id}, d.Seconds()*rate, now)
+		}
+	}
+}
+
+// endTurnWork ends the turn's clock and learns how fast it used tokens.
+// Called with r.mu held, once the turn's own tokens have been counted.
+func (r *Registry) endTurnWork(s *acpSession, u *acp.TurnUsage) {
+	if r.usage != nil {
+		r.usage.Settle(usage.Key{Agent: s.agentID})
+	}
+	s.mu.Lock()
+	s.clockLocked()
+	d := s.turnWork + s.worked
+	s.worked, s.turnWork = 0, 0
+	s.mu.Unlock()
+	if s.kind != "agy" || u == nil || d < time.Second {
+		return
+	}
+	t := agent.Tokens{Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CachedReadTokens, CacheWrite: u.CachedWriteTokens}
+	if rate := t.Weight() / d.Seconds(); r.acpRate == 0 {
+		r.acpRate = rate
+	} else {
+		r.acpRate = 0.7*r.acpRate + 0.3*rate
+	}
+}
+
+func cancelPerm(*pendingACPPerm) (acp.PermissionOutcome, bool) {
+	return acp.PermissionOutcome{Outcome: "cancelled"}, true
 }
 
 func (r *Registry) wantACP(kind string) bool {
@@ -385,13 +479,7 @@ func (r *Registry) killACPLocked(ctx context.Context, a store.Agent) {
 	delete(r.acpSessions, a.ID)
 	s.mu.Lock()
 	acpID := s.acpID
-	if s.pending != nil {
-		select {
-		case s.pending.ch <- acp.PermissionOutcome{Outcome: "cancelled"}:
-		default:
-		}
-		s.pending = nil
-	}
+	s.answerAllLocked(cancelPerm)
 	if s.turnCancel != nil {
 		s.turnCancel()
 	}
@@ -410,6 +498,12 @@ func (r *Registry) killACPLocked(ctx context.Context, a store.Agent) {
 // CloseACP shuts down all open ACP transcript writers and multiplexed drivers
 // (called on daemon shutdown or test cleanup; never touches psmux/tmux).
 func (r *Registry) CloseACP() {
+	r.agyUsageMu.Lock()
+	if r.agyTimer != nil {
+		r.agyTimer.Stop()
+		r.agyTimer = nil
+	}
+	r.agyUsageMu.Unlock()
 	r.mu.Lock()
 	for id, s := range r.acpSessions {
 		_ = s.tw.Close()
@@ -436,7 +530,7 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 		return fmt.Errorf("%w: acp session is no longer running", errs.Conflict)
 	}
 	s.mu.Lock()
-	if s.pending != nil {
+	if len(s.pending) > 0 {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: the agent is waiting for an answer", errs.Conflict)
 	}
@@ -449,7 +543,12 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 	turnCtx, turnCancel := context.WithCancel(context.Background())
 	s.turnActive = true
 	s.turnCancel = turnCancel
+	s.worked, s.turnWork = 0, 0
+	s.clockLocked()
 	s.mu.Unlock()
+	if a.Kind == "agy" {
+		r.requestAgyUsage()
+	}
 
 	payload := buildACPPromptBlocks(a.Cwd, text, s.driver.Capabilities().AgentCapabilities)
 	_ = s.tw.WriteUser(text, payload.ImagePaths, payload.FileCount)
@@ -503,7 +602,11 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 					stoppedOrEnded = cur.EndedAt != 0 || cur.Stopped
 				}
 			}
+			r.endTurnWork(s, res.Usage)
 			r.mu.Unlock()
+			if a.Kind == "agy" {
+				r.requestAgyUsage()
+			}
 
 			var nextText string
 			s.mu.Lock()
@@ -520,6 +623,8 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 				}
 				s.turnActive = false
 				s.turnCancel = nil
+				s.clockLocked()
+				s.worked = 0
 			}
 			s.mu.Unlock()
 
@@ -549,17 +654,14 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 				_ = r.scanAgent(bg, cur, r.d.Now())
 			}
 			r.mu.Unlock()
-
-			if a.Kind == "agy" {
-				r.maybeRefreshAgyUsage(a.ID)
-			}
 			return
 		}
 	}()
 	return nil
 }
 
-// cancelACP interrupts the active turn and any open permission dialog on an ACP agent.
+// cancelACP interrupts the active turn and any open permission dialog on an
+// ACP agent. Must be called without r.mu; see cancelACPLocked.
 func (r *Registry) cancelACP(ctx context.Context, a store.Agent) error {
 	r.mu.Lock()
 	s := r.acpSessions[a.ID]
@@ -567,18 +669,34 @@ func (r *Registry) cancelACP(ctx context.Context, a store.Agent) error {
 	if s == nil {
 		return nil
 	}
-	s.mu.Lock()
-	acpID := s.acpID
-	s.queued = nil
-	if s.pending != nil {
-		select {
-		case s.pending.ch <- acp.PermissionOutcome{Outcome: "cancelled"}:
-		default:
-		}
-		s.pending = nil
+	return s.driver.SessionCancel(ctx, s.dropWork())
+}
+
+// cancelACPLocked is cancelACP for callers that hold r.mu: the driver is told
+// in the background, so a slow agent never blocks the registry.
+func (r *Registry) cancelACPLocked(a store.Agent) {
+	s := r.acpSessions[a.ID]
+	if s == nil {
+		return
 	}
-	s.mu.Unlock()
-	return s.driver.SessionCancel(ctx, acpID)
+	acpID := s.dropWork()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), acpCallTimeout)
+		defer cancel()
+		if err := s.driver.SessionCancel(ctx, acpID); err != nil {
+			slog.Warn("cancelling an acp agent's turn", "agent", a.ID, "err", err)
+		}
+	}()
+}
+
+// dropWork forgets queued messages, cancels open permission requests and
+// returns the ACP session to cancel.
+func (s *acpSession) dropWork() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.queued = nil
+	s.answerAllLocked(cancelPerm)
+	return s.acpID
 }
 
 // promptACP returns the open ACP permission dialog for a, if any.
@@ -591,13 +709,14 @@ func (r *Registry) promptACP(a store.Agent) (agent.Prompt, bool) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.pending == nil {
+	if len(s.pending) == 0 {
 		return agent.Prompt{}, false
 	}
-	return s.pending.prompt, true
+	return s.pending[0].prompt, true
 }
 
-// answerACP resolves an open ACP permission dialog without screen scraping.
+// answerACP resolves an open ACP permission dialog without screen scraping and
+// returns the next one, if the agent asked for several at once.
 func (r *Registry) answerACP(ctx context.Context, a store.Agent, ans Answer) (*agent.Prompt, error) {
 	r.mu.Lock()
 	s := r.acpSessions[a.ID]
@@ -606,17 +725,16 @@ func (r *Registry) answerACP(ctx context.Context, a store.Agent, ans Answer) (*a
 		return nil, errDialogChanged
 	}
 	s.mu.Lock()
-	p := s.pending
-	if p == nil || p.prompt.ID != ans.ID {
-		s.mu.Unlock()
+	defer s.mu.Unlock()
+	if len(s.pending) == 0 || s.pending[0].prompt.ID != ans.ID {
 		return nil, errDialogChanged
 	}
+	p := s.pending[0]
 	var outcome acp.PermissionOutcome
 	if ans.Cancel {
 		outcome = acp.PermissionOutcome{Outcome: "cancelled"}
 	} else {
 		if ans.Option < 0 || ans.Option >= len(p.req.Options) {
-			s.mu.Unlock()
 			return nil, fmt.Errorf("%w: no such option", errs.BadRequest)
 		}
 		outcome = acp.PermissionOutcome{
@@ -624,13 +742,12 @@ func (r *Registry) answerACP(ctx context.Context, a store.Agent, ans Answer) (*a
 			OptionID: p.req.Options[ans.Option].OptionID,
 		}
 	}
-	s.pending = nil
-	ch := p.ch
-	s.mu.Unlock()
-
-	select {
-	case ch <- outcome:
-	default:
+	s.pending = s.pending[1:]
+	s.clockLocked()
+	p.ch <- outcome
+	if len(s.pending) > 0 {
+		next := s.pending[0].prompt
+		return &next, nil
 	}
 	return nil, nil
 }
@@ -678,19 +795,14 @@ func (r *Registry) setACPConfigLocked(ctx context.Context, a *store.Agent, model
 	} else if mode != nil {
 		r.agentModes.Delete(a.ID)
 	}
-	// If switched into Turbo/bypass while a permission prompt is already open,
-	// immediately auto-approve it so the agent resumes without waiting.
+	// If switched into Turbo/bypass while permission prompts are already open,
+	// immediately auto-approve them so the agent resumes without waiting.
 	if nextMode == "bypass" {
 		s.mu.Lock()
-		if s.pending != nil {
-			if id := pickAllowOption(s.pending.req.Options); id != "" {
-				select {
-				case s.pending.ch <- acp.PermissionOutcome{Outcome: "selected", OptionID: id}:
-				default:
-				}
-				s.pending = nil
-			}
-		}
+		s.answerAllLocked(func(p *pendingACPPerm) (acp.PermissionOutcome, bool) {
+			id := pickAllowOption(p.req.Options)
+			return acp.PermissionOutcome{Outcome: "selected", OptionID: id}, id != ""
+		})
 		s.mu.Unlock()
 	}
 	if s.tw != nil {
@@ -779,7 +891,10 @@ func (s *acpSession) OnPermission(ctx context.Context, req acp.RequestPermission
 	prompt := acpPermissionToPrompt(req)
 	ch := make(chan acp.PermissionOutcome, 1)
 	s.mu.Lock()
-	s.pending = &pendingACPPerm{prompt: prompt, req: req, ch: ch}
+	s.permSeq++
+	prompt.ID = fmt.Sprintf("%s-%d", prompt.ID, s.permSeq)
+	s.pending = append(s.pending, &pendingACPPerm{prompt: prompt, req: req, ch: ch})
+	s.clockLocked()
 	s.mu.Unlock()
 
 	bg := context.Background()
@@ -804,12 +919,19 @@ func (s *acpSession) OnPermission(ctx context.Context, req acp.RequestPermission
 	}
 
 	s.mu.Lock()
-	if s.pending != nil && s.pending.ch == ch {
-		s.pending = nil
-	}
+	s.pending = slices.DeleteFunc(s.pending, func(p *pendingACPPerm) bool { return p.ch == ch })
+	s.clockLocked()
 	s.mu.Unlock()
 
 	s.reg.mu.Lock()
+	s.mu.Lock()
+	more := len(s.pending) > 0
+	s.mu.Unlock()
+	if more { // still waiting for the user, now with the next dialog
+		s.reg.publish(bg, EventUpdated, s.sessionID)
+		s.reg.mu.Unlock()
+		return outcome
+	}
 	if cur, err := s.reg.d.Store.GetAgent(bg, s.agentID); err == nil && cur.EndedAt == 0 {
 		old := cur
 		cur.State = StateWorking
@@ -1009,51 +1131,70 @@ func acpPermissionToPrompt(req acp.RequestPermissionParams) agent.Prompt {
 	}
 }
 
-// maybeRefreshAgyUsage runs `agy usage --json` in the background (throttled
-// globally to at most once every 60s) so 5h/weekly quota bars, Sleep Safe, and
-// Agent Relay stay accurate for ACP agy sessions (ADR 0037).
-func (r *Registry) maybeRefreshAgyUsage(agentID string) {
-	now := r.d.Now()
-	r.agyUsageMu.Lock()
-	if now.Sub(r.lastAgyUsage) < agyUsageMinRefresh {
-		r.agyUsageMu.Unlock()
-		return
-	}
-	r.lastAgyUsage = now
-	r.agyUsageMu.Unlock()
-
+// requestAgyUsage has `agy usage --json` read soon, at most once every 60s for
+// everyone: ACP agents don't report their account's windows. One asked for too
+// early is put off, not dropped, and while a turn goes on it repeats, so caps
+// also stop long turns (ADR 0037, ADR 0043).
+func (r *Registry) requestAgyUsage() {
 	rawCmd, _ := r.commandFor("agy")
 	cmdStr := strings.TrimSpace(rawCmd)
 	if cmdStr == "" && r.d.FetchAgyUsage == nil {
 		return
 	}
+	r.agyUsageMu.Lock()
+	defer r.agyUsageMu.Unlock()
+	if r.agyTimer != nil {
+		return
+	}
+	wait := max(0, agyUsageMinRefresh-r.d.Now().Sub(r.lastAgyUsage))
+	r.agyTimer = time.AfterFunc(wait, func() {
+		r.agyUsageMu.Lock()
+		r.agyTimer, r.lastAgyUsage = nil, r.d.Now()
+		r.agyUsageMu.Unlock()
+		r.readAgyUsage(cmdStr)
+		if r.agyTurnOpen() {
+			r.requestAgyUsage()
+		}
+	})
+}
 
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		var (
-			raw []byte
-			err error
-		)
-		if r.d.FetchAgyUsage != nil {
-			raw, err = r.d.FetchAgyUsage(ctx)
-		} else {
-			raw, err = exec.CommandContext(ctx, stripShellQuotes(cmdStr), "usage", "--json").Output()
+func (r *Registry) agyTurnOpen() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.acpSessions {
+		s.mu.Lock()
+		open := s.kind == "agy" && s.turnActive
+		s.mu.Unlock()
+		if open {
+			return true
 		}
-		if err != nil {
-			slog.Debug("agy usage refresh failed", "err", err)
-			return
-		}
-		quotas := agent.ParseAgyUsageJSON(raw)
-		if len(quotas) == 0 {
-			return
-		}
-		r.mu.Lock()
-		defer r.mu.Unlock()
-		if a, err := r.d.Store.GetAgent(ctx, agentID); err == nil {
-			if err := r.measure(ctx, a, quotas); err != nil {
-				slog.Debug("acp agy usage measure", "err", err)
-			}
-		}
-	}()
+	}
+	return false
+}
+
+func (r *Registry) readAgyUsage(cmdStr string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	var (
+		raw []byte
+		err error
+	)
+	if r.d.FetchAgyUsage != nil {
+		raw, err = r.d.FetchAgyUsage(ctx)
+	} else {
+		raw, err = exec.CommandContext(ctx, stripShellQuotes(cmdStr), "usage", "--json").Output()
+	}
+	if err != nil {
+		slog.Debug("agy usage refresh failed", "err", err)
+		return
+	}
+	quotas := agent.ParseAgyUsageJSON(raw)
+	if len(quotas) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if err := r.accountReading(ctx, quotas, r.d.Now()); err != nil {
+		slog.Debug("acp agy usage measure", "err", err)
+	}
 }

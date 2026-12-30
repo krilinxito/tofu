@@ -98,6 +98,8 @@ func (r *Registry) measure(ctx context.Context, a store.Agent, quota []agent.Quo
 // split applies readings of the account's windows: each rise goes to the
 // work done since the last one. Work outside Tofu keeps its part.
 func (r *Registry) split(ctx context.Context, l *ledger, quota []agent.Quota, now time.Time) error {
+	moved := map[string]bool{}
+	r.estimateOpenTurns(ctx, now)
 	for _, q := range quota {
 		if q.Resets > 0 && q.Resets < now.Unix()-600 {
 			continue
@@ -105,6 +107,7 @@ func (r *Registry) split(ctx context.Context, l *ledger, quota []agent.Quota, no
 		if !r.usage.Changed(q, now) {
 			continue
 		}
+		moved[q.Pool] = true
 		shares, reset := r.usage.Read(q, now)
 		if err := r.d.Store.AddQuota(ctx, q, now.Unix()); err != nil {
 			return err
@@ -130,7 +133,10 @@ func (r *Registry) split(ctx context.Context, l *ledger, quota []agent.Quota, no
 			l.dirty[k] = true
 		}
 	}
-	return r.settle(ctx, l)
+	if err := r.settle(ctx, l); err != nil || len(moved) == 0 {
+		return err
+	}
+	return r.accountMoved(ctx, moved)
 }
 
 // expireWindows resets any subscription window whose reset time has already
@@ -206,8 +212,7 @@ func (r *Registry) resetWindow(ctx context.Context, l *ledger, pool, window stri
 			rem5h += u.Share5h
 			remWeek += u.ShareWeek
 		}
-		b := r.budgetOf(a)
-		stillOverStop := (b.StopPct > 0 && rem5h >= b.StopPct) || (b.WeekStopPct > 0 && remWeek >= b.WeekStopPct)
+		stillOverStop := r.overStop(ctx, a, r.budgetOf(ctx, a), rem5h, remWeek) != ""
 		if !stillOverStop && (a.Stopped || a.Alert != "") {
 			wasStopped := a.Stopped
 			old := a
@@ -316,7 +321,7 @@ func (r *Registry) scan(ctx context.Context, l *ledger, a store.Agent, now time.
 }
 
 // budgetOf is an agent's budget with the defaults filled in.
-func (r *Registry) budgetOf(a store.Agent) store.Budget {
+func (r *Registry) budgetOf(ctx context.Context, a store.Agent) store.Budget {
 	b := store.Budget{}
 	if r.d.Budget != nil {
 		b = r.d.Budget()
@@ -335,12 +340,184 @@ func (r *Registry) budgetOf(a store.Agent) store.Budget {
 			*f.dst, b.Custom = *f.v, true
 		}
 	}
+	if a.Kind == "claude" || a.Kind == "agy" {
+		if x, err := r.d.Store.GetSession(ctx, a.SessionID); err == nil {
+			if b.AccountStopPct = factoryCap(x, a.Kind); b.AccountStopPct > 0 && a.StopPct == nil {
+				b.StopPct = 0 // the account's cap stands in for the default one
+			}
+		}
+	}
+	if a.AccountStopPct != nil {
+		b.AccountStopPct, b.Custom = *a.AccountStopPct, true
+	}
 	return b
+}
+
+// poolOf is the subscription an agent uses, "" if it reports none.
+func (r *Registry) poolOf(a store.Agent) string {
+	switch a.Kind {
+	case "claude":
+		return "claude"
+	case "agy":
+		model := a.Model
+		if x, ok := r.running.Load(a.ID); ok && x.(store.Running).Model != "" {
+			model = x.(store.Running).Model
+		}
+		return acpPoolFor(a.Kind, model)
+	}
+	return ""
+}
+
+// accountOf is how much of an agent's subscription is used, nil if unknown.
+func (r *Registry) accountOf(ctx context.Context, a store.Agent) *store.Account {
+	pool := r.poolOf(a)
+	if pool == "" || r.loadQuota(ctx) != nil {
+		return nil
+	}
+	now := r.d.Now()
+	five, ok5 := r.usage.Used(pool, agent.Window5h, now)
+	week, okWeek := r.usage.Used(pool, agent.WindowWeek, now)
+	if !ok5 && !okWeek {
+		return nil
+	}
+	return &store.Account{Pool: pool, Used5h: five, UsedWeek: week}
+}
+
+// overStop says which of its limits an agent reached, "" for none.
+func (r *Registry) overStop(ctx context.Context, a store.Agent, b store.Budget, share5h, shareWeek float64) string {
+	if b.StopPct > 0 && share5h >= b.StopPct {
+		return fmt.Sprintf("5h budget %.0f%% reached", b.StopPct)
+	}
+	if b.WeekStopPct > 0 && shareWeek >= b.WeekStopPct {
+		return fmt.Sprintf("weekly budget %.0f%% reached", b.WeekStopPct)
+	}
+	if b.AccountStopPct > 0 {
+		if acc := r.accountOf(ctx, a); acc != nil && acc.Used5h >= b.AccountStopPct {
+			return fmt.Sprintf("whole-account 5h cap %.0f%% reached", b.AccountStopPct)
+		}
+	}
+	return ""
+}
+
+func (r *Registry) sharesOf(ctx context.Context, id string) (share5h, shareWeek float64, err error) {
+	rows, err := r.d.Store.AgentUsage(ctx, id)
+	for _, u := range rows {
+		share5h += u.Share5h
+		shareWeek += u.ShareWeek
+	}
+	return share5h, shareWeek, err
+}
+
+// recheckBudgets applies changed limits to a session's live agents: those no
+// longer past one go on, those now past one stop.
+func (r *Registry) recheckBudgets(ctx context.Context, sessionID string) {
+	agents, err := r.d.Store.ListAgents(ctx, sessionID)
+	if err != nil {
+		slog.Warn("recheck budgets", "session", sessionID, "err", err)
+		return
+	}
+	for _, a := range agents {
+		if a.EndedAt != 0 || a.Kind == "shell" {
+			continue
+		}
+		if err := r.recheckBudget(ctx, a); err != nil {
+			slog.Warn("recheck budget", "agent", a.ID, "err", err)
+		}
+	}
+}
+
+func (r *Registry) recheckBudget(ctx context.Context, a store.Agent) error {
+	five, week, err := r.sharesOf(ctx, a.ID)
+	if err != nil {
+		return err
+	}
+	if !a.Stopped || r.overStop(ctx, a, r.budgetOf(ctx, a), five, week) != "" {
+		return r.checkBudget(ctx, a.ID)
+	}
+	old := a
+	a.Stopped = false
+	t, err := r.trackOf(ctx, a)
+	if err != nil {
+		return err
+	}
+	return r.saveObserved(ctx, old, a, t, false, true)
+}
+
+// accountMoved applies account caps after a reading of a pool, and tells the
+// UI, which shows what is left of the account on each agent.
+func (r *Registry) accountMoved(ctx context.Context, pools map[string]bool) error {
+	live, err := r.d.Store.ListLiveAgents(ctx)
+	if err != nil {
+		return err
+	}
+	sessions := map[string]bool{}
+	for _, a := range live {
+		if !pools[r.poolOf(a)] {
+			continue
+		}
+		sessions[a.SessionID] = true
+		if r.budgetOf(ctx, a).AccountStopPct > 0 {
+			if err := r.checkBudget(ctx, a.ID); err != nil {
+				return err
+			}
+		}
+	}
+	for id := range sessions {
+		r.publish(ctx, EventUpdated, id)
+	}
+	return nil
+}
+
+// windowLength is how long a subscription window lasts, in seconds.
+var windowLength = map[string]int64{agent.Window5h: 5 * 3600, agent.WindowWeek: 7 * 24 * 3600}
+
+// forgetOldShares clears what an ended agent used of windows that have been
+// renewed since: they are cleared at the reset only for running agents.
+func (r *Registry) forgetOldShares(ctx context.Context, a *store.Agent) error {
+	if err := r.expireWindows(ctx, r.d.Now()); err != nil {
+		return err
+	}
+	qs, err := r.d.Store.LatestQuota(ctx)
+	if err != nil {
+		return err
+	}
+	old := map[string]bool{}
+	for _, q := range qs {
+		if q.Pool == r.poolOf(*a) {
+			old[q.Window] = q.Resets == 0 && q.Used == 0 || q.Resets != 0 && a.EndedAt < q.Resets-windowLength[q.Window]
+		}
+	}
+	if !old[agent.Window5h] && !old[agent.WindowWeek] {
+		return nil
+	}
+	rows, err := r.d.Store.AgentUsage(ctx, a.ID)
+	if err != nil {
+		return err
+	}
+	var five, week float64
+	for _, u := range rows {
+		if old[agent.Window5h] {
+			u.Share5h = 0
+		}
+		if old[agent.WindowWeek] {
+			u.ShareWeek = 0
+		}
+		u.Warned = false
+		five, week = five+u.Share5h, week+u.ShareWeek
+		if err := r.d.Store.PutUsage(ctx, u); err != nil {
+			return err
+		}
+	}
+	if r.overStop(ctx, *a, r.budgetOf(ctx, *a), five, week) == "" {
+		a.Stopped, a.Alert = false, ""
+	}
+	return nil
 }
 
 // checkBudget warns about an agent, or one of its subagents, past its
 // warning, and stops an agent past its 5h or weekly budget: Esc once (or ACP
-// cancel), then Tofu sends it nothing until the budget is raised. The terminal still works.
+// cancel), then Tofu sends it nothing until the budget is raised. The terminal
+// still works. Called with r.mu held.
 func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 	a, err := r.d.Store.GetAgent(ctx, agentID)
 	if err != nil || a.EndedAt != 0 {
@@ -350,7 +527,7 @@ func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 	if err != nil {
 		return err
 	}
-	b := r.budgetOf(a)
+	b := r.budgetOf(ctx, a)
 	var total5h, totalWeek float64
 	var lead *store.Usage
 	for i := range rows {
@@ -366,21 +543,15 @@ func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 	old := a
 	justStopped := false
 	stopReason := ""
-	over5hStop := b.StopPct > 0 && total5h >= b.StopPct
-	overWeekStop := b.WeekStopPct > 0 && totalWeek >= b.WeekStopPct
-	if (over5hStop || overWeekStop) && !a.Stopped {
+	if !a.Stopped {
+		stopReason = r.overStop(ctx, a, b, total5h, totalWeek)
+	}
+	if stopReason != "" {
 		a.Stopped = true
 		justStopped = true
-		if over5hStop {
-			stopReason = fmt.Sprintf("5h budget %.0f%% reached", b.StopPct)
-		} else {
-			stopReason = fmt.Sprintf("weekly budget %.0f%% reached", b.WeekStopPct)
-		}
 		if a.State == StateWorking || a.State == StateNeedsInput {
 			if a.Runtime == settings.RuntimeACP {
-				if err := r.cancelACP(ctx, a); err != nil {
-					slog.Warn("stopping an acp agent at its budget", "agent", a.ID, "err", err)
-				}
+				r.cancelACPLocked(a)
 			} else if err := r.d.Mux.SendKeys(ctx, a.MuxSession, "Escape"); err != nil {
 				slog.Warn("stopping an agent at its budget", "agent", a.ID, "err", err)
 			}
@@ -429,16 +600,18 @@ type BudgetPatch struct {
 	SubWarnPct  *float64 `json:"sub_warn_pct"`
 	WeekWarnPct *float64 `json:"week_warn_pct"`
 	WeekStopPct *float64 `json:"week_stop_pct"`
-	Default     bool     `json:"default"` // go back to the default budget first
-	Model       *string  `json:"model,omitempty"`
-	Effort      *string  `json:"effort,omitempty"`
-	Mode        *string  `json:"mode,omitempty"`
+	// AccountStopPct: stop once the whole account used this much of 5 hours.
+	AccountStopPct *float64 `json:"account_stop_pct"`
+	Default        bool     `json:"default"` // go back to the default budget first
+	Model          *string  `json:"model,omitempty"`
+	Effort         *string  `json:"effort,omitempty"`
+	Mode           *string  `json:"mode,omitempty"`
 }
 
 // SetBudget changes an agent's budget while it runs. Raising it past what
 // the agent used lets Tofu send it messages again.
 func (r *Registry) SetBudget(ctx context.Context, sessionRef, agentRef string, p BudgetPatch) (store.Agent, error) {
-	for _, v := range []*float64{p.WarnPct, p.StopPct, p.SubWarnPct, p.WeekWarnPct, p.WeekStopPct} {
+	for _, v := range []*float64{p.WarnPct, p.StopPct, p.SubWarnPct, p.WeekWarnPct, p.WeekStopPct, p.AccountStopPct} {
 		if v != nil && (*v < 0 || *v > 1000 || *v != *v) {
 			return store.Agent{}, fmt.Errorf("%w: a budget is a percentage from 0 to 1000", errs.BadRequest)
 		}
@@ -455,6 +628,7 @@ func (r *Registry) SetBudget(ctx context.Context, sessionRef, agentRef string, p
 	old := a
 	if p.Default {
 		a.WarnPct, a.StopPct, a.SubWarnPct, a.WeekWarnPct, a.WeekStopPct = nil, nil, nil, nil, nil
+		a.AccountStopPct = nil
 	}
 	if p.Task != nil {
 		a.Task = *p.Task
@@ -476,6 +650,7 @@ func (r *Registry) SetBudget(ctx context.Context, sessionRef, agentRef string, p
 		{&a.SubWarnPct, &p.SubWarnPct},
 		{&a.WeekWarnPct, &p.WeekWarnPct},
 		{&a.WeekStopPct, &p.WeekStopPct},
+		{&a.AccountStopPct, &p.AccountStopPct},
 	} {
 		if *f.v != nil {
 			*f.dst = *f.v
@@ -485,13 +660,13 @@ func (r *Registry) SetBudget(ctx context.Context, sessionRef, agentRef string, p
 	if err != nil {
 		return a, err
 	}
-	b := r.budgetOf(a)
+	b := r.budgetOf(ctx, a)
 	var total5h, totalWeek float64
 	for _, u := range rows {
 		total5h += u.Share5h
 		totalWeek += u.ShareWeek
 	}
-	if a.Stopped && (b.StopPct == 0 || total5h < b.StopPct) && (b.WeekStopPct == 0 || totalWeek < b.WeekStopPct) {
+	if a.Stopped && r.overStop(ctx, a, b, total5h, totalWeek) == "" {
 		a.Stopped = false
 	}
 	for _, u := range rows {
@@ -542,7 +717,10 @@ func (r *Registry) fill(ctx context.Context, a store.Agent) (store.Agent, error)
 		return a, err
 	}
 	a.Resumable = resumable(a)
-	a.Budget = r.budgetOf(a)
+	a.Budget = r.budgetOf(ctx, a)
+	if a.EndedAt == 0 {
+		a.Account = r.accountOf(ctx, a)
+	}
 	if m, ok := r.agentModes.Load(a.ID); ok {
 		a.Mode = m.(string)
 	} else if a.Mode != "" {
@@ -638,11 +816,49 @@ func refused(a store.Agent) error {
 
 // Report is what the usage view and `tofu usage` show.
 type Report struct {
-	Windows []store.QuotaReading `json:"windows"` // the account's, newest reading of each
-	Running []RunningTask        `json:"running"`
-	Past    []store.PastTask     `json:"past"`
-	Self    string               `json:"self,omitempty"` // the agent that asked, if one did
-	Budget  store.Budget         `json:"budget"`         // the defaults
+	Windows []WindowUse      `json:"windows"` // the account's, newest reading of each
+	Running []RunningTask    `json:"running"`
+	Past    []store.PastTask `json:"past"`
+	Self    string           `json:"self,omitempty"` // the agent that asked, if one did
+	Budget  store.Budget     `json:"budget"`         // the defaults
+}
+
+// WindowUse is a window of the account, and how much of it Tofu's agents used
+// (an estimate). The rest was used outside Tofu, or by nobody Tofu knows.
+type WindowUse struct {
+	store.QuotaReading
+	Tofu float64 `json:"tofu"`
+}
+
+// windowUses reads the account's windows and adds up the agents' shares.
+func (r *Registry) windowUses(ctx context.Context) ([]WindowUse, error) {
+	qs, err := r.d.Store.LatestQuota(ctx)
+	if err != nil {
+		return nil, err
+	}
+	shares, err := r.d.Store.Shares(ctx, r.d.Now().Unix()-windowLength[agent.WindowWeek])
+	if err != nil {
+		return nil, err
+	}
+	out := make([]WindowUse, 0, len(qs))
+	for _, q := range qs {
+		w := WindowUse{QuotaReading: q}
+		for _, s := range shares {
+			// Those that ended in an earlier window don't count in this one.
+			if r.poolOf(store.Agent{ID: s.AgentID, Kind: s.Kind, Model: s.Model}) != q.Pool ||
+				s.EndedAt != 0 && (q.Resets == 0 || s.EndedAt < q.Resets-windowLength[q.Window]) {
+				continue
+			}
+			if q.Window == agent.Window5h {
+				w.Tofu += s.Share5h
+			} else {
+				w.Tofu += s.ShareWeek
+			}
+		}
+		w.Tofu = min(w.Tofu, q.Used)
+		out = append(out, w)
+	}
+	return out, nil
 }
 
 // RunningTask is a live agent with what it used.
@@ -665,16 +881,13 @@ func (r *Registry) Usage(ctx context.Context, project, agentID string) (Report, 
 	if err := r.expireWindows(ctx, r.d.Now()); err != nil {
 		return Report{}, err
 	}
-	out := Report{Running: []RunningTask{}, Windows: []store.QuotaReading{}}
+	out := Report{Running: []RunningTask{}, Windows: []WindowUse{}}
 	if r.d.Budget != nil {
 		out.Budget = r.d.Budget()
 	}
 	var err error
-	if out.Windows, err = r.d.Store.LatestQuota(ctx); err != nil {
+	if out.Windows, err = r.windowUses(ctx); err != nil {
 		return out, err
-	}
-	if out.Windows == nil {
-		out.Windows = []store.QuotaReading{}
 	}
 	live, err := r.d.Store.ListLiveAgents(ctx)
 	if err != nil {

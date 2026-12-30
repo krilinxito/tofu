@@ -313,8 +313,11 @@ Each project has a **Board** (todo, doing, review, done) and a **Roadmap** store
 
 **Usage** (gauge icon) tracks what actually matters on subscription plans: your **5-hour** and **weekly** windows across Claude and Antigravity
 pools (including external sessions outside Tofu so outside work never distorts Tofu's per-agent attribution).
-- Every agent has a **budget meter** in its header (default: warn at **15%**, stop at **30%** of the 5-hour window; subagents warn at **5%**).
-  Set `0` to disable.
+- Every agent has a **limits button** in its header with what is left of your account (`28% left`). Open it to see who used it (this agent, Tofu's
+  other agents, or something outside Tofu) and to set when this agent stops. Shares (`≈`) are estimates.
+- **By the agent's own share** (default: warn at **15%**, stop at **30%** of the 5-hour window; subagents warn at **5%**). Set `0` to disable.
+- **By the whole account:** the agent stops once the account reaches that percentage, whoever used it. Factory's caps work this way.
+- **Codex and OpenCode** don't report their quota, so Tofu can't show it or stop them at a limit.
 - **Stop budget:** when reached, Tofu sends Escape once and holds new messages until you raise the cap (you can still type directly in the
   terminal anytime — it's a guardrail, not a lock).
 
@@ -333,7 +336,7 @@ pools (including external sessions outside Tofu so outside work never distorts T
   from GitHub Releases (for local USB installs, use `scripts/install-phone.ps1`).
 - **Factory Mode (Overnight):** toggle **Factory (Night)** in Home's quick composer to run Solo or Squad sessions in isolated git worktrees
   with a local **Verification Gate** (`verify_cmd`), **Quiet Night** notifications (suppresses intermediate alerts and sends 1 summary when
-  done or capped), **Sleep Safe** 5-hour quota caps per provider (`Claude ≤ 65%`, `Neon ≤ 80%`), and a **Morning Report** banner in the session.
+  done or capped), **Sleep Safe** caps on each provider's whole 5-hour account quota (`Claude ≤ 65%`, `Neon ≤ 80%`, also counting use outside Tofu), and a **Morning Report** banner in the session.
 - **Keep awake:** prevents the host computer from sleeping while agents work or wait on you, releasing 2 minutes after everything is idle
   (**Settings → Power**).
 

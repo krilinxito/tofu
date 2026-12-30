@@ -139,6 +139,8 @@ type Registry struct {
 	preFactoryMode map[string]string      // agentID -> mode before Factory switch; guarded by mu
 	agyUsageMu     sync.Mutex
 	lastAgyUsage   time.Time
+	agyTimer       *time.Timer // the next reading, guarded by agyUsageMu
+	acpRate        float64     // weighted tokens per second of ended agy turns
 
 	umu       sync.Mutex
 	untracked []Untracked
@@ -247,13 +249,6 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 	if o.Factory != nil && o.Factory.Enabled {
 		c := normalizeFactory(*o.Factory)
 		fc = &c
-		// Apply Sleep Safe quota caps if stricter/unset (ADR 0031).
-		first.StopPct = applyFactoryCap(c, first.Kind, first.StopPct)
-		if o.Team != nil {
-			for i := range o.Team.Members {
-				o.Team.Members[i].StopPct = applyFactoryCap(c, o.Team.Members[i].Kind, o.Team.Members[i].StopPct)
-			}
-		}
 	}
 	x := store.Session{ID: NewULID(now), ProjectID: proj.ID, Title: o.Title, CreatedAt: now.Unix(), UpdatedAt: now.Unix(), Team: o.Team, Factory: fc}
 	if err := r.d.Store.InsertSession(ctx, x); err != nil {
@@ -462,21 +457,19 @@ func normalizeFactory(c store.FactoryConfig) store.FactoryConfig {
 	return c
 }
 
-func applyFactoryCap(c store.FactoryConfig, kind string, cur *float64) *float64 {
-	capPct := 0.0
-	if kind == "claude" {
-		capPct = c.ClaudeCapPct
-	} else if kind == "agy" {
-		capPct = c.AgyCapPct
+// factoryCap is how much of a provider's 5-hour window the whole account may
+// use before a Factory session's agents of that kind stop; 0 = no cap.
+func factoryCap(x store.Session, kind string) float64 {
+	if x.Factory == nil || !x.Factory.Enabled {
+		return 0
 	}
-	if capPct <= 0 {
-		return cur
+	switch kind {
+	case "claude":
+		return x.Factory.ClaudeCapPct
+	case "agy":
+		return x.Factory.AgyCapPct
 	}
-	if cur == nil || *cur == 0 || capPct < *cur {
-		v := capPct
-		return &v
-	}
-	return cur
+	return 0
 }
 
 // SetFactory toggles a live session between Co-Pilot and Factory mode in place,
@@ -505,13 +498,6 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 	if fc != nil && fc.Enabled {
 		c := normalizeFactory(*fc)
 		x.Factory = &c
-		// Tighten Sleep Safe caps on team blueprints and all live non-shell agents.
-		if x.Team != nil {
-			for i := range x.Team.Members {
-				x.Team.Members[i].StopPct = applyFactoryCap(c, x.Team.Members[i].Kind, x.Team.Members[i].StopPct)
-			}
-		}
-		var checkIDs []string
 		if agents, err := r.d.Store.ListAgents(ctx, x.ID); err == nil {
 			for _, a := range agents {
 				if a.EndedAt != 0 || a.Kind == "shell" {
@@ -529,17 +515,12 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 						}
 					}
 				}
-				next := applyFactoryCap(c, a.Kind, a.StopPct)
-				capChanged := next != a.StopPct && (a.StopPct == nil || next == nil || *a.StopPct != *next)
-				if capChanged || modeChanged {
-					if capChanged {
-						a.StopPct = next
-					}
+				// The session's cap applies again, over one set by hand before.
+				if a.AccountStopPct != nil || modeChanged {
+					a.AccountStopPct = nil
 					a.UpdatedAt = now.Unix()
 					if err := r.d.Store.UpdateAgent(ctx, a); err != nil {
 						slog.Warn("apply factory config to live agent", "agent", a.ID, "err", err)
-					} else if capChanged {
-						checkIDs = append(checkIDs, a.ID)
 					}
 				}
 			}
@@ -575,35 +556,12 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 		if err := r.d.Store.UpdateSession(ctx, x); err != nil {
 			return View{}, err
 		}
-		// Immediately enforce newly tightened Sleep Safe caps against already-accrued 5h usage.
-		for _, id := range checkIDs {
-			if err := r.checkBudget(ctx, id); err != nil {
-				slog.Warn("enforce factory cap", "agent", id, "err", err)
-			}
-		}
+		r.recheckBudgets(ctx, x.ID)
 		r.publish(ctx, EventUpdated, x.ID)
 		return r.viewOf(ctx, x)
 	} else {
 		x.Factory = nil
 		if wasFactory {
-			factoryCapFor := func(kind string) float64 {
-				switch kind {
-				case "claude":
-					return prevFactory.ClaudeCapPct
-				case "agy":
-					return prevFactory.AgyCapPct
-				default:
-					return 0
-				}
-			}
-			if x.Team != nil {
-				for i := range x.Team.Members {
-					capPct := factoryCapFor(x.Team.Members[i].Kind)
-					if capPct > 0 && x.Team.Members[i].StopPct != nil && *x.Team.Members[i].StopPct == capPct {
-						x.Team.Members[i].StopPct = nil
-					}
-				}
-			}
 			if agents, err := r.d.Store.ListAgents(ctx, x.ID); err == nil {
 				for _, a := range agents {
 					if a.EndedAt != 0 || a.Kind == "shell" {
@@ -623,30 +581,9 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 							}
 						}
 					}
-					capPct := factoryCapFor(a.Kind)
-					if (capPct > 0 && a.StopPct != nil && *a.StopPct == capPct) || modeRestored {
-						old := a
-						if capPct > 0 && a.StopPct != nil && *a.StopPct == capPct {
-							a.StopPct = nil
-						}
+					if modeRestored {
 						a.UpdatedAt = now.Unix()
-						if a.Stopped {
-							rows, _ := r.d.Store.AgentUsage(ctx, a.ID)
-							var total5h, totalWeek float64
-							for _, u := range rows {
-								total5h += u.Share5h
-								totalWeek += u.ShareWeek
-							}
-							b := r.budgetOf(a)
-							if (b.StopPct == 0 || total5h < b.StopPct) && (b.WeekStopPct == 0 || totalWeek < b.WeekStopPct) {
-								a.Stopped = false
-							}
-						}
-						if t, terr := r.trackOf(ctx, a); terr == nil {
-							_ = r.saveObserved(ctx, old, a, t, false, true)
-						} else {
-							_ = r.d.Store.UpdateAgent(ctx, a)
-						}
+						_ = r.d.Store.UpdateAgent(ctx, a)
 					}
 				}
 			}
@@ -664,6 +601,9 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 	x.UpdatedAt = now.Unix()
 	if err := r.d.Store.UpdateSession(ctx, x); err != nil {
 		return View{}, err
+	}
+	if wasFactory { // its caps are gone
+		r.recheckBudgets(ctx, x.ID)
 	}
 	r.publish(ctx, EventUpdated, x.ID)
 	return r.viewOf(ctx, x)

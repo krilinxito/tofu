@@ -12,8 +12,7 @@
   import { allRolePresets } from '../roles'
   import { FALLBACK_KINDS, formatTargetLabel, nextFallbackTarget, normalizeFallback } from '../fallback'
   import { modelsOf } from '../models.svelte'
-  import { modelText } from '../usage'
-  import { pct } from '../usage'
+  import { modelText, pct, raiseTarget } from '../usage'
   import { pick, recall, remember, target } from '../tabs'
   import { canClear, clearAsk, clearCommand } from '../clear'
   import { downloadMarkdown, exportFilename, transcriptToMarkdown } from '../exportChat'
@@ -359,23 +358,6 @@
     adding = ''
     tab = a.id
     if (dev) app.refreshDev(dev)
-  }
-  // Past its 5h or weekly budget: raise whichever cap(s) were exceeded.
-  function raiseTarget(a: Agent): { patch: { stop_pct?: number; week_stop_pct?: number }; label: string } {
-    const used5h = a.usage?.share_5h ?? 0
-    const usedWk = a.usage?.share_week ?? 0
-    const over5h = Boolean(a.budget?.stop_pct && used5h >= a.budget.stop_pct)
-    const overWk = Boolean(a.budget?.week_stop_pct && usedWk >= a.budget.week_stop_pct)
-    if (overWk && !over5h) {
-      const next = Math.ceil(usedWk + 10)
-      return { patch: { week_stop_pct: next }, label: `Raise weekly cap to ${next}%` }
-    }
-    const next5h = Math.ceil(used5h + 10)
-    if (overWk && over5h) {
-      const nextWk = Math.ceil(usedWk + 10)
-      return { patch: { stop_pct: next5h, week_stop_pct: nextWk }, label: `Raise caps (+10%)` }
-    }
-    return { patch: { stop_pct: next5h }, label: `Raise 5h cap to ${next5h}%` }
   }
   const raise = (a: Agent) => act(() => dev!.api.changeAgent(s!.id, a.id, raiseTarget(a).patch))
   async function resume(a: Agent) {
@@ -1595,7 +1577,7 @@
                   {@const rt = raiseTarget(a)}
                   <div class="stopped">
                     <span
-                      >Stopped at its limit (5h: {pct(a.usage?.share_5h ?? 0)}, weekly: {pct(a.usage?.share_week ?? 0)}). Raise its cap or relay to a backup model to continue.</span
+                      >Stopped at its limit (it used {pct(a.usage?.share_5h ?? 0)} of 5 hours{#if a.account}, the whole account {pct(a.account.used_5h)}{/if}). Raise its cap or relay to a backup model to continue.</span
                     >
                     <div class="banner-actions">
                       {#if nextFb}
@@ -1970,11 +1952,11 @@
 
             <div class="mf-row">
               <label class="mf">
-                <span class="mf-lbl">Claude 5h cap (%)</span>
+                <span class="mf-lbl">Pause when the Claude account is at (% of 5h)</span>
                 <input class="field mono" type="number" min="10" max="100" bind:value={modeClaudeCap} />
               </label>
               <label class="mf">
-                <span class="mf-lbl">Antigravity 5h cap (%)</span>
+                <span class="mf-lbl">Pause when the Antigravity account is at (% of 5h)</span>
                 <input class="field mono" type="number" min="10" max="100" bind:value={modeAgyCap} />
               </label>
             </div>

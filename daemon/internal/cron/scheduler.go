@@ -51,6 +51,7 @@ type Scheduler struct {
 
 	mu        sync.Mutex
 	lastFired map[string]int64 // cron id -> unix minute (unix / 60)
+	running   map[string]bool  // crons whose scheduled run hasn't finished
 }
 
 // New constructs a Scheduler. If now is nil, time.Now is used.
@@ -204,7 +205,7 @@ func validateStopPct(v *float64) error {
 // It only fires while the machine is powered on; missed runs are never
 // caught up and failed runs are never retried.
 func (s *Scheduler) Watch(ctx context.Context) {
-	s.Tick(ctx)
+	s.start(ctx)
 	t := time.NewTicker(tickInterval)
 	defer t.Stop()
 	for {
@@ -212,14 +213,19 @@ func (s *Scheduler) Watch(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			s.Tick(ctx)
+			s.start(ctx) // doesn't wait: a slow run must not make others miss their minute
 		}
 	}
 }
 
-// Tick evaluates all enabled crons against the current minute and fires any
-// matching cron that has not already run in this minute.
-func (s *Scheduler) Tick(ctx context.Context) {
+// Tick fires the crons due now and waits for their runs to finish.
+func (s *Scheduler) Tick(ctx context.Context) { s.start(ctx).Wait() }
+
+// start evaluates all enabled crons against the current minute and fires, each
+// on its own, any matching cron that has not already run in this minute. A cron
+// whose previous run is still going skips this one.
+func (s *Scheduler) start(ctx context.Context) *sync.WaitGroup {
+	runs := &sync.WaitGroup{}
 	now := s.now()
 	curMin := now.Unix() / 60
 
@@ -230,7 +236,7 @@ func (s *Scheduler) Tick(ctx context.Context) {
 		if ctx.Err() == nil {
 			slog.Warn("cron tick list failed", "err", err)
 		}
-		return
+		return runs
 	}
 	for _, c := range crons {
 		if !c.Enabled {
@@ -250,10 +256,37 @@ func (s *Scheduler) Tick(ctx context.Context) {
 		if !s.claimMinute(c.ID, curMin) {
 			continue
 		}
-		if _, err := s.fire(ctx, c, now); err != nil {
-			slog.Warn("cron run failed", "cron", c.ID, "name", c.Name, "err", err)
+		if !s.setRunning(c.ID) {
+			slog.Warn("cron skipped: its previous run is still going", "cron", c.ID, "name", c.Name)
+			continue
 		}
+		runs.Go(func() {
+			defer s.clearRunning(c.ID)
+			if _, err := s.fire(ctx, c, now); err != nil {
+				slog.Warn("cron run failed", "cron", c.ID, "name", c.Name, "err", err)
+			}
+		})
 	}
+	return runs
+}
+
+func (s *Scheduler) setRunning(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.running[id] {
+		return false
+	}
+	if s.running == nil {
+		s.running = map[string]bool{}
+	}
+	s.running[id] = true
+	return true
+}
+
+func (s *Scheduler) clearRunning(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.running, id)
 }
 
 // RunNow triggers a cron job immediately, even if it is disabled.

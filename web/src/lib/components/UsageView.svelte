@@ -3,7 +3,7 @@
   import { app, type Dev } from '../state.svelte'
   import { ago, kindLabel } from '../sessions'
   import type { AuditReport, QuotaWindow, UsageReport } from '../types'
-  import { fill, level, parsePct, pct, poolName, resetsIn, tokenCount } from '../usage'
+  import { fill, level, parsePct, pct, poolName, resetsIn, splitWindow, tokenCount } from '../usage'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
@@ -191,7 +191,12 @@
                 {#if w}
                   <div class="win">
                     <span class="muted small">{label}</span>
-                    <div class="bar"><span style:width="{Math.min(100, w.Used)}%" class:hot={w.Used >= 80}></span></div>
+                    <div class="bar two" title="≈ {pct(w.tofu ?? 0)} by Tofu's agents, the rest outside Tofu or unknown">
+                      <span style:width="{splitWindow(w, 0).others}%" class:hot={w.Used >= 80}></span><span
+                        class="rest"
+                        style:width="{splitWindow(w, 0).rest}%"
+                      ></span>
+                    </div>
                     <span class="num">{Math.round(w.Used)} %</span>
                     <span class="muted small reset">
                       {#if resetsIn(w)}resets {resetsIn(w)}{/if}
@@ -591,6 +596,15 @@
     height: 100%;
     border-radius: 4px;
     background: var(--ink);
+  }
+  .bar.two {
+    display: flex;
+  }
+  .bar.two span {
+    border-radius: 0;
+  }
+  .bar.two .rest {
+    background: color-mix(in srgb, var(--fg-soft) 55%, transparent);
   }
   .bar span.hot {
     background: var(--amber);

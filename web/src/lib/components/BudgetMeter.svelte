@@ -2,21 +2,24 @@
   import type { Daemon } from '../api'
   import type { Agent, BudgetPatch, QuotaWindow } from '../types'
   import {
-    budgetChipLabel,
-    budgetFill,
+    chipLabel,
     compactPct,
     level,
     parsePct,
     poolName,
+    reportsQuota,
     resetsIn,
     saveBudget,
+    splitWindow,
     subOver,
+    tightest,
     tokenCount,
   } from '../usage'
+  import { kindLabel, since } from '../sessions'
   import Icon from './Icon.svelte'
 
-  // Account-wide 5-hour & weekly subscription usage alongside this agent's own
-  // share and auto-stop caps (DESIGN §18, ADR 0041).
+  // What is left of the subscription, who used it, and when this agent stops
+  // (DESIGN §18, ADR 0043).
   let { api, session, agent, onchange }: { api: Daemon; session: string; agent: Agent; onchange?: (a: Agent) => void } =
     $props()
 
@@ -46,38 +49,30 @@
     }
   })
 
-  const used5h = $derived(agent.usage?.share_5h ?? 0)
-  const usedWeek = $derived(agent.usage?.share_week ?? 0)
   const lv = $derived(level(agent))
   const b = $derived(agent.budget)
-  const chipLabel = $derived(budgetChipLabel(agent))
-  const barFill = $derived(budgetFill(agent))
+  const known = $derived(reportsQuota(agent.kind))
   const subs = $derived((agent.subagents ?? []).filter((s) => s.usage).sort((x, y) => y.usage!.share_5h - x.usage!.share_5h))
 
-  // Account-wide windows (both 5h and weekly) for this agent's provider.
+  // The account's windows for this agent's provider, read while it is open.
   let windows = $state<QuotaWindow[]>([])
-  const agentKind = $derived(agent.kind)
+  const agentPool = $derived(agent.account?.pool ?? '')
   $effect(() => {
-    if (!open) return
-    const kind = agentKind
+    if (!open || !agentPool) return
+    void agent.account?.used_5h // read again when the account moved
+    const pool = agentPool
+    let live = true
     api
       .usage()
-      .then((r) => {
-        windows = r.windows.filter((w) => (kind === 'claude' ? w.Pool === 'claude' : w.Pool.startsWith('agy')))
-      })
-      .catch(() => (windows = []))
-  })
-
-  const poolGroups = $derived.by(() => {
-    const out: { pool: string; five?: QuotaWindow; week?: QuotaWindow }[] = []
-    for (const w of windows) {
-      let g = out.find((x) => x.pool === w.Pool)
-      if (!g) out.push((g = { pool: w.Pool }))
-      if (w.Window === '5h') g.five = w
-      else if (w.Window === 'week') g.week = w
+      .then((r) => live && (windows = r.windows.filter((w) => w.Pool === pool)))
+      .catch(() => live && (windows = []))
+    return () => {
+      live = false
     }
-    return out
   })
+  const five = $derived(windows.find((w) => w.Window === '5h'))
+  const week = $derived(windows.find((w) => w.Window === 'week'))
+  const parts = $derived(five ? splitWindow(five, agent.usage?.share_5h ?? 0) : null)
 
   function weekResetLabel(w: QuotaWindow): string {
     if (!w.Resets) return ''
@@ -86,10 +81,10 @@
     if (diff <= 0) return ''
     if (diff >= 24 * 3600) {
       const day = new Date(w.Resets * 1000).toLocaleDateString(undefined, { weekday: 'short' })
-      return `resets ${day}`
+      return `renews ${day}`
     }
     const rel = resetsIn(w, now)
-    return rel ? `resets ${rel}` : ''
+    return rel ? `renews ${rel}` : ''
   }
 
   async function save(p: BudgetPatch) {
@@ -101,7 +96,7 @@
     }
   }
 
-  type BudgetKey = 'warn_pct' | 'stop_pct' | 'week_warn_pct' | 'week_stop_pct' | 'sub_warn_pct'
+  type BudgetKey = 'warn_pct' | 'stop_pct' | 'week_warn_pct' | 'week_stop_pct' | 'sub_warn_pct' | 'account_stop_pct'
   function field(key: BudgetKey, e: Event) {
     const el = e.currentTarget as HTMLInputElement
     const v = parsePct(el.value)
@@ -118,12 +113,12 @@
   <button
     bind:this={btnEl}
     class="chip {lv}"
-    title="5-hour and weekly usage limits"
+    title={known ? "What is left of your subscription, and when this agent stops" : "This provider does not report its quota"}
     aria-expanded={open}
     onclick={() => (open = !open)}
   >
-    <span class="mini"><span style:width="{barFill * 100}%"></span></span>
-    <span class="num">{chipLabel}</span>
+    {#if agent.account}<span class="mini"><span style:width="{Math.min(100, tightest(agent)?.used ?? 0)}%"></span></span>{/if}
+    <span class="num">{chipLabel(agent)}</span>
   </button>
 
   {#if open}
@@ -136,106 +131,77 @@
         <button class="btn icon small-btn" title="Close" onclick={() => (open = false)}><Icon name="x" size={14} /></button>
       </header>
 
-      <!-- Section 1: Whole account -->
-      <section class="sec">
-        <div class="sec-head">Your account <span class="muted">all sessions</span></div>
-        {#if poolGroups.length > 0}
-          {#each poolGroups as g (g.pool)}
-            {#if poolGroups.length > 1}
-              <div class="pool-title muted small">{poolName[g.pool] ?? g.pool}</div>
-            {/if}
-            {#if g.five}
-              <div class="acct-row">
-                <span class="acct-name">5-hour window</span>
-                <span class="abar"><span style:width="{Math.min(100, g.five.Used)}%" class:hot={g.five.Used >= 90}></span></span>
-                <span class="num small">{Math.round(g.five.Used)}%</span>
-              </div>
-              {#if resetsIn(g.five)}
-                <div class="acct-meta muted small">Resets {resetsIn(g.five)}</div>
-              {/if}
-            {/if}
-            {#if g.week}
-              <div class="acct-row">
-                <span class="acct-name">Weekly window</span>
-                <span class="abar"><span style:width="{Math.min(100, g.week.Used)}%" class:hot={g.week.Used >= 90}></span></span>
-                <span class="num small">{Math.round(g.week.Used)}%</span>
-              </div>
-              {#if weekResetLabel(g.week)}
-                <div class="acct-meta muted small">{weekResetLabel(g.week)}</div>
-              {/if}
-            {/if}
-          {/each}
-          {#if windows.some((w) => w.Used >= 90)}
-            <p class="muted small warn-note">Nearly full. At 100% the provider pauses all sessions until reset.</p>
-          {/if}
-        {:else}
-          <p class="muted small">Account usage appears after the next status update.</p>
-        {/if}
-      </section>
-
-      <!-- Section 2: Used by this agent -->
-      <section class="sec">
-        <div class="sec-head">Used by this agent</div>
-        <div class="agent-rows">
-          <div class="agent-row">
-            <span class="muted">5-hour window</span>
-            <span class="num"><strong>{compactPct(used5h)}</strong> of account</span>
-            {#if b?.stop_pct}
-              <span class="muted small num">{compactPct(Math.max(0, b.stop_pct - used5h))} left</span>
-            {/if}
-          </div>
-          <div class="agent-row">
-            <span class="muted">Weekly window</span>
-            <span class="num"><strong>{compactPct(usedWeek)}</strong> of account</span>
-            {#if b?.week_stop_pct}
-              <span class="muted small num">{compactPct(Math.max(0, b.week_stop_pct - usedWeek))} left</span>
-            {/if}
-          </div>
-          <div class="agent-row">
-            <span class="muted">Tokens</span>
-            <span class="num">{tokenCount(agent.usage?.tokens)}</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- Section 3: Auto-stop limits for this agent -->
-      <section class="sec">
-        <div class="sec-head">
-          <span>Auto-stop limits for this agent</span>
-          {#if b?.custom}
-            <button class="link small" onclick={() => save({ default: true })}>Use defaults</button>
-          {/if}
-        </div>
-        <div class="cap-grid">
-          <div class="cap-col">
-            <div class="cap-title">5-hour cap</div>
-            <label>
-              <span>Warn %</span>
-              <input inputmode="decimal" value={b?.warn_pct ?? 0} onchange={(e) => field('warn_pct', e)} />
-            </label>
-            <label>
-              <span>Stop %</span>
-              <input inputmode="decimal" value={b?.stop_pct ?? 0} onchange={(e) => field('stop_pct', e)} />
-            </label>
-          </div>
-          <div class="cap-col">
-            <div class="cap-title">Weekly cap</div>
-            <label>
-              <span>Warn %</span>
-              <input inputmode="decimal" value={b?.week_warn_pct ?? 0} onchange={(e) => field('week_warn_pct', e)} />
-            </label>
-            <label>
-              <span>Stop %</span>
-              <input inputmode="decimal" value={b?.week_stop_pct ?? 0} onchange={(e) => field('week_stop_pct', e)} />
-            </label>
-          </div>
-        </div>
-        <label class="sub-row">
-          <span>Subagent warn %</span>
-          <input inputmode="decimal" value={b?.sub_warn_pct ?? 0} onchange={(e) => field('sub_warn_pct', e)} />
+      {#snippet limit(label: string, key: BudgetKey)}
+        <label class="limit">
+          <span>{label}</span>
+          <span class="in"><input inputmode="decimal" value={b?.[key] ?? 0} onchange={(e) => field(key, e)} /> %</span>
         </label>
-        <p class="muted small hint">0 = off. Stops only this agent when its own usage reaches the cap.</p>
-      </section>
+      {/snippet}
+
+      {#if !known}
+        <p class="muted hint">
+          {kindLabel[agent.kind] ?? agent.kind} doesn't report its quota, so Tofu can't show what is left or stop it at a limit. This agent used
+          {tokenCount(agent.usage?.tokens)} tokens.
+        </p>
+      {:else}
+        <section class="sec">
+          {#if five && parts}
+            <div class="row muted small">
+              <span>{poolName[five.Pool] ?? five.Pool} · 5 hours</span>
+              <span>last change {since(five.at)}</span>
+            </div>
+            <div class="left num">{Math.round(parts.left)}% left</div>
+            {#if resetsIn(five)}<div class="muted small">Renews {resetsIn(five)}</div>{/if}
+            <div class="track" class:marked={!!b?.account_stop_pct}>
+              <div class="stack">
+                <span class="mine" style:width="{parts.mine}%"></span>
+                <span class="others" style:width="{parts.others}%"></span>
+                <span class="rest" style:width="{parts.rest}%"></span>
+              </div>
+              {#if b?.account_stop_pct}
+                {@const at = Math.min(100, b.account_stop_pct)}
+                <span class="mark" style:left="{at}%"></span>
+                <span class="mark-label muted" style:left="{Math.min(84, Math.max(14, at))}%">stops at {compactPct(b.account_stop_pct)}</span>
+              {/if}
+            </div>
+            <ul class="who">
+              <li><i class="mine"></i><span>This agent</span><span class="num">≈ {compactPct(parts.mine)}</span></li>
+              <li><i class="others"></i><span>Tofu's other agents</span><span class="num">≈ {compactPct(parts.others)}</span></li>
+              <li><i class="rest"></i><span>Outside Tofu or unknown</span><span class="num">≈ {compactPct(parts.rest)}</span></li>
+            </ul>
+          {:else}
+            <p class="muted hint">What is left appears once the agent reports it.</p>
+          {/if}
+        </section>
+
+        {#if week}
+          <section class="sec row">
+            <strong>Week</strong>
+            <span>
+              {Math.max(0, 100 - Math.round(week.Used))}% left{#if weekResetLabel(week)}<span class="muted">, {weekResetLabel(week)}</span>{/if}
+            </span>
+          </section>
+        {/if}
+
+        <section class="sec">
+          <div class="sec-head">
+            <span>Stop this agent when</span>
+            {#if b?.custom}
+              <button class="link small" onclick={() => save({ default: true })}>Use defaults</button>
+            {/if}
+          </div>
+          {@render limit('the whole account is at', 'account_stop_pct')}
+          {@render limit('its share of 5 hours is at', 'stop_pct')}
+          {@render limit('its share of the week is at', 'week_stop_pct')}
+          <details>
+            <summary class="muted small">Warn me earlier</summary>
+            {@render limit('its share of 5 hours is at', 'warn_pct')}
+            {@render limit('its share of the week is at', 'week_warn_pct')}
+            {@render limit("a subagent's share of 5 hours is at", 'sub_warn_pct')}
+          </details>
+          <p class="muted small hint">0 = off. This agent used {tokenCount(agent.usage?.tokens)} tokens.</p>
+        </section>
+      {/if}
 
       {#if subs.length}
         <ul class="subs">
@@ -349,94 +315,88 @@
     color: var(--fg);
     margin-bottom: 8px;
   }
-  .sec-head .muted {
-    font-weight: 500;
+  .row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 10px;
   }
-  .pool-title {
-    margin: 4px 0 3px;
-    font-weight: 600;
+  .left {
+    font-size: 21px;
+    margin-top: 2px;
   }
-  .acct-row {
-    display: grid;
-    grid-template-columns: 96px 1fr 34px;
-    align-items: center;
-    gap: 8px;
-    margin-top: 4px;
+  .track {
+    position: relative;
+    margin: 12px 0 10px;
   }
-  .acct-name {
-    font-size: 12.5px;
-    color: var(--fg-soft);
+  .track.marked {
+    margin-bottom: 26px;
   }
-  .acct-meta {
-    margin: 1px 0 4px 104px;
-  }
-  .abar {
-    height: 6px;
-    border-radius: 3px;
+  .stack {
+    display: flex;
+    height: 12px;
+    border-radius: 4px;
     background: var(--line);
     overflow: hidden;
   }
-  .abar span {
-    display: block;
-    height: 100%;
-    background: var(--fg-soft);
+  .mine {
+    background: var(--blue);
   }
-  .abar span.hot {
-    background: var(--red);
+  .others {
+    background: var(--green);
   }
-  .warn-note {
-    margin: 6px 0 0;
-    line-height: 1.4;
-    color: var(--amber);
+  .rest {
+    background: color-mix(in srgb, var(--fg-soft) 55%, transparent);
   }
-  .agent-rows {
+  .mark {
+    position: absolute;
+    top: -3px;
+    height: 18px;
+    border-left: 2px solid var(--fg);
+  }
+  .mark-label {
+    position: absolute;
+    top: 17px;
+    transform: translateX(-50%);
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .who {
+    list-style: none;
+    margin: 0;
+    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 5px;
-  }
-  .agent-row {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
+    gap: 4px;
     font-size: 12.5px;
   }
-  .agent-row > :first-child {
-    width: 96px;
-    flex: none;
+  .who li {
+    display: flex;
+    align-items: center;
+    gap: 7px;
   }
-  .agent-row > :last-child:not(:nth-child(2)) {
+  .who i {
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+  }
+  .who .num {
     margin-left: auto;
   }
-  .cap-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 12px;
-  }
-  .cap-col {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-  }
-  .cap-title {
-    font-size: 12px;
-    font-weight: 650;
-    color: var(--fg-soft);
-  }
-  .cap-col label,
-  .sub-row {
+  .limit {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: 8px;
+    margin-top: 6px;
     font-size: 12.5px;
     color: var(--fg-soft);
   }
-  .sub-row {
-    margin-top: 8px;
+  .limit .in {
+    white-space: nowrap;
   }
-  .cap-col input,
-  .sub-row input {
-    width: 58px;
+  .limit input {
+    width: 54px;
     padding: 4px 7px;
     border: 1px solid var(--line);
     border-radius: 6px;
@@ -445,6 +405,12 @@
     font: inherit;
     font-variant-numeric: tabular-nums;
     text-align: right;
+  }
+  details {
+    margin-top: 9px;
+  }
+  summary {
+    cursor: pointer;
   }
   .hint {
     margin: 8px 0 0;

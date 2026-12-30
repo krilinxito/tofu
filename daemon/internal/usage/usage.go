@@ -85,6 +85,7 @@ type Key struct{ Agent, Owner string }
 // last rise. Safe for concurrent use only under the caller's lock.
 type Tracker struct {
 	windows map[string]*window // by pool + "/" + window
+	credit  map[Key]float64    // work estimated before its tokens are known
 }
 
 type window struct {
@@ -103,7 +104,7 @@ const newWindow = 10 * 60
 // without a reset time right as the old window expires.
 const resetSkew = 60
 
-func NewTracker() *Tracker { return &Tracker{windows: map[string]*window{}} }
+func NewTracker() *Tracker { return &Tracker{windows: map[string]*window{}, credit: map[Key]float64{}} }
 
 // Know sets where a window stood, e.g. from before a restart. Work is
 // counted only from then on.
@@ -113,9 +114,38 @@ func (t *Tracker) Know(q agent.Quota, at time.Time) {
 
 // Work records that k did work in a pool at a given time.
 func (t *Tracker) Work(pool string, k Key, weight float64, at time.Time) {
+	weight -= t.credit[k] // that much was already counted
+	delete(t.credit, k)
+	t.add(pool, k, weight, at)
+}
+
+// Estimate records work whose tokens aren't known yet: an ACP agent reports
+// them only when its turn ends. The next Work of k counts only the difference.
+func (t *Tracker) Estimate(pool string, k Key, weight float64, at time.Time) {
+	t.credit[k] += weight
+	t.add(pool, k, weight, at)
+}
+
+// Settle forgets what was estimated for k: its turn is over, and what it
+// reported, if anything, has been counted.
+func (t *Tracker) Settle(k Key) { delete(t.credit, k) }
+
+// Used is how much of a window is used, if it was ever reported.
+func (t *Tracker) Used(pool, name string, now time.Time) (float64, bool) {
+	w := t.windows[pool+"/"+name]
+	if w == nil {
+		return 0, false
+	}
+	if w.resets != 0 && now.Unix() >= w.resets {
+		return 0, true
+	}
+	return w.used, true
+}
+
+func (t *Tracker) add(pool string, k Key, weight float64, at time.Time) {
 	for _, name := range []string{agent.Window5h, agent.WindowWeek} {
 		if w := t.windows[pool+"/"+name]; w != nil && !at.Before(w.since) {
-			w.pending[k] += weight
+			w.pending[k] = max(0, w.pending[k]+weight)
 		}
 	}
 }

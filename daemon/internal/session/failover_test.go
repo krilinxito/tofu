@@ -219,16 +219,12 @@ func TestSwitchSessionCoPilotToFactoryAndBack(t *testing.T) {
 	if v.Factory == nil || !v.Factory.Enabled || v.Factory.VerifyCmd != "pnpm test" || !v.Factory.QuietNight {
 		t.Fatalf("expected active Factory config, got %+v", v.Factory)
 	}
-	agC, _ := st.GetAgent(ctx, "ag-c")
-	agA, _ := st.GetAgent(ctx, "ag-a")
-	if agC.StopPct == nil || *agC.StopPct != 65 {
-		t.Fatalf("expected claude cap 65, got %v", agC.StopPct)
+	// The caps are about the whole account, not each agent's share (ADR 0043).
+	if v.Agents[0].Budget.AccountStopPct != 65 || v.Agents[1].Budget.AccountStopPct != 80 {
+		t.Fatalf("expected account caps 65 and 80, got %+v %+v", v.Agents[0].Budget, v.Agents[1].Budget)
 	}
-	if agA.StopPct == nil || *agA.StopPct != 80 {
-		t.Fatalf("expected agy cap 80, got %v", agA.StopPct)
-	}
-	if v.Team == nil || v.Team.Members[0].StopPct == nil || *v.Team.Members[0].StopPct != 65 || v.Team.Members[1].StopPct == nil || *v.Team.Members[1].StopPct != 80 {
-		t.Fatalf("expected team member caps updated, got %+v", v.Team)
+	if agC, _ := st.GetAgent(ctx, "ag-c"); agC.StopPct != nil || v.Team.Members[0].StopPct != nil {
+		t.Fatalf("the agent's own cap must stay as it was: %v %+v", agC.StopPct, v.Team)
 	}
 
 	// 2. Factory -> Co-Pilot mid-session clears Factory cleanly while preserving running agents.

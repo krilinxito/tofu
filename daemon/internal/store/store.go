@@ -264,6 +264,8 @@ ALTER TABLE agents ADD COLUMN mode TEXT NOT NULL DEFAULT '';
 `, `
 ALTER TABLE agents ADD COLUMN week_warn_pct REAL;
 ALTER TABLE agents ADD COLUMN week_stop_pct REAL;
+`, `
+ALTER TABLE agents ADD COLUMN account_stop_pct REAL;
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

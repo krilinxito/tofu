@@ -116,6 +116,34 @@ DELETE FROM account_quota WHERE ts < ? AND rowid NOT IN (
 	return err
 }
 
+// AgentShare is what one agent and its subagents used of the windows.
+type AgentShare struct {
+	AgentID, Kind, Model string
+	EndedAt              int64 // 0 = running
+	Share5h, ShareWeek   float64
+}
+
+// Shares lists what running agents, and those that ended since then, used.
+func (s *Store) Shares(ctx context.Context, endedSince int64) ([]AgentShare, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT a.id, a.kind, a.model, COALESCE(a.ended_at, 0), SUM(u.share_5h), SUM(u.share_week)
+FROM agents a JOIN usage u ON u.agent_id = a.id
+WHERE COALESCE(a.ended_at, 0) = 0 OR a.ended_at >= ? GROUP BY a.id`, endedSince)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AgentShare
+	for rows.Next() {
+		var x AgentShare
+		if err := rows.Scan(&x.AgentID, &x.Kind, &x.Model, &x.EndedAt, &x.Share5h, &x.ShareWeek); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
 // PastTask is an agent that has ended, with what it used.
 type PastTask struct {
 	AgentID string `json:"agent"`

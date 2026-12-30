@@ -20,9 +20,9 @@ func TestPrintUsage(t *testing.T) {
 			Usage: &store.Use{Tokens: agent.Tokens{Output: 300}, Share5h: 0.05}}},
 	}
 	r := session.Report{
-		Windows: []store.QuotaReading{
-			{Quota: agent.Quota{Pool: "claude", Window: agent.Window5h, Used: 58, Resets: now.Add(90 * time.Minute).Unix()}},
-			{Quota: agent.Quota{Pool: "claude", Window: agent.WindowWeek, Used: 8}},
+		Windows: []session.WindowUse{
+			{QuotaReading: store.QuotaReading{Quota: agent.Quota{Pool: "claude", Window: agent.Window5h, Used: 58, Resets: now.Add(90 * time.Minute).Unix()}}},
+			{QuotaReading: store.QuotaReading{Quota: agent.Quota{Pool: "claude", Window: agent.WindowWeek, Used: 8}}},
 		},
 		Running: []session.RunningTask{{Session: "S", Project: "tofu", Title: "write\nthe tests", Agent: a}},
 		Past:    []store.PastTask{{Task: "fix login", Kind: "agy", Started: 0, Ended: 1500, Subs: 2, Stopped: true, Use: store.Use{Share5h: 12}}},

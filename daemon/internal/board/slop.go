@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -18,6 +19,7 @@ const (
 	slopMaxAdded         = 900
 	maxUntrackedScan     = 50
 	maxUntrackedFileSize = 256 * 1024
+	scopeIssue           = "Scope violation:"
 )
 
 // DiffGateReport is the deterministic mechanical scope & anti-slop check run
@@ -61,17 +63,10 @@ func CheckDiffGate(ctx context.Context, cwd, owns string) DiffGateReport {
 	// On tofu/* worktree branches, diff directly from the branch's merge-base
 	// against the live working tree so BOTH committed worktree commits AND
 	// uncommitted edits are checked together without skipping either.
-	baseRef := "HEAD"
+	baseRef, own := "HEAD", false
 	if branch, ok := runGit(tctx, cwd, "rev-parse", "--abbrev-ref", "HEAD"); ok {
-		branch = strings.TrimSpace(branch)
-		if strings.HasPrefix(branch, "tofu/") {
-			if mb, ok := runGit(tctx, cwd, "merge-base", "HEAD", "main"); ok && strings.TrimSpace(mb) != "" {
-				baseRef = strings.TrimSpace(mb)
-			} else if mb, ok := runGit(tctx, cwd, "merge-base", "HEAD", "master"); ok && strings.TrimSpace(mb) != "" {
-				baseRef = strings.TrimSpace(mb)
-			} else if _, ok := runGit(tctx, cwd, "rev-parse", "--verify", "HEAD~1"); ok {
-				baseRef = "HEAD~1"
-			}
+		if own = strings.HasPrefix(strings.TrimSpace(branch), "tofu/"); own {
+			baseRef = worktreeBase(tctx, cwd)
 		}
 	}
 
@@ -89,7 +84,58 @@ func CheckDiffGate(ctx context.Context, cwd, owns string) DiffGateReport {
 		patch = patch + "\n" + extraPatch
 	}
 
-	return AnalyzeDiff(numstat, untracked, patch, owns)
+	rep := AnalyzeDiff(numstat, untracked, patch, owns)
+	if !own {
+		rep.warnScope()
+	}
+	return rep
+}
+
+// worktreeBase is the commit a tofu/* branch started from: the closest
+// merge-base with what the main checkout is on (worktrees are made from it,
+// and it need not be main), main or master.
+func worktreeBase(ctx context.Context, cwd string) string {
+	refs := []string{"main", "master"}
+	if out, ok := runGit(ctx, cwd, "worktree", "list", "--porcelain"); ok {
+		// The first entry is always the main checkout.
+		first, _, _ := strings.Cut(strings.ReplaceAll(out, "\r\n", "\n"), "\n\n")
+		for _, line := range strings.Split(first, "\n") {
+			if sha, ok := strings.CutPrefix(line, "HEAD "); ok {
+				refs = append(refs, strings.TrimSpace(sha))
+			}
+		}
+	}
+	base, fewest := "", 0
+	for _, ref := range refs {
+		mb, ok := runGit(ctx, cwd, "merge-base", "HEAD", ref)
+		if mb = strings.TrimSpace(mb); !ok || mb == "" {
+			continue
+		}
+		count, _ := runGit(ctx, cwd, "rev-list", "--count", mb+"..HEAD")
+		n, err := strconv.Atoi(strings.TrimSpace(count))
+		if err == nil && (base == "" || n < fewest) {
+			base, fewest = mb, n
+		}
+	}
+	if base != "" {
+		return base
+	}
+	if _, ok := runGit(ctx, cwd, "rev-parse", "--verify", "HEAD~1"); ok {
+		return "HEAD~1"
+	}
+	return "HEAD"
+}
+
+// warnScope turns a scope violation into a warning. In a checkout shared with
+// other roles and the user, git can't tell who changed a file, so it must not
+// block a role for someone else's work.
+func (r *DiffGateReport) warnScope() {
+	if len(r.OutOfScope) == 0 {
+		return
+	}
+	r.HardIssues = slices.DeleteFunc(r.HardIssues, func(s string) bool { return strings.HasPrefix(s, scopeIssue) })
+	r.Warnings = append(r.Warnings, fmt.Sprintf("Shared checkout has %d changed file(s) outside owns, maybe from someone else: %s",
+		len(r.OutOfScope), strings.Join(capSlice(r.OutOfScope, 6), ", ")))
 }
 
 func synthesizeUntracked(cwd, untracked string) (string, string) {
@@ -177,7 +223,7 @@ func AnalyzeDiff(numstat, untracked, patch, owns string) DiffGateReport {
 		}
 		if len(rep.OutOfScope) > 0 {
 			rep.HardIssues = append(rep.HardIssues,
-				fmt.Sprintf("Scope violation: touched %d file(s) outside owns (%s): %s",
+				fmt.Sprintf(scopeIssue+" touched %d file(s) outside owns (%s): %s",
 					len(rep.OutOfScope), strings.TrimSpace(owns), strings.Join(capSlice(rep.OutOfScope, 6), ", ")))
 		}
 	}
