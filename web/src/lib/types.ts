@@ -84,6 +84,8 @@ export interface Budget {
   week_warn_pct?: number
   week_stop_pct?: number
   account_stop_pct?: number // of the whole account's 5 hours, not the agent's share
+  session_stop_pct?: number // what its session's agents may use of 5 hours together (ADR 0048)
+  account_week_stop_pct?: number // of the whole account's week
   custom?: boolean // the agent's own, not the defaults
 }
 
@@ -96,9 +98,19 @@ export interface BudgetPatch {
   week_stop_pct?: number
   account_stop_pct?: number
   default?: boolean
+  // The session's, sent to it (LimitsPatch).
+  session_stop_pct?: number
+  account_week_stop_pct?: number
   model?: string
   effort?: string
   mode?: string
+}
+
+/** Limits of a whole session (ADR 0048); 0 turns one off. */
+export interface LimitsPatch {
+  session_stop_pct?: number
+  account_week_stop_pct?: number
+  default?: boolean
 }
 
 export interface AddAgentOpts {
@@ -138,6 +150,7 @@ export interface Account {
   pool: string
   used_5h: number
   used_week: number
+  session_5h?: number // what the agent's session used of the 5 hours
 }
 
 export interface RunningTask {
@@ -510,6 +523,7 @@ export interface CreateSessionOpts {
   task?: string
   team?: Team
   factory?: FactoryConfig
+  limits?: LimitsPatch
 }
 
 /** One entry of a conversation (daemon/internal/agent/transcript.go). */

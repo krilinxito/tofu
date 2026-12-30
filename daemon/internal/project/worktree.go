@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/krilinxito/tofu/daemon/internal/errs"
+	"github.com/krilinxito/tofu/daemon/internal/gitenv"
 )
 
 // Worktrees live inside the project, so the file API shows them without a
@@ -46,6 +47,7 @@ func WorktreePath(root, name string) (string, error) {
 
 func git(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = gitenv.Env()
 	out, err := cmd.CombinedOutput()
 	s := strings.TrimSpace(string(out))
 	if err != nil {

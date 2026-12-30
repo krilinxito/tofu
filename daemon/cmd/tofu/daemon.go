@@ -151,6 +151,8 @@ func runDaemon(args []string) error {
 				SubWarnPct:  b.SubWarnPct,
 				WeekWarnPct: b.WeekWarnPct,
 				WeekStopPct: b.WeekStopPct,
+
+				AccountWeekStopPct: b.AccountWeekStopPct,
 			}
 		},
 		TeamAutoStart:     func() bool { return set.Get().Teams.AutoStart },

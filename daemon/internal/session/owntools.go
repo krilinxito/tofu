@@ -13,11 +13,11 @@ import (
 // may run commands by itself anyway. team_compose and team_role still ask:
 // they change who works on the project.
 var factoryTools = map[string]bool{
-	"workspace_info": false, "spec_read": false,
+	"workspace_info": false, "spec_read": false, "spec_write": false,
 	"mem_search": false, "mem_get": false, "mem_save": false,
 	"task_ready": false, "task_claim": false, "task_block": false,
-	"team_status": false, "team_wait": false, "team_note": false, "team_msg": false,
-	"task_done": true, "project_check": true, "team_ask": true,
+	"team_status": false, "team_wait": false, "team_note": false, "team_msg": false, "team_diff": false,
+	"task_done": true, "project_check": true, "team_ask": true, "team_merge": true,
 }
 
 // agy adds a suffix to the server Tofu gives a session.

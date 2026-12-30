@@ -408,7 +408,8 @@ the architecture with the user first; `blueprint` names the blueprint it came fr
   agent's own input. Handoffs are persisted in SQLite (`handoffs` table, `ON DELETE CASCADE` on `sessions`) so team history
   survives daemon restarts. Leads can inspect and integrate isolated worker branches with `tofu team diff <id|agent|wt> [path]`
   and `tofu team merge <id|agent|wt> [--remove]` (refuses uncommitted worktrees), cancel open handoffs with `tofu team cancel <id>`,
-  and configure per-role 5h budgets (`warn_pct`, `stop_pct`) on `Member`. `HandNeeds` carries `reason` (`question` | `budget` | `auth`).
+  and configure per-role 5h budgets (`warn_pct`, `stop_pct`) on `Member`. `HandNeeds` carries `reason` (`question` | `budget` | `auth`);
+  a wait goes on for a minute while the user answers a `question`. Tofu's own git calls take no optional locks (ADR 0049).
 - An orchestrator with handoffs waiting for approval counts as needing the user (notifications, §14).
 - **Blueprints** (ADR 0025): a saved architecture, `{id, name, team, source}`, where `team` keeps the members (links,
   instructions, places) and `plan_first`, and nothing else: no goal, no project, no `claude_auto`, no briefs. A device keeps
@@ -498,7 +499,8 @@ CREATE TABLE sessions (
   id TEXT PRIMARY KEY,                -- ULID = TOFU_SESSION_ID
   project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
   title TEXT, created_at INTEGER, updated_at INTEGER, ended_at INTEGER,
-  team TEXT NOT NULL DEFAULT ''       -- JSON org chart (§9.7); '' = solo
+  team TEXT NOT NULL DEFAULT '',      -- JSON org chart (§9.7); '' = solo
+  limits TEXT NOT NULL DEFAULT ''     -- JSON {session_stop_pct, account_week_stop_pct?} (§18, ADR 0048)
 );
 CREATE TABLE agents (
   id TEXT PRIMARY KEY,                -- ULID = TOFU_AGENT_ID
@@ -591,7 +593,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `GET /device` | name, os, version, tags, agents installed (+versions), MCP server names, power/battery, online peers seen |
 | `GET /peers` | the owner's other machines on Tailscale: `{peers: [{name, url, os, online, tofu}]}`; `tofu` = a daemon answers there (S16) |
 | `POST /stop` | ends the daemon, for `tofu stop` and the installer. Only from this device; agents keep running |
-| `GET /settings` · `PATCH /settings` | `{notify: {on, url, topic, details, idle_after_minutes}, power: {keep_awake, release_after_minutes}, budget: {warn_pct, stop_pct, sub_warn_pct}, status}`; PATCH takes `on`, `url`, `topic` ("" = new one), `details`, `keep_awake`, `budget` (ADR 0009, ADR 0012) |
+| `GET /settings` · `PATCH /settings` | `{notify: {on, url, topic, details, idle_after_minutes}, power: {keep_awake, release_after_minutes}, budget: {warn_pct, stop_pct, sub_warn_pct, account_week_stop_pct}, status}`; PATCH takes `on`, `url`, `topic` ("" = new one), `details`, `keep_awake`, `budget` (ADR 0009, ADR 0012) |
 | `POST /notify/test` | sends a test notification; 502 if the server refuses |
 | `GET /phones` · `POST /phones` · `DELETE /phones/{id}` | phones with the Tofu app that get notifications by push (ADR 0014). POST `{endpoint, key, auth, device, name, test}`: an https endpoint and the RFC 8291 keys; `device` is how the phone knows this daemon; `test` sends one at once. GET lists `{id, name}` only. A phone is forgotten when the paired device that registered it is revoked |
 | `POST /pair/codes` | `{code, expires}`: a one-time pairing code (S4, ADR 0019) |
@@ -602,12 +604,12 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST /projects` `{parent, name, git?}` | new project: creates folder `name` inside `parent` (which must be inside the user's home, ADR 0006), optional `git init`, registers it |
 | `GET /fs/dirs?path=` | folder picker (ADR 0006): sub-folder **names** of `~/path` only, never files; hidden folders and AppData skipped |
 | `GET /sessions?project=&all=1` | sessions with their agents (live only unless `all=1`) |
-| `POST /sessions` | `{project, title?, agent?, model?, effort?, mode?, task?, team?}` → session (+ first agent if given, or the team's orchestrator; if it fails to start, the error and no session) |
+| `POST /sessions` | `{project, title?, agent?, model?, effort?, mode?, task?, team?, limits?}` → session (+ first agent if given, or the team's orchestrator; if it fails to start, the error and no session) |
 | `GET /blueprints` · `POST /blueprints` · `PUT /blueprints/{id}` · `DELETE /blueprints/{id}` | this device's team blueprints (§9.7): list; `{name, team}` → blueprint (201 new, 200 replaced); 400 for a team of the wrong shape |
 | `GET /projects/{p}/blueprints` · `POST /projects/{p}/blueprints` | the project's blueprints in `.tofu/blueprints`; `{name, team, replace?}` writes `<slug>.json` (409 if it exists and `replace` is not set) |
 | `POST /sessions/{s}/handoffs/{h}` | `{approve, text?}`: send a handoff waiting for approval (maybe edited) or refuse it (§9.7) |
 | `GET /models/{kind}` | `{models: [{id, name, base?, effort?}]}`: what an agent kind can start with (Claude's aliases; `agy models`, cached for an hour). `base` and `effort` mark a model that is one effort of another (§9.3) |
-| `GET /sessions/{s}` · `PATCH /sessions/{s}` `{title}` | detail · rename |
+| `GET /sessions/{s}` · `PATCH /sessions/{s}` `{title?, limits?}` | detail · rename, or change its limits `{session_stop_pct?, account_week_stop_pct?}` (§18) |
 | `POST /sessions/{s}/end` | kill all its agents; session becomes history, or is deleted if nothing happened in it (§10.0) |
 | `POST /sessions/{s}/seen` | the user has it on screen: clears `attention` |
 | `DELETE /sessions/{s}` | delete an ended session from history (409 if live) |
@@ -931,7 +933,8 @@ The user is on subscriptions, so the unit is the account's own: **the 5-hour win
   weighted tokens (input + 1.25 × cache write + 0.1 × cache read + 5 × output). A reset (later `resets_at`) starts the window from 0. A lower
   reading in the same window is stale (an idle session repeats the last numbers it heard) and is ignored: taken as the base, it made the next
   real reading look like a big rise. With one agent running, its share is exact. ACP Antigravity turns report tokens only at their end, so until
-  then they count by the time they worked (ADR 0043).
+  then they count by the time they worked (ADR 0043). A Claude reading within a minute of an agent's first work, after 5 minutes without any in
+  Tofu, counts at most 1 point as Tofu's: the rest was used elsewhere (ADR 0048).
 - **Sessions outside Tofu:** agents started outside Tofu (e.g. in the user's own terminal) still run the integrated `tofu statusline`, which posts
   to the local daemon without `X-Tofu-Agent`. The daemon records only the account window percentages and reads only token counts from their
   transcripts (still restricted to the agents' own transcript folders, S12) so their work takes its share of any rise instead of charging Tofu's
@@ -948,6 +951,9 @@ The user is on subscriptions, so the unit is the account's own: **the 5-hour win
     still type in the terminal; Tofu is a guard rail, not a jail.)
   - **Whole-account stop** (`account_stop_pct`, ADR 0043): stops the agent once the account used that much of the 5-hour window, whoever used it.
     By default the session's Factory cap for its provider (then the default `stop_pct` doesn't apply); 0 elsewhere.
+  - **Session limit** (`session_stop_pct`, ADR 0048): stops a session's agents of a subscription once their shares of the 5 hours, ended agents
+    included, add up to it. **Weekly cap** (`account_week_stop_pct`): stops agents once the account used that much of its week, whoever used it;
+    per session, with a device default (0 = off). Both are in `sessions.limits`.
   - **Subagents only warn:** stopping one would need a decision hook (§20, AGENTS.md rule 2).
 - **Parallel work:** "Add agent" takes a task (typed in once the agent is ready), an optional worktree and a budget, so a job can be split into
   agents that can each be stopped. A worktree is `.tofu/worktrees/<name>` on branch `tofu/<name>` (`[a-z0-9-]`, ≤ 40), listed in
@@ -1054,6 +1060,7 @@ retention_days = 30                 # ended sessions kept in history; 0 = foreve
 warn_pct = 15
 stop_pct = 30
 subagent_warn_pct = 5
+account_week_stop_pct = 0           # stop all once the account's week is at this; 0 = off (ADR 0048)
 
 [notify]                            # starting values; changes made in Settings win (ADR 0009)
 ntfy_url = "https://ntfy.sh"
@@ -1180,6 +1187,11 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 - **Unreleased:** Factory finishes without anyone there (ADR 0047): agents find `tofu`, Tofu's own MCP tools don't ask in Factory, a task can't
   be marked done before its work is in the checkout and, in a Factory worktree, committed; Claude no longer leaves at the trust dialog, and
   agents that start while panes are being listed are no longer taken for ended.
+  Limits per session and for the account's week, a clearer limits panel, and no charge to an agent for what was used elsewhere before it started
+  (§18, ADR 0048). Co-Pilot tried with real agents (ADR 0049): Tofu no longer makes an agent's `git commit` fail, Antigravity can write specs, see
+  diffs and merge (`spec_write`, `team_diff`, `team_merge`), messages and spec status aren't lost, and an orchestrator keeps waiting while you
+  answer a worker. Web: a team's tab stays put when the daemon restarts, a pairing link works in a tab that is already open, the limits panel
+  fits the screen, and agent names aren't cut.
 - **v0.36.0:** Usage reads Antigravity's quota when it is opened and has a Refresh button; a window renewed since its last reading says there is no
   recent data instead of 0 % (§18, ADR 0046).
 - **v0.35.1:** The installer updates the daemon also while an agent uses `tofu mcp` (ADR 0015): the file in use is set aside, not overwritten.

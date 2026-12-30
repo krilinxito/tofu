@@ -117,6 +117,9 @@ func (h *Handoff) open() bool {
 const (
 	maxHandoffs    = 200 // kept in memory per daemon, oldest finished ones go first
 	maxWait        = 9 * time.Minute
+	// questionGrace: a wait goes on this long while the user answers a worker's
+	// question, so a quick "Allow" doesn't end it (ADR 0049).
+	questionGrace = time.Minute
 	maxReply       = 30_000
 	maxTouchedFile = 50
 	maxTeamNotes   = 40
@@ -567,12 +570,16 @@ func (r *Registry) pickTarget(ctx context.Context, x store.Session, from store.A
 		return store.Agent{}, m, nil
 	}
 	n := 0
+	var elsewhere *store.Agent // free, but in another worktree
 	for _, a := range agents {
 		if a.Role != m.Role || a.EndedAt != 0 {
 			continue
 		}
 		n++
 		if opts.Worktree != "" && a.Worktree != opts.Worktree {
+			if !busy(a.ID) && a.State == StateIdle {
+				elsewhere = &a
+			}
 			continue
 		}
 		if opts.Fresh && !supportsClear(a.Kind) {
@@ -587,6 +594,10 @@ func (r *Registry) pickTarget(ctx context.Context, x store.Session, from store.A
 		return h.Session != x.ID || h.Role != m.Role || h.To != "" || !h.open()
 	}))
 	if n >= max(m.Max, 1) {
+		if elsewhere != nil {
+			return store.Agent{}, m, fmt.Errorf("%w: the %s is free, but works in worktree %q, not %q; ask without a worktree to use it there, or stop it (%s) to start one in %q",
+				errs.Conflict, m.Role, elsewhere.Worktree, opts.Worktree, Short(elsewhere.ID), opts.Worktree)
+		}
 		return store.Agent{}, m, fmt.Errorf("%w: every %s is busy (%d at most); wait for one", errs.Conflict, m.Role, max(m.Max, 1))
 	}
 	return store.Agent{}, m, nil
@@ -908,6 +919,7 @@ func (r *Registry) WaitMany(ctx context.Context, agentID, key string, ids []stri
 	}
 	timeout = min(max(timeout, time.Second), maxWait)
 	deadline := time.Now().Add(timeout)
+	asked := map[string]time.Time{} // since when each handoff has a question
 	waiting := false
 	defer func() {
 		if waiting {
@@ -934,7 +946,13 @@ func (r *Registry) WaitMany(ctx context.Context, agentID, key string, ids []stri
 					if o.ID == id && o.Session == x.ID {
 						r.settleHandoff(ctx, o, x.Team.Paused)
 						got[idx], found = *o, true
-						if !o.open() || (!x.Team.Paused && o.State == HandNeeds) {
+						question := o.State == HandNeeds && o.Reason == ReasonQuestion
+						if !question {
+							delete(asked, id)
+						} else if asked[id].IsZero() {
+							asked[id] = time.Now()
+						}
+						if !o.open() || (!x.Team.Paused && o.State == HandNeeds && (!question || time.Since(asked[id]) >= r.questionGrace())) {
 							ready++
 						}
 						break
@@ -1069,6 +1087,13 @@ func (r *Registry) WaitMany(ctx context.Context, agentID, key string, ids []stri
 		case <-time.After(tick):
 		}
 	}
+}
+
+func (r *Registry) questionGrace() time.Duration {
+	if r.grace != 0 {
+		return r.grace
+	}
+	return questionGrace
 }
 
 // resolveTeamWorktree maps a handoff ID, agent ID/short-ID, or worktree name
@@ -1661,7 +1686,7 @@ func (r *Registry) ClearMember(ctx context.Context, agentID, key, target string)
 			err = fmt.Errorf("%w: %s is busy; wait for it to finish before clearing", errs.Conflict, target)
 		}
 		if err == nil {
-			err = refused(a)
+			err = r.refused(ctx, a)
 		}
 	}
 	r.mu.Unlock()

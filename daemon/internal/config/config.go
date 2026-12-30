@@ -93,6 +93,8 @@ type Budget struct {
 	SubWarnPct  *float64 `toml:"subagent_warn_pct"`
 	WeekWarnPct *float64 `toml:"week_warn_pct"`
 	WeekStopPct *float64 `toml:"week_stop_pct"`
+
+	AccountWeekStopPct *float64 `toml:"account_week_stop_pct"`
 }
 
 type Project struct {

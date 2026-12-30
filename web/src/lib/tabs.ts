@@ -39,11 +39,11 @@ export function remember(device: string, session: string, agent: string, store: 
   }
 }
 
-/** The tab to show: the current one if it is still there, else the remembered
- * one, else the first. '' when there are no tabs. */
+/** The tab to show: the one the user chose last if it is there, else the
+ * current one, else the first. '' when there are no tabs. */
 export function pick(ids: string[], current: string, remembered: string): string {
-  if (ids.includes(current)) return current
   if (ids.includes(remembered)) return remembered
+  if (ids.includes(current)) return current
   return ids[0] ?? ''
 }
 

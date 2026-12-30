@@ -13,7 +13,7 @@
   import { allRolePresets } from '../roles'
   import { FALLBACK_KINDS, formatTargetLabel, nextFallbackTarget, normalizeFallback } from '../fallback'
   import { modelsOf } from '../models.svelte'
-  import { modelText, pct, raiseTarget } from '../usage'
+  import { modelText, pct, poolName, raiseTarget, saveBudget, sessionUse, stopReason } from '../usage'
   import { pick, recall, remember, target } from '../tabs'
   import { canClear, clearAsk, clearCommand } from '../clear'
   import { downloadMarkdown, exportFilename, transcriptToMarkdown } from '../exportChat'
@@ -182,16 +182,19 @@
   // One tab per agent (DESIGN §13.1); the one shown is remembered per session.
   const ids = $derived(agents.map((a) => a.id))
   $effect(() => {
+    // A fallback is not remembered: while the daemon restarts an agent can be
+    // missing for a moment, and its tab comes back with it.
     const t = pick(ids, tab, recall(device, id))
     if (t !== tab) tab = t
   })
+  function show(agentId: string) {
+    remember(device, id, agentId)
+    tab = agentId
+  }
   $effect(() => {
     if (splitTab && (!ids.includes(splitTab) || splitTab === tab || app.narrow)) splitTab = ''
   })
   const splitting = $derived(!app.narrow && !!splitTab && splitTab !== tab && ids.includes(splitTab))
-  $effect(() => {
-    if (tab) remember(device, id, tab)
-  })
   // Two agents of a kind are told apart by a number.
   const names = $derived.by(() => {
     const n: Record<string, number> = {}
@@ -212,7 +215,7 @@
       return
     }
     if (to === splitTab) splitTab = tab
-    tab = to
+    show(to)
     const a = agents.find((x) => x.id === to)
     if (focus && a && view(a) === 'terminal') requestAnimationFrame(() => panes[to]?.focus())
   }
@@ -353,15 +356,15 @@
     }
     act(async () => {
       const a = await dev!.api.addAgent(s!.id, { kind })
-      tab = a.id
+      show(a.id)
     })
   }
   const added = (a: Agent) => {
     adding = ''
-    tab = a.id
+    show(a.id)
     if (dev) app.refreshDev(dev)
   }
-  const raise = (a: Agent) => act(() => dev!.api.changeAgent(s!.id, a.id, raiseTarget(a).patch))
+  const raise = (a: Agent) => act(() => saveBudget(dev!.api, s!.id, a.id, raiseTarget(a).patch))
   async function resume(a: Agent) {
     if (!dev || !s || resumingAgentId === a.id) return
     addOpen = false
@@ -369,13 +372,13 @@
     error = ''
     try {
       await dev.api.resumeAgent(s.id, a.id)
-      tab = a.id
+      show(a.id)
       await app.refreshDev(dev)
     } catch (e) {
       // Idempotent UI: if the agent is already running (double-click or background relink),
       // simply select it and refresh instead of showing a confusing conflict banner.
       if (e instanceof ApiError && e.status === 409 && /still running/i.test(e.message)) {
-        tab = a.id
+        show(a.id)
         await app.refreshDev(dev)
       } else {
         error = cleanErr(e)
@@ -441,7 +444,7 @@
       relayModalAgent = null
       await app.refreshDev(dev)
       if (splitTab === a.id) splitTab = res.agent.id
-      tab = res.agent.id
+      show(res.agent.id)
       const lbl = relayLabelFor({
         kind: res.agent.kind,
         model: res.agent.model,
@@ -535,7 +538,7 @@
       const prompt =
         'My 5h quota reset. Check `tofu team inbox`, `tofu mem list`, and `tofu tasks list` to review everything the other agents completed while you were paused, then summarize what is ready to merge.'
       await dev.api.send(s.id, a.id, prompt)
-      tab = a.id
+      show(a.id)
       app.notify(`Resumed ${names[a.id] ?? a.role ?? a.kind} for review`, 'happy')
     } catch (e) {
       error = e instanceof Error ? e.message : String(e)
@@ -555,9 +558,9 @@
       else if (c.status === 'blocked') blocked++
       else if (c.status === 'todo') todo++
     }
-    const share5h = agents.reduce((sum, a) => sum + (a.usage?.share_5h ?? 0), 0)
+    const use = sessionUse(agents)
     const working = agents.some((a) => a.state === 'working' || a.state === 'starting')
-    return { done, doing, blocked, todo, total: factoryCards.length, share5h, working }
+    return { done, doing, blocked, todo, total: factoryCards.length, use, working }
   })
 
   const designTarget = $derived(
@@ -626,7 +629,7 @@
       const dest = agents.find((a) => a.id === target.agentId && a.state !== 'ended')
       if (dest) {
         if (dest.stopped) {
-          error = `${target.label} stopped at its budget cap.`
+          error = `${target.label} stopped at a limit.`
           return false
         }
         if (dest.state === 'working' || dest.state === 'starting') {
@@ -675,7 +678,7 @@
   async function applyDesignBrief(brief: string): Promise<boolean> {
     if (!dev || !s || !designTarget) return false
     const label = names[designTarget.id] ?? kindLabel[designTarget.kind] ?? designTarget.kind
-    if (designTarget.id !== tab) tab = designTarget.id
+    if (designTarget.id !== tab) show(designTarget.id)
     if (app.narrow) showCanvas = false
     if (designTarget.state === 'working' || designTarget.state === 'starting') {
       messageQueue.enqueue(designTarget.id, brief)
@@ -1004,7 +1007,9 @@
     if (!showCanvas) canvasExpanded = false
   }
   // A panel next to the chat leaves less room: the agent's name goes before the details.
-  const tight = $derived(showFiles || showMemory || showCanvas)
+  // The meters shorten before the agent's name does.
+  let stripWidth = $state(0)
+  const tight = $derived(showFiles || showMemory || showCanvas || (stripWidth > 0 && stripWidth < 1000))
   const modeHelp = $derived(
     s?.factory?.enabled
       ? 'It works on its own, up to your limits. Open to change them or go back to Co-Pilot'
@@ -1222,10 +1227,12 @@
         {#if s.factory.verify_cmd}
           <span class="fb-stat mono small">Gate: {s.factory.verify_cmd}</span>
         {/if}
-        <span class="fb-stat small muted">5h ≈ {pct(factoryStats.share5h)}</span>
+        {#each factoryStats.use as u (u.pool)}
+          <span class="fb-stat small muted" title="What this session used of the account's 5 hours (an estimate)">{poolName[u.pool] ?? u.pool} ≈ {pct(u.used)} of 5h</span>
+        {/each}
         {#if s.factory.quiet_night}<span class="fb-stat small muted">Quiet night</span>{/if}
         {#each factoryFailover.paused as p (p.agent.id)}
-          <span class="fb-pill paused" title="Paused at 5h Sleep Safe cap; other providers keep advancing independent tasks">
+          <span class="fb-pill paused" title="Paused at its limit; other providers keep advancing independent tasks">
             <span>Paused: {p.label}</span>
             {#if p.resets}<span>resets {p.resets}</span>{/if}
             {#if factoryFailover.otherActive}<span>others continuing</span>{/if}
@@ -1345,7 +1352,7 @@
               <Resizer axis="y" name="team-h" panel="before" min={140} max={560} />
             {/if}
           {/if}
-          <div class="strip">
+          <div class="strip" bind:clientWidth={stripWidth}>
             {#if !catNavOpen && agents.length > 1 && current}
               <div class="menu-wrap">
                 <button
@@ -1527,7 +1534,7 @@
                   {@const rt = raiseTarget(a)}
                   <div class="stopped">
                     <span
-                      >Stopped at its limit (it used {pct(a.usage?.share_5h ?? 0)} of 5 hours{#if a.account}, the whole account {pct(a.account.used_5h)}{/if}). Raise its cap or relay to a backup model to continue.</span
+                      >Stopped: {stopReason(a) || 'it reached a limit'}. Raise that limit or relay to a backup model to continue.</span
                     >
                     <div class="banner-actions">
                       {#if nextFb}

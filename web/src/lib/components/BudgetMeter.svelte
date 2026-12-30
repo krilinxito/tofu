@@ -5,6 +5,7 @@
     chipLabel,
     compactPct,
     level,
+    nextStop,
     parsePct,
     poolName,
     reportsQuota,
@@ -19,13 +20,14 @@
   import Icon from './Icon.svelte'
 
   // What is left of the subscription, who used it, and when this agent stops
-  // (DESIGN §18, ADR 0043).
+  // (DESIGN §18, ADR 0043, ADR 0048).
   let { api, session, agent, compact = false, onchange }: { api: Daemon; session: string; agent: Agent; compact?: boolean; onchange?: (a: Agent) => void } =
     $props()
 
   let open = $state(false)
   let error = $state('')
   let btnEl: HTMLButtonElement | undefined = $state()
+  let popEl: HTMLDivElement | undefined = $state()
   let popStyle = $state('')
 
   function placePop() {
@@ -33,7 +35,7 @@
     const r = btnEl.getBoundingClientRect()
     const w = Math.min(352, window.innerWidth - 24)
     const left = Math.max(12, Math.min(r.right - w, window.innerWidth - w - 12))
-    const top = Math.min(r.bottom + 6, Math.max(12, window.innerHeight - 440))
+    const top = Math.min(r.bottom + 6, Math.max(12, window.innerHeight - (popEl?.offsetHeight ?? 440) - 12))
     popStyle = `top:${Math.round(top)}px;left:${Math.round(left)}px;width:${Math.round(w)}px;`
   }
 
@@ -43,7 +45,11 @@
     const sync = () => placePop()
     window.addEventListener('resize', sync)
     window.addEventListener('scroll', sync, true)
+    // It grows as its readings arrive: keep all of it on the screen.
+    const grown = new ResizeObserver(sync)
+    if (popEl) grown.observe(popEl)
     return () => {
+      grown.disconnect()
       window.removeEventListener('resize', sync)
       window.removeEventListener('scroll', sync, true)
     }
@@ -72,7 +78,8 @@
   })
   const five = $derived(windows.find((w) => w.Window === '5h'))
   const week = $derived(windows.find((w) => w.Window === 'week'))
-  const parts = $derived(five ? splitWindow(five, agent.usage?.share_5h ?? 0) : null)
+  const next = $derived(nextStop(agent))
+  const parts = $derived(five ? splitWindow(five, agent.usage?.share_5h ?? 0, agent.account?.session_5h) : null)
 
   function weekResetLabel(w: QuotaWindow): string {
     if (!w.Resets) return ''
@@ -96,13 +103,13 @@
     }
   }
 
-  type BudgetKey = 'warn_pct' | 'stop_pct' | 'week_warn_pct' | 'week_stop_pct' | 'sub_warn_pct' | 'account_stop_pct'
+  type BudgetKey = 'warn_pct' | 'stop_pct' | 'week_warn_pct' | 'week_stop_pct' | 'sub_warn_pct' | 'account_stop_pct' | 'session_stop_pct' | 'account_week_stop_pct'
   function field(key: BudgetKey, e: Event) {
     const el = e.currentTarget as HTMLInputElement
-    const v = parsePct(el.value)
+    const v = el.value.trim() ? parsePct(el.value) : 0
     const current = b?.[key] ?? 0
     if (v === null) {
-      el.value = String(current)
+      el.value = String(current || '')
       return
     }
     if (v !== current) save({ [key]: v })
@@ -124,7 +131,7 @@
 
   {#if open}
     <div class="scrim" role="presentation" onclick={() => (open = false)}></div>
-    <div class="pop surface" role="dialog" aria-label="Usage and limits" style={popStyle}>
+    <div bind:this={popEl} class="pop surface" role="dialog" aria-label="Usage and limits" style={popStyle}>
       <header>
         <Icon name="gauge" size={16} />
         <strong>Usage and limits</strong>
@@ -135,8 +142,15 @@
       {#snippet limit(label: string, key: BudgetKey)}
         <label class="limit">
           <span>{label}</span>
-          <span class="in"><input inputmode="decimal" value={b?.[key] ?? 0} onchange={(e) => field(key, e)} /> %</span>
+          <span class="in"><input inputmode="decimal" placeholder="off" value={b?.[key] || ''} onchange={(e) => field(key, e)} /> %</span>
         </label>
+      {/snippet}
+      {#snippet mark(at: number | undefined)}
+        {#if at}
+          {@const x = Math.min(100, at)}
+          <span class="mark" style:left="{x}%"></span>
+          <span class="mark-label muted" style:left="{Math.min(84, Math.max(14, x))}%">stops at {compactPct(at)}</span>
+        {/if}
       {/snippet}
 
       {#if !known}
@@ -147,27 +161,29 @@
       {:else}
         <section class="sec">
           {#if five && parts}
-            <div class="row muted small">
-              <span>{poolName[five.Pool] ?? five.Pool} · 5 hours</span>
-              <span>last change {since(five.at)}</span>
+            <div class="sec-head">
+              <span>Your {poolName[five.Pool] ?? five.Pool} account</span>
+              <span class="muted small plain">last change {since(five.at)}</span>
             </div>
-            <div class="left num">{Math.round(parts.left)}% left</div>
-            {#if resetsIn(five)}<div class="muted small">Renews {resetsIn(five)}</div>{/if}
+            <div class="row">
+              <span>5 hours</span>
+              <span><strong>{Math.round(parts.left)}% left</strong>{#if resetsIn(five)}<span class="muted">, renews {resetsIn(five)}</span>{/if}</span>
+            </div>
             <div class="track" class:marked={!!b?.account_stop_pct}>
               <div class="stack">
                 <span class="mine" style:width="{parts.mine}%"></span>
+                <span class="team" style:width="{parts.session}%"></span>
                 <span class="others" style:width="{parts.others}%"></span>
                 <span class="rest" style:width="{parts.rest}%"></span>
               </div>
-              {#if b?.account_stop_pct}
-                {@const at = Math.min(100, b.account_stop_pct)}
-                <span class="mark" style:left="{at}%"></span>
-                <span class="mark-label muted" style:left="{Math.min(84, Math.max(14, at))}%">stops at {compactPct(b.account_stop_pct)}</span>
-              {/if}
+              {@render mark(b?.account_stop_pct)}
             </div>
             <ul class="who">
               <li><i class="mine"></i><span>This agent</span><span class="num">≈ {compactPct(parts.mine)}</span></li>
-              <li><i class="others"></i><span>Tofu's other agents</span><span class="num">≈ {compactPct(parts.others)}</span></li>
+              {#if parts.session > 0}
+                <li><i class="team"></i><span>The rest of this session</span><span class="num">≈ {compactPct(parts.session)}</span></li>
+              {/if}
+              <li><i class="others"></i><span>Other sessions in Tofu</span><span class="num">≈ {compactPct(parts.others)}</span></li>
               <li><i class="rest"></i><span>Outside Tofu or unknown</span><span class="num">≈ {compactPct(parts.rest)}</span></li>
             </ul>
           {:else}
@@ -176,31 +192,51 @@
         </section>
 
         {#if week}
-          <section class="sec row">
-            <strong>Week</strong>
-            <span>
-              {Math.max(0, 100 - Math.round(week.Used))}% left{#if weekResetLabel(week)}<span class="muted">, {weekResetLabel(week)}</span>{/if}
-            </span>
+          <section class="week">
+            <div class="row">
+              <span>Week</span>
+              <span>
+                <strong>{Math.max(0, 100 - Math.round(week.Used))}% left</strong>{#if weekResetLabel(week)}<span class="muted">, {weekResetLabel(week)}</span>{/if}
+              </span>
+            </div>
+            <div class="track" class:marked={!!b?.account_week_stop_pct}>
+              <div class="stack"><span class="rest" style:width="{Math.min(100, week.Used)}%"></span></div>
+              {@render mark(b?.account_week_stop_pct)}
+            </div>
           </section>
         {/if}
 
         <section class="sec">
           <div class="sec-head">
-            <span>Stop this agent when</span>
+            <span>Stop when</span>
             {#if b?.custom}
               <button class="link small" onclick={() => save({ default: true })}>Use defaults</button>
             {/if}
           </div>
-          {@render limit('the whole account is at', 'account_stop_pct')}
-          {@render limit('its share of 5 hours is at', 'stop_pct')}
-          {@render limit('its share of the week is at', 'week_stop_pct')}
+          {#if next}
+            <p class="next small" class:over={next.used >= next.at}>
+              {#if next.used >= next.at}
+                Stopped: {next.of} reached {compactPct(next.at)}.
+              {:else}
+                Next stop: {next.of}, {compactPct(next.used)} of {compactPct(next.at)} used.
+              {/if}
+            </p>
+          {/if}
+          <h4>This agent <span class="muted">used ≈ {compactPct(agent.usage?.share_5h ?? 0)}</span></h4>
+          {@render limit('uses this much of 5 hours', 'stop_pct')}
+          {@render limit('uses this much of the week', 'week_stop_pct')}
+          <h4>This session, all agents <span class="muted">used ≈ {compactPct(agent.account?.session_5h ?? 0)}</span></h4>
+          {@render limit('uses this much of 5 hours', 'session_stop_pct')}
+          <h4>The whole account <span class="muted">anyone, also outside Tofu</span></h4>
+          {@render limit('5 hours reach (this agent stops)', 'account_stop_pct')}
+          {@render limit('the week reaches (this session stops)', 'account_week_stop_pct')}
           <details>
             <summary class="muted small">Warn me earlier</summary>
             {@render limit('its share of 5 hours is at', 'warn_pct')}
             {@render limit('its share of the week is at', 'week_warn_pct')}
             {@render limit("a subagent's share of 5 hours is at", 'sub_warn_pct')}
           </details>
-          <p class="muted small hint">0 = off. This agent used {tokenCount(agent.usage?.tokens)} tokens.</p>
+          <p class="muted small hint">Empty = off. ≈ is an estimate. This agent used {tokenCount(agent.usage?.tokens)} tokens.</p>
         </section>
       {/if}
 
@@ -322,13 +358,9 @@
     align-items: baseline;
     gap: 10px;
   }
-  .left {
-    font-size: 21px;
-    margin-top: 2px;
-  }
   .track {
     position: relative;
-    margin: 12px 0 10px;
+    margin: 7px 0 10px;
   }
   .track.marked {
     margin-bottom: 26px;
@@ -343,8 +375,33 @@
   .mine {
     background: var(--blue);
   }
+  .team {
+    background: color-mix(in srgb, var(--blue) 45%, transparent);
+  }
   .others {
     background: var(--green);
+  }
+  .week {
+    margin-top: 14px;
+  }
+  .plain {
+    font-weight: 400;
+  }
+  .next {
+    margin: 0 0 4px;
+    line-height: 1.4;
+  }
+  .next.over {
+    color: var(--red);
+  }
+  h4 {
+    margin: 12px 0 0;
+    font-size: 12.5px;
+    font-weight: 700;
+  }
+  h4 .muted {
+    font-weight: 400;
+    margin-left: 4px;
   }
   .rest {
     background: color-mix(in srgb, var(--fg-soft) 55%, transparent);

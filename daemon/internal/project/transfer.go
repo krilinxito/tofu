@@ -17,6 +17,7 @@ import (
 	"github.com/krilinxito/tofu/daemon/internal/config"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/files"
+	"github.com/krilinxito/tofu/daemon/internal/gitenv"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 )
 
@@ -640,7 +641,7 @@ func restoreGitBundle(ctx context.Context, targetDir string) error {
 
 	tmpGit := filepath.Join(tmpDir, "repo")
 	cmd := exec.CommandContext(ctx, "git", "clone", "--quiet", bundlePath, tmpGit)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "MSYS_NO_PATHCONV=1")
+	cmd.Env = gitenv.Env()
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git clone bundle: %v %s", err, strings.TrimSpace(string(out)))
 	}
@@ -708,7 +709,7 @@ func withinDir(root, p string) bool {
 
 func gitRun(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "MSYS_NO_PATHCONV=1")
+	cmd.Env = gitenv.Env()
 	out, err := cmd.CombinedOutput()
 	s := strings.TrimSpace(string(out))
 	if err != nil {

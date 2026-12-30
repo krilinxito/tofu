@@ -62,7 +62,7 @@ func runTeam(args []string) error {
 		return nil
 	}
 	if base == "" || id == "" || key == "" {
-		return errOutsideAgent("tofu team", "team_status, team_ask, team_wait, team_msg")
+		return errOutsideAgent("tofu team", "team_status, team_ask, team_wait, team_msg, team_diff, team_merge")
 	}
 	t := teamClient{base: base, id: id, key: key}
 	switch {
@@ -650,11 +650,11 @@ func printWait(w io.Writer, h session.Handoff, reply string, full bool) {
 	case session.HandNeeds:
 		switch h.Reason {
 		case session.ReasonBudget:
-			fmt.Fprintf(w, "%s: the %s reached its 5h budget limit. Wait for the user to raise its budget or stop it.\n", h.ID, h.Role)
+			fmt.Fprintf(w, "%s: the %s is stopped by a limit. Wait for the user to raise it or stop the agent.\n", h.ID, h.Role)
 		case session.ReasonAuth:
 			fmt.Fprintf(w, "%s: the %s needs the user to sign in. Wait again later.\n", h.ID, h.Role)
 		default:
-			fmt.Fprintf(w, "%s: the %s is asking the user something. Wait again later.\n", h.ID, h.Role)
+			fmt.Fprintf(w, "%s: the %s is asking the user something (the user sees it in Tofu). Wait again now; don't end your turn for this.\n", h.ID, h.Role)
 		}
 	case session.HandApproval:
 		if h.Reason == session.ReasonReviewCap {

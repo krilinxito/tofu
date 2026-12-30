@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/krilinxito/tofu/daemon/internal/errs"
+	"github.com/krilinxito/tofu/daemon/internal/gitenv"
 )
 
 const maxDiffBytes = 512 << 10 // 512 KB
@@ -346,7 +347,7 @@ func currentBranch(ctx context.Context, dir string) string {
 
 func runGitDiff(ctx context.Context, dir string, dst *limitedBuffer, args ...string) error {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "MSYS_NO_PATHCONV=1")
+	cmd.Env = gitenv.Env()
 	var stderr bytes.Buffer
 	cmd.Stdout = dst
 	cmd.Stderr = &stderr
@@ -361,7 +362,7 @@ func runGitDiff(ctx context.Context, dir string, dst *limitedBuffer, args ...str
 
 func runGitBytes(ctx context.Context, dir string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
-	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "MSYS_NO_PATHCONV=1")
+	cmd.Env = gitenv.Env()
 	return cmd.Output()
 }
 

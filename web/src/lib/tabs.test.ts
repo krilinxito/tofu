@@ -42,7 +42,10 @@ describe('tabs', () => {
     expect(() => remember('pc', 's1', 'a', full)).not.toThrow()
   })
   it('picks the current, then the remembered, then the first tab', () => {
-    expect(pick(['a', 'b'], 'b', 'a')).toBe('b')
+    expect(pick(['a', 'b'], 'b', '')).toBe('b')
+    // The chosen agent went missing for a moment: its tab comes back with it.
+    expect(pick(['b'], 'a', 'a')).toBe('b')
+    expect(pick(['a', 'b'], 'b', 'a')).toBe('a')
     expect(pick(['a', 'b'], 'gone', 'b')).toBe('b')
     expect(pick(['a', 'b'], '', 'gone')).toBe('a')
     expect(pick([], 'a', 'a')).toBe('')

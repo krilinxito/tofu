@@ -427,7 +427,7 @@ func (r *Registry) Keys(ctx context.Context, sessionRef, agentRef string, keys [
 	}
 	for _, k := range keys {
 		if k != "Escape" && k != "C-c" {
-			if err := refused(a); err != nil {
+			if err := r.refused(ctx, a); err != nil {
 				return err
 			}
 		}

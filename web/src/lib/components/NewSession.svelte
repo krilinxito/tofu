@@ -27,7 +27,8 @@
   import { kindLabel } from '../sessions'
   import { brief, fromTemplate, ORCHESTRATOR, roleSlug, teamProblem, templates, withBriefs } from '../team'
   import { factoryDirective } from '../factory'
-  import type { Blueprint, FactoryConfig, Member, Project, RoleFile } from '../types'
+  import { parsePct } from '../usage'
+  import type { Blueprint, FactoryConfig, LimitsPatch, Member, Project, RoleFile } from '../types'
   import AgentIcon from './AgentIcon.svelte'
   import Icon from './Icon.svelte'
   import Loading from './Loading.svelte'
@@ -54,6 +55,16 @@
   let useWorktree = $state(false)
 
   let factoryOn = $state(false)
+  let sessionCap = $state('')
+  let weekCap = $state('')
+  const limits = $derived.by(() => {
+    const out: LimitsPatch = {}
+    const own = parsePct(sessionCap)
+    const week = parsePct(weekCap)
+    if (own) out.session_stop_pct = own
+    if (week !== null) out.account_week_stop_pct = week
+    return Object.keys(out).length ? out : undefined
+  })
   let factoryMode = $state<'bypass' | 'auto' | 'accept-edits'>('bypass')
   let verifyCmd = $state('')
   let quietNight = $state(true)
@@ -492,6 +503,7 @@
           team: effectiveTeam,
           task: brief(goal, effectiveTeam, isGit),
           factory,
+          limits,
         }))
       } else {
         const soloHit = mentionedAgents.length === 1 ? mentionedAgents[0] : null
@@ -516,6 +528,7 @@
           worktree: wt,
           task: taskText,
           factory,
+          limits,
         }))
       }
 
@@ -868,6 +881,17 @@
               </label>
             </div>
           {/if}
+
+          <div class="adv-row caps">
+            <label class="cap-in">
+              <span class="muted small" title="All its agents together, on each subscription. Empty: no limit">Stop the session at (its share of 5h)</span>
+              <input class="field mono num" inputmode="decimal" placeholder="off" bind:value={sessionCap} />%
+            </label>
+            <label class="cap-in">
+              <span class="muted small" title="Counts everyone using the account, also outside Tofu. Empty: the default in Usage">Stop when the account's week is at</span>
+              <input class="field mono num" inputmode="decimal" placeholder="default" bind:value={weekCap} />%
+            </label>
+          </div>
 
           <div class="adv-row bp-row">
             {#if runnableBlueprints.length > 0}
@@ -1241,7 +1265,7 @@
     font-size: 12.5px;
   }
   .num {
-    width: 58px;
+    width: 72px;
     height: 30px;
     text-align: right;
   }

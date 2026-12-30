@@ -123,7 +123,7 @@ func (s *Server) internalSpecPut(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	saved, err := board.SaveSpec(ci.Project.Root, board.Spec{
+	saved, err := board.UpdateSpec(ci.Project.Root, board.Spec{
 		Slug:   r.PathValue("slug"),
 		Title:  body.Title,
 		Status: body.Status,

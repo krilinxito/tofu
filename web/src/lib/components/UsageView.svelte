@@ -82,7 +82,7 @@
     return out
   }
 
-  async function setDefault(d: Dev, key: 'warn_pct' | 'stop_pct' | 'week_warn_pct' | 'week_stop_pct' | 'sub_warn_pct', e: Event) {
+  async function setDefault(d: Dev, key: 'warn_pct' | 'stop_pct' | 'week_warn_pct' | 'week_stop_pct' | 'account_week_stop_pct' | 'sub_warn_pct', e: Event) {
     const el = e.currentTarget as HTMLInputElement
     const v = parsePct(el.value)
     const r = reports[d.url]
@@ -454,6 +454,9 @@
             <label>Weekly warn at <input class="field" inputmode="decimal" value={r.budget.week_warn_pct ?? 0} onchange={(e) => setDefault(d, 'week_warn_pct', e)} /> %</label>
             <label>Weekly stop at <input class="field" inputmode="decimal" value={r.budget.week_stop_pct ?? 0} onchange={(e) => setDefault(d, 'week_stop_pct', e)} /> %</label>
             <label
+              >Stop all when the account's week is at <input class="field" inputmode="decimal" value={r.budget.account_week_stop_pct ?? 0} onchange={(e) => setDefault(d, 'account_week_stop_pct', e)} /> %</label
+            >
+            <label
               >Each subagent warns at <input class="field" inputmode="decimal" value={r.budget.sub_warn_pct ?? 0} onchange={(e) => setDefault(d, 'sub_warn_pct', e)} /> %</label
             >
           </div>
@@ -706,6 +709,10 @@
   .meter .bar {
     width: 70px;
   }
+  .meter .num {
+    min-width: 58px;
+    text-align: right;
+  }
   .meter.warn .bar span {
     background: var(--amber);
   }
@@ -775,6 +782,13 @@
     }
     .win {
       grid-template-columns: 52px 1fr 78px;
+    }
+    /* The name needs the room; the number says what the bar shows. */
+    .meter .bar {
+      display: none;
+    }
+    .sub-line span {
+      white-space: nowrap;
     }
     .reset {
       display: none;

@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/krilinxito/tofu/daemon/internal/gitenv"
 )
 
 const (
@@ -433,6 +435,7 @@ func capSlice(xs []string, n int) []string {
 func runGit(ctx context.Context, cwd string, args ...string) (string, bool) {
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = cwd
+	cmd.Env = gitenv.Env()
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {

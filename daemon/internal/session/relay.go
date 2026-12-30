@@ -11,6 +11,7 @@ import (
 
 	"github.com/krilinxito/tofu/daemon/internal/agent"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
+	"github.com/krilinxito/tofu/daemon/internal/gitenv"
 	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
 	"github.com/krilinxito/tofu/daemon/internal/transcript"
@@ -111,7 +112,7 @@ func (r *Registry) RelayAgent(ctx context.Context, sessionRef, agentRef string, 
 	if reason == "" {
 		switch {
 		case a.Stopped || a.State == StateOverLimit:
-			reason = "5h budget cap reached"
+			reason = "limit reached"
 		case a.State == StateError:
 			reason = "agent stopped with an error"
 		case a.EndedAt != 0:
@@ -239,7 +240,9 @@ func (r *Registry) pickRelayCandidateLocked(ctx context.Context, x store.Session
 		if visited != nil && visited[sig] {
 			continue
 		}
-		if !candidateHasQuota(x, cand, poolUsed) {
+		// Nor one that would stop at once at the session's or the week's limit.
+		as := store.Agent{SessionID: x.ID, Kind: cand.Kind, Model: cand.Model}
+		if !candidateHasQuota(x, cand, poolUsed) || r.overStop(ctx, as, r.budgetOf(ctx, as), 0, 0) != "" {
 			continue
 		}
 		return cand, true
@@ -531,6 +534,7 @@ func relayGitSummary(ctx context.Context, cwd string) string {
 	run := func(args ...string) string {
 		cmd := exec.CommandContext(tctx, "git", args...)
 		cmd.Dir = cwd
+		cmd.Env = gitenv.Env()
 		var out bytes.Buffer
 		cmd.Stdout = &out
 		if err := cmd.Run(); err != nil {

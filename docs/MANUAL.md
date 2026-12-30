@@ -323,7 +323,11 @@ pools (including external sessions outside Tofu so outside work never distorts T
 - Every agent has a **limits button** in its header with what is left of your account (`28% left`). Open it to see who used it (this agent, Tofu's
   other agents, or something outside Tofu) and to set when this agent stops. Shares (`≈`) are estimates.
 - **By the agent's own share** (default: warn at **15%**, stop at **30%** of the 5-hour window; subagents warn at **5%**). Set `0` to disable.
-- **By the whole account:** the agent stops once the account reaches that percentage, whoever used it. Factory's caps work this way.
+- **By the whole session:** all its agents together, on each subscription. Use this for teams: five agents at 30% each never reach their own limit.
+- **By the whole account:** agents stop once the account reaches that percentage of its **5 hours** or its **week**, whoever used it. Factory's caps
+  work this way. **Settings → Default agent limits** sets a weekly stop for every session; it is off until you set it.
+- The panel says which limit comes **next**, and a stopped agent says which one it reached, with a button to raise it. Empty = off. A new session
+  takes its limits under **Advanced**.
 - **Codex and OpenCode** don't report their quota, so Tofu can't show it or stop them at a limit.
 - **Stop budget:** when reached, Tofu sends Escape once and holds new messages until you raise the cap (you can still type directly in the
   terminal anytime — it's a guardrail, not a lock).

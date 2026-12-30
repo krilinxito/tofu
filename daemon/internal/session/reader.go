@@ -205,7 +205,7 @@ func (r *Registry) inputInternal(ctx context.Context, sessionRef, agentRef, text
 	if err != nil {
 		return err
 	}
-	if err := refused(a); err != nil {
+	if err := r.refused(ctx, a); err != nil {
 		return err
 	}
 	if fromUser {
@@ -328,7 +328,7 @@ func (r *Registry) Answer(ctx context.Context, sessionRef, agentRef string, ans 
 	if err != nil {
 		return nil, err
 	}
-	if err := refused(a); err != nil && !ans.Cancel {
+	if err := r.refused(ctx, a); err != nil && !ans.Cancel {
 		return nil, err
 	}
 	if a.Runtime == settings.RuntimeACP {
