@@ -1164,7 +1164,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
-- **Next:** Daemon fixes (ADR 0042): simultaneous ACP permission requests are answered one by one, `CancelHandoff` and budgets really stop ACP
+- **v0.34.0:** Daemon fixes (ADR 0042): simultaneous ACP permission requests are answered one by one, `CancelHandoff` and budgets really stop ACP
   workers (a budget stop no longer freezes the daemon), files outside `owns` only warn in a shared checkout and are compared with the
   worktree's real base, and a slow cron no longer holds the others.
   Limits (ADR 0043): Factory caps are for the whole account (`account_stop_pct`), Antigravity's quota is also read during turns and open turns
