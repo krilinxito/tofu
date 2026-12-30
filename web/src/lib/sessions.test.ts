@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentStateText, ago, groupByProject, isWaiting, sessionTitle, sessionWaitingLabel, sessionWaits, sortSessions, summarizeAgents, type DeviceSession, since, waitingLabel, waitsFor } from './sessions'
+import { agentStateText, ago, groupByProject, isWaiting, sessionStatus, sessionTitle, sessionWaitingLabel, sessionWaits, sortSessions, summarizeAgents, type DeviceSession, since, waitingLabel, waitsFor } from './sessions'
 
 const s = (id: string, updated: number, ended?: number): DeviceSession => ({
   id,
@@ -96,5 +96,19 @@ describe('waiting on a team or command', () => {
     expect(sessionWaitingLabel(s([agent('working', undefined, 'go test')]))).toBe('Waiting for command')
     expect(sessionWaits(s([agent('working', ['x']), agent('working')]))).toBe(false)
     expect(sessionWaits(s([agent('idle')]))).toBe(false)
+  })
+})
+
+describe('sessionStatus', () => {
+  const live = (...agents: { state: string; attention?: boolean; approvals?: number }[]) =>
+    sessionStatus({ ...s('a', 1), agents: agents.map((a, i) => ({ id: `${i}`, kind: 'claude', ...a })) } as unknown as DeviceSession)?.text
+  it('says what matters most first', () => {
+    expect(live({ state: 'working' }, { state: 'needs_input' })).toBe('Needs you')
+    expect(live({ state: 'working', approvals: 1 })).toBe('Needs you')
+    expect(live({ state: 'working' }, { state: 'error' })).toBe('Error')
+    expect(live({ state: 'working' }, { state: 'idle', attention: true })).toBe('Working')
+    expect(live({ state: 'idle', attention: true })).toBe('Finished')
+    expect(live({ state: 'idle' })).toBeUndefined()
+    expect(live()).toBeUndefined()
   })
 })

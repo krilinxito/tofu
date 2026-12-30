@@ -467,7 +467,7 @@
     {/if}
     <button class="btn small" disabled={busy || !!chartProblem} onclick={saveAs}>Save as blueprint</button>
     {#if project}
-      <button class="btn icon small" disabled={busy || !!chartProblem} onclick={exportBlueprint} title="Put this blueprint in the project (.tofu/blueprints)" aria-label="Put this blueprint in the project"><Icon name="folder" size={13} /></button>
+      <button class="btn small" disabled={busy || !!chartProblem} onclick={exportBlueprint} title="Put this blueprint in the project (.tofu/blueprints)">Save in project</button>
     {/if}
   </div>
   {#if error}<p class="error small">{error}</p>{/if}
@@ -643,8 +643,8 @@
           <label class="check">
             <input type="checkbox" checked={!!sel.native_agent} onchange={(e) => update(sel.role, { native_agent: e.currentTarget.checked || undefined })} />
             <span>
-              Native <code>--agent</code> mode
-              <span class="muted small"> — syncs project agent file so instructions survive <code>/clear</code> with 0 re-injection</span>
+              Remember its instructions
+              <span class="muted small"> — it keeps them after its context is cleared (saved as an agent file in the project)</span>
             </span>
           </label>
         {/if}
@@ -707,7 +707,7 @@
         </div>
         <div class="role-fb">
           <div class="role-fb-head">
-            <span class="label">Fallback chain <span class="muted small">(optional — overrides Settings for this role)</span></span>
+            <span class="label">If it runs out of quota <span class="muted small">(optional)</span></span>
             {#if (sel.fallback?.length ?? 0) < 6}
               <button type="button" class="linkish" onclick={() => addRoleFallback(sel)}>
                 <Icon name="plus" size={12} />Add backup
@@ -779,7 +779,7 @@
               {/each}
             </div>
           {:else}
-            <p class="muted small role-fb-empty">Uses this device’s global fallback rules from Settings.</p>
+            <p class="muted small role-fb-empty">Does what Settings says for every agent.</p>
           {/if}
         </div>
         {#if !top}
@@ -804,7 +804,7 @@
 
   <div class="loop-cap">
     <label>
-      <span class="label">Review loop cap</span>
+      <span class="label">Review rounds</span>
       <select
         class="field"
         value={maxReviewLoops === undefined ? 'default' : String(maxReviewLoops)}
@@ -825,7 +825,7 @@
         <option value="0">Unlimited</option>
       </select>
     </label>
-    <span class="muted small">Holds round N+1 for your approval when automated review/bounce rounds hit the cap.</span>
+    <span class="muted small">After this many rounds of review and fixes, it asks you before going on.</span>
   </div>
 
   {#if claudeBelow}

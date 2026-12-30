@@ -759,7 +759,6 @@
         emptyLine={factoryOn ? 'Ready for overnight Factory run' : m.line}
         {previewKinds}
         onselect={openLoungeCat}
-        ontogglenight={() => (factoryOn = !factoryOn)}
       />
 
       <CliBanner {dev} />
@@ -789,6 +788,9 @@
             <span>Factory</span>
           </button>
         </div>
+        <span class="mode-help muted">
+          {factoryOn ? 'It works on its own, for example overnight, and stops at your limits.' : 'You guide it step by step and approve what it asks.'}
+        </span>
         {#if app.devices.length > 1}
           <select class="ctl dev-pick" title="Device" bind:value={deviceURL}>
             {#each app.devices as d (d.url)}
@@ -1132,25 +1134,24 @@
           />
           <button
             type="button"
-            class="ctl icon-only"
+            class="ctl toggle"
             title="Attach images, audio, or files"
-            aria-label="Attach files"
             disabled={busy || !projectID || !dev || dev.online === false}
             onclick={() => fileInput?.click()}
           >
-            <Icon name="paperclip" size={14} />
+            <Icon name="paperclip" size={14} />Attach
           </button>
 
           <button
             type="button"
-            class="ctl icon-only opts-btn"
+            class="ctl toggle opts-btn"
             class:on={showOpts}
             class:marked={hasCustomOpts}
             title={factoryOn ? 'Verify command, quota caps & options' : 'Effort, permissions & options'}
             aria-expanded={showOpts}
             onclick={() => (showOpts = !showOpts)}
           >
-            <Icon name="settings" size={14} />
+            <Icon name="settings" size={14} />Options
           </button>
 
           <button
@@ -1159,7 +1160,7 @@
             title={factoryOn ? 'Start Factory run (Enter)' : preset === 'solo' ? 'Start session (Enter)' : 'Start squad (Enter)'}
             disabled={busy || !projectID || !dev || dev.online === false || (preset === 'solo' && !kind)}
           >
-            <Icon name="arrow-up" size={17} stroke={2.3} />
+            Start
           </button>
         </div>
       </form>
@@ -1223,6 +1224,11 @@
     justify-content: space-between;
     gap: 12px;
     padding: 0 2px;
+  }
+  .mode-help {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
   }
   .dev-pick {
     margin-left: auto;
@@ -1544,6 +1550,9 @@
     background: var(--bg-hover);
     color: var(--fg);
   }
+  .opts-btn {
+    position: relative;
+  }
   .ctl.toggle {
     display: inline-flex;
     align-items: center;
@@ -1553,15 +1562,6 @@
   .ctl.toggle.on {
     background: var(--accent-soft);
     color: var(--fg);
-  }
-  .ctl.icon-only {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    padding: 0;
-    cursor: pointer;
   }
   .opts-btn.on {
     background: var(--bg-hover);
@@ -1592,7 +1592,9 @@
   }
   .go {
     flex: none;
-    width: 32px;
+    padding: 0 16px;
+    font-size: 13px;
+    font-weight: 750;
     height: 32px;
     border-radius: 7px;
     border: 0;
@@ -1619,6 +1621,20 @@
     border-radius: 6px;
   }
   @media (max-width: 760px) {
+    .mode-row,
+    .bar {
+      flex-wrap: wrap;
+    }
+    .mode-help {
+      flex-basis: 100%;
+      order: 3;
+    }
+    .controls {
+      flex-basis: 100%;
+    }
+    .bar .go {
+      margin-left: auto;
+    }
     .home {
       padding: 12px 12px 24px;
       justify-content: flex-start;

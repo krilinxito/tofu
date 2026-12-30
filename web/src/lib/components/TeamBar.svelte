@@ -3,6 +3,7 @@
   import { dialog } from '../dialog.svelte'
   import { isActionableRemote } from '../relay'
   import { agentStateText, ago, kindLabel, waitingLabel, waitingText, waitsFor } from '../sessions'
+  import { talkTitle } from '../teamTalk'
   import { ORCHESTRATOR, architecture, nextRoleName, placed, teamProblem, tidy, withBriefs } from '../team'
   import { clampRect, teamLayout, type TeamDock } from '../teamLayout.svelte'
   import { widths } from '../widths.svelte'
@@ -631,6 +632,7 @@
 <div
   class="team"
   class:open
+  class:narrow={app.narrow}
   class:side
   class:side-left={!app.narrow && dock === 'left'}
   class:side-right={!app.narrow && dock === 'right'}
@@ -676,16 +678,16 @@
     {#if !s.ended_at}
       <button
         class="ghost-btn"
-        title="Add a worker role to this live orchestra"
+        title="Add an agent with a job of its own to this team"
         disabled={dev.online === false}
         onclick={() => openEditTeam(true)}
       >
         <Icon name="plus" size={11} />
-        Role
+        Add role
       </button>
       <button
         class="ghost-btn"
-        title="Edit roles, models, permissions and workers live"
+        title="Change roles, models and permissions"
         disabled={dev.online === false}
         onclick={() => openEditTeam(false)}
       >
@@ -696,8 +698,8 @@
         class="ghost-btn"
         class:pause-on={paused}
         title={paused
-          ? 'Resume orchestra flow (releases held tasks and waiters)'
-          : 'Soft pause: hold orchestrator & new delegations so you can talk to a worker calmly'}
+          ? 'Go on: held tasks are handed out again'
+          : 'Hand out no new tasks for now, so you can talk to one agent'}
         disabled={dev.online === false || pausing}
         onclick={togglePause}
       >
@@ -749,7 +751,6 @@
           onselect={(_d, _s, agentId) => agentId && onselect(agentId)}
           onapprove={focusAlerts}
           oneditrole={!s.ended_at ? openRoleDrawer : undefined}
-          onaddcat={!s.ended_at ? () => openEditTeam(true) : undefined}
         />
       </div>
 
@@ -822,7 +823,7 @@
                     {h.gate_alerts.length} gate {h.gate_alerts.length === 1 ? 'alert' : 'alerts'}
                   </span>
                 {/if}
-                <span class="what">{h.text}</span>
+                <span class="what">{talkTitle(h.text)}</span>
                 {#if h.tokens}<span class="muted small mono">{shortTok(h.tokens)} tok</span>{/if}
                 <span class="muted small">{ago(h.done_at ?? h.at)}</span>
               </button>
@@ -1059,7 +1060,7 @@
 
       <div class="q-fb">
         <div class="q-fb-head">
-          <span class="label">Fallback chain</span>
+          <span class="label">If it runs out of quota</span>
           <button type="button" class="btn small" onclick={addQuickFallback}><Icon name="plus" size={12} />Add</button>
         </div>
         {#if quickRole.fallback?.length}
@@ -1217,6 +1218,12 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+  }
+  .team.narrow .head-row {
+    flex-wrap: wrap;
+  }
+  .team.narrow .head-row > .head {
+    flex-basis: 100%;
   }
   .head-row {
     flex: none;

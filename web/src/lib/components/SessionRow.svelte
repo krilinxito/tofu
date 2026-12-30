@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatWakeTime, snoozeUntilPreset, type SnoozePreset } from '../inboxSidebar'
   import { app } from '../state.svelte'
-  import { ago, kindLabel, liveAgents, sessionTitle, sessionWaitingLabel, summarizeAgents, type DeviceSession } from '../sessions'
+  import { ago, kindLabel, liveAgents, sessionStatus, sessionTitle, sessionWaitingLabel, summarizeAgents, type DeviceSession } from '../sessions'
   import AgentIcon from './AgentIcon.svelte'
   import Dot from './Dot.svelte'
   import Icon from './Icon.svelte'
@@ -28,6 +28,7 @@
   const kinds = $derived(
     summarizeAgents(s.ended_at ? s.agents.filter((a) => a.kind !== 'shell') : liveAgents(s), away),
   )
+  const status = $derived(s.ended_at || away ? null : sessionStatus(s))
   const canTriage = $derived(triage && !s.ended_at && !away)
   const isSnoozed = $derived(!!s.snoozed_until && s.snoozed_until > Math.floor(Date.now() / 1000))
 
@@ -107,6 +108,7 @@
             {#if g.count > 1}<span class="kcnt mono">×{g.count}</span>{/if}
           </span>
         {/each}
+        {#if status}<span class="status {status.tone}">{status.text}</span>{/if}
         {#if project}<span class="where muted">{s.project}</span>{/if}
         {#if devName}<span class="where muted">{devName}</span>{/if}
       </span>
@@ -144,7 +146,7 @@
         class="qbtn"
         class:on={isSnoozed}
         disabled={busy}
-        title={isSnoozed ? 'Change snooze' : 'Snooze session'}
+        title={isSnoozed ? 'Change when it comes back' : 'Hide until later'}
         aria-label="Snooze session"
         aria-expanded={snoozeOpen}
         onclick={(e) => (e.stopPropagation(), (snoozeOpen = !snoozeOpen))}
@@ -156,8 +158,8 @@
         class="qbtn"
         class:on={!!s.settled}
         disabled={busy}
-        title={s.settled ? 'Reopen in Inbox' : 'Settle session'}
-        aria-label={s.settled ? 'Reopen in Inbox' : 'Settle session'}
+        title={s.settled ? 'Put it back in the list' : 'Mark as done'}
+        aria-label={s.settled ? 'Put it back in the list' : 'Mark as done'}
         onclick={(e) => (e.stopPropagation(), patch({ settled: !s.settled }))}
       >
         <Icon name={s.settled ? 'archive-restore' : 'check'} size={12} />
@@ -247,6 +249,20 @@
   }
   .kind.busy .kcnt {
     color: var(--blue);
+  }
+  .status {
+    flex: none;
+    font-weight: 650;
+    color: var(--fg-soft);
+  }
+  .status.ask {
+    color: var(--amber);
+  }
+  .status.done {
+    color: var(--green);
+  }
+  .status.bad {
+    color: var(--red);
   }
   .where {
     min-width: 0;

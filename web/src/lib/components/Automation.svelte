@@ -453,7 +453,7 @@
           <Icon name="arrow-left" size={18} />
         </button>
       {/if}
-      <h2 class="title">Crons</h2>
+      <h2 class="title">Schedules</h2>
       {#if app.devices.length > 1}
         <select class="dev-select" aria-label="Device" bind:value={deviceURL}>
           {#each app.devices as d (d.url)}

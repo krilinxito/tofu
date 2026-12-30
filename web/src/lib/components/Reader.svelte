@@ -35,22 +35,26 @@
   import { Conversation, ConversationSlot, drafts } from '../reader.svelte'
   import { kindLabel, since, waitingCommand, waitingText, waitsFor } from '../sessions'
   import { app } from '../state.svelte'
-  import type { Agent, Answer, ExtItem, Prompt, Subagent } from '../types'
+  import { ORCHESTRATOR } from '../team'
+  import { filesText, roleLabel, talks as teamTalks, talkState, talkTitle, taskOf } from '../teamTalk'
+  import type { Agent, Answer, ExtItem, Handoff, Prompt, Subagent } from '../types'
   import { turnTokensText } from '../usage'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
+  import type { IconName } from '../icons'
   import Icon from './Icon.svelte'
   import Markdown from './Markdown.svelte'
   import Progress from './Progress.svelte'
   import Question from './Question.svelte'
   import Shots from './Shots.svelte'
   import StepDetail from './StepDetail.svelte'
+  import TeamLine from './TeamLine.svelte'
   import Work from './Work.svelte'
 
   // An agent's conversation as a chat (DESIGN §9.6). Mount it again for
   // another agent or subagent: these props pick what it follows once.
   let {
-    api, session, project = '', agent, sub, visible = true, away = '', peers = [], agentMentions = [], onterminal, onresume, onclose, onhandoff, onopenfile, onmentionroute,
+    api, session, project = '', agent, sub, visible = true, away = '', peers = [], agentMentions = [], onterminal, onresume, onclose, onhandoff, onopenfile, onmentionroute, handoffs = [], onagent,
   }: {
     api: Daemon
     session: string
@@ -67,6 +71,8 @@
     onhandoff?: (targetId: string, text: string) => void
     onopenfile?: (path: string) => void
     onmentionroute?: (target: ParsedMention, body: string) => Promise<boolean> | boolean
+    handoffs?: Handoff[] // the tasks of its team, to tell who wrote what
+    onagent?: (id: string) => void // opens another agent's chat
   } = $props()
 
   const agentId = $derived(agent.id)
@@ -84,6 +90,14 @@
   const convSlot = new ConversationSlot()
   const conv = $derived(convSlot.get(api, session, agentId, subId))
   const list = $derived(blocks(conv.feed.items))
+  const teamLines = $derived(isSub ? new Map() as ReturnType<typeof teamTalks> : teamTalks(list, agentId, handoffs))
+  // An answer the user passed on with "Send to" (SessionView.handoffTo).
+  function relayedBy(text: string) {
+    const m = /^From ([^\n]{1,60}):\n\n([\s\S]+)$/.exec(text)
+    return m && peers.some((p) => p.label === m[1]) ? { from: m[1], text: m[2] } : undefined
+  }
+  let whole = $state<Record<string, boolean>>({}) // long messages shown in full
+  const isLong = (text: string) => text.length > 1500 || text.split('\n').length > 18
 
   $effect(() => {
     const c = conv
@@ -239,6 +253,7 @@
   let copiedKey = $state('')
   let copyTimer = 0
   let cmdOpen = $state(false)
+  let addOpen = $state(false) // the menu with what can go in a message
   let slashIndex = $state(0)
   let extItems = $state<ExtItem[]>([])
   let cursor = $state(0)
@@ -533,6 +548,8 @@
     if (!box || !visible) return
     box.style.height = 'auto'
     box.style.height = `${box.scrollHeight}px`
+    // Rounding must not leave a scrollbar next to a single line.
+    box.style.overflowY = box.scrollHeight > box.clientHeight + 2 ? 'auto' : 'hidden'
   })
 
   // Only the daemon's own words are worth showing.
@@ -757,6 +774,11 @@
         return
       }
     }
+    if (e.key === 'Escape' && addOpen) {
+      e.preventDefault()
+      addOpen = false
+      return
+    }
     if (e.key === 'Escape' && cmdOpen) {
       e.preventDefault()
       cmdOpen = false
@@ -888,6 +910,8 @@
           {:else if b.type === 'user'}
             {@const msgText = (b.item.text ?? '').trim()}
             {@const folded = splitSystemPrompt(msgText)}
+            {@const task = isSub ? undefined : taskOf(msgText, !!b.item.cut, b.item.at, agent.id, handoffs)}
+            {@const relayed = task ? undefined : relayedBy(msgText)}
             {@const rawBody = folded.systemBlock ? folded.userBody : msgText}
             {@const parsedAtt = stripAttachmentMentions(rawBody)}
             {@const displayBody = parsedAtt.text}
@@ -896,7 +920,23 @@
             {@const hasBubble = !!(displayBody || chipAtts.length || showGenericFile || b.item.cut)}
             {@const isLastUser = b.key === lastUserKey}
             {#if b.item.images}<div class="sent"><Shots {conv} shots={shots(b.item)} /></div>{/if}
-            {#if folded.systemBlock || hasBubble}
+            {#if task || relayed}
+              <TeamLine
+                from={task ? roleLabel(task.by || ORCHESTRATOR) : relayed!.from}
+                to={agent.role ? roleLabel(agent.role) : name}
+                title={talkTitle(task?.text ?? relayed!.text)}
+                text={task?.text ?? relayed!.text}
+                onopen={task && task.from !== agent.id && onagent ? () => onagent(task.from) : undefined}
+                openLabel={task ? `Open ${roleLabel(task.by || ORCHESTRATOR)}’s chat` : ''}
+              >
+                {#if task && folded.systemBlock}
+                  <details class="sys-fold left">
+                    <summary class="sys-badge"><Icon name="chevron-right" size={11} /><span>{folded.metaBadge}</span></summary>
+                    <pre class="sys-pre">{folded.systemBlock}</pre>
+                  </details>
+                {/if}
+              </TeamLine>
+            {:else if folded.systemBlock || hasBubble}
               <div class="user-wrap">
                 {#if folded.systemBlock}
                   <details class="sys-fold">
@@ -926,7 +966,12 @@
                         {/each}
                       </div>
                     {/if}
-                    {#if displayBody}<span class="user-text">{displayBody}</span>{/if}
+                    {#if displayBody}
+                      <span class="user-text" class:clamped={isLong(displayBody) && !whole[b.key]}>{displayBody}</span>
+                      {#if isLong(displayBody)}
+                        <button type="button" class="more-text" onclick={() => (whole[b.key] = !whole[b.key])}>{whole[b.key] ? 'Show less' : 'Show more'}</button>
+                      {/if}
+                    {/if}
                     {#if showGenericFile}<span class="attached"><Icon name="file" size={13} />{b.item.files && b.item.files > 1 ? `${b.item.files} files` : 'File'}</span>{/if}
                     {#if b.item.cut}<span class="attached">Shortened</span>{/if}
                   </div>
@@ -980,6 +1025,20 @@
               {/if}
             </div>
           {/if}
+          {#each teamLines.get(b.key) ?? [] as t (t.id)}
+            {@const other = t.way === 'gave' ? t.h.to : t.h.from}
+            {@const otherRole = roleLabel(t.way === 'gave' ? t.h.role : t.h.by || ORCHESTRATOR)}
+            <TeamLine
+              from={roleLabel(t.way === 'gave' ? t.h.by || ORCHESTRATOR : t.h.role)}
+              to={otherRole}
+              title={t.way === 'gave' ? talkTitle(t.h.text) : 'Sent its answer back'}
+              state={t.way === 'gave' ? talkState(t.h) : filesText(t.h)}
+              tone={['approval', 'needs_input'].includes(t.h.state) ? 'ask' : t.h.state === 'working' ? 'work' : ''}
+              text={t.way === 'gave' ? t.h.text : (t.h.files ?? []).join('\n')}
+              onopen={other && onagent ? () => onagent(other) : undefined}
+              openLabel={`Open ${otherRole}’s chat`}
+            />
+          {/each}
         {/each}
         {#each conv.pending as p (p.id)}
           {@const pendingAtt = stripAttachmentMentions(p.text)}
@@ -1098,6 +1157,25 @@
               {/each}
             {/if}
           </div>
+        {:else if addOpen}
+          <div class="cmd-scrim" role="presentation" onclick={() => (addOpen = false)}></div>
+          <div class="add-menu surface" role="menu" aria-label="Add to the message">
+            {#snippet add(icon: IconName, label: string, help: string, run: () => void, disabled = false)}
+              <button type="button" role="menuitem" {disabled} onclick={() => ((addOpen = false), run())}>
+                <Icon name={icon} size={16} />
+                <span><strong>{label}</strong><span class="muted">{help}</span></span>
+              </button>
+            {/snippet}
+            {@render add('paperclip', 'Attach files', 'Images, audio or documents. You can also paste or drop them', () => fileInput?.click())}
+            {@render add('terminal', 'Use a command', `What ${name} can do: compact, change model…`, () => (cmdOpen = true))}
+            {@render add(
+              'list-checks',
+              'Plan first',
+              agent.state === 'working' ? 'Available when it finishes' : 'It proposes a plan before changing anything',
+              () => runCommand({ id: 'plan', label: '/plan', description: 'Plan mode', group: 'mode', send: '/plan' }),
+              agent.state === 'working',
+            )}
+          </div>
         {:else if cmdOpen}
           <div class="cmd-scrim" role="presentation" onclick={() => (cmdOpen = false)}></div>
           <div class="palette surface scroll" role="menu" aria-label="CLI commands">
@@ -1188,29 +1266,14 @@
             <button
               type="button"
               class="attach"
-              title="Attach image, audio, or document (or paste / drop)"
+              class:on={addOpen}
+              title="Attach files, use a command or ask for a plan"
+              aria-label="Add to the message"
+              aria-expanded={addOpen}
               disabled={agent.stopped || uploading}
-              onclick={() => fileInput?.click()}
+              onclick={() => ((cmdOpen = false), (addOpen = !addOpen))}
             >
-              <Icon name="paperclip" size={17} />
-            </button>
-            <button
-              type="button"
-              class="attach slash-btn mono"
-              class:on={cmdOpen}
-              title="CLI commands (/compact, /model, /plan, Shift+Tab…)"
-              disabled={agent.stopped || uploading}
-              aria-expanded={cmdOpen}
-              onclick={() => (cmdOpen = !cmdOpen)}
-            >/</button>
-            <button
-              type="button"
-              class="attach plan-btn"
-              title="Toggle Plan mode (/plan)"
-              disabled={agent.stopped || uploading || agent.state === 'working'}
-              onclick={() => runCommand({ id: 'plan', label: '/plan', description: 'Plan mode', group: 'mode', send: '/plan' })}
-            >
-              <Icon name="list-checks" size={15} />
+              <Icon name="plus" size={18} />
             </button>
             <textarea
               bind:this={box}
@@ -1219,7 +1282,7 @@
               placeholder={agent.stopped
                 ? 'Raise budget to continue'
                 : agent.state === 'working'
-                  ? `Queue for ${name}…`
+                  ? `Next message for ${name}…`
                   : `Message ${name}…`}
               disabled={agent.stopped || uploading}
               oninput={onInputCursor}
@@ -1229,24 +1292,13 @@
               maxlength="20000"
             ></textarea>
             {#if agent.state === 'working' && !text.trim() && !attached.length}
-              {#if lastUserText}
-                <button
-                  type="button"
-                  class="attach"
-                  title="Stop and edit last message"
-                  disabled={stopping}
-                  onclick={() => editMessage(lastUserText, true)}
-                >
-                  <Icon name="pencil" size={15} />
-                </button>
-              {/if}
-              <button type="button" class="round" title="Stop" disabled={stopping} onclick={stop}><Icon name="square" size={13} stroke={2.4} /></button>
+              <button type="button" class="round wide" title="Stop what it is doing" disabled={stopping} onclick={stop}><Icon name="square" size={11} stroke={2.4} />Stop</button>
             {:else}
               <!-- Keeps the keyboard open on a phone. -->
               <button
                 class="round"
                 class:queue-go={agent.state === 'working' && !text.trim().startsWith('/')}
-                title={agent.state === 'working' && !text.trim().startsWith('/') ? 'Queue message (sends when idle)' : 'Send'}
+                title={agent.state === 'working' && !text.trim().startsWith('/') ? 'Sends it when the agent finishes' : 'Send'}
                 disabled={(!text.trim() && !attached.length) || uploading}
                 onpointerdown={(e) => e.preventDefault()}
               >
@@ -1257,7 +1309,7 @@
           {#if !touch && nextInboxWaiting > 0 && !agent.stopped}
             <div class="triage-hint muted">
               <kbd>Ctrl+Enter</kbd>
-              <span>next ({nextInboxWaiting})</span>
+              <span>{nextInboxWaiting === 1 ? 'go to the session that needs you' : `go to the next of ${nextInboxWaiting} sessions that need you`}</span>
             </div>
           {/if}
         </form>
@@ -1589,14 +1641,6 @@
     font-size: 11px;
     white-space: nowrap;
   }
-  .slash-btn {
-    font-size: 15px;
-    font-weight: 800;
-  }
-  .slash-btn.on {
-    background: var(--bg-active);
-    color: var(--fg);
-  }
   .user-text {
     display: block;
     white-space: pre-wrap;
@@ -1606,6 +1650,24 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 6px 12px;
+  }
+  .user-text.clamped {
+    max-height: 13em;
+    overflow: hidden;
+    mask-image: linear-gradient(#000 70%, transparent);
+  }
+  .more-text {
+    margin-top: 4px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--fg);
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .sys-fold.left {
+    margin-top: 6px;
   }
   .user-atts + .user-text {
     margin-top: 6px;
@@ -1874,6 +1936,51 @@
     border-radius: 7px;
     background: var(--ink);
     color: var(--bg);
+  }
+  .round.wide {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    width: auto;
+    padding: 0 12px;
+    font-size: 13px;
+    font-weight: 700;
+  }
+  .add-menu {
+    position: absolute;
+    left: 0;
+    bottom: calc(100% + 6px);
+    z-index: 40;
+    width: min(330px, 100%);
+    padding: 5px;
+    border-radius: 10px;
+  }
+  .add-menu button {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 7px;
+    background: none;
+    color: var(--fg);
+    text-align: left;
+    font-size: 13px;
+  }
+  .add-menu button > span {
+    display: flex;
+    flex-direction: column;
+    line-height: 1.35;
+  }
+  .add-menu .muted {
+    font-size: 12px;
+  }
+  .add-menu button:hover:not(:disabled) {
+    background: var(--bg-hover);
+  }
+  .add-menu button:disabled {
+    opacity: 0.5;
   }
   .round:disabled {
     opacity: 0.25;

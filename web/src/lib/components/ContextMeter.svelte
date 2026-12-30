@@ -4,7 +4,7 @@
   import Icon from './Icon.svelte'
 
   // How full a context window is (DESIGN §13.1): "Context ▬ 29% 58k/200k",
-  // or on a phone just the bar and the percentage. With onclear it opens to
+  // or on a phone "Context 29%". With onclear it opens to
   // a "Clear context" button (clear.ts); clearable says whether it can now.
   let {
     c,
@@ -48,8 +48,8 @@
 </script>
 
 {#snippet meter()}
-  {#if !compact}<span class="what">Context</span>{/if}
-  <span class="bar"><span class="in" style:width={`${f * 100}%`}></span></span>
+  <span class="what">Context</span>
+  {#if !compact}<span class="bar"><span class="in" style:width={`${f * 100}%`}></span></span>{/if}
   <span class="pct">{c ? `${Math.round(f * 100)}%` : '—'}</span>
   {#if !compact && c}
     <span class="num">{short(c.used)}/{c.guessed ? '~' : ''}{short(c.size)}</span>
@@ -144,9 +144,6 @@
     border-radius: 3px;
     background: var(--bg-active);
     overflow: hidden;
-  }
-  .compact .bar {
-    width: 32px;
   }
   .in {
     display: block;

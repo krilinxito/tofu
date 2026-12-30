@@ -415,6 +415,11 @@ the architecture with the user first; `blueprint` names the blueprint it came fr
   its own in its database (`source: "device"`); a project may hold some in `.tofu/blueprints/<slug>.json` (`source:
   "project"`, slug `[a-z0-9-]`, ≤ 40), read and written only through the board's path checks (S5), so they travel with git.
 
+**Who talks to whom (ADR 0045).** In the chat, what an agent told another is one line, never a bubble (those are the user's): `Orchestrator →
+Frontend · title · state`, which opens the whole text and links to the other chat. Tasks, and answers sent back, come from the handoffs, not
+from guessing in the text. A task that waits for the user's approval is always shown in full where it is approved. Under the agent's name:
+who it reports to and whom it leads.
+
 ## 10. State and data model
 
 ### 10.0 Model (ADR 0004)
@@ -721,6 +726,9 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
   chrome stays quiet. Prefer whitespace, alignment and subtle dividers to boxes and borders. The character comes from the logo:
   cream paper, white "tofu" surfaces, warm-grey shading and ink outlines. Floating surfaces (sheets, menus) are white with a 2px
   ink outline; selections are outlined pills. The accent is the ink itself; blue only marks "working".
+- **Controls say what they do.** An action used all the time shows its name; an icon alone is only for the obvious (search, close, back, copy, "…").
+  Everything else goes in one menu, where each option has a name and, if needed, a few words on what it does. One control per action
+  on a screen, and plain words instead of internal names ("Mark as done", not "Settle").
 - **Type:** Nunito (rounded, self-hosted, OFL) for the UI; a monospace font for terminals and paths.
 - **References:** Rex (Superlogical's terminal for coding agents) for layout and density; the Claude app for typography,
   calm surfaces and softness.
@@ -1164,6 +1172,9 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **Next:** Clearer controls (§13.0): what is used all the time has a name instead of only an icon, the rest is in menus that say what each
+  option does; messages between agents fold into one line that says who wrote to whom, with each agent's place in the team (ADR 0045);
+  an ACP agent waiting on a connected tool names it instead of "mcp"; the message box has one **+** menu, sessions say their state in words, and the phone's session header is a title and one menu.
 - **v0.34.0:** Daemon fixes (ADR 0042): simultaneous ACP permission requests are answered one by one, `CancelHandoff` and budgets really stop ACP
   workers (a budget stop no longer freezes the daemon), files outside `owns` only warn in a shared checkout and are compared with the
   worktree's real base, and a slow cron no longer holds the others.

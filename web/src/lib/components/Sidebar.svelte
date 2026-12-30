@@ -78,16 +78,11 @@
       </button>
     {/if}
     <div class="head-acts">
-      {#if app.narrow}
-        <button class="btn icon" title="Studio & Factory composer" onclick={() => (app.route = { name: 'studio' })}>
-          <Icon name="sun" size={16} />
-        </button>
-      {/if}
-      <button class="btn icon" title="Quick switcher (Ctrl+K)" onclick={() => (app.switcher = true)}>
+      <button class="btn icon" title="Find a session or project (Ctrl+K)" aria-label="Search" onclick={() => (app.switcher = true)}>
         <Icon name="search" size={16} />
       </button>
-      <button class="btn icon" title="New session" onclick={() => app.newSession()}>
-        <Icon name="plus" size={18} />
+      <button class="btn new" title="Start a new session" onclick={() => app.newSession()}>
+        <Icon name="plus" size={14} />New
       </button>
     </div>
   </header>
@@ -123,17 +118,17 @@
   {#if app.narrow}
     <button class="mood" onclick={() => (app.route = m.open ? { name: 'session', ...m.open } : { name: 'studio' })}>
       <Cat mood={m.mood} size={64} />
-      <span>{m.line || 'Open Cat Lounge & Factory'}</span>
+      <span>{m.line || 'Start something new'}</span>
     </button>
   {/if}
 
   <div class="mode-bar" role="tablist" aria-label="Sidebar view">
     <button type="button" role="tab" aria-selected={mode === 'inbox'} class:sel={mode === 'inbox'} onclick={() => setMode('inbox')}>
-      <span>Inbox</span>
+      <span>Sessions</span>
       {#if buckets.needsYou.length > 0}<span class="mcount">{buckets.needsYou.length}</span>{/if}
     </button>
     <button type="button" role="tab" aria-selected={mode === 'projects'} class:sel={mode === 'projects'} onclick={() => setMode('projects')}>
-      <span>Projects</span>
+      <span>By project</span>
     </button>
   </div>
 
@@ -190,7 +185,7 @@
       {#if settledTotal > 0}
         <button type="button" class="bucket-toggle settled-toggle" aria-expanded={settledOpen} onclick={toggleSettled}>
           <Icon name={settledOpen ? 'chevron-down' : 'chevron-right'} size={13} />
-          <span>Settled &amp; history</span>
+          <span>Done &amp; history</span>
           <span class="bcount">{settledTotal}</span>
         </button>
         {#if settledOpen}
@@ -241,6 +236,11 @@
 
   <footer>
     <div class="foot-nav">
+      {#if app.narrow}
+        <button class="foot-item" onclick={() => (app.route = { name: 'studio' })}>
+          <Icon name="sun" size={14} /><span>Studio</span>
+        </button>
+      {/if}
       <button
         class="foot-item"
         class:on={app.route.name === 'projects'}
@@ -261,7 +261,7 @@
         class:on={app.route.name === 'automation'}
         onclick={() => (app.route = { name: 'automation' })}
       >
-        <Icon name="clock" size={14} /><span>Crons</span>
+        <Icon name="clock" size={14} /><span>Schedules</span>
       </button>
       <button
         class="foot-item"
@@ -315,6 +315,16 @@
     display: flex;
     align-items: center;
     gap: 2px;
+  }
+  .btn.new {
+    width: auto;
+    height: 28px;
+    padding: 0 10px 0 8px;
+    gap: 4px;
+    font-size: 12.5px;
+    font-weight: 700;
+    border: 1px solid var(--line);
+    background: var(--bg-raise);
   }
   .brand {
     display: flex;

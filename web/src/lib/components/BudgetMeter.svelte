@@ -20,7 +20,7 @@
 
   // What is left of the subscription, who used it, and when this agent stops
   // (DESIGN §18, ADR 0043).
-  let { api, session, agent, onchange }: { api: Daemon; session: string; agent: Agent; onchange?: (a: Agent) => void } =
+  let { api, session, agent, compact = false, onchange }: { api: Daemon; session: string; agent: Agent; compact?: boolean; onchange?: (a: Agent) => void } =
     $props()
 
   let open = $state(false)
@@ -117,7 +117,8 @@
     aria-expanded={open}
     onclick={() => (open = !open)}
   >
-    {#if agent.account}<span class="mini"><span style:width="{Math.min(100, tightest(agent)?.used ?? 0)}%"></span></span>{/if}
+    {#if known && agent.account}<span class="what">Quota</span>{/if}
+    {#if agent.account && !compact}<span class="mini"><span style:width="{Math.min(100, tightest(agent)?.used ?? 0)}%"></span></span>{/if}
     <span class="num">{chipLabel(agent)}</span>
   </button>
 

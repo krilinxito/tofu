@@ -1,6 +1,7 @@
 <script lang="ts">
   import { dialog } from '../dialog.svelte'
   import { ApiError } from '../api'
+  import type { IconName } from '../icons'
   import Resizer from './Resizer.svelte'
   import { widths } from '../widths.svelte'
   import { teamLayout } from '../teamLayout.svelte'
@@ -33,6 +34,7 @@
   import Icon from './Icon.svelte'
   import MemoryPanel from './MemoryPanel.svelte'
   import Reader from './Reader.svelte'
+  import TeamPlace from './TeamPlace.svelte'
   import Subagents from './Subagents.svelte'
   import TerminalPane from './TerminalPane.svelte'
 
@@ -985,6 +987,29 @@
       modeOpen = false
     }
   }
+
+  // The panels beside the chat; only one is open at a time.
+  const PANELS = [
+    { id: 'files', label: 'Files', icon: 'folder', help: 'The project’s files and what changed' },
+    { id: 'memory', label: 'Notes', icon: 'file-text', help: 'What the agents should remember: notes, specs and checks' },
+    { id: 'canvas', label: 'Preview', icon: 'layout-template', help: 'See the web page you are building and edit it' },
+  ] as const
+  type Panel = (typeof PANELS)[number]['id']
+  const panelOpen = (p: Panel) => (p === 'files' ? showFiles : p === 'memory' ? showMemory : showCanvas)
+  function togglePanel(p: Panel) {
+    const on = !panelOpen(p)
+    showFiles = on && p === 'files'
+    showMemory = on && p === 'memory'
+    showCanvas = on && p === 'canvas'
+    if (!showCanvas) canvasExpanded = false
+  }
+  // A panel next to the chat leaves less room: the agent's name goes before the details.
+  const tight = $derived(showFiles || showMemory || showCanvas)
+  const modeHelp = $derived(
+    s?.factory?.enabled
+      ? 'It works on its own, up to your limits. Open to change them or go back to Co-Pilot'
+      : 'You guide it step by step. Open to let it work on its own (Factory)',
+  )
 </script>
 
 <svelte:window onkeydown={onSessionKey} />
@@ -1012,7 +1037,7 @@
           <Icon name="arrow-left" size={18} />
         </button>
       {/if}
-      <div class="head">
+      <div class="head" class:stack={app.narrow}>
         {#if editing}
           <!-- svelte-ignore a11y_autofocus -->
           <input
@@ -1032,91 +1057,34 @@
         <span class="sub muted">
           <span>{s.project}</span>
           {#if app.devices.length > 1 || app.narrow}<span>{dev.name}</span>{/if}
-          {#if app.narrow && current && modelText(current)}<span>{modelText(current)}</span>{/if}
         </span>
       </div>
       <span class="grow"></span>
-      {#if !ended}
-        <button
-          class="mode-tab"
-          class:factory={!!s.factory?.enabled}
-          disabled={dev.online === false || modeBusy}
-          title={s.factory?.enabled
-            ? 'Running in Factory mode — click to adjust caps or switch back to Co-Pilot'
-            : 'In Co-Pilot mode — click to hand off this running session to Factory mode'}
-          onclick={openModeDialog}
-        >
-          <Icon name={s.factory?.enabled ? 'moon' : 'sun'} size={13} />
-          {#if !app.narrow}<span>{s.factory?.enabled ? 'Factory' : 'Co-Pilot'}</span>{/if}
-        </button>
-      {/if}
-      {#if app.narrow && current && !ended}
-        {#if current.runtime === 'acp'}
+      {#if !app.narrow}
+        {#if !ended}
           <button
-            type="button"
-            class="btn icon"
-            title="Switch model, effort, or permissions live"
-            onclick={() => openAcpCfg(current)}
+            class="mode-tab"
+            class:factory={!!s.factory?.enabled}
+            disabled={dev.online === false || modeBusy}
+            title={modeHelp}
+            onclick={openModeDialog}
           >
-            <Icon name="settings" size={16} />
+            <Icon name={s.factory?.enabled ? 'moon' : 'sun'} size={13} />
+            <span>{s.factory?.enabled ? 'Factory' : 'Co-Pilot'}</span>
           </button>
         {/if}
-        {#if hasReader(current)}
-          <ContextMeter c={current.context} compact onclear={() => clearContext(current)} clearable={canClear(current)} />
-          <BudgetMeter api={dev.api} session={s.id} agent={current} />
-        {/if}
-        {@render switcher(current)}
+        {#each PANELS as p (p.id)}
+          <button
+            class="head-btn"
+            class:on={panelOpen(p.id)}
+            title={p.help}
+            disabled={p.id === 'canvas' && dev.online === false}
+            onclick={() => togglePanel(p.id)}
+          >
+            {p.label}
+          </button>
+        {/each}
       {/if}
-      <button
-        class="head-btn"
-        class:on={showFiles}
-        title="Project files and diffs"
-        onclick={() => {
-          showFiles = !showFiles
-          if (showFiles) {
-            showMemory = false
-            showCanvas = false
-            canvasExpanded = false
-          }
-        }}
-      >
-        <Icon name="folder" size={14} />
-        {#if !app.narrow}<span>Files</span>{/if}
-      </button>
-      <button
-        class="head-btn"
-        class:on={showMemory}
-        title="Project notes, specs, checks, and team messages"
-        onclick={() => {
-          showMemory = !showMemory
-          if (showMemory) {
-            showFiles = false
-            showCanvas = false
-            canvasExpanded = false
-          }
-        }}
-      >
-        <Icon name="file-text" size={14} />
-        {#if !app.narrow}<span>Notes</span>{/if}
-      </button>
-      <button
-        class="head-btn"
-        class:on={showCanvas}
-        title="Live web preview and visual editor"
-        disabled={dev.online === false}
-        onclick={() => {
-          showCanvas = !showCanvas
-          if (showCanvas) {
-            showMemory = false
-            showFiles = false
-          } else {
-            canvasExpanded = false
-          }
-        }}
-      >
-        <Icon name="layout-template" size={14} />
-        {#if !app.narrow}<span>Preview</span>{/if}
-      </button>
       <div class="menu-wrap">
         <button
           class="btn icon"
@@ -1131,79 +1099,60 @@
         {#if moreOpen}
           <div class="menu-scrim" role="presentation" onclick={() => (moreOpen = false)}></div>
           <div class="menu surface more-menu" role="menu">
-            {#if current && hasReader(current)}
-              <button
-                role="menuitem"
-                disabled={dev.online === false}
-                onclick={() => {
-                  moreOpen = false
-                  showCatchUp = !showCatchUp
-                }}
-              >
-                <Icon name="file-text" size={14} />
-                <span>{showCatchUp ? 'Hide catch-up summary' : 'Catch-up summary'}</span>
-              </button>
-              <button
-                role="menuitem"
-                disabled={exporting || dev.online === false}
-                onclick={() => {
-                  moreOpen = false
-                  exportChat()
-                }}
-              >
-                <Icon name="download" size={14} />
-                <span>Export chat (Markdown)</span>
-              </button>
+            {#if app.narrow}
+              {#each PANELS as p (p.id)}
+                {@render item(p.icon, p.label, p.help, () => togglePanel(p.id), p.id === 'canvas' && dev.online === false)}
+              {/each}
+              {#if !ended}
+                {@render item(
+                  s.factory?.enabled ? 'moon' : 'sun',
+                  s.factory?.enabled ? 'Factory mode is on' : 'Co-Pilot mode is on',
+                  modeHelp,
+                  openModeDialog,
+                  dev.online === false || modeBusy,
+                )}
+              {/if}
+              {#if current && !ended && current.runtime === 'acp'}
+                {@render item('settings', 'Model and permissions', `Change how ${names[current.id]} works`, () => openAcpCfg(current))}
+              {/if}
+              {#if current && !ended && hasReader(current) && current.runtime !== 'acp'}
+                {@render item(
+                  view(current) === 'reader' ? 'terminal' : 'message-circle',
+                  view(current) === 'reader' ? 'Show terminal' : 'Show as chat',
+                  view(current) === 'reader' ? 'The agent’s own screen' : 'Easier to read',
+                  () => toggle(current),
+                )}
+              {/if}
+              <div class="menu-sep" role="separator"></div>
             {/if}
-            <button
-              role="menuitem"
-              disabled={dev.online === false}
-              onclick={() => {
-                moreOpen = false
-                app.cloneSession(device, s)
-              }}
-            >
-              <Icon name="copy" size={14} />
-              <span>Clone session</span>
-            </button>
+            {#if current && hasReader(current)}
+              {@render item(
+                'list-checks',
+                showCatchUp ? 'Hide summary' : 'What did I miss?',
+                'A summary of what happened while you were away',
+                () => (showCatchUp = !showCatchUp),
+                dev.online === false,
+              )}
+              {@render item('download', 'Export chat', 'Saves it as a Markdown file', exportChat, exporting || dev.online === false)}
+            {/if}
+            {@render item('copy', 'Duplicate session', 'A new session with the same setup', () => app.cloneSession(device, s), dev.online === false)}
             {#if !ended && current && current.kind !== 'shell'}
-              <button
-                role="menuitem"
-                disabled={!!relayingId || dev.online === false}
-                onclick={() => {
-                  moreOpen = false
-                  openRelayModal(current)
-                }}
-              >
-                <Icon name="refresh-cw" size={14} />
-                <span>Relay agent to another model</span>
-              </button>
+              {@render item(
+                'refresh-cw',
+                'Hand over to another model',
+                `Another agent goes on with what ${names[current.id]} was doing`,
+                () => openRelayModal(current),
+                !!relayingId || dev.online === false,
+              )}
             {/if}
             <div class="menu-sep" role="separator"></div>
             {#if !ended}
-              <button
-                role="menuitem"
-                class="menu-danger"
-                onclick={() => {
-                  moreOpen = false
-                  endSession()
-                }}
-              >
-                <Icon name="square" size={14} />
-                <span>End session</span>
-              </button>
+              {#if current && current.state !== 'ended'}
+                {@render item('x', `Stop ${names[current.id]}`, 'Only this agent; the session stays open', () => stopAgent(current), false, true)}
+              {/if}
+              {@render item('square', 'End session', 'Stops all its agents; the chat is kept', endSession, false, true)}
             {:else}
-              <button
-                role="menuitem"
-                class="menu-danger"
-                onclick={() => {
-                  moreOpen = false
-                  deleteSession()
-                }}
-              >
-                <Icon name="trash-2" size={14} />
-                <span>Delete from history</span>
-              </button>
+              {@render item('trash-2', 'Delete from history', '', deleteSession, false, true)}
             {/if}
           </div>
         {/if}
@@ -1460,17 +1409,12 @@
                 <AgentIcon kind={current.kind} size={14} />
                 <span class="ap-name">{names[current.id]}</span>
                 {#if current.state === 'needs_input'}<span class="needs-tag">Needs you</span>{/if}
-                {#if current.state !== 'ended' && !ended}
-                  <button type="button" class="agent-stop" title="Stop {names[current.id]}" onclick={() => stopAgent(current)}>
-                    <Icon name="x" size={12} />
-                  </button>
-                {/if}
               </div>
             {/if}
             {#if !ended}
               <div class="menu-wrap">
-                <button class="btn icon add" title="Add agent or shell" aria-expanded={addOpen} onclick={() => (addOpen = !addOpen)}>
-                  <Icon name="plus" size={15} />
+                <button class="head-btn add" title={s.team ? 'Start an agent or a terminal that is not part of the team' : 'Start another agent or a terminal in this session'} aria-expanded={addOpen} onclick={() => (addOpen = !addOpen)}>
+                  <Icon name="plus" size={13} />Agent
                 </button>
                 {#if addOpen}
                   <div class="menu-scrim" role="presentation" onclick={() => (addOpen = false)}></div>
@@ -1512,26 +1456,32 @@
                         <Icon name="chevron-down" size={12} />
                       </button>
                     </div>
-                  {:else if modelText(current)}
+                  {:else if modelText(current) && !tight}
                     <span class="model small" title="Model and effort">{modelText(current)}</span>
                   {/if}
                   {#if hasReader(current)}
-                    <ContextMeter c={current.context} onclear={() => clearContext(current)} clearable={canClear(current)} />
-                    <BudgetMeter api={dev.api} session={s.id} agent={current} />
+                    <ContextMeter c={current.context} compact={tight} onclear={() => clearContext(current)} clearable={canClear(current)} />
+                    <BudgetMeter api={dev.api} session={s.id} agent={current} compact={tight} />
                   {/if}
                 {/if}
                 {#if agents.length >= 2}
                   <button
-                    class="btn icon small-btn"
+                    class="head-btn"
                     class:on={splitting}
-                    title={splitting ? 'Close split view' : 'Split view (2 agents side by side)'}
+                    title={splitting ? 'Show one agent' : 'Show two agents side by side'}
                     onclick={toggleSplit}
                   >
-                    <Icon name="panel-left" size={14} />
+                    Split
                   </button>
                 {/if}
-                {@render switcher(current, true)}
+                {@render switcher(current)}
               </div>
+            {:else if app.narrow && current && current.state !== 'ended' && hasReader(current)}
+              <!-- With several agents the name needs the room; a full context has its own warning. -->
+              {#if agents.length < 2}
+                <ContextMeter c={current.context} compact onclear={() => clearContext(current)} clearable={canClear(current)} />
+              {/if}
+              <BudgetMeter api={dev.api} session={s.id} agent={current} compact />
             {/if}
           </div>
           {#if s.team_request?.state === 'pending'}
@@ -1564,7 +1514,7 @@
                     {#if hasReader(a) && a.state !== 'ended'}
                       <ContextMeter c={a.context} compact onclear={() => clearContext(a)} clearable={canClear(a)} />
                     {/if}
-                    {@render switcher(a, true)}
+                    {@render switcher(a)}
                     {#if isRight}
                       <button class="btn icon small-btn" title="Close split" onclick={() => (splitTab = '')}>
                         <Icon name="x" size={13} />
@@ -1647,6 +1597,7 @@
                     </div>
                   </div>
                 {/if}
+                {#if s.team && a.role}<TeamPlace members={s.team.members} agent={a} {agents} onselect={(id) => select(id)} />{/if}
                 <Subagents
                   budget={a.budget}
                   subs={a.subagents ?? []}
@@ -1667,6 +1618,8 @@
                     visible={visible && !sub}
                     away={away ? dev.name : ''}
                     peers={peersOf(a.id)}
+                    handoffs={s.handoffs}
+                    onagent={(id) => agents.some((x) => x.id === id) && select(id)}
                     agentMentions={sessionMentions}
                     onmentionroute={routeMention}
                     onhandoff={(targetId, text) => handoffTo(a, targetId, text)}
@@ -2007,11 +1960,26 @@
   </section>
 {/if}
 
-{#snippet switcher(a: Agent, small = false)}
+{#snippet item(icon: IconName, label: string, help: string, run: () => void, disabled = false, danger = false)}
+  <button
+    role="menuitem"
+    class:menu-danger={danger}
+    {disabled}
+    onclick={() => {
+      moreOpen = false
+      run()
+    }}
+  >
+    <Icon name={icon} size={15} />
+    <span class="mi"><span>{label}</span>{#if help}<span class="mi-help">{help}</span>{/if}</span>
+  </button>
+{/snippet}
+
+{#snippet switcher(a: Agent)}
   {#if hasReader(a) && a.runtime !== 'acp'}
     {@const other = view(a) === 'reader' ? 'terminal' : 'reader'}
-    <button class="btn icon" class:small-btn={small} title={other === 'terminal' ? 'Show terminal' : 'Show as chat'} onclick={() => toggle(a)}>
-      <Icon name={other === 'terminal' ? 'terminal' : 'message-circle'} size={small ? 14 : 16} />
+    <button class="head-btn" title={other === 'terminal' ? 'Show the agent’s own screen' : 'Show it as a chat'} onclick={() => toggle(a)}>
+      {other === 'terminal' ? 'Terminal' : 'Chat'}
     </button>
   {/if}
 {/snippet}
@@ -2038,6 +2006,17 @@
     gap: 10px;
     min-width: 0;
     overflow: hidden;
+  }
+  .head.stack {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+    flex: 1;
+  }
+  .head.stack .name {
+    max-width: 100%;
+    font-size: 16px;
+    padding: 0;
   }
   .name,
   .title-input {
@@ -2123,7 +2102,9 @@
     border-radius: 10px;
   }
   .more-menu {
-    min-width: 230px;
+    width: min(300px, calc(100vw - 20px));
+    max-height: calc(var(--vh, 100dvh) - 70px);
+    overflow-y: auto;
   }
   .menu button {
     display: flex;
@@ -2439,6 +2420,18 @@
     font-weight: 650;
     white-space: nowrap;
   }
+  /* A long name gives way before the meters do. */
+  .strip > .menu-wrap:has(.agent-picker) {
+    min-width: 0;
+  }
+  .strip .agent-picker {
+    max-width: min(220px, 100%);
+  }
+  @media (max-width: 760px) {
+    .strip .ap-count {
+      display: none;
+    }
+  }
   .agent-picker:hover {
     background: var(--bg-hover);
   }
@@ -2453,25 +2446,6 @@
   .ap-count {
     font-size: 11px;
     font-variant-numeric: tabular-nums;
-  }
-  .agent-stop {
-    display: grid;
-    place-items: center;
-    width: 20px;
-    height: 20px;
-    border: 0;
-    border-radius: 5px;
-    background: none;
-    color: var(--muted);
-    opacity: 0;
-  }
-  .active-agent:hover .agent-stop,
-  .agent-stop:focus-visible {
-    opacity: 1;
-  }
-  .agent-stop:hover {
-    background: var(--bg-hover);
-    color: var(--fg);
   }
   .agent-menu {
     left: 0;
@@ -2517,9 +2491,16 @@
     color: var(--amber);
     white-space: nowrap;
   }
-  .add {
-    width: 26px;
-    height: 26px;
+  .mi {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .mi-help {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--muted);
+    line-height: 1.3;
   }
   .strip .menu {
     left: 0;
@@ -2530,11 +2511,6 @@
     align-items: center;
     gap: 6px;
     flex: none;
-  }
-  @media (max-width: 760px) {
-    .agent-stop {
-      opacity: 1;
-    }
   }
   .keyrow {
     display: flex;

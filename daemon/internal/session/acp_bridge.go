@@ -848,11 +848,7 @@ func (s *acpSession) OnUpdate(u acp.SessionUpdate) {
 	case "config_option_update":
 		s.reg.updateACPRunningFromOptions(s.agentID, u.ConfigOptions)
 	case "tool_call":
-		label := u.Title
-		if label == "" {
-			label = u.Name
-		}
-		if label != "" {
+		if label := acpWaitLabel(u); label != "" {
 			s.reg.waitingCmd.Store(s.agentID, clip(label, 60))
 			s.reg.publish(context.Background(), EventUpdated, s.sessionID)
 		}

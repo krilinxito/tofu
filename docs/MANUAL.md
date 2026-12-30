@@ -93,19 +93,19 @@ Press **New session** (`+` in the sidebar, or `+` next to any project):
 - **Claude Code** and **Antigravity (`agy`)** open in the structured **Chat reader** by default, built directly from their conversation logs:
   - Tool calls (reads, edits, shell commands) fold cleanly into expandable rows with syntax-highlighted diffs and outputs.
   - **Goal & Steps** stay pinned in a dedicated side panel when the agent maintains a plan.
-  - **Documents & Images:** paste (`Ctrl+V`), drag-and-drop, or click the paperclip button to attach PDFs, Office docs (`.docx`, `.xlsx`,
+  - **Documents & Images:** paste (`Ctrl+V`), drag-and-drop, or use **+ → Attach files** in the message box to attach PDFs, Office docs (`.docx`, `.xlsx`,
     `.pptx`), Markdown, text, CSV, JSON, code files, or PNG/JPEG/GIF/WebP images up to 25 MB (saved under `.tofu/attachments/` and
     automatically excluded from git).
   - **`@` project file autocomplete:** type `@` in the chat composer to search and insert relative paths to files in the current project
     (respecting ignore rules and hiding secret files).
   - **Copy, Edit & Stop+Edit:** copy any message or code block in one click; while an agent is working, click the pencil button to **stop and
     edit** your last message cleanly.
-  - **Export chat & Fresh session:** click the download icon in the session header to export the full conversation to clean Markdown (`.md`),
+  - **Export chat & Fresh session:** use **… → Export chat** in the session header to export the full conversation to clean Markdown (`.md`),
     or click the refresh icon (**Start fresh session with same setup**) to open **New session** pre-filled with the same project and agent or
     Orchestra team.
   - **Quick Switcher (`Ctrl+K`):** press `Ctrl+K` (or click the search icon in the sidebar) to jump immediately to any live or history session,
     project, view, or action across all paired devices.
-  - **`/` Command palette & installed Skills:** type `/` or click the `/` button next to the message box to see every CLI command for that agent
+  - **`/` Command palette & installed Skills:** type `/` or use **+ → Use a command** in the message box to see every CLI command for that agent
     (`/compact`, `/model`, `/plan`, `/clear`, `Shift+Tab`, etc.) **plus all installed Skills** for that agent. Picking a skill fills `/<name> `
     into the composer so you can add context and send it manually.
   - **Interactive questions:** when an agent asks for permission, a plan approval, or multiple-choice input, the options appear as native
@@ -176,6 +176,9 @@ Start from a built-in template (**Claude leads, Neon builds**, **Architect, desi
 While an orchestra runs (and in ended sessions), the **Team** panel gives you full live observability:
 - **Animated task-flow graph:** pulsing nodes (`working`, `waiting`, `needs_input`, `done`) with live animated packets flowing downward while a
   worker runs and upward when answers return, midpoint task pills, and live turn tokens on every card.
+- **Who wrote to whom:** in a chat, a task or answer between agents is one line, `Orchestrator → Frontend · Fix the mobile menu · done`.
+  Open it to read the whole text or go to the other agent's chat. Bubbles are only what you wrote. Under the agent's name you see who it
+  reports to and whom it leads.
 - **Team spend X-ray:** shows combined 5-hour quota % and total tokens across all agents of the team right in the header.
 - **Shared session board (`Board`):** pin short contracts, API shapes, asset paths, or rules (`tofu team note "..."`) so every role sees them
   when running `tofu team`.
@@ -252,9 +255,9 @@ at once, sorted by urgency:
 
 ---
 
-## 8. Scheduled Crons
+## 8. Schedules
 
-Open **Crons** (the clock icon in the sidebar footer) to schedule recurring agent runs per device:
+Open **Schedules** (in the sidebar footer) to schedule recurring agent runs per device:
 - Choose a **Project**, **Schedule** (Hourly, Daily, Daily 03:00, Weekdays 09:00, Weekly, or any 5-field cron expression), **Mode** (Solo agent
   or saved Blueprint), **Prompt**, optional **fresh worktree**, and optional **Stop budget (%)**.
 - **Only while powered on:** Crons run only while the host computer and daemon are awake. Missed runs while off/asleep are skipped — no catch-up

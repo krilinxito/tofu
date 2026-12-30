@@ -163,6 +163,19 @@ export function sessionWaitingLabel(s: Session): string {
   return 'Waiting for command'
 }
 
+/** What a live session is up to, in a word or two. */
+export function sessionStatus(s: Session): { text: string; tone: 'ask' | 'done' | 'bad' | '' } | null {
+  const live = liveAgents(s)
+  const has = (state: string) => live.some((a) => a.state === state)
+  if (has('needs_input') || live.some((a) => a.approvals)) return { text: 'Needs you', tone: 'ask' }
+  if (has('auth_required')) return { text: 'Sign in', tone: 'ask' }
+  if (has('error')) return { text: 'Error', tone: 'bad' }
+  if (has('over_limit') || live.some((a) => a.stopped)) return { text: 'At its limit', tone: 'bad' }
+  if (has('working')) return { text: sessionWaits(s) ? 'Waiting' : 'Working', tone: '' }
+  if (live.some((a) => a.attention)) return { text: 'Finished', tone: 'done' }
+  return null
+}
+
 export function sessionTitle(s: Session): string {
   if (s.title) return s.title
   const kinds = [...new Set(s.agents.map((a) => kindShort[a.kind] ?? a.kind))]

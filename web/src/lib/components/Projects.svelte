@@ -99,8 +99,8 @@
       {/if}
       <h2 class="title">Projects</h2>
       <span class="grow"></span>
-      <button class="btn icon" title="New project" onclick={() => (adding = true)} disabled={!dev || dev.online === false}>
-        <Icon name="plus" />
+      <button class="btn" title="Add a folder as a project" onclick={() => (adding = true)} disabled={!dev || dev.online === false}>
+        <Icon name="plus" size={14} />Add
       </button>
     </header>
 
@@ -155,8 +155,8 @@
           <button class:sel={board} onclick={() => select(project, devURL, 'board')}><Icon name="square-kanban" size={15} /> Board</button>
         </div>
         {#if proj}
-          <button class="btn icon" title="Send project to another device or export archive" onclick={() => (transferring = proj)}>
-            <Icon name="share-2" size={15} />
+          <button class="btn" title="Send it to another device or save it as a file" onclick={() => (transferring = proj)}>
+            <Icon name="share-2" size={14} />Share
           </button>
         {/if}
       </div>
