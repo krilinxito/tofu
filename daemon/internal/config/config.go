@@ -86,11 +86,13 @@ type Power struct {
 }
 
 // Budget is the starting default for every agent, in percent of the
-// 5-hour subscription window (DESIGN §18); 0 turns one off.
+// 5-hour and weekly subscription windows (DESIGN §18); 0 turns one off.
 type Budget struct {
-	WarnPct    *float64 `toml:"warn_pct"`
-	StopPct    *float64 `toml:"stop_pct"`
-	SubWarnPct *float64 `toml:"subagent_warn_pct"`
+	WarnPct     *float64 `toml:"warn_pct"`
+	StopPct     *float64 `toml:"stop_pct"`
+	SubWarnPct  *float64 `toml:"subagent_warn_pct"`
+	WeekWarnPct *float64 `toml:"week_warn_pct"`
+	WeekStopPct *float64 `toml:"week_stop_pct"`
 }
 
 type Project struct {

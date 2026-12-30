@@ -59,6 +59,14 @@ export interface LoungeScene {
   edges: LoungeEdge[]
   zones: LoungeZone[]
   maxDepth: number
+  maxRowCount: number
+}
+
+/** Minimum pixel width of the Cat Lounge stage so role tags never overlap. */
+export const LOUNGE_COL_PX = 124
+
+export function loungeCanvasWidth(boxW: number, maxRowCount: number): number {
+  return Math.max(boxW, Math.max(1, maxRowCount) * LOUNGE_COL_PX)
 }
 
 const IDLE_VARIETY: readonly Mood[] = ['loaf', 'reading', 'sleepy']
@@ -105,7 +113,7 @@ export function catStateForAgent(
     return { mood: 'grumpy', bubble: 'Hit an error', tone: 'err', roam: false, urgent: true }
   }
   if (a.stopped || a.state === 'over_limit') {
-    return { mood: 'sleepy', bubble: '5h cap · resting', tone: 'rest', roam: false, urgent: false }
+    return { mood: 'sleepy', bubble: 'Limit reached', tone: 'err', roam: false, urgent: false }
   }
   if (a.state === 'starting') {
     return { mood: 'running', bubble: 'Waking up…', tone: 'work', roam: true, urgent: false }
@@ -139,12 +147,12 @@ export function catStateForAgent(
     return { mood: 'happy', bubble: 'Finished!', tone: 'done', roam: false, urgent: false }
   }
   if (opts.night) {
-    return { mood: 'night', bubble: 'Night watch', tone: 'rest', roam: false, urgent: false }
+    return { mood: 'night', bubble: '', tone: 'rest', roam: false, urgent: false }
   }
   const idleMood = IDLE_VARIETY[hashStr(a.id) % IDLE_VARIETY.length]
   return {
     mood: idleMood,
-    bubble: idleMood === 'sleepy' ? 'Napping' : idleMood === 'reading' ? 'Reading' : 'Ready',
+    bubble: '',
     tone: 'rest',
     roam: false,
     urgent: false,
@@ -269,7 +277,7 @@ export function buildLoungeScene(
   })
 
   if (!active.length) {
-    return { cats: [], edges: [], zones: [], maxDepth: 0 }
+    return { cats: [], edges: [], zones: [], maxDepth: 0, maxRowCount: 0 }
   }
 
   // Sort teams & urgent sessions first, capped at 4 visible zones on Home for legibility.
@@ -351,12 +359,19 @@ export function buildLoungeScene(
         let standby = false
         let needsApproval = false
 
+        const activeHandoff = handoffs.find(
+          (h) => h.role === m.role && (h.state === 'working' || h.state === 'sent' || h.state === 'starting'),
+        )
+
         if (primary) {
           // For the orchestrator, approvals belong to its target roles on the tree;
           // only mark orchestrator urgent if it itself needs user input.
           const st = catStateForAgent(primary, { night, approvals: m.role === ORCHESTRATOR ? 0 : pendingApproval })
           mood = st.mood
-          bubble = st.bubble
+          bubble =
+            st.tone === 'work' && activeHandoff?.text && !primary.waiting_cmd && !primary.waiting?.length && !primary.task
+              ? clip(activeHandoff.text, 22)
+              : st.bubble
           tone = st.tone
           urgent = st.urgent
           needsApproval = pendingApproval > 0 && m.role !== ORCHESTRATOR
@@ -369,12 +384,12 @@ export function buildLoungeScene(
           needsApproval = true
         } else if (pendingRemote) {
           mood = 'thinking'
-          bubble = m.device ? `Remote · ${m.device}` : 'Remote task'
+          bubble = m.device ? `Remote: ${m.device}` : 'Remote task'
           tone = 'work'
           standby = true
         } else {
           mood = night ? 'night' : 'sleepy'
-          bubble = m.device ? m.device : 'Standby'
+          bubble = ''
           tone = 'rest'
           standby = true
         }
@@ -481,7 +496,16 @@ export function buildLoungeScene(
     })
   }
 
-  return { cats, edges, zones, maxDepth: globalMaxDepth }
+  const perDepth = new Map<number, number>()
+  for (const c of cats) {
+    perDepth.set(c.depth, (perDepth.get(c.depth) ?? 0) + 1)
+  }
+  let maxRowCount = 0
+  for (const n of perDepth.values()) {
+    if (n > maxRowCount) maxRowCount = n
+  }
+
+  return { cats, edges, zones, maxDepth: globalMaxDepth, maxRowCount }
 }
 
 /** Convenience wrapper returning just the placed cats. */

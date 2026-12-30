@@ -623,6 +623,7 @@ func (r *Registry) deliverLocked(ctx context.Context, x store.Session, h *Handof
 		a, err := r.addAgentLocked(ctx, x, proj, AddOpts{
 			Kind: m.Kind, Model: m.Model, Effort: m.Effort, Mode: m.Mode, Role: m.Role,
 			Brief: m.Brief, Task: h.Text, Worktree: wt, WarnPct: m.WarnPct, StopPct: m.StopPct,
+		WeekWarnPct: m.WeekWarnPct, WeekStopPct: m.WeekStopPct,
 		})
 		if err != nil {
 			return err
@@ -1434,10 +1435,12 @@ func (r *Registry) syncLiveTeamLocked(ctx context.Context, x store.Session, team
 			continue
 		}
 
-		// Apply StopPct changes immediately on live workers.
+		// Apply StopPct / WeekStopPct changes immediately on live workers.
 		stopChanged := (a.StopPct == nil) != (m.StopPct == nil) || (a.StopPct != nil && m.StopPct != nil && *a.StopPct != *m.StopPct)
-		if stopChanged {
+		weekStopChanged := (a.WeekStopPct == nil) != (m.WeekStopPct == nil) || (a.WeekStopPct != nil && m.WeekStopPct != nil && *a.WeekStopPct != *m.WeekStopPct)
+		if stopChanged || weekStopChanged {
 			a.StopPct = m.StopPct
+			a.WeekStopPct = m.WeekStopPct
 			a.UpdatedAt = now
 			_ = r.d.Store.UpdateAgent(ctx, a)
 		}
@@ -1536,8 +1539,11 @@ func (r *Registry) SpawnTeamRole(ctx context.Context, sessionRef, role string) (
 		Mode:     mode,
 		Role:     m.Role,
 		Brief:    m.Brief,
-		Worktree: wt,
-		StopPct:  m.StopPct,
+		Worktree:    wt,
+		WarnPct:     m.WarnPct,
+		StopPct:     m.StopPct,
+		WeekWarnPct: m.WeekWarnPct,
+		WeekStopPct: m.WeekStopPct,
 	})
 	if err != nil {
 		return store.Agent{}, err

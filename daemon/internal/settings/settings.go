@@ -107,11 +107,13 @@ type Teams struct {
 }
 
 // Budget is every agent's budget unless it has its own, in percent of the
-// 5-hour subscription window; 0 = none.
+// 5-hour and weekly subscription windows; 0 = none.
 type Budget struct {
-	WarnPct    float64 `json:"warn_pct"`
-	StopPct    float64 `json:"stop_pct"`
-	SubWarnPct float64 `json:"sub_warn_pct"`
+	WarnPct     float64 `json:"warn_pct"`
+	StopPct     float64 `json:"stop_pct"`
+	SubWarnPct  float64 `json:"sub_warn_pct"`
+	WeekWarnPct float64 `json:"week_warn_pct"`
+	WeekStopPct float64 `json:"week_stop_pct"`
 }
 
 type Notify struct {
@@ -141,9 +143,11 @@ type Patch struct {
 		KeepAwake *bool `json:"keep_awake,omitempty"`
 	} `json:"power"`
 	Budget struct {
-		WarnPct    *float64 `json:"warn_pct,omitempty"`
-		StopPct    *float64 `json:"stop_pct,omitempty"`
-		SubWarnPct *float64 `json:"sub_warn_pct,omitempty"`
+		WarnPct     *float64 `json:"warn_pct,omitempty"`
+		StopPct     *float64 `json:"stop_pct,omitempty"`
+		SubWarnPct  *float64 `json:"sub_warn_pct,omitempty"`
+		WeekWarnPct *float64 `json:"week_warn_pct,omitempty"`
+		WeekStopPct *float64 `json:"week_stop_pct,omitempty"`
 	} `json:"budget"`
 	Teams struct {
 		AutoStart          *bool `json:"auto_start,omitempty"`
@@ -208,6 +212,8 @@ func defaults(c *config.Config) Settings {
 	apply(&s.Budget.WarnPct, c.Budget.WarnPct)
 	apply(&s.Budget.StopPct, c.Budget.StopPct)
 	apply(&s.Budget.SubWarnPct, c.Budget.SubWarnPct)
+	apply(&s.Budget.WeekWarnPct, c.Budget.WeekWarnPct)
+	apply(&s.Budget.WeekStopPct, c.Budget.WeekStopPct)
 	if c.Notify.URL != "" {
 		s.Notify.URL = c.Notify.URL
 	}
@@ -255,6 +261,8 @@ func (p Patch) over(s Settings) Settings {
 	apply(&s.Budget.WarnPct, p.Budget.WarnPct)
 	apply(&s.Budget.StopPct, p.Budget.StopPct)
 	apply(&s.Budget.SubWarnPct, p.Budget.SubWarnPct)
+	apply(&s.Budget.WeekWarnPct, p.Budget.WeekWarnPct)
+	apply(&s.Budget.WeekStopPct, p.Budget.WeekStopPct)
 	apply(&s.Teams.AutoStart, p.Teams.AutoStart)
 	apply(&s.Teams.AutoRemoteDispatch, p.Teams.AutoRemoteDispatch)
 	apply(&s.Fallback.Mode, p.Fallback.Mode)
@@ -312,6 +320,8 @@ func (m *Manager) Update(ctx context.Context, p Patch) (Settings, error) {
 	keep(&next.Budget.WarnPct, p.Budget.WarnPct)
 	keep(&next.Budget.StopPct, p.Budget.StopPct)
 	keep(&next.Budget.SubWarnPct, p.Budget.SubWarnPct)
+	keep(&next.Budget.WeekWarnPct, p.Budget.WeekWarnPct)
+	keep(&next.Budget.WeekStopPct, p.Budget.WeekStopPct)
 	keep(&next.Teams.AutoStart, p.Teams.AutoStart)
 	keep(&next.Teams.AutoRemoteDispatch, p.Teams.AutoRemoteDispatch)
 	keep(&next.Fallback.Mode, p.Fallback.Mode)
@@ -370,7 +380,7 @@ func (m *Manager) clean(s Settings) (Settings, error) {
 		return s, fmt.Errorf("the ntfy server must look like %s", DefaultURL)
 	}
 	s.Notify.URL = u.String()
-	for _, v := range []float64{s.Budget.WarnPct, s.Budget.StopPct, s.Budget.SubWarnPct} {
+	for _, v := range []float64{s.Budget.WarnPct, s.Budget.StopPct, s.Budget.SubWarnPct, s.Budget.WeekWarnPct, s.Budget.WeekStopPct} {
 		if !ValidPct(v) {
 			return s, fmt.Errorf("a budget is a percentage from 0 to 1000")
 		}

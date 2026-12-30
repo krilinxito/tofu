@@ -22,6 +22,8 @@
     dev,
     s,
     dock = 'top',
+    selectedAgentId = '',
+    splitAgentId = '',
     onselect,
     onclear,
     onopenfile,
@@ -29,6 +31,8 @@
     dev: Dev
     s: Session
     dock?: TeamDock
+    selectedAgentId?: string
+    splitAgentId?: string
     onselect: (agent: string, sub?: string) => void
     onclear?: (a: Agent) => void
     onopenfile?: (path: string) => void
@@ -738,6 +742,8 @@
           night={!!s.factory?.enabled}
           singleSession
           compact
+          {selectedAgentId}
+          {splitAgentId}
           emptyMood="conductor"
           emptyLine="Squad standing by"
           onselect={(_d, _s, agentId) => agentId && onselect(agentId)}

@@ -572,6 +572,10 @@
       })
       .catch((e) => {
         const msg = message(e)
+        if (e instanceof ApiError && e.status === 409 && /still working/i.test(msg)) {
+          messageQueue.unshift(agent.id, next)
+          return
+        }
         error = msg
         messageQueue.unshift(agent.id, next)
         messageQueue.pause(agent.id, msg)
@@ -594,6 +598,10 @@
       forget(id)
     } catch (e) {
       const msg = message(e)
+      if (e instanceof ApiError && e.status === 409 && /still working/i.test(msg)) {
+        messageQueue.unshift(agent.id, item)
+        return
+      }
       error = msg
       messageQueue.unshift(agent.id, item)
       messageQueue.pause(agent.id, msg)
@@ -651,8 +659,8 @@
     }
     text = ''
     clearAttachments()
-    // While working, queue regular user messages instead of interrupting or losing thought.
-    if (agent.state === 'working' && !t.startsWith('/')) {
+    // While working or starting, queue regular user messages instead of interrupting or losing thought.
+    if ((agent.state === 'working' || agent.state === 'starting') && !t.startsWith('/')) {
       messageQueue.enqueue(agent.id, body)
       if (jump) app.jumpInbox(1, true, agent.id)
       return
@@ -664,7 +672,13 @@
       forget(id)
       if (jump) app.jumpInbox(1, true, agent.id)
     } catch (e) {
-      error = message(e)
+      const msg = message(e)
+      if (e instanceof ApiError && e.status === 409 && /still working/i.test(msg)) {
+        messageQueue.enqueue(agent.id, body)
+        if (jump) app.jumpInbox(1, true, agent.id)
+        return
+      }
+      error = msg
       text = text ? `${body}\n${text}` : body
       if (e instanceof ApiError && e.status === 409) look++
     }

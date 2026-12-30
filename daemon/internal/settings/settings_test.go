@@ -190,4 +190,25 @@ func TestRetentionAndAutoRemoteDispatchSettings(t *testing.T) {
 			t.Fatalf("expected BadRequest for %+v, got %v", bad, err)
 		}
 	}
+
+	// Weekly default budget round-trip & validation.
+	var wp Patch
+	wp.Budget.WeekWarnPct = ptr(10.0)
+	wp.Budget.WeekStopPct = ptr(25.0)
+	wg, err := m.Update(ctx, wp)
+	if err != nil || wg.Budget.WeekWarnPct != 10 || wg.Budget.WeekStopPct != 25 {
+		t.Fatalf("weekly budget update: %+v %v", wg.Budget, err)
+	}
+	m3, err := New(ctx, st, &config.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got3 := m3.Get().Budget; got3.WeekWarnPct != 10 || got3.WeekStopPct != 25 {
+		t.Fatalf("weekly budget did not persist: %+v", got3)
+	}
+	var badWeek Patch
+	badWeek.Budget.WeekStopPct = ptr(-2.0)
+	if _, err := m.Update(ctx, badWeek); !errors.Is(err, errs.BadRequest) {
+		t.Fatalf("expected BadRequest for negative week_stop_pct, got %v", err)
+	}
 }

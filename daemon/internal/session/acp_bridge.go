@@ -54,6 +54,7 @@ type acpSession struct {
 	ctxSize      int64
 	turnCancel   context.CancelFunc
 	turnActive   bool
+	queued       []string
 }
 
 func (r *Registry) wantACP(kind string) bool {
@@ -355,6 +356,7 @@ func (r *Registry) freshACPLocked(ctx context.Context, a store.Agent) (store.Age
 	s.mu.Lock()
 	s.acpID = res.SessionID
 	s.ctxUsed = 0
+	s.queued = nil
 	s.mu.Unlock()
 	drv.BindSession(res.SessionID, s)
 
@@ -393,6 +395,7 @@ func (r *Registry) killACPLocked(ctx context.Context, a store.Agent) {
 	if s.turnCancel != nil {
 		s.turnCancel()
 	}
+	s.queued = nil
 	s.mu.Unlock()
 
 	s.driver.UnbindSession(acpID)
@@ -438,8 +441,9 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 		return fmt.Errorf("%w: the agent is waiting for an answer", errs.Conflict)
 	}
 	if s.turnActive {
+		s.queued = append(s.queued, text)
 		s.mu.Unlock()
-		return fmt.Errorf("%w: the agent is still working on the previous turn", errs.Conflict)
+		return nil
 	}
 	acpID := s.acpID
 	turnCtx, turnCancel := context.WithCancel(context.Background())
@@ -466,52 +470,90 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 	r.mu.Unlock()
 
 	go func() {
-		defer turnCancel()
-		res, err := s.driver.SessionPrompt(turnCtx, acp.SessionPromptParams{
-			SessionID: acpID,
-			Prompt:    payload.Blocks,
-		})
-		s.mu.Lock()
-		s.turnActive = false
-		s.turnCancel = nil
-		s.mu.Unlock()
+		defer func() {
+			turnCancel()
+		}()
+		for {
+			res, err := s.driver.SessionPrompt(turnCtx, acp.SessionPromptParams{
+				SessionID: acpID,
+				Prompt:    payload.Blocks,
+			})
 
-		bg := context.Background()
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				s.tw.EndTurn(nil, "cancelled")
+			bg := context.Background()
+			cancelled := errors.Is(err, context.Canceled) || strings.EqualFold(res.StopReason, "cancelled") || strings.EqualFold(res.StopReason, "canceled")
+			if err != nil {
+				if errors.Is(err, context.Canceled) {
+					s.tw.EndTurn(nil, "cancelled")
+				} else {
+					_ = s.tw.WriteNote("ACP turn error: "+err.Error(), true)
+					s.tw.EndTurn(nil, "error")
+				}
 			} else {
-				_ = s.tw.WriteNote("ACP turn error: "+err.Error(), true)
-				s.tw.EndTurn(nil, "error")
+				s.tw.EndTurn(res.Usage, res.StopReason)
 			}
-		} else {
-			s.tw.EndTurn(res.Usage, res.StopReason)
-		}
 
-		r.mu.Lock()
-		r.waitingCmd.Delete(a.ID)
-		cur, gerr := r.d.Store.GetAgent(bg, a.ID)
-		if gerr == nil && cur.EndedAt == 0 {
-			old := cur
-			nextState := StateIdle
-			if err != nil && !errors.Is(err, context.Canceled) {
-				nextState = StateError
+			r.mu.Lock()
+			r.waitingCmd.Delete(a.ID)
+			cur, gerr := r.d.Store.GetAgent(bg, a.ID)
+			stoppedOrEnded := gerr != nil || cur.EndedAt != 0 || cur.Stopped
+			if gerr == nil && cur.EndedAt == 0 {
+				_ = r.scanAgent(bg, cur, r.d.Now())
+				if updated, uerr := r.d.Store.GetAgent(bg, a.ID); uerr == nil {
+					cur = updated
+					stoppedOrEnded = cur.EndedAt != 0 || cur.Stopped
+				}
 			}
-			cur.State = nextState
-			cur.Attention = nextState == StateIdle || nextState == StateError
-			cur.UpdatedAt = r.d.Now().Unix()
-			r.syncTurnBase(bg, cur.ID, old.State, nextState)
-			if t, terr := r.trackOf(bg, cur); terr == nil {
-				t.base, t.cmd = nextState, ""
-				t.resolveOwner("")
-				_ = r.saveObserved(bg, old, cur, t, false, true)
-			}
-			_ = r.scanAgent(bg, cur, r.d.Now())
-		}
-		r.mu.Unlock()
+			r.mu.Unlock()
 
-		if a.Kind == "agy" {
-			r.maybeRefreshAgyUsage(a.ID)
+			var nextText string
+			s.mu.Lock()
+			if err == nil && !cancelled && !stoppedOrEnded && len(s.queued) > 0 {
+				nextText = s.queued[0]
+				s.queued = s.queued[1:]
+				turnCancel()
+				turnCtx, turnCancel = context.WithCancel(context.Background())
+				s.turnCancel = turnCancel
+				acpID = s.acpID
+			} else {
+				if err != nil || cancelled || stoppedOrEnded {
+					s.queued = nil
+				}
+				s.turnActive = false
+				s.turnCancel = nil
+			}
+			s.mu.Unlock()
+
+			if nextText != "" {
+				payload = buildACPPromptBlocks(a.Cwd, nextText, s.driver.Capabilities().AgentCapabilities)
+				_ = s.tw.WriteUser(nextText, payload.ImagePaths, payload.FileCount)
+				continue
+			}
+
+			r.mu.Lock()
+			cur, gerr = r.d.Store.GetAgent(bg, a.ID)
+			if gerr == nil && cur.EndedAt == 0 {
+				old := cur
+				nextState := StateIdle
+				if err != nil && !errors.Is(err, context.Canceled) {
+					nextState = StateError
+				}
+				cur.State = nextState
+				cur.Attention = nextState == StateIdle || nextState == StateError
+				cur.UpdatedAt = r.d.Now().Unix()
+				r.syncTurnBase(bg, cur.ID, old.State, nextState)
+				if t, terr := r.trackOf(bg, cur); terr == nil {
+					t.base, t.cmd = nextState, ""
+					t.resolveOwner("")
+					_ = r.saveObserved(bg, old, cur, t, false, true)
+				}
+				_ = r.scanAgent(bg, cur, r.d.Now())
+			}
+			r.mu.Unlock()
+
+			if a.Kind == "agy" {
+				r.maybeRefreshAgyUsage(a.ID)
+			}
+			return
 		}
 	}()
 	return nil
@@ -527,6 +569,7 @@ func (r *Registry) cancelACP(ctx context.Context, a store.Agent) error {
 	}
 	s.mu.Lock()
 	acpID := s.acpID
+	s.queued = nil
 	if s.pending != nil {
 		select {
 		case s.pending.ch <- acp.PermissionOutcome{Outcome: "cancelled"}:

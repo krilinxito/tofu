@@ -88,7 +88,13 @@ func newEnv(t *testing.T) *env {
 		Commands: map[string]string{"claude": "claude", "agy": "agy", "shell": ""},
 		Budget: func() store.Budget {
 			b := set.Get().Budget
-			return store.Budget{WarnPct: b.WarnPct, StopPct: b.StopPct, SubWarnPct: b.SubWarnPct}
+			return store.Budget{
+				WarnPct:     b.WarnPct,
+				StopPct:     b.StopPct,
+				SubWarnPct:  b.SubWarnPct,
+				WeekWarnPct: b.WeekWarnPct,
+				WeekStopPct: b.WeekStopPct,
+			}
 		}})
 	e.sent = &sender{}
 	book, err := notify.NewBook(context.Background(), st)

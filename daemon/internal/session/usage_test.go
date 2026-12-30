@@ -431,3 +431,62 @@ func TestWaitingCmdAndTurnTokens(t *testing.T) {
 		t.Fatalf("after tool: cmd=%q", a.WaitingCmd)
 	}
 }
+
+func TestWeeklyBudgetsAndUnstop(t *testing.T) {
+	r, _, _, c := setup(t)
+	dir := t.TempDir()
+	r.d.Transcripts = transcript.Dirs{dir}
+	r.d.Budget = func() store.Budget {
+		return store.Budget{WarnPct: 50, StopPct: 80, WeekWarnPct: 4, WeekStopPct: 8}
+	}
+	id, get := newAgent(t, r, "claude")
+	path := filepath.Join(dir, "w.jsonl")
+	reset5h := c.t.Add(3 * time.Hour).Unix()
+	resetWeek := c.t.Add(4 * 24 * time.Hour).Unix()
+
+	report := func(used5h, usedWeek float64, es ...agent.Event) {
+		t.Helper()
+		c.t = c.t.Add(3 * time.Second)
+		q := []agent.Quota{
+			{Pool: "claude", Window: agent.Window5h, Used: used5h, Resets: reset5h},
+			{Pool: "claude", Window: agent.WindowWeek, Used: usedWeek, Resets: resetWeek},
+		}
+		b := agent.Batch{Conversation: "conv-w", Transcript: path, Switch: true, Events: append([]agent.Event{{Type: agent.Registered}}, es...), Quota: q}
+		if err := r.Observe(ctx, id, "claude", c.t, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	report(10, 20, agent.Event{Type: agent.Prompted})
+	// Cross weekly warn (4%) while well under 5h warn (50%).
+	said(t, path, "m1", 100, c.t)
+	report(15, 25)
+	a := get()
+	if a.Alert != "warn" || a.Stopped || !near(a.Usage.ShareWeek, 5) {
+		t.Fatalf("after weekly warn: alert=%q stopped=%v usage=%+v", a.Alert, a.Stopped, a.Usage)
+	}
+
+	// Cross weekly stop (8%) while still well under 5h stop (80%).
+	said(t, path, "m2", 100, c.t)
+	report(20, 30)
+	a = get()
+	if !a.Stopped || a.State != StateOverLimit || !near(a.Usage.ShareWeek, 10) {
+		t.Fatalf("after weekly stop: state=%s stopped=%v usage=%+v", a.State, a.Stopped, a.Usage)
+	}
+
+	// Raising only 5h stop does NOT unlock because weekly stop is still exceeded.
+	ninety := 90.0
+	if b, err := r.SetBudget(ctx, a.SessionID, id, BudgetPatch{StopPct: &ninety}); err != nil || !b.Stopped {
+		t.Fatalf("raising 5h only must keep weekly-stopped agent stopped: stopped=%v err=%v", b.Stopped, err)
+	}
+
+	// Raising weekly stop past 10% unlocks the agent.
+	twenty := 20.0
+	b, err := r.SetBudget(ctx, a.SessionID, id, BudgetPatch{WeekStopPct: &twenty})
+	if err != nil || b.Stopped || b.Budget.WeekStopPct != 20 || !b.Budget.Custom {
+		t.Fatalf("raising weekly stop must unlock: stopped=%v budget=%+v err=%v", b.Stopped, b.Budget, err)
+	}
+	if err := r.Input(ctx, a.SessionID, id, "keep going", true); err != nil {
+		t.Fatalf("input after raising weekly stop: %v", err)
+	}
+}

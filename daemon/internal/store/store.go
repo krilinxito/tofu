@@ -261,6 +261,9 @@ ALTER TABLE sessions ADD COLUMN snoozed_until INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sessions ADD COLUMN settled INTEGER NOT NULL DEFAULT 0;
 `, `
 ALTER TABLE agents ADD COLUMN mode TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE agents ADD COLUMN week_warn_pct REAL;
+ALTER TABLE agents ADD COLUMN week_stop_pct REAL;
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

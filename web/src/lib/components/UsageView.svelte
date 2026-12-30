@@ -64,17 +64,17 @@
     return out
   }
 
-  async function setDefault(d: Dev, key: 'warn_pct' | 'stop_pct' | 'sub_warn_pct', e: Event) {
+  async function setDefault(d: Dev, key: 'warn_pct' | 'stop_pct' | 'week_warn_pct' | 'week_stop_pct' | 'sub_warn_pct', e: Event) {
     const el = e.currentTarget as HTMLInputElement
     const v = parsePct(el.value)
     const r = reports[d.url]
     if (v === null || typeof r === 'string') {
-      if (typeof r !== 'string') el.value = String(r.budget[key])
+      if (typeof r !== 'string') el.value = String(r.budget[key] ?? 0)
       return
     }
     try {
       await d.api.changeSettings({ budget: { [key]: v } })
-      app.notify('Default budget saved', 'happy')
+      app.notify('Default limit saved', 'happy')
       load(d)
     } catch (err) {
       app.notify(err instanceof Error ? err.message : String(err), 'grumpy')
@@ -407,18 +407,19 @@
         {/if}
 
         <section>
-          <h3 class="label">Default budget</h3>
-          <p class="muted small hint">For every agent without its own, in % of the 5-hour window. 0 turns one off.</p>
+          <h3 class="label">Default agent limits</h3>
+          <p class="muted small hint">For every agent without its own, in % of the 5-hour or weekly window. 0 turns one off.</p>
           <div class="fields">
-            <label>Warn me at <input class="field" inputmode="decimal" value={r.budget.warn_pct} onchange={(e) => setDefault(d, 'warn_pct', e)} /> %</label>
-            <label>Stop it at <input class="field" inputmode="decimal" value={r.budget.stop_pct} onchange={(e) => setDefault(d, 'stop_pct', e)} /> %</label>
+            <label>5-hour warn at <input class="field" inputmode="decimal" value={r.budget.warn_pct ?? 0} onchange={(e) => setDefault(d, 'warn_pct', e)} /> %</label>
+            <label>5-hour stop at <input class="field" inputmode="decimal" value={r.budget.stop_pct ?? 0} onchange={(e) => setDefault(d, 'stop_pct', e)} /> %</label>
+            <label>Weekly warn at <input class="field" inputmode="decimal" value={r.budget.week_warn_pct ?? 0} onchange={(e) => setDefault(d, 'week_warn_pct', e)} /> %</label>
+            <label>Weekly stop at <input class="field" inputmode="decimal" value={r.budget.week_stop_pct ?? 0} onchange={(e) => setDefault(d, 'week_stop_pct', e)} /> %</label>
             <label
-              >Each subagent warns at <input class="field" inputmode="decimal" value={r.budget.sub_warn_pct} onchange={(e) => setDefault(d, 'sub_warn_pct', e)} /> %</label
+              >Each subagent warns at <input class="field" inputmode="decimal" value={r.budget.sub_warn_pct ?? 0} onchange={(e) => setDefault(d, 'sub_warn_pct', e)} /> %</label
             >
           </div>
           <p class="muted small hint">
             Shares are estimates: each time a window goes up, the rise is split among the agents working then, by their tokens.
-            Agents can see theirs with <code>tofu usage</code>.
           </p>
         </section>
       {/if}
@@ -706,13 +707,6 @@
   }
   .error {
     color: var(--red);
-  }
-  code {
-    font-family: var(--font-mono);
-    font-size: 12px;
-    padding: 1px 5px;
-    border-radius: 4px;
-    background: var(--bg-side);
   }
   @media (max-width: 760px) {
     .content {

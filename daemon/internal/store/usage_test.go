@@ -13,21 +13,22 @@ func TestAgentBudgetFields(t *testing.T) {
 	if a.WarnPct != nil || a.Stopped || a.Alert != "" || a.Task != "" {
 		t.Fatalf("fresh agent: %+v", a)
 	}
-	w, st := 10.0, 0.0
-	a.WarnPct, a.StopPct, a.Stopped, a.Alert, a.Task = &w, &st, true, "warn", "write tests"
+	w, st, ww, ws := 10.0, 0.0, 5.0, 20.0
+	a.WarnPct, a.StopPct, a.WeekWarnPct, a.WeekStopPct, a.Stopped, a.Alert, a.Task = &w, &st, &ww, &ws, true, "warn", "write tests"
 	if err := s.UpdateAgent(ctx, a); err != nil {
 		t.Fatal(err)
 	}
 	b, _ := s.GetAgent(ctx, "A1")
 	if b.WarnPct == nil || *b.WarnPct != 10 || b.StopPct == nil || *b.StopPct != 0 || b.SubWarnPct != nil ||
+		b.WeekWarnPct == nil || *b.WeekWarnPct != 5 || b.WeekStopPct == nil || *b.WeekStopPct != 20 ||
 		!b.Stopped || b.Alert != "warn" || b.Task != "write tests" {
 		t.Fatalf("stored agent: %+v", b)
 	}
-	x := Agent{ID: "A9", SessionID: "S1", Kind: "claude", State: "starting", Worktree: "fix-login", Branch: "tofu/fix-login", Task: "fix it", StopPct: &w}
+	x := Agent{ID: "A9", SessionID: "S1", Kind: "claude", State: "starting", Worktree: "fix-login", Branch: "tofu/fix-login", Task: "fix it", StopPct: &w, WeekStopPct: &ws}
 	if err := s.InsertAgent(ctx, x); err != nil {
 		t.Fatal(err)
 	}
-	if y, _ := s.GetAgent(ctx, "A9"); y.Worktree != "fix-login" || y.Branch != "tofu/fix-login" || y.Task != "fix it" || *y.StopPct != 10 {
+	if y, _ := s.GetAgent(ctx, "A9"); y.Worktree != "fix-login" || y.Branch != "tofu/fix-login" || y.Task != "fix it" || *y.StopPct != 10 || y.WeekStopPct == nil || *y.WeekStopPct != 20 {
 		t.Fatalf("inserted agent: %+v", y)
 	}
 }

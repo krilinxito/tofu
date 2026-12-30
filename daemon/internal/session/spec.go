@@ -246,7 +246,7 @@ func CheckTeam(t *store.Team) error {
 		if len(m.Context) > maxContext || len(m.Brief) > maxBrief {
 			return fmt.Errorf("%w: the instructions of %s are too long", errs.BadRequest, m.Role)
 		}
-		for _, v := range []*float64{m.WarnPct, m.StopPct} {
+		for _, v := range []*float64{m.WarnPct, m.StopPct, m.WeekWarnPct, m.WeekStopPct} {
 			if v != nil && (*v < 0 || *v > 1000 || *v != *v) {
 				return fmt.Errorf("%w: budget of %s must be between 0 and 1000", errs.BadRequest, m.Role)
 			}

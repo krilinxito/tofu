@@ -222,6 +222,7 @@ func (r *Registry) Create(ctx context.Context, o CreateOpts) (View, error) {
 		first = AddOpts{
 			Kind: m.Kind, Model: m.Model, Effort: m.Effort, Mode: m.Mode,
 			Task: o.Task, Role: m.Role, WarnPct: m.WarnPct, StopPct: m.StopPct,
+			WeekWarnPct: m.WeekWarnPct, WeekStopPct: m.WeekStopPct,
 		}
 	}
 	if first.Kind != "" {
@@ -631,12 +632,13 @@ func (r *Registry) SetFactory(ctx context.Context, ref string, fc *store.Factory
 						a.UpdatedAt = now.Unix()
 						if a.Stopped {
 							rows, _ := r.d.Store.AgentUsage(ctx, a.ID)
-							var total float64
+							var total5h, totalWeek float64
 							for _, u := range rows {
-								total += u.Share5h
+								total5h += u.Share5h
+								totalWeek += u.ShareWeek
 							}
 							b := r.budgetOf(a)
-							if b.StopPct == 0 || total < b.StopPct {
+							if (b.StopPct == 0 || total5h < b.StopPct) && (b.WeekStopPct == 0 || totalWeek < b.WeekStopPct) {
 								a.Stopped = false
 							}
 						}

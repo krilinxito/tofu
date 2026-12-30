@@ -107,6 +107,8 @@
   let roleFiles = $state<RoleFile[]>([])
   let openFileTarget = $state<{ path: string; nonce: number } | null>(null)
   let addOpen = $state(false)
+  let moreOpen = $state(false)
+  let agentMenuOpen = $state(false)
   let adding = $state('') // the kind in the Add agent dialog
   let editing = $state(false)
   let title = $state('')
@@ -116,6 +118,7 @@
   let panes: Record<string, TerminalPane> = $state({})
   let dismissedRot = $state<Record<string, boolean>>({})
   const effectiveDock = $derived(app.narrow ? 'top' : teamLayout.dock)
+  const catNavOpen = $derived(Boolean(s?.team && !app.narrow && teamLayout.open))
 
   function contextRatio(a: Agent): number {
     return a.context && a.context.size > 0 ? a.context.used / a.context.size : 0
@@ -248,7 +251,7 @@
       error = e instanceof Error ? e.message : String(e)
     }
   }
-  // Alt+1…9 and Ctrl+Tab switch tabs, also from inside a terminal.
+  // Alt+1…9 and Ctrl+Tab switch agents, also from inside a terminal.
   $effect(() => {
     const onkey = (e: KeyboardEvent) => {
       if (ids.length < 2 || adding) return
@@ -261,20 +264,6 @@
     window.addEventListener('keydown', onkey, true)
     return () => window.removeEventListener('keydown', onkey, true)
   })
-  // Arrow keys move along the tab strip.
-  function arrows(e: KeyboardEvent) {
-    const i = ids.indexOf(tab)
-    const to =
-      e.key === 'ArrowRight' ? ids[(i + 1) % ids.length]
-      : e.key === 'ArrowLeft' ? ids[(i - 1 + ids.length) % ids.length]
-      : e.key === 'Home' ? ids[0]
-      : e.key === 'End' ? ids[ids.length - 1]
-      : ''
-    if (!to) return
-    e.preventDefault()
-    select(to)
-    requestAnimationFrame(() => document.getElementById(`tab-${to}`)?.focus())
-  }
 
   // Auto-show zero-token Catch-Up bar when returning after >5m with new activity (ADR 0039).
   const VISITED_KEY = 'tofu.session.visited'
@@ -366,9 +355,24 @@
     tab = a.id
     if (dev) app.refreshDev(dev)
   }
-  // Past its budget: give it some more of the window.
-  const raise = (a: Agent) =>
-    act(() => dev!.api.changeAgent(s!.id, a.id, { stop_pct: Math.ceil((a.usage?.share_5h ?? 0) + 10) }))
+  // Past its 5h or weekly budget: raise whichever cap(s) were exceeded.
+  function raiseTarget(a: Agent): { patch: { stop_pct?: number; week_stop_pct?: number }; label: string } {
+    const used5h = a.usage?.share_5h ?? 0
+    const usedWk = a.usage?.share_week ?? 0
+    const over5h = Boolean(a.budget?.stop_pct && used5h >= a.budget.stop_pct)
+    const overWk = Boolean(a.budget?.week_stop_pct && usedWk >= a.budget.week_stop_pct)
+    if (overWk && !over5h) {
+      const next = Math.ceil(usedWk + 10)
+      return { patch: { week_stop_pct: next }, label: `Raise weekly cap to ${next}%` }
+    }
+    const next5h = Math.ceil(used5h + 10)
+    if (overWk && over5h) {
+      const nextWk = Math.ceil(usedWk + 10)
+      return { patch: { stop_pct: next5h, week_stop_pct: nextWk }, label: `Raise caps (+10%)` }
+    }
+    return { patch: { stop_pct: next5h }, label: `Raise 5h cap to ${next5h}%` }
+  }
+  const raise = (a: Agent) => act(() => dev!.api.changeAgent(s!.id, a.id, raiseTarget(a).patch))
   const resume = (a: Agent) => {
     addOpen = false
     act(async () => {
@@ -953,7 +957,16 @@
 
   function onSessionKey(e: KeyboardEvent) {
     if (e.defaultPrevented || e.key !== 'Escape') return
-    if (acpCfgOpen) {
+    if (moreOpen) {
+      e.preventDefault()
+      moreOpen = false
+    } else if (agentMenuOpen) {
+      e.preventDefault()
+      agentMenuOpen = false
+    } else if (addOpen) {
+      e.preventDefault()
+      addOpen = false
+    } else if (acpCfgOpen) {
       e.preventDefault()
       acpCfgOpen = false
     } else if (relayModalAgent) {
@@ -1046,27 +1059,42 @@
         {/if}
         {@render switcher(current)}
       {/if}
-      {#if current && hasReader(current)}
-        <button
-          class="btn icon"
-          class:on={showCatchUp}
-          title="Zero-token catch-up summary"
-          disabled={dev.online === false}
-          onclick={() => (showCatchUp = !showCatchUp)}
-        >
-          <Icon name="file-text" size={16} />
-        </button>
-        <button class="btn icon" title="Export chat to Markdown" disabled={exporting || dev.online === false} onclick={exportChat}>
-          <Icon name="download" size={16} />
-        </button>
-      {/if}
-      <button class="btn icon" title="Start fresh session with same setup" disabled={dev.online === false} onclick={() => app.cloneSession(device, s)}>
-        <Icon name="refresh-cw" size={15} />
+      <button
+        class="head-btn"
+        class:on={showFiles}
+        title="Project files and diffs"
+        onclick={() => {
+          showFiles = !showFiles
+          if (showFiles) {
+            showMemory = false
+            showCanvas = false
+            canvasExpanded = false
+          }
+        }}
+      >
+        <Icon name="folder" size={14} />
+        {#if !app.narrow}<span>Files</span>{/if}
       </button>
       <button
-        class="btn icon"
+        class="head-btn"
+        class:on={showMemory}
+        title="Project notes, specs, checks, and team messages"
+        onclick={() => {
+          showMemory = !showMemory
+          if (showMemory) {
+            showFiles = false
+            showCanvas = false
+            canvasExpanded = false
+          }
+        }}
+      >
+        <Icon name="file-text" size={14} />
+        {#if !app.narrow}<span>Notes</span>{/if}
+      </button>
+      <button
+        class="head-btn"
         class:on={showCanvas}
-        title="Design Canvas (visual web preview & Figma-style editor)"
+        title="Live web preview and visual editor"
         disabled={dev.online === false}
         onclick={() => {
           showCanvas = !showCanvas
@@ -1078,45 +1106,100 @@
           }
         }}
       >
-        <Icon name="layout-template" size={16} />
+        <Icon name="layout-template" size={14} />
+        {#if !app.narrow}<span>Preview</span>{/if}
       </button>
-      <button
-        class="btn icon"
-        class:on={showMemory}
-        title="Memory, Specs, Checks & Mailbox"
-        onclick={() => {
-          showMemory = !showMemory
-          if (showMemory) {
-            showFiles = false
-            showCanvas = false
-            canvasExpanded = false
-          }
-        }}
-      >
-        <Icon name="map" size={16} />
-      </button>
-      <button
-        class="btn icon"
-        class:on={showFiles}
-        title="Files"
-        onclick={() => {
-          showFiles = !showFiles
-          if (showFiles) {
-            showMemory = false
-            showCanvas = false
-            canvasExpanded = false
-          }
-        }}
-      >
-        <Icon name="folder" />
-      </button>
-      {#if !ended}
-        <button class="btn icon danger" title="End session" onclick={endSession}><Icon name="square" size={15} /></button>
-      {:else}
-        <button class="btn icon danger" title="Delete from history" onclick={deleteSession}>
-          <Icon name="trash-2" />
+      <div class="menu-wrap">
+        <button
+          class="btn icon"
+          class:on={moreOpen}
+          title="More session actions"
+          aria-label="More session actions"
+          aria-expanded={moreOpen}
+          onclick={() => (moreOpen = !moreOpen)}
+        >
+          <Icon name="ellipsis" size={16} />
         </button>
-      {/if}
+        {#if moreOpen}
+          <div class="menu-scrim" role="presentation" onclick={() => (moreOpen = false)}></div>
+          <div class="menu surface more-menu" role="menu">
+            {#if current && hasReader(current)}
+              <button
+                role="menuitem"
+                disabled={dev.online === false}
+                onclick={() => {
+                  moreOpen = false
+                  showCatchUp = !showCatchUp
+                }}
+              >
+                <Icon name="file-text" size={14} />
+                <span>{showCatchUp ? 'Hide catch-up summary' : 'Catch-up summary'}</span>
+              </button>
+              <button
+                role="menuitem"
+                disabled={exporting || dev.online === false}
+                onclick={() => {
+                  moreOpen = false
+                  exportChat()
+                }}
+              >
+                <Icon name="download" size={14} />
+                <span>Export chat (Markdown)</span>
+              </button>
+            {/if}
+            <button
+              role="menuitem"
+              disabled={dev.online === false}
+              onclick={() => {
+                moreOpen = false
+                app.cloneSession(device, s)
+              }}
+            >
+              <Icon name="copy" size={14} />
+              <span>Clone session</span>
+            </button>
+            {#if !ended && current && current.kind !== 'shell'}
+              <button
+                role="menuitem"
+                disabled={!!relayingId || dev.online === false}
+                onclick={() => {
+                  moreOpen = false
+                  openRelayModal(current)
+                }}
+              >
+                <Icon name="refresh-cw" size={14} />
+                <span>Relay agent to another model</span>
+              </button>
+            {/if}
+            <div class="menu-sep" role="separator"></div>
+            {#if !ended}
+              <button
+                role="menuitem"
+                class="menu-danger"
+                onclick={() => {
+                  moreOpen = false
+                  endSession()
+                }}
+              >
+                <Icon name="square" size={14} />
+                <span>End session</span>
+              </button>
+            {:else}
+              <button
+                role="menuitem"
+                class="menu-danger"
+                onclick={() => {
+                  moreOpen = false
+                  deleteSession()
+                }}
+              >
+                <Icon name="trash-2" size={14} />
+                <span>Delete from history</span>
+              </button>
+            {/if}
+          </div>
+        {/if}
+      </div>
     </header>
 
     {#if away}
@@ -1233,6 +1316,8 @@
           {dev}
           {s}
           dock="left"
+          selectedAgentId={tab}
+          splitAgentId={splitting ? splitTab : ''}
           onselect={(id, sub) => {
             select(id, !sub)
             if (sub) reading[id] = sub
@@ -1277,6 +1362,8 @@
               {dev}
               {s}
               dock={effectiveDock}
+              selectedAgentId={tab}
+              splitAgentId={splitting ? splitTab : ''}
               onselect={(id, sub) => {
                 select(id, !sub)
                 if (sub) reading[id] = sub
@@ -1295,38 +1382,83 @@
             {/if}
           {/if}
           <div class="strip">
-            <!-- svelte-ignore a11y_interactive_supports_focus -->
-            <div class="tabs" role="tablist" aria-label="Agents" tabindex="-1" onkeydown={arrows}>
-              {#each agents as a, i (a.id)}
-                {@const on = tab === a.id}
-                {@const inSplit = splitting && splitTab === a.id}
-                <div class="tab" class:active={on} class:split={inSplit} class:role={!!a.role} class:needs={a.state === 'needs_input'}>
-                  <button
-                    id={`tab-${a.id}`}
-                    role="tab"
-                    aria-selected={on || inSplit}
-                    aria-controls={`agent-${a.id}`}
-                    tabindex={on ? 0 : -1}
-                    title={`${names[a.id]} · ${agentStateText(a)}${modelText(a) ? ` · ${modelText(a)}` : ''}${a.task ? `\n${a.task}` : ''}${!app.narrow && agents.length > 1 ? '\nShift+click to open side-by-side' : ''}${i < 9 && agents.length > 1 ? `\nAlt+${i + 1}` : ''}`}
-                    onclick={(e) => select(a.id, true, e.shiftKey)}
-                  >
-                    <Dot state={a.state} attention={a.attention} waiting={waitingLabel(a)} {away} />
-                    <span class="kind"><AgentIcon kind={a.kind} size={14} /></span>
-                    <span class="label">{names[a.id]}</span>
-                    {#if a.state === 'needs_input'}<span class="needs-tag">Needs you</span>{/if}
+            {#if !catNavOpen && agents.length > 1 && current}
+              <div class="menu-wrap">
+                <button
+                  type="button"
+                  class="agent-picker"
+                  class:needs={agents.some((a) => a.state === 'needs_input')}
+                  aria-expanded={agentMenuOpen}
+                  title="Switch active agent (Alt+1..9)"
+                  onclick={() => (agentMenuOpen = !agentMenuOpen)}
+                >
+                  <Dot state={current.state} attention={current.attention} waiting={waitingLabel(current)} {away} />
+                  <AgentIcon kind={current.kind} size={14} />
+                  <span class="ap-name">{names[current.id]}</span>
+                  <span class="ap-count muted">{agents.length}</span>
+                  <Icon name="chevron-down" size={12} />
+                </button>
+                {#if agentMenuOpen}
+                  <div class="menu-scrim" role="presentation" onclick={() => (agentMenuOpen = false)}></div>
+                  <div class="menu surface agent-menu" role="menu">
+                    {#each agents as a, i (a.id)}
+                      {@const on = tab === a.id}
+                      {@const inSplit = splitting && splitTab === a.id}
+                      <div class="am-row" class:active={on} class:split={inSplit}>
+                        <button
+                          type="button"
+                          role="menuitem"
+                          class="am-pick"
+                          title={`${names[a.id]} — ${agentStateText(a)}${!app.narrow ? ' (Shift+click for split)' : ''}${i < 9 ? ` · Alt+${i + 1}` : ''}`}
+                          onclick={(e) => {
+                            agentMenuOpen = false
+                            select(a.id, true, e.shiftKey)
+                          }}
+                        >
+                          <Dot state={a.state} attention={a.attention} waiting={waitingLabel(a)} {away} />
+                          <AgentIcon kind={a.kind} size={14} />
+                          <span class="am-label">{names[a.id]}</span>
+                          {#if a.state === 'needs_input'}<span class="needs-tag">Needs you</span>{/if}
+                          {#if on}<Icon name="check" size={13} />{/if}
+                        </button>
+                        {#if a.state !== 'ended' && !ended}
+                          <button
+                            type="button"
+                            class="am-stop"
+                            title="Stop {names[a.id]}"
+                            onclick={() => {
+                              agentMenuOpen = false
+                              stopAgent(a)
+                            }}
+                          >
+                            <Icon name="x" size={12} />
+                          </button>
+                        {/if}
+                      </div>
+                    {/each}
+                  </div>
+                {/if}
+              </div>
+            {:else if current}
+              <div class="active-agent">
+                <Dot state={current.state} attention={current.attention} waiting={waitingLabel(current)} {away} />
+                <AgentIcon kind={current.kind} size={14} />
+                <span class="ap-name">{names[current.id]}</span>
+                {#if current.state === 'needs_input'}<span class="needs-tag">Needs you</span>{/if}
+                {#if current.state !== 'ended' && !ended}
+                  <button type="button" class="agent-stop" title="Stop {names[current.id]}" onclick={() => stopAgent(current)}>
+                    <Icon name="x" size={12} />
                   </button>
-                  {#if a.state !== 'ended' && (on || !app.narrow)}
-                    <button class="close" title="Stop agent" onclick={() => stopAgent(a)}><Icon name="x" size={13} /></button>
-                  {/if}
-                </div>
-              {/each}
-            </div>
+                {/if}
+              </div>
+            {/if}
             {#if !ended}
               <div class="menu-wrap">
-                <button class="btn icon add" title="Add agent" aria-expanded={addOpen} onclick={() => (addOpen = !addOpen)}>
-                  <Icon name="plus" size={16} />
+                <button class="btn icon add" title="Add agent or shell" aria-expanded={addOpen} onclick={() => (addOpen = !addOpen)}>
+                  <Icon name="plus" size={15} />
                 </button>
                 {#if addOpen}
+                  <div class="menu-scrim" role="presentation" onclick={() => (addOpen = false)}></div>
                   <div class="menu surface" role="menu">
                     {#each dev.info?.agents ?? [] as k (k)}
                       <button role="menuitem" onclick={() => addAgent(k)}>
@@ -1372,14 +1504,6 @@
                     <ContextMeter c={current.context} onclear={() => clearContext(current)} clearable={canClear(current)} />
                     <BudgetMeter api={dev.api} session={s.id} agent={current} />
                   {/if}
-                  <button
-                    class="btn icon small-btn"
-                    title="Relay this agent to a backup provider/model (keeps worktree & context)"
-                    disabled={!!relayingId || dev.online === false}
-                    onclick={() => openRelayModal(current)}
-                  >
-                    <Icon name="refresh-cw" size={13} />
-                  </button>
                 {/if}
                 {#if agents.length >= 2}
                   <button
@@ -1435,10 +1559,10 @@
                 {/if}
                 {#if a.stopped && a.state !== 'ended'}
                   {@const nextFb = nextRelayFor(a)}
+                  {@const rt = raiseTarget(a)}
                   <div class="stopped">
                     <span
-                      >Stopped at its budget: it used ≈ {pct(a.usage?.share_5h ?? 0)} of your 5-hour window. Tofu sends it
-                      nothing until you raise it or relay to a backup model.</span
+                      >Stopped at its limit (5h: {pct(a.usage?.share_5h ?? 0)}, weekly: {pct(a.usage?.share_week ?? 0)}). Raise its cap or relay to a backup model to continue.</span
                     >
                     <div class="banner-actions">
                       {#if nextFb}
@@ -1458,7 +1582,7 @@
                           <Icon name="refresh-cw" size={13} />Relay to backup…
                         </button>
                       {/if}
-                      <button class="btn outline" onclick={() => raise(a)}>Raise to {Math.ceil((a.usage?.share_5h ?? 0) + 10)} %</button>
+                      <button class="btn outline" onclick={() => raise(a)}>{rt.label}</button>
                     </div>
                   </div>
                 {:else if a.state === 'error' && !ended && a.kind !== 'shell'}
@@ -1576,6 +1700,8 @@
           {dev}
           {s}
           dock="right"
+          selectedAgentId={tab}
+          splitAgentId={splitting ? splitTab : ''}
           onselect={(id, sub) => {
             select(id, !sub)
             if (sub) reading[id] = sub
@@ -1936,32 +2062,84 @@
     color: var(--fg);
     background: var(--bg-hover);
   }
+  .head-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 6px;
+    border: 0;
+    background: none;
+    color: var(--fg-soft);
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    flex: none;
+  }
+  .head-btn:hover:not(:disabled) {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .head-btn.on {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .head-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
   .menu-wrap {
     position: relative;
+  }
+  .menu-scrim {
+    position: fixed;
+    inset: 0;
+    z-index: 90;
   }
   .menu {
     position: absolute;
     right: 0;
-    top: 36px;
-    z-index: 10;
-    min-width: 200px;
-    padding: 6px;
-    border-radius: 16px;
+    top: 34px;
+    z-index: 95;
+    min-width: 210px;
+    padding: 5px;
+    border-radius: 10px;
+  }
+  .more-menu {
+    min-width: 230px;
   }
   .menu button {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
     width: 100%;
-    padding: 8px 12px;
+    padding: 7px 10px;
     border: 0;
-    border-radius: 10px;
-    font-weight: 600;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 550;
+    color: var(--fg);
     background: none;
     text-align: left;
   }
-  .menu button:hover {
+  .menu button:hover:not(:disabled) {
     background: var(--bg-hover);
+  }
+  .menu button:disabled {
+    opacity: 0.45;
+  }
+  .menu-sep {
+    height: 1px;
+    background: var(--line);
+    margin: 4px 6px;
+  }
+  .menu button.menu-danger {
+    color: var(--red);
+  }
+  .menu button.menu-danger:hover {
+    background: color-mix(in srgb, var(--red) 12%, transparent);
   }
   .kind {
     width: 26px;
@@ -2024,11 +2202,6 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-  }
-  .tab.split {
-    background: var(--bg);
-    color: var(--fg);
-    box-shadow: inset 0 -2px 0 var(--blue);
   }
   .factory-banner {
     display: flex;
@@ -2213,104 +2386,121 @@
   .strip {
     display: flex;
     align-items: center;
-    gap: 2px;
-    height: 40px;
-    padding: 0 6px;
+    gap: 4px;
+    height: 36px;
+    padding: 0 8px 0 10px;
     border-bottom: 1px solid var(--line);
     background: var(--term-bg);
     flex: none;
     min-width: 0;
   }
-  .tabs {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    min-width: 0;
-    overflow-x: auto;
-    scrollbar-width: none;
-    outline: none;
-  }
-  .tab {
-    display: flex;
-    align-items: center;
-    flex: none;
-    max-width: 240px;
-    height: 30px;
-    border-radius: 6px;
-    color: var(--fg-soft);
-  }
-  .tab:hover {
-    background: var(--bg-hover);
-  }
-  .tab.active {
-    background: var(--bg);
-    color: var(--fg);
-    box-shadow: inset 0 -2px 0 var(--ink);
-  }
-  /* An agent waiting for you stands out even when it isn't shown. */
-  .tab.needs {
-    background: color-mix(in srgb, var(--amber) 16%, transparent);
-    color: var(--fg);
-  }
-  .tab.needs.active {
-    box-shadow: inset 0 -2px 0 var(--amber);
-  }
-  .tab > button[role='tab'] {
-    display: flex;
+  .active-agent {
+    display: inline-flex;
     align-items: center;
     gap: 7px;
     min-width: 0;
-    height: 100%;
-    padding: 0 10px;
-    border: 0;
+    height: 26px;
+    padding: 0 4px 0 2px;
+    font-size: 13px;
+    font-weight: 650;
+    color: var(--fg);
+  }
+  .agent-picker {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    max-width: 220px;
+    height: 28px;
+    padding: 0 8px;
+    border: 1px solid var(--line);
     border-radius: 6px;
-    background: none;
-    color: inherit;
+    background: var(--bg);
+    color: var(--fg);
     font-size: 13px;
     font-weight: 650;
     white-space: nowrap;
   }
-  .tab:has(.close) > button[role='tab'] {
-    padding-right: 4px;
+  .agent-picker:hover {
+    background: var(--bg-hover);
   }
-  .label {
+  .agent-picker.needs {
+    border-color: color-mix(in srgb, var(--amber) 60%, var(--line));
+  }
+  .ap-name {
     overflow: hidden;
     text-overflow: ellipsis;
+    white-space: nowrap;
   }
-  .tab .kind {
-    display: inline-flex;
-    align-items: center;
-    width: auto;
-  }
-  .needs-tag {
+  .ap-count {
     font-size: 11px;
-    font-weight: 750;
-    color: var(--amber);
+    font-variant-numeric: tabular-nums;
   }
-  .close {
+  .agent-stop {
     display: grid;
     place-items: center;
-    width: 22px;
-    height: 22px;
-    margin-right: 4px;
+    width: 20px;
+    height: 20px;
     border: 0;
-    border-radius: 7px;
+    border-radius: 5px;
     background: none;
     color: var(--muted);
     opacity: 0;
   }
-  .tab:hover .close,
-  .tab.active .close,
-  .close:focus-visible {
+  .active-agent:hover .agent-stop,
+  .agent-stop:focus-visible {
     opacity: 1;
   }
-  .close:hover {
-    background: var(--bg-active);
+  .agent-stop:hover {
+    background: var(--bg-hover);
     color: var(--fg);
   }
+  .agent-menu {
+    left: 0;
+    right: auto;
+    min-width: 220px;
+  }
+  .am-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    border-radius: 6px;
+  }
+  .am-row.active {
+    background: var(--bg-hover);
+  }
+  .am-row.split {
+    box-shadow: inset 2px 0 0 var(--blue);
+  }
+  .am-pick {
+    flex: 1;
+    min-width: 0;
+  }
+  .am-label {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .am-stop {
+    width: 24px !important;
+    height: 24px;
+    padding: 0 !important;
+    justify-content: center;
+    flex: none;
+    color: var(--muted) !important;
+  }
+  .am-stop:hover {
+    color: var(--fg) !important;
+  }
+  .needs-tag {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--amber);
+    white-space: nowrap;
+  }
   .add {
-    width: 30px;
-    height: 30px;
+    width: 26px;
+    height: 26px;
   }
   .strip .menu {
     left: 0;
@@ -2323,12 +2513,7 @@
     flex: none;
   }
   @media (max-width: 760px) {
-    /* A team's agents keep their role; the others show only their kind. */
-    .tab:not(.active):not(.role) .label,
-    .tab.role:not(.active) .kind {
-      display: none;
-    }
-    .close {
+    .agent-stop {
       opacity: 1;
     }
   }

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { buildLoungeScene, nextRoamSpot, type LoungeCat, type LoungeEdge, type SessionSource } from '../lounge'
+  import { buildLoungeScene, loungeCanvasWidth, nextRoamSpot, type LoungeCat, type LoungeEdge, type SessionSource } from '../lounge'
   import type { Mood } from '../mood'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
@@ -14,6 +14,8 @@
     night = false,
     singleSession = false,
     compact = false,
+    selectedAgentId = '',
+    splitAgentId = '',
     emptyMood = 'loaf',
     emptyLine = 'All quiet in the studio',
     previewKinds = [],
@@ -27,6 +29,8 @@
     night?: boolean
     singleSession?: boolean
     compact?: boolean
+    selectedAgentId?: string
+    splitAgentId?: string
     emptyMood?: Mood
     emptyLine?: string
     /** Optional preview roles (e.g. from Home squad picker) shown when no cats are live yet. */
@@ -72,18 +76,8 @@
   const askCount = $derived(cats.filter((c) => c.urgent).length)
   const deepTree = $derived(scene.maxDepth >= 2)
   const hasTree = $derived(edges.length > 0)
-  // Avoid duplicate overlapping labels: if a child role already has an active
-  // incoming communication edge label, let the edge carry the message cleanly.
-  const labeledRoles = $derived(
-    new Set(
-      edges
-        .filter((e) => Boolean(e.label))
-        .map((e) => {
-          const i = e.id.lastIndexOf('>')
-          return i >= 0 ? `${e.id.slice(0, e.id.lastIndexOf(':'))}:role:${e.id.slice(i + 1)}` : ''
-        }),
-    ),
-  )
+  const canvasW = $derived(loungeCanvasWidth(boxW, scene.maxRowCount))
+  const scrollsX = $derived(canvasW > boxW + 2)
 
   // Gentle patrolling for standalone solo cats only (tree cats stay pinned to their edges).
   let tick = $state(0)
@@ -145,20 +139,22 @@
 
   // Pixel-space smooth cubic Bezier curve between parent cat's paws and child cat's head.
   function edgePath(e: LoungeEdge) {
-    const x1 = (e.fromX / 100) * boxW
+    const x1 = (e.fromX / 100) * canvasW
     const y1 = (e.fromY / 100) * boxH + (deepTree ? 20 : 24)
-    const x2 = (e.toX / 100) * boxW
+    const x2 = (e.toX / 100) * canvasW
     const y2 = (e.toY / 100) * boxH - (deepTree ? 24 : 28)
     const dy = Math.max(20, Math.abs(y2 - y1) * 0.52)
     const d = `M${x1.toFixed(1)},${y1.toFixed(1)} C${x1.toFixed(1)},${(y1 + dy).toFixed(1)} ${x2.toFixed(1)},${(y2 - dy).toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`
-    const mx = (x1 + x2) / 2
-    const my = y1 + (y2 - y1) * 0.46
-    return { d, mx, my }
+    return { d }
   }
 
   function clickCat(c: LoungeCat) {
     if (c.standby && c.needsApproval && onapprove) {
       onapprove()
+      return
+    }
+    if (!c.agentId && c.role && oneditrole) {
+      oneditrole(c.role)
       return
     }
     onselect?.(c.device, c.sessionId, c.agentId)
@@ -194,11 +190,13 @@
         {#if cats.length === 0}
           {emptyLine}
         {:else if askCount > 0}
-          {askCount} {askCount === 1 ? 'needs' : 'need'} you · {liveCount} active
+          <span>{askCount} {askCount === 1 ? 'needs' : 'need'} you</span>
+          <span class="stamp-sep">{liveCount} active</span>
         {:else if workingCount > 0}
-          {workingCount} working · {cats.length} {hasTree ? 'roles' : cats.length === 1 ? 'cat' : 'cats'}
+          <span>{workingCount} working</span>
+          <span class="stamp-sep">{cats.length} {hasTree ? 'roles' : cats.length === 1 ? 'cat' : 'cats'}</span>
         {:else}
-          {cats.length} {cats.length === 1 ? 'cat resting' : 'cats resting'}
+          <span>{cats.length} {cats.length === 1 ? 'cat resting' : 'cats resting'}</span>
         {/if}
       </span>
 
@@ -248,158 +246,155 @@
     </div>
   </div>
 
-  <!-- Multi-session floor dividers & clickable zone tags when 2+ sessions share the room -->
-  {#if zones.length > 1}
-    <div class="zones-layer" aria-hidden="true">
-      {#each zones as z, i (z.id)}
-        {#if i > 0}
-          <span class="zone-divider" style:left="{(zones[i - 1].x2 + z.x1) / 2}%"></span>
-        {/if}
-        <button
-          type="button"
-          class="zone-pill"
-          class:urgent={z.urgent}
-          style:left="{z.cx}%"
-          title="Open {z.title}"
-          onclick={() => onselect?.(z.device, z.sessionId)}
-        >
-          {#if z.isTeam}<Icon name="network" size={10} />{/if}
-          <span>{z.title}</span>
-        </button>
-      {/each}
-    </div>
-  {/if}
-
-  <!-- Hierarchical graphite lines (Hobonichi pen style) with quiet matte ink markers -->
-  {#if edges.length > 0}
-    <svg class="threads" viewBox="0 0 {boxW} {boxH}" aria-hidden="true">
-      {#each edges as e (e.id)}
-        {@const g = edgePath(e)}
-        <path class="edge {e.state}" d={g.d} />
-        {#if e.state === 'working'}
-          <circle class="packet work" r="2.8">
-            <animateMotion dur="2.1s" repeatCount="indefinite" path={g.d} />
-          </circle>
-        {:else if e.state === 'returning'}
-          <circle class="packet ret" r="2.8">
-            <animateMotion dur="1.9s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear" path={g.d} />
-          </circle>
-        {/if}
-      {/each}
-    </svg>
-
-    <!-- Crisp HTML midpoint labels along active communication threads -->
-    <div class="edge-labels" aria-hidden="true">
-      {#each edges as e (e.id)}
-        {#if e.label}
-          {@const g = edgePath(e)}
-          <span
-            class="elabel {e.state}"
-            style:left="{g.mx}px"
-            style:top="{g.my}px"
-            title={e.title}
-          >
-            {e.state === 'working' ? `→ ${e.label}` : e.label}
-          </span>
-        {/if}
-      {/each}
-    </div>
-  {/if}
-
-  <!-- Resident Tofu cats -->
-  <div class="floor">
-    {#if cats.length > 0}
-      {#each cats as c (c.id)}
-        {@const p = posOf(c)}
-        {@const catSize = catSizeFor(c)}
-        <button
-          type="button"
-          class="resident {c.tone}"
-          class:urgent={c.urgent}
-          class:standby={c.standby && !c.urgent}
-          class:walking={p.walking}
-          style:left="{p.x}%"
-          style:top="{p.y}%"
-          style:z-index={Math.round(p.y)}
-          title="{c.label}{c.sublabel ? ` · ${c.sublabel}` : ''} — {c.bubble}{oneditrole && c.role ? ' (Right-click or pencil to edit role)' : ''}"
-          onclick={() => clickCat(c)}
-          oncontextmenu={(e) => {
-            if (oneditrole && c.role) {
-              e.preventDefault()
-              oneditrole(c.role)
-            }
-          }}
-        >
-          {#if c.bubble && !labeledRoles.has(c.id) && (!c.standby || c.urgent || c.remoteDevice)}
-            <span class="bubble {c.tone}">{c.bubble}</span>
-          {/if}
-          <span class="sprite" class:flip={p.flip}>
-            <Cat mood={p.walking ? 'walking' : c.mood} size={catSize} />
-          </span>
-          <span class="tag">
-            <AgentIcon kind={c.kind} size={13} />
-            <span class="tname">{c.label}</span>
-            {#if c.sublabel && !compact && zones.length <= 1}<span class="tsub">{c.sublabel}</span>{/if}
-            {#if oneditrole && c.role}
-              <span
-                class="tag-edit"
-                role="button"
-                tabindex="0"
-                title="Edit role {c.role}"
-                aria-label="Edit role {c.role}"
-                onclick={(e) => {
-                  e.stopPropagation()
-                  oneditrole(c.role!)
-                }}
-                onkeydown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    e.stopPropagation()
-                    oneditrole(c.role!)
-                  }
-                }}
-              >
-                <Icon name="pencil" size={10} />
-              </span>
+  <!-- Horizontal scroll stage guarantees >= 124px per cat even with 8-12 roles -->
+  <div class="stage-scroll" class:scrolls-x={scrollsX}>
+    <div class="stage" style:width="{canvasW}px">
+      <!-- Multi-session floor dividers & clickable zone tags when 2+ sessions share the room -->
+      {#if zones.length > 1}
+        <div class="zones-layer" aria-hidden="true">
+          {#each zones as z, i (z.id)}
+            {#if i > 0}
+              <span class="zone-divider" style:left="{(zones[i - 1].x2 + z.x1) / 2}%"></span>
             {/if}
-          </span>
-        </button>
-      {/each}
-    {:else if previewKinds.length > 1}
-      <!-- Preview hierarchy when no sessions are running yet -->
-      <svg class="threads" viewBox="0 0 {boxW} {boxH}" aria-hidden="true">
-        {#each previewKinds.slice(1, 4) as _, idx (idx)}
-          {@const n = Math.min(3, previewKinds.length - 1)}
-          {@const cx = n === 1 ? 50 : n === 2 ? (idx === 0 ? 34 : 66) : 26 + idx * 24}
-          {@const x1 = 0.5 * boxW}
-          {@const y1 = 0.44 * boxH + 22}
-          {@const x2 = (cx / 100) * boxW}
-          {@const y2 = 0.78 * boxH - 26}
-          {@const dy = Math.max(16, (y2 - y1) * 0.5)}
-          <path class="edge idle" d="M{x1},{y1} C{x1},{y1 + dy} {x2},{y2 - dy} {x2},{y2}" />
-        {/each}
-      </svg>
-      {#each previewKinds.slice(0, 4) as pk, i (pk.role + i)}
-        {@const n = Math.min(3, previewKinds.length - 1)}
-        {@const px = i === 0 ? 50 : n === 1 ? 50 : n === 2 ? (i === 1 ? 34 : 66) : 26 + (i - 1) * 24}
-        {@const py = i === 0 ? 44 : 78}
-        <div class="resident preview" style:left="{px}%" style:top="{py}%">
-          <span class="sprite">
-            <Cat mood={night ? 'night' : i === 0 ? 'conductor' : 'coding'} size={compact ? 50 : 58} />
-          </span>
-          <span class="tag">
-            <AgentIcon kind={pk.kind} size={13} />
-            <span class="tname">{pk.role}</span>
-          </span>
+            <button
+              type="button"
+              class="zone-pill"
+              class:urgent={z.urgent}
+              style:left="{z.cx}%"
+              title="Open {z.title}"
+              onclick={() => onselect?.(z.device, z.sessionId)}
+            >
+              {#if z.isTeam}<Icon name="network" size={10} />{/if}
+              <span>{z.title}</span>
+            </button>
+          {/each}
         </div>
-      {/each}
-    {:else}
-      <div class="resident preview solo-hero" style:left="50%" style:top="72%">
-        <span class="sprite">
-          <Cat mood={emptyMood} size={compact ? 64 : 84} />
-        </span>
+      {/if}
+
+      <!-- Hierarchical graphite lines (Hobonichi pen style) with quiet matte ink markers -->
+      {#if edges.length > 0}
+        <svg class="threads" viewBox="0 0 {canvasW} {boxH}" aria-hidden="true">
+          {#each edges as e (e.id)}
+            {@const g = edgePath(e)}
+            <path class="edge {e.state}" d={g.d}>
+              {#if e.title}<title>{e.title}</title>{/if}
+            </path>
+            {#if e.state === 'working'}
+              <circle class="packet work" r="2.8">
+                <animateMotion dur="2.1s" repeatCount="indefinite" path={g.d} />
+              </circle>
+            {:else if e.state === 'returning'}
+              <circle class="packet ret" r="2.8">
+                <animateMotion dur="1.9s" repeatCount="indefinite" keyPoints="1;0" keyTimes="0;1" calcMode="linear" path={g.d} />
+              </circle>
+            {/if}
+          {/each}
+        </svg>
+      {/if}
+
+      <!-- Resident Tofu cats -->
+      <div class="floor">
+        {#if cats.length > 0}
+          {#each cats as c (c.id)}
+            {@const p = posOf(c)}
+            {@const catSize = catSizeFor(c)}
+            {@const isSelected = Boolean(selectedAgentId && c.agentId === selectedAgentId)}
+            {@const isSplit = Boolean(splitAgentId && c.agentId === splitAgentId)}
+            {@const showBubble = Boolean(c.bubble && (c.tone !== 'rest' || c.urgent || c.remoteDevice))}
+            <button
+              type="button"
+              class="resident {c.tone}"
+              class:urgent={c.urgent}
+              class:selected={isSelected}
+              class:in-split={isSplit}
+              class:standby={c.standby && !c.urgent}
+              class:walking={p.walking}
+              style:left="{p.x}%"
+              style:top="{p.y}%"
+              style:z-index={isSelected ? Math.round(p.y) + 25 : isSplit ? Math.round(p.y) + 15 : Math.round(p.y)}
+              aria-pressed={selectedAgentId ? isSelected : undefined}
+              title="{c.label}{c.sublabel ? ` — ${c.sublabel}` : ''}{c.bubble ? `: ${c.bubble}` : c.standby ? ' (Standby — click to open role)' : ''}{oneditrole && c.role && c.agentId ? ' (Right-click or pencil to edit role)' : ''}"
+              onclick={() => clickCat(c)}
+              oncontextmenu={(e) => {
+                if (oneditrole && c.role) {
+                  e.preventDefault()
+                  oneditrole(c.role)
+                }
+              }}
+            >
+              {#if showBubble}
+                <span class="bubble {c.tone}">{c.bubble}</span>
+              {/if}
+              <span class="sprite" class:flip={p.flip}>
+                <Cat mood={p.walking ? 'walking' : c.mood} size={catSize} />
+              </span>
+              <span class="tag-wrap">
+                <span class="tag">
+                  <AgentIcon kind={c.kind} size={13} />
+                  <span class="tname">{c.label}</span>
+                </span>
+                {#if oneditrole && c.role}
+                  <span
+                    class="tag-edit"
+                    role="button"
+                    tabindex="0"
+                    title="Edit role {c.role}"
+                    aria-label="Edit role {c.role}"
+                    onclick={(e) => {
+                      e.stopPropagation()
+                      oneditrole(c.role!)
+                    }}
+                    onkeydown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        e.stopPropagation()
+                        oneditrole(c.role!)
+                      }
+                    }}
+                  >
+                    <Icon name="pencil" size={10} />
+                  </span>
+                {/if}
+              </span>
+            </button>
+          {/each}
+        {:else if previewKinds.length > 1}
+          <!-- Preview hierarchy when no sessions are running yet -->
+          <svg class="threads" viewBox="0 0 {canvasW} {boxH}" aria-hidden="true">
+            {#each previewKinds.slice(1, 4) as _, idx (idx)}
+              {@const n = Math.min(3, previewKinds.length - 1)}
+              {@const cx = n === 1 ? 50 : n === 2 ? (idx === 0 ? 34 : 66) : 26 + idx * 24}
+              {@const x1 = 0.5 * canvasW}
+              {@const y1 = 0.44 * boxH + 22}
+              {@const x2 = (cx / 100) * canvasW}
+              {@const y2 = 0.78 * boxH - 26}
+              {@const dy = Math.max(16, (y2 - y1) * 0.5)}
+              <path class="edge idle" d="M{x1},{y1} C{x1},{y1 + dy} {x2},{y2 - dy} {x2},{y2}" />
+            {/each}
+          </svg>
+          {#each previewKinds.slice(0, 4) as pk, i (pk.role + i)}
+            {@const n = Math.min(3, previewKinds.length - 1)}
+            {@const px = i === 0 ? 50 : n === 1 ? 50 : n === 2 ? (i === 1 ? 34 : 66) : 26 + (i - 1) * 24}
+            {@const py = i === 0 ? 44 : 78}
+            <div class="resident preview" style:left="{px}%" style:top="{py}%">
+              <span class="sprite">
+                <Cat mood={night ? 'night' : i === 0 ? 'conductor' : 'coding'} size={compact ? 50 : 58} />
+              </span>
+              <span class="tag">
+                <AgentIcon kind={pk.kind} size={13} />
+                <span class="tname">{pk.role}</span>
+              </span>
+            </div>
+          {/each}
+        {:else}
+          <div class="resident preview solo-hero" style:left="50%" style:top="72%">
+            <span class="sprite">
+              <Cat mood={emptyMood} size={compact ? 64 : 84} />
+            </span>
+          </div>
+        {/if}
       </div>
-    {/if}
+    </div>
   </div>
 </section>
 
@@ -496,22 +491,72 @@
     gap: 6px;
     pointer-events: auto;
   }
+  .stage-scroll {
+    position: absolute;
+    inset: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(128, 122, 114, 0.35) transparent;
+  }
+  .stage-scroll:not(.scrolls-x) {
+    overflow-x: hidden;
+  }
+  .stage-scroll::-webkit-scrollbar {
+    height: 5px;
+  }
+  .stage-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  .stage-scroll::-webkit-scrollbar-thumb {
+    background: rgba(128, 122, 114, 0.35);
+    border-radius: 3px;
+  }
+  .stage {
+    position: relative;
+    min-width: 100%;
+    height: 100%;
+  }
+  .stamp-sep {
+    opacity: 0.68;
+    font-weight: 600;
+  }
+  .tag-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    margin-top: -5px;
+  }
   .tag-edit {
+    position: absolute;
+    right: -10px;
+    top: 50%;
+    transform: translateY(-50%);
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 17px;
-    height: 17px;
-    margin-left: 2px;
-    border-radius: 3px;
-    color: var(--muted);
-    opacity: 0.65;
-    transition: opacity 0.12s, background 0.12s, color 0.12s;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    border: 1px solid rgba(38, 35, 34, 0.16);
+    background: rgba(255, 253, 250, 0.96);
+    color: #5c554d;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.12s, color 0.12s, background 0.12s;
+  }
+  .lounge.night .tag-edit {
+    background: rgba(24, 30, 44, 0.96);
+    border-color: rgba(236, 232, 224, 0.2);
+    color: #b8b5ae;
   }
   .resident:hover .tag-edit,
-  .tag-edit:hover,
+  .resident:focus-within .tag-edit,
   .tag-edit:focus-visible {
     opacity: 1;
+    pointer-events: auto;
+  }
+  .tag-edit:hover {
     color: var(--fg);
     background: var(--bg-hover);
   }
@@ -735,58 +780,6 @@
     fill: var(--green);
   }
 
-  .edge-labels {
-    position: absolute;
-    inset: 0;
-    z-index: 88;
-    pointer-events: none;
-  }
-  /* Origami folded-corner paper slips along graphite lines */
-  .elabel {
-    --fold: #8c8378;
-    position: absolute;
-    transform: translate(-50%, -50%);
-    padding: 2px 11px 2px 7px;
-    border-radius: 3px 0 3px 3px;
-    font-size: 10.5px;
-    font-weight: 750;
-    white-space: nowrap;
-    max-width: 140px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    background: rgba(255, 253, 248, 0.96);
-    border: 1px solid rgba(38, 35, 34, 0.18);
-    border-bottom: 2px solid var(--fold);
-    clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
-    color: #262322;
-  }
-  .elabel::after {
-    content: '';
-    position: absolute;
-    top: 0;
-    right: 0;
-    width: 7px;
-    height: 7px;
-    background: var(--fold);
-    clip-path: polygon(0 0, 0 100%, 100% 100%);
-    opacity: 0.85;
-  }
-  .lounge.night .elabel {
-    background: rgba(23, 24, 28, 0.94);
-    border-color: rgba(236, 234, 229, 0.18);
-    color: #eceae5;
-  }
-  .elabel.working {
-    --fold: var(--blue);
-  }
-  .elabel.returning {
-    --fold: var(--green);
-  }
-  .elabel.approval,
-  .elabel.needs_input {
-    --fold: var(--red);
-  }
-
   /* Cats */
   .floor {
     position: absolute;
@@ -895,26 +888,39 @@
     padding: 2px 7px;
     border-radius: 4px;
     font-size: 11px;
-    font-weight: 750;
+    font-weight: 700;
     background: rgba(255, 253, 250, 0.95);
     color: #262322;
     border: 1px solid rgba(38, 35, 34, 0.15);
-    margin-top: -5px;
-    max-width: 150px;
+    max-width: 108px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+  .tname {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .resident.selected .tag {
+    border-color: #262322;
+    border-bottom: 2.5px solid #262322;
+    background: #fffdfa;
+    box-shadow: 0 2px 6px rgba(38, 35, 34, 0.18);
+  }
+  .resident.in-split .tag {
+    border-bottom: 2.5px solid var(--blue);
   }
   .lounge.night .tag {
     background: rgba(24, 30, 44, 0.92);
     color: #ece8e0;
     border-color: rgba(236, 232, 224, 0.16);
   }
-  .tsub {
-    font-weight: 600;
-    opacity: 0.65;
-    overflow: hidden;
-    text-overflow: ellipsis;
+  .lounge.night .resident.selected .tag {
+    border-color: #eceae5;
+    border-bottom: 2.5px solid #eceae5;
+    background: rgba(34, 42, 60, 0.98);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
   }
 
   @keyframes flow-down {

@@ -136,7 +136,13 @@ func runDaemon(args []string) error {
 		Runtime:     func() settings.RuntimeSettings { return set.Get().Runtime },
 		Budget: func() store.Budget {
 			b := set.Get().Budget
-			return store.Budget{WarnPct: b.WarnPct, StopPct: b.StopPct, SubWarnPct: b.SubWarnPct}
+			return store.Budget{
+				WarnPct:     b.WarnPct,
+				StopPct:     b.StopPct,
+				SubWarnPct:  b.SubWarnPct,
+				WeekWarnPct: b.WeekWarnPct,
+				WeekStopPct: b.WeekStopPct,
+			}
 		},
 		TeamAutoStart:     func() bool { return set.Get().Teams.AutoStart },
 		AutoTrustProjects: func() bool { return set.Get().AutoTrustProjects },

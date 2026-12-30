@@ -8,6 +8,7 @@
   import type { Daemon } from '../api'
   import type { DeviceSettings, MCPAgentStatus, SettingsPatch } from '../types'
   import { kindLabel } from '../sessions'
+  import { parsePct } from '../usage'
   import Icon from './Icon.svelte'
   import Switch from './Switch.svelte'
   import { onPhone } from '../native'
@@ -107,6 +108,18 @@
     }
   }
   const change = (p: SettingsPatch) => act(async () => show(await api!.changeSettings(p)))
+
+  type BudgetKey = 'warn_pct' | 'stop_pct' | 'week_warn_pct' | 'week_stop_pct' | 'sub_warn_pct'
+  function budgetField(key: BudgetKey, e: Event) {
+    const el = e.currentTarget as HTMLInputElement
+    const v = parsePct(el.value)
+    const current = s?.budget?.[key] ?? 0
+    if (v === null) {
+      el.value = String(current)
+      return
+    }
+    if (v !== current) change({ budget: { [key]: v } })
+  }
 
   const test = () =>
     act(async () => {
@@ -248,6 +261,39 @@
 
   {#if s}
     <section>
+      <h3 class="label">Default agent limits</h3>
+      <p class="hint">Applies to every agent without custom caps, as a percent of your subscription window. 0 turns a limit off.</p>
+      <div class="budget-grid">
+        <div class="budget-col">
+          <div class="budget-title">5-hour window</div>
+          <label class="budget-row">
+            <span>Warn at</span>
+            <span class="pct-input"><input class="field" inputmode="decimal" disabled={busy} value={s.budget.warn_pct ?? 0} onchange={(e) => budgetField('warn_pct', e)} /> %</span>
+          </label>
+          <label class="budget-row">
+            <span>Stop at</span>
+            <span class="pct-input"><input class="field" inputmode="decimal" disabled={busy} value={s.budget.stop_pct ?? 0} onchange={(e) => budgetField('stop_pct', e)} /> %</span>
+          </label>
+        </div>
+        <div class="budget-col">
+          <div class="budget-title">Weekly window</div>
+          <label class="budget-row">
+            <span>Warn at</span>
+            <span class="pct-input"><input class="field" inputmode="decimal" disabled={busy} value={s.budget.week_warn_pct ?? 0} onchange={(e) => budgetField('week_warn_pct', e)} /> %</span>
+          </label>
+          <label class="budget-row">
+            <span>Stop at</span>
+            <span class="pct-input"><input class="field" inputmode="decimal" disabled={busy} value={s.budget.week_stop_pct ?? 0} onchange={(e) => budgetField('week_stop_pct', e)} /> %</span>
+          </label>
+        </div>
+      </div>
+      <label class="budget-row sub-budget">
+        <span>Subagent warn at</span>
+        <span class="pct-input"><input class="field" inputmode="decimal" disabled={busy} value={s.budget.sub_warn_pct ?? 0} onchange={(e) => budgetField('sub_warn_pct', e)} /> %</span>
+      </label>
+    </section>
+
+    <section>
       <h3 class="label">Power</h3>
       <Switch on={s.power.keep_awake} label="Keep {dev.name || 'this device'} awake while agents work" {busy} onchange={(keep_awake) => change({ power: { keep_awake } })}>
         {#if s.status.awake}Awake now for your agents. {/if}Closing the lid still follows the system’s own setting.
@@ -358,6 +404,53 @@
   }
   .sw-gap {
     height: 12px;
+  }
+  .budget-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    margin-top: 10px;
+  }
+  .budget-col {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .budget-title {
+    font-size: 12.5px;
+    font-weight: 650;
+    color: var(--fg);
+  }
+  .budget-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--fg-soft);
+  }
+  .sub-budget {
+    margin-top: 10px;
+    max-width: calc(50% - 8px);
+  }
+  .pct-input {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .pct-input input {
+    width: 64px;
+    height: 30px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  @media (max-width: 520px) {
+    .budget-grid {
+      grid-template-columns: 1fr;
+    }
+    .sub-budget {
+      max-width: none;
+    }
   }
   .retention-block {
     margin-top: 16px;

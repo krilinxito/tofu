@@ -25,7 +25,15 @@
     onclose: () => void
   } = $props()
 
-  const TOPICS = ['', 'design', 'arch', 'contract', 'asset', 'bug', 'general']
+  const TOPIC_OPTIONS: { value: string; label: string }[] = [
+    { value: '', label: 'All topics' },
+    { value: 'design', label: 'Design' },
+    { value: 'arch', label: 'Architecture' },
+    { value: 'contract', label: 'Contracts' },
+    { value: 'asset', label: 'Assets' },
+    { value: 'bug', label: 'Bugs' },
+    { value: 'general', label: 'General' },
+  ]
 
   function specTemplate(slug: string): string {
     const title = slug
@@ -351,16 +359,16 @@
   <div class="head">
     <div class="tabs">
       <button class:on={tab === 'memory'} onclick={() => (tab = 'memory')}>
-        <Icon name="map" size={14} />Memory
+        <Icon name="file-text" size={14} />Notes
       </button>
       <button class:on={tab === 'specs'} onclick={() => (tab = 'specs')}>
-        <Icon name="file-text" size={14} />Specs {#if specs.length}<span class="cnt">{specs.length}</span>{/if}
+        <Icon name="list-checks" size={14} />Specs {#if specs.length}<span class="cnt">{specs.length}</span>{/if}
       </button>
       <button class:on={tab === 'checks'} onclick={() => (tab = 'checks')}>
         <Icon name="check" size={14} />Checks {#if checks.length}<span class="cnt">{checks.length}</span>{/if}
       </button>
       <button class:on={tab === 'mailbox'} onclick={() => (tab = 'mailbox')}>
-        <Icon name="inbox" size={14} />Mailbox {#if messages.length}<span class="cnt">{messages.length}</span>{/if}
+        <Icon name="inbox" size={14} />Messages {#if messages.length}<span class="cnt">{messages.length}</span>{/if}
       </button>
     </div>
     <button class="btn icon" title="Close" onclick={onclose}><Icon name="x" size={15} /></button>
@@ -370,20 +378,22 @@
 
   {#if tab === 'memory'}
     <div class="controls">
-      <input class="field search" placeholder="Search project memory (FTS5)…" bind:value={q} />
-      <div class="topics">
-        {#each TOPICS as t (t)}
-          <button class="tchip" class:on={topic === t} onclick={() => (topic = t)}>{t || 'all'}</button>
-        {/each}
+      <div class="search-row">
+        <input class="field search" placeholder="Search notes…" bind:value={q} />
+        <select class="field topic-select" aria-label="Filter by topic" bind:value={topic}>
+          {#each TOPIC_OPTIONS as t (t.value)}
+            <option value={t.value}>{t.label}</option>
+          {/each}
+        </select>
       </div>
       <div class="actions">
         <button class="btn small-btn" onclick={() => (adding = !adding)}>
-          <Icon name={adding ? 'minus' : 'plus'} size={13} />{adding ? 'Cancel' : 'Add / upsert'}
+          <Icon name={adding ? 'minus' : 'plus'} size={13} />{adding ? 'Cancel' : 'New note'}
         </button>
         {#if onSaveAndClear}
           <button
             class="btn small-btn outline"
-            title="Ask the active agent to upsert key decisions to tofu mem so you can safely /clear context"
+            title="Ask the active agent to save key decisions as notes before clearing context"
             onclick={onSaveAndClear}
           >
             <Icon name="eraser" size={13} />Save &amp; /clear
@@ -396,14 +406,14 @@
       <form class="add-form" onsubmit={(e) => (e.preventDefault(), saveMemory())}>
         <div class="row">
           <select class="field" bind:value={newTopic}>
-            {#each TOPICS.filter(Boolean) as t (t)}<option value={t}>{t}</option>{/each}
+            {#each TOPIC_OPTIONS.filter((t) => t.value) as t (t.value)}<option value={t.value}>{t.label}</option>{/each}
           </select>
           <input class="field grow mono" placeholder="Key (optional, e.g. auth/jwt)" bind:value={newKey} />
         </div>
         <input class="field" placeholder="Title (e.g. Jump physics)" bind:value={newTitle} />
-        <textarea class="field" rows="3" placeholder="Concise decision, contract, or asset path (~100 tokens)…" bind:value={newBody}></textarea>
+        <textarea class="field" rows="3" placeholder="Concise decision, contract, or asset path…" bind:value={newBody}></textarea>
         <button class="btn primary small-btn" type="submit" disabled={!newTitle.trim() || !newBody.trim()}>
-          {newKey.trim() ? 'Upsert memory' : 'Save memory'}
+          Save note
         </button>
       </form>
     {/if}
@@ -415,7 +425,7 @@
         <div class="empty-cat">
           <Cat mood="reading" size={64} />
           <p class="muted empty">
-            No memories saved yet. Agents can upsert with <code>tofu mem add --key &lt;slug&gt;</code> or use <code>tofu mcp</code>.
+            No saved notes yet. Key decisions from you and your agents appear here.
           </p>
         </div>
       {:else}
@@ -425,13 +435,13 @@
               <span class="tag">{m.topic}</span>
               <strong class="ctitle">{m.title}</strong>
               {#if (m.revisions ?? 1) > 1}<span class="rev mono" title="{m.revisions} revisions">r{m.revisions}</span>{/if}
-              <button class="del" title="Delete memory" onclick={() => removeMemory(m.id)}><Icon name="trash-2" size={12} /></button>
+              <button class="del" title="Delete note" onclick={() => removeMemory(m.id)}><Icon name="trash-2" size={12} /></button>
             </div>
             {#if m.key}
               <span class="mkey mono">{m.key}</span>
             {/if}
             <p class="cbody">{m.body}</p>
-            <span class="muted meta mono">{m.id} · by {m.author}</span>
+            <div class="muted meta-row mono"><span>{m.id}</span><span>by {m.author}</span></div>
           </article>
         {/each}
       {/if}
@@ -526,7 +536,7 @@
         <div class="empty-cat">
           <Cat mood="coding" size={64} />
           <p class="muted empty">
-            No scripts in <code>.tofu/checks/</code> yet. Scripts here run at 0 tokens automatically on <code>task_done</code>, <code>team merge</code>, and wake-gate crons.
+            No check scripts yet. Scripts in <code>.tofu/checks/</code> run automatically to verify work before finishing tasks.
           </p>
         </div>
       {:else}
@@ -577,7 +587,7 @@
       {#if !messages.length}
         <div class="empty-cat">
           <Cat mood="conductor" size={64} />
-          <p class="muted empty">No async mailbox messages in this session yet. Roles can run <code>tofu team msg &lt;role&gt; "…"</code> without blocking.</p>
+          <p class="muted empty">No messages in this session yet. Send a note below to share updates across your team.</p>
         </div>
       {:else}
         {#each messages as msg (msg.id)}
@@ -597,7 +607,7 @@
         {#each roles as r (r)}<option value={r}>To: {r}</option>{/each}
       </select>
       <div class="row">
-        <input class="field grow" placeholder="Drop an async note in the mailbox…" bind:value={msgBody} />
+        <input class="field grow" placeholder="Write a message for your team…" bind:value={msgBody} />
         <button class="btn primary small-btn" type="submit" disabled={!msgBody.trim()}><Icon name="send" size={13} /></button>
       </div>
     </form>
@@ -673,29 +683,29 @@
     border-bottom: 1px solid var(--line);
     flex: none;
   }
+  .search-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
   .search {
+    flex: 1;
+    min-width: 0;
     height: 32px;
     font-size: 13px;
   }
-  .topics {
+  .topic-select {
+    width: auto;
+    max-width: 126px;
+    height: 32px;
+    font-size: 12px;
+    flex: none;
+  }
+  .meta-row {
     display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .tchip {
-    height: 22px;
-    padding: 0 7px;
-    border-radius: 4px;
-    border: 1px solid var(--line);
-    background: var(--bg-raise);
-    color: var(--fg-soft);
+    align-items: center;
+    gap: 10px;
     font-size: 11px;
-    font-weight: 700;
-  }
-  .tchip.on {
-    border-color: var(--ink);
-    background: var(--ink);
-    color: var(--bg);
   }
   .actions {
     display: flex;

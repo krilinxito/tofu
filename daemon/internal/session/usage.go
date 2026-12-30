@@ -171,8 +171,9 @@ func (r *Registry) agentMatchesPool(a store.Agent, pool string) bool {
 	return model == "" || agent.AgyPool(model) == pool
 }
 
-// resetWindow clears the window share (and 5h budget stop/warn state) of live
-// agents in pool when a new subscription window begins.
+// resetWindow clears the window share (and budget stop/warn state when no other
+// window cap is still exceeded) of live agents in pool when a new subscription
+// window begins.
 func (r *Registry) resetWindow(ctx context.Context, l *ledger, pool, window string) error {
 	live, err := r.d.Store.ListLiveAgents(ctx)
 	if err != nil {
@@ -186,6 +187,7 @@ func (r *Registry) resetWindow(ctx context.Context, l *ledger, pool, window stri
 		if err != nil {
 			return err
 		}
+		var rem5h, remWeek float64
 		for i := range rows {
 			k := usage.Key{Agent: rows[i].AgentID, Owner: rows[i].Owner}
 			u, err := r.row(ctx, l, k)
@@ -197,12 +199,16 @@ func (r *Registry) resetWindow(ctx context.Context, l *ledger, pool, window stri
 					u.Share5h, u.Warned = 0, false
 					l.dirty[k] = true
 				}
-			} else if u.ShareWeek != 0 {
-				u.ShareWeek = 0
+			} else if u.ShareWeek != 0 || u.Warned {
+				u.ShareWeek, u.Warned = 0, false
 				l.dirty[k] = true
 			}
+			rem5h += u.Share5h
+			remWeek += u.ShareWeek
 		}
-		if window == agent.Window5h && (a.Stopped || a.Alert != "") {
+		b := r.budgetOf(a)
+		stillOverStop := (b.StopPct > 0 && rem5h >= b.StopPct) || (b.WeekStopPct > 0 && remWeek >= b.WeekStopPct)
+		if !stillOverStop && (a.Stopped || a.Alert != "") {
 			wasStopped := a.Stopped
 			old := a
 			a.Stopped, a.Alert = false, ""
@@ -318,7 +324,13 @@ func (r *Registry) budgetOf(a store.Agent) store.Budget {
 	for _, f := range []struct {
 		dst *float64
 		v   *float64
-	}{{&b.WarnPct, a.WarnPct}, {&b.StopPct, a.StopPct}, {&b.SubWarnPct, a.SubWarnPct}} {
+	}{
+		{&b.WarnPct, a.WarnPct},
+		{&b.StopPct, a.StopPct},
+		{&b.SubWarnPct, a.SubWarnPct},
+		{&b.WeekWarnPct, a.WeekWarnPct},
+		{&b.WeekStopPct, a.WeekStopPct},
+	} {
 		if f.v != nil {
 			*f.dst, b.Custom = *f.v, true
 		}
@@ -327,8 +339,8 @@ func (r *Registry) budgetOf(a store.Agent) store.Budget {
 }
 
 // checkBudget warns about an agent, or one of its subagents, past its
-// warning, and stops an agent past its budget: Esc once, then Tofu sends it
-// nothing until the budget is raised. The terminal still works.
+// warning, and stops an agent past its 5h or weekly budget: Esc once (or ACP
+// cancel), then Tofu sends it nothing until the budget is raised. The terminal still works.
 func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 	a, err := r.d.Store.GetAgent(ctx, agentID)
 	if err != nil || a.EndedAt != 0 {
@@ -339,10 +351,11 @@ func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 		return err
 	}
 	b := r.budgetOf(a)
-	var total float64
+	var total5h, totalWeek float64
 	var lead *store.Usage
 	for i := range rows {
-		total += rows[i].Share5h
+		total5h += rows[i].Share5h
+		totalWeek += rows[i].ShareWeek
 		if rows[i].Owner == "" {
 			lead = &rows[i]
 		}
@@ -352,9 +365,17 @@ func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 	}
 	old := a
 	justStopped := false
-	if b.StopPct > 0 && total >= b.StopPct && !a.Stopped {
+	stopReason := ""
+	over5hStop := b.StopPct > 0 && total5h >= b.StopPct
+	overWeekStop := b.WeekStopPct > 0 && totalWeek >= b.WeekStopPct
+	if (over5hStop || overWeekStop) && !a.Stopped {
 		a.Stopped = true
 		justStopped = true
+		if over5hStop {
+			stopReason = fmt.Sprintf("5h budget %.0f%% reached", b.StopPct)
+		} else {
+			stopReason = fmt.Sprintf("weekly budget %.0f%% reached", b.WeekStopPct)
+		}
 		if a.State == StateWorking || a.State == StateNeedsInput {
 			if a.Runtime == settings.RuntimeACP {
 				if err := r.cancelACP(ctx, a); err != nil {
@@ -365,7 +386,9 @@ func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 			}
 		}
 	}
-	if b.WarnPct > 0 && total >= b.WarnPct && !lead.Warned && !a.Stopped {
+	over5hWarn := b.WarnPct > 0 && total5h >= b.WarnPct
+	overWeekWarn := b.WeekWarnPct > 0 && totalWeek >= b.WeekWarnPct
+	if (over5hWarn || overWeekWarn) && !lead.Warned && !a.Stopped {
 		lead.Warned, a.Alert = true, "warn"
 		if err := r.d.Store.PutUsage(ctx, *lead); err != nil {
 			return err
@@ -391,9 +414,8 @@ func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 		return err
 	}
 	if justStopped {
-		reason := fmt.Sprintf("5h budget %.0f%% reached", b.StopPct)
-		if !r.maybeAutoRelayLocked(ctx, a, "quota", reason) {
-			r.onProviderPausedLocked(ctx, a, reason)
+		if !r.maybeAutoRelayLocked(ctx, a, "quota", stopReason) {
+			r.onProviderPausedLocked(ctx, a, stopReason)
 		}
 	}
 	return nil
@@ -401,20 +423,22 @@ func (r *Registry) checkBudget(ctx context.Context, agentID string) error {
 
 // BudgetPatch changes an agent's task, budget, or live ACP config; nil fields stay.
 type BudgetPatch struct {
-	Task       *string  `json:"task"`
-	WarnPct    *float64 `json:"warn_pct"`
-	StopPct    *float64 `json:"stop_pct"`
-	SubWarnPct *float64 `json:"sub_warn_pct"`
-	Default    bool     `json:"default"` // go back to the default budget first
-	Model      *string  `json:"model,omitempty"`
-	Effort     *string  `json:"effort,omitempty"`
-	Mode       *string  `json:"mode,omitempty"`
+	Task        *string  `json:"task"`
+	WarnPct     *float64 `json:"warn_pct"`
+	StopPct     *float64 `json:"stop_pct"`
+	SubWarnPct  *float64 `json:"sub_warn_pct"`
+	WeekWarnPct *float64 `json:"week_warn_pct"`
+	WeekStopPct *float64 `json:"week_stop_pct"`
+	Default     bool     `json:"default"` // go back to the default budget first
+	Model       *string  `json:"model,omitempty"`
+	Effort      *string  `json:"effort,omitempty"`
+	Mode        *string  `json:"mode,omitempty"`
 }
 
 // SetBudget changes an agent's budget while it runs. Raising it past what
 // the agent used lets Tofu send it messages again.
 func (r *Registry) SetBudget(ctx context.Context, sessionRef, agentRef string, p BudgetPatch) (store.Agent, error) {
-	for _, v := range []*float64{p.WarnPct, p.StopPct, p.SubWarnPct} {
+	for _, v := range []*float64{p.WarnPct, p.StopPct, p.SubWarnPct, p.WeekWarnPct, p.WeekStopPct} {
 		if v != nil && (*v < 0 || *v > 1000 || *v != *v) {
 			return store.Agent{}, fmt.Errorf("%w: a budget is a percentage from 0 to 1000", errs.BadRequest)
 		}
@@ -430,7 +454,7 @@ func (r *Registry) SetBudget(ctx context.Context, sessionRef, agentRef string, p
 	}
 	old := a
 	if p.Default {
-		a.WarnPct, a.StopPct, a.SubWarnPct = nil, nil, nil
+		a.WarnPct, a.StopPct, a.SubWarnPct, a.WeekWarnPct, a.WeekStopPct = nil, nil, nil, nil, nil
 	}
 	if p.Task != nil {
 		a.Task = *p.Task
@@ -446,7 +470,13 @@ func (r *Registry) SetBudget(ctx context.Context, sessionRef, agentRef string, p
 			return a, err
 		}
 	}
-	for _, f := range []struct{ dst, v **float64 }{{&a.WarnPct, &p.WarnPct}, {&a.StopPct, &p.StopPct}, {&a.SubWarnPct, &p.SubWarnPct}} {
+	for _, f := range []struct{ dst, v **float64 }{
+		{&a.WarnPct, &p.WarnPct},
+		{&a.StopPct, &p.StopPct},
+		{&a.SubWarnPct, &p.SubWarnPct},
+		{&a.WeekWarnPct, &p.WeekWarnPct},
+		{&a.WeekStopPct, &p.WeekStopPct},
+	} {
 		if *f.v != nil {
 			*f.dst = *f.v
 		}
@@ -456,16 +486,17 @@ func (r *Registry) SetBudget(ctx context.Context, sessionRef, agentRef string, p
 		return a, err
 	}
 	b := r.budgetOf(a)
-	var total float64
+	var total5h, totalWeek float64
 	for _, u := range rows {
-		total += u.Share5h
+		total5h += u.Share5h
+		totalWeek += u.ShareWeek
 	}
-	if a.Stopped && (b.StopPct == 0 || total < b.StopPct) {
+	if a.Stopped && (b.StopPct == 0 || total5h < b.StopPct) && (b.WeekStopPct == 0 || totalWeek < b.WeekStopPct) {
 		a.Stopped = false
 	}
 	for _, u := range rows {
 		// Raised past what was used: it may warn again later.
-		over := b.WarnPct > 0 && total >= b.WarnPct
+		over := (b.WarnPct > 0 && total5h >= b.WarnPct) || (b.WeekWarnPct > 0 && totalWeek >= b.WeekWarnPct)
 		if u.Owner != "" {
 			over = b.SubWarnPct > 0 && u.Share5h >= b.SubWarnPct
 		}

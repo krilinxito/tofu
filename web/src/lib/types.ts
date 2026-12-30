@@ -76,11 +76,13 @@ export interface Use {
   share_week: number
 }
 
-/** In percent of the 5-hour window; 0 = none. */
+/** In percent of the 5-hour and weekly windows; 0 = none. */
 export interface Budget {
   warn_pct: number
   stop_pct: number
   sub_warn_pct: number
+  week_warn_pct?: number
+  week_stop_pct?: number
   custom?: boolean // the agent's own, not the defaults
 }
 
@@ -89,6 +91,8 @@ export interface BudgetPatch {
   warn_pct?: number
   stop_pct?: number
   sub_warn_pct?: number
+  week_warn_pct?: number
+  week_stop_pct?: number
   default?: boolean
   model?: string
   effort?: string
@@ -105,6 +109,8 @@ export interface AddAgentOpts {
   warn_pct?: number
   stop_pct?: number
   sub_warn_pct?: number
+  week_warn_pct?: number
+  week_stop_pct?: number
 }
 
 export interface Worktree {
@@ -237,6 +243,8 @@ export interface Member {
   native_agent?: boolean // sync project-local native agent file & pass --agent
   warn_pct?: number // optional 5h-window warning budget % for agents of this role
   stop_pct?: number // optional 5h-window stop cap % for agents of this role
+  week_warn_pct?: number // optional weekly warning budget % for agents of this role
+  week_stop_pct?: number // optional weekly stop cap % for agents of this role
   brief?: string // what a new agent of the role is told before its first task
   device?: string // target device name or tag (ADR 0027); '' = local
   fallback?: FallbackTarget[] // per-role fallback chain override (ADR 0035)

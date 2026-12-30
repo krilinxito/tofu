@@ -1260,6 +1260,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
   sessions and a + to start one there (§13.1). Sessions in which nothing happened are not kept when they end (§10.0, ADR 0021); `POST /sessions` whose first agent fails
   to start now answers with the error and keeps nothing, instead of `201` with a `warning`.
 
+- **v0.33.0:** UX Clarity, Cat-First Navigation, Overlap-Free Cat Lounge, Seamless ACP Queue & 5h/Weekly Limits (ADR 0041): server-side per-`acpSession` follow-up queue eliminating `409 still working` errors; Cat-First navigation dropping redundant `.tabs` when Cat Lounge is open; dynamic `124px`-per-column horizontal-scroll Cat Lounge without resting/mid-edge clutter; SQLite + daemon + UI support for weekly warn/stop limits alongside 5-hour limits (`agents.week_warn_pct`, `agents.week_stop_pct`); unslopped labeled header, `MemoryPanel` (`Notes`/`Specs`/`Checks`/`Messages`), and labeled `Sidebar` footer.
 - **v0.17.1:** The Android app tells of new versions and downloads them from the GitHub releases, which now carry the APK (§13.5, ADR 0020).
 - **v0.17:** One token per paired device (S2, S4, ADR 0019): pairing links carry a one-time code instead of the token, `POST /pair/codes`,
   `POST /pair/redeem`, `GET/PATCH/DELETE /devices`, `tofu devices`; this computer's own token works only here; revoking a device ends its

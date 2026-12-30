@@ -34,6 +34,8 @@ type AddOpts struct {
 	WarnPct          *float64 `json:"warn_pct,omitempty"`
 	StopPct          *float64 `json:"stop_pct,omitempty"`
 	SubWarnPct       *float64 `json:"sub_warn_pct,omitempty"`
+	WeekWarnPct      *float64 `json:"week_warn_pct,omitempty"`
+	WeekStopPct      *float64 `json:"week_stop_pct,omitempty"`
 }
 
 func (o *AddOpts) check() error {
@@ -48,7 +50,7 @@ func (o *AddOpts) check() error {
 		return err
 	}
 	o.Effort = specEffort(o.Kind, o.Model, o.Effort)
-	for _, v := range []*float64{o.WarnPct, o.StopPct, o.SubWarnPct} {
+	for _, v := range []*float64{o.WarnPct, o.StopPct, o.SubWarnPct, o.WeekWarnPct, o.WeekStopPct} {
 		if v != nil && !(*v >= 0 && *v <= 1000) {
 			return fmt.Errorf("%w: a budget is a percentage from 0 to 1000", errs.BadRequest)
 		}
@@ -102,6 +104,7 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 		ID: id, SessionID: x.ID, Kind: o.Kind, State: StateStarting,
 		MuxSession: MuxName(proj.ID, id), MuxWindow: WindowName(o.Kind, id), Cwd: proj.Root,
 		Task: o.Task, WarnPct: o.WarnPct, StopPct: stopPct, SubWarnPct: o.SubWarnPct,
+		WeekWarnPct: o.WeekWarnPct, WeekStopPct: o.WeekStopPct,
 		Model: o.Model, Effort: o.Effort, Mode: o.Mode, Role: o.Role,
 		CreatedAt: now.Unix(), UpdatedAt: now.Unix(),
 	}

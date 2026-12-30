@@ -67,12 +67,13 @@ export const poolName: Record<string, string> = {
 
 export type Level = 'ok' | 'warn' | 'over'
 
-/** Where an agent stands against its budget. */
+/** Where an agent stands against its 5-hour and weekly budgets. */
 export function level(a: Pick<Agent, 'usage' | 'budget' | 'stopped'>): Level {
-  const used = a.usage?.share_5h ?? 0
+  const used5h = a.usage?.share_5h ?? 0
+  const usedWk = a.usage?.share_week ?? 0
   const b = a.budget
-  if (a.stopped || (b?.stop_pct && used >= b.stop_pct)) return 'over'
-  if (b?.warn_pct && used >= b.warn_pct) return 'warn'
+  if (a.stopped || (b?.stop_pct && used5h >= b.stop_pct) || (b?.week_stop_pct && usedWk >= b.week_stop_pct)) return 'over'
+  if ((b?.warn_pct && used5h >= b.warn_pct) || (b?.week_warn_pct && usedWk >= b.week_warn_pct)) return 'warn'
   return 'ok'
 }
 
@@ -86,6 +87,48 @@ export function fill(used: number, b?: Budget): number {
   const top = b?.stop_pct || b?.warn_pct || 0
   if (!top) return 0
   return Math.min(1, Math.max(0, used / top))
+}
+
+/** Highest cap fill ratio across 5-hour and weekly windows (0..1). */
+export function budgetFill(a: Pick<Agent, 'usage' | 'budget'>): number {
+  const b = a.budget
+  const f5h = fill(a.usage?.share_5h ?? 0, b)
+  const wTop = b?.week_stop_pct || b?.week_warn_pct || 0
+  const fWk = wTop ? Math.min(1, Math.max(0, (a.usage?.share_week ?? 0) / wTop)) : 0
+  return Math.max(f5h, fWk)
+}
+
+/** Compact percentage without spaces: "0%", "<0.1%", "7.6%", "25%". */
+export function compactPct(v: number): string {
+  if (!v) return '0%'
+  if (v < 0.1) return '<0.1%'
+  if (v < 10) return `${Number(v.toFixed(1))}%`
+  return `${Math.round(v)}%`
+}
+
+/** Plain literal trigger label for the limits chip in the agent toolbar. */
+export function budgetChipLabel(a: Pick<Agent, 'usage' | 'budget' | 'stopped'>): string {
+  const used5h = a.usage?.share_5h ?? 0
+  const usedWk = a.usage?.share_week ?? 0
+  const b = a.budget
+  const stop5h = b?.stop_pct ?? 0
+  const stopWk = b?.week_stop_pct ?? 0
+  const ratio5h = stop5h > 0 ? used5h / stop5h : 0
+  const ratioWk = stopWk > 0 ? usedWk / stopWk : 0
+
+  if (stopWk > 0 && (ratioWk > ratio5h || (stop5h === 0 && (usedWk > 0 || used5h === 0)))) {
+    return `Wk ${compactPct(usedWk)} / ${compactPct(stopWk)}`
+  }
+  if (stop5h > 0) {
+    return `5h ${compactPct(used5h)} / ${compactPct(stop5h)}`
+  }
+  if (used5h > 0) {
+    return `5h ${compactPct(used5h)}`
+  }
+  if (usedWk > 0) {
+    return `Wk ${compactPct(usedWk)}`
+  }
+  return 'Limits'
 }
 
 /** A worktree name from a task: short, lowercase, letters, digits and -. */

@@ -120,10 +120,12 @@ type Member struct {
 	// .agents/agents/tofu-<role>.md, or .opencode/agents/tofu-<role>.md) and starts
 	// claude/agy with `--agent tofu-<role>` so role instructions survive /clear (ADR 0036).
 	NativeAgent bool `json:"native_agent,omitempty"`
-	// WarnPct and StopPct set per-agent 5h-window budgets for agents of this
+	// WarnPct, StopPct, WeekWarnPct and WeekStopPct set per-agent budgets for agents of this
 	// role (0 or nil = inherit device default).
-	WarnPct *float64 `json:"warn_pct,omitempty"`
-	StopPct *float64 `json:"stop_pct,omitempty"`
+	WarnPct     *float64 `json:"warn_pct,omitempty"`
+	StopPct     *float64 `json:"stop_pct,omitempty"`
+	WeekWarnPct *float64 `json:"week_warn_pct,omitempty"`
+	WeekStopPct *float64 `json:"week_stop_pct,omitempty"`
 	// Fallback optionally overrides global fallback chains for this role (ADR 0035).
 	Fallback []RoleFallback `json:"fallback,omitempty"`
 	// Brief is what a new agent of this role is told before its first

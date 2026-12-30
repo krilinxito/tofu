@@ -1,8 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { contextFill, contextLevel, fill, level, modelText, parsePct, pct, resetsIn, saveBudget, short, subOver, tokenCount, turnTokensText, validWorktree, worktreeSlug } from './usage'
+import {
+  budgetChipLabel,
+  budgetFill,
+  compactPct,
+  contextFill,
+  contextLevel,
+  fill,
+  level,
+  modelText,
+  parsePct,
+  pct,
+  resetsIn,
+  saveBudget,
+  short,
+  subOver,
+  tokenCount,
+  turnTokensText,
+  validWorktree,
+  worktreeSlug,
+} from './usage'
 
-const use = (share_5h: number) => ({ tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 }, share_5h, share_week: 0 })
-const budget = { warn_pct: 15, stop_pct: 30, sub_warn_pct: 5 }
+const use = (share_5h: number, share_week = 0) => ({
+  tokens: { input: 0, output: 0, cache_read: 0, cache_write: 0 },
+  share_5h,
+  share_week,
+})
+const budget = { warn_pct: 15, stop_pct: 30, sub_warn_pct: 5, week_warn_pct: 10, week_stop_pct: 20 }
 
 describe('usage', () => {
   it('formats', () => {
@@ -21,6 +44,17 @@ describe('usage', () => {
     expect(fill(15, budget)).toBe(0.5)
     expect(fill(60, budget)).toBe(1)
     expect(fill(5, { warn_pct: 10, stop_pct: 0, sub_warn_pct: 0 })).toBe(0.5)
+    // Weekly limits also trigger warn/over and budgetFill picks the tighter window.
+    expect(level({ usage: use(2, 10), budget })).toBe('warn')
+    expect(level({ usage: use(2, 20), budget })).toBe('over')
+    expect(budgetFill({ usage: use(3, 10), budget })).toBe(0.5)
+    // Plain chip labels for 5h, weekly, capped, and uncapped states.
+    expect(compactPct(7.64)).toBe('7.6%')
+    expect(compactPct(25)).toBe('25%')
+    expect(budgetChipLabel({ usage: use(0, 0), budget: { warn_pct: 0, stop_pct: 0, sub_warn_pct: 0 } })).toBe('Limits')
+    expect(budgetChipLabel({ usage: use(7.6, 0), budget: { warn_pct: 0, stop_pct: 0, sub_warn_pct: 0 } })).toBe('5h 7.6%')
+    expect(budgetChipLabel({ usage: use(7.6, 1), budget: { warn_pct: 15, stop_pct: 25, sub_warn_pct: 5 } })).toBe('5h 7.6% / 25%')
+    expect(budgetChipLabel({ usage: use(2, 12), budget })).toBe('Wk 12% / 20%')
   })
   it('names worktrees after tasks', () => {
     expect(worktreeSlug('Arregla el login de Google, ¡ya!')).toBe('arregla-el-login-de-google-ya')

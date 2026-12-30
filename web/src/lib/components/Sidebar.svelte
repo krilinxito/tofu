@@ -240,64 +240,56 @@
   </div>
 
   <footer>
-    <button
-      class="btn"
-      class:on={app.route.name === 'projects'}
-      onclick={() => (app.route = { name: 'projects' })}
-    >
-      <Icon name="folder" /> Projects
-    </button>
-    <span class="grow"></span>
-    <button
-      class="btn icon inbox-btn"
-      title={inboxCount ? `Inbox (${inboxCount} waiting)` : 'Inbox'}
-      class:on={app.route.name === 'inbox'}
-      onclick={() => (app.route = { name: 'inbox' })}
-    >
-      <Icon name="inbox" />
-      {#if inboxCount > 0}<span class="inbox-badge">{inboxCount > 9 ? '9+' : inboxCount}</span>{/if}
-    </button>
-    <button
-      class="btn icon"
-      title="Crons"
-      class:on={app.route.name === 'automation'}
-      onclick={() => (app.route = { name: 'automation' })}
-    >
-      <Icon name="clock" />
-    </button>
-    <button
-      class="btn icon"
-      title="Usage & Audit"
-      class:on={app.route.name === 'usage'}
-      onclick={() => (app.route = { name: 'usage' })}
-    >
-      <Icon name="gauge" />
-    </button>
-    <button
-      class="btn icon"
-      title="Extensions"
-      class:on={app.route.name === 'extensions'}
-      onclick={() => (app.route = { name: 'extensions' })}
-    >
-      <Icon name="puzzle" />
-    </button>
-    {#if app.pinEnabled}
+    <div class="foot-nav">
       <button
-        class="btn icon"
-        title="Lock Tofu"
-        onclick={() => app.lock()}
+        class="foot-item"
+        class:on={app.route.name === 'projects'}
+        onclick={() => (app.route = { name: 'projects' })}
       >
-        <Icon name="lock" />
+        <Icon name="folder" size={14} /><span>Projects</span>
       </button>
-    {/if}
-    <button
-      class="btn icon"
-      title="Settings"
-      class:on={app.route.name === 'settings'}
-      onclick={() => (app.route = { name: 'settings' })}
-    >
-      <Icon name="settings" />
-    </button>
+      <button
+        class="foot-item"
+        class:on={app.route.name === 'inbox'}
+        onclick={() => (app.route = { name: 'inbox' })}
+      >
+        <Icon name="inbox" size={14} /><span>Inbox</span>
+        {#if inboxCount > 0}<span class="foot-count">{inboxCount > 9 ? '9+' : inboxCount}</span>{/if}
+      </button>
+      <button
+        class="foot-item"
+        class:on={app.route.name === 'automation'}
+        onclick={() => (app.route = { name: 'automation' })}
+      >
+        <Icon name="clock" size={14} /><span>Crons</span>
+      </button>
+      <button
+        class="foot-item"
+        class:on={app.route.name === 'usage'}
+        onclick={() => (app.route = { name: 'usage' })}
+      >
+        <Icon name="gauge" size={14} /><span>Usage</span>
+      </button>
+      <button
+        class="foot-item"
+        class:on={app.route.name === 'extensions'}
+        onclick={() => (app.route = { name: 'extensions' })}
+      >
+        <Icon name="puzzle" size={14} /><span>Extensions</span>
+      </button>
+      <button
+        class="foot-item"
+        class:on={app.route.name === 'settings'}
+        onclick={() => (app.route = { name: 'settings' })}
+      >
+        <Icon name="settings" size={14} /><span>Settings</span>
+      </button>
+      {#if app.pinEnabled}
+        <button class="foot-item" onclick={() => app.lock()}>
+          <Icon name="lock" size={14} /><span>Lock</span>
+        </button>
+      {/if}
+    </div>
   </footer>
 </nav>
 
@@ -560,34 +552,50 @@
     color: var(--fg);
   }
   footer {
-    display: flex;
-    align-items: center;
-    gap: 2px;
     padding: 8px;
     padding-bottom: max(8px, env(safe-area-inset-bottom));
     border-top: 1px solid var(--line);
     min-width: 0;
   }
-  @media (max-width: 420px) {
-    footer {
-      padding: 6px;
-      padding-bottom: max(6px, env(safe-area-inset-bottom));
-    }
-    footer > .btn:not(.icon) {
-      padding: 0 10px;
-      font-size: 13px;
-    }
-    footer > .btn.icon {
-      width: 32px;
-      height: 32px;
-    }
+  .foot-nav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 2px 4px;
   }
-  .grow {
-    flex: 1;
+  .foot-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 30px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    color: var(--fg-soft);
+    font-size: 12.5px;
+    font-weight: 600;
+    text-align: left;
+    min-width: 0;
   }
-  .on {
+  .foot-item:hover {
+    background: var(--bg-hover);
+    color: var(--fg);
+  }
+  .foot-item.on {
     color: var(--fg);
     background: var(--bg-hover);
+  }
+  .foot-item span:not(.foot-count) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .foot-count {
+    margin-left: auto;
+    font-size: 11px;
+    font-weight: 750;
+    font-variant-numeric: tabular-nums;
+    color: var(--amber);
   }
   .dev-item {
     display: flex;
@@ -598,23 +606,5 @@
     display: flex;
     justify-content: center;
     padding: 0 10px 6px;
-  }
-  .inbox-btn {
-    position: relative;
-  }
-  .inbox-badge {
-    position: absolute;
-    top: 2px;
-    right: 2px;
-    min-width: 15px;
-    height: 15px;
-    padding: 0 4px;
-    border-radius: 3px;
-    background: var(--ink);
-    color: var(--bg);
-    font-size: 9.5px;
-    font-weight: 800;
-    line-height: 15px;
-    text-align: center;
   }
 </style>

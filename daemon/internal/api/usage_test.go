@@ -18,20 +18,24 @@ func TestUsageAndBudgetEndpoints(t *testing.T) {
 		t.Fatalf("default budget: %+v", a.Budget)
 	}
 
-	// The budget changes while the agent runs.
+	// The budget changes while the agent runs (both 5h and weekly).
 	path := "/sessions/" + c.Session.ID + "/agents/" + a.ID
 	var got store.Agent
-	if code := e.do(t, "PATCH", path, map[string]any{"stop_pct": 50, "task": "sign in"}, &got); code != 200 ||
-		got.Budget.StopPct != 50 || !got.Budget.Custom || got.Task != "sign in" {
+	if code := e.do(t, "PATCH", path, map[string]any{"stop_pct": 50, "week_warn_pct": 12, "week_stop_pct": 25, "task": "sign in"}, &got); code != 200 ||
+		got.Budget.StopPct != 50 || got.Budget.WeekWarnPct != 12 || got.Budget.WeekStopPct != 25 || !got.Budget.Custom || got.Task != "sign in" {
 		t.Fatalf("patch: %d %+v", code, got)
 	}
 	if code := e.do(t, "PATCH", path, map[string]any{"warn_pct": -1}, nil); code != 400 {
 		t.Fatalf("negative: %d", code)
 	}
-	// The defaults change in Settings.
-	e.do(t, "PATCH", "/settings", map[string]any{"budget": map[string]any{"warn_pct": 20}}, nil)
+	if code := e.do(t, "PATCH", path, map[string]any{"week_stop_pct": -1}, nil); code != 400 {
+		t.Fatalf("negative week: %d", code)
+	}
+	// The defaults change in Settings (both 5h and weekly).
+	e.do(t, "PATCH", "/settings", map[string]any{"budget": map[string]any{"warn_pct": 20, "week_warn_pct": 8, "week_stop_pct": 18}}, nil)
 	var rep session.Report
 	if code := e.do(t, "GET", "/usage", nil, &rep); code != 200 || len(rep.Running) != 1 || rep.Budget.WarnPct != 20 ||
+		rep.Budget.WeekWarnPct != 8 || rep.Budget.WeekStopPct != 18 ||
 		rep.Running[0].Title != "sign in" || rep.Running[0].Agent.Budget.WarnPct != 20 {
 		t.Fatalf("usage: %d %+v", code, rep)
 	}

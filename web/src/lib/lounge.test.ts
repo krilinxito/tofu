@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildLoungeScene, catStateForAgent, nextRoamSpot } from './lounge'
+import { buildLoungeScene, catStateForAgent, loungeCanvasWidth, nextRoamSpot } from './lounge'
 import type { Agent, Session } from './types'
 
 function mkAgent(p: Partial<Agent> = {}): Agent {
@@ -22,13 +22,14 @@ function mkAgent(p: Partial<Agent> = {}): Agent {
 }
 
 describe('CatLounge hierarchy, communication edges & multi-session zones', () => {
-  it('maps individual agent states cleanly', () => {
+  it('maps individual agent states cleanly without noisy resting bubbles', () => {
     expect(catStateForAgent(mkAgent({ state: 'needs_input' }))).toMatchObject({ mood: 'surprised', tone: 'ask', urgent: true })
     expect(catStateForAgent(mkAgent({ state: 'working', approvals: 2 }))).toMatchObject({ mood: 'surprised', bubble: '2 to approve', urgent: true })
-    expect(catStateForAgent(mkAgent({ state: 'idle', stopped: true }))).toMatchObject({ mood: 'sleepy', bubble: '5h cap · resting' })
+    expect(catStateForAgent(mkAgent({ state: 'idle', stopped: true }))).toMatchObject({ mood: 'sleepy', bubble: 'Limit reached', tone: 'err' })
     expect(catStateForAgent(mkAgent({ state: 'working', role: 'orchestrator' }))).toMatchObject({ mood: 'conductor', tone: 'work' })
     expect(catStateForAgent(mkAgent({ state: 'working', role: 'coder', task: 'Fix shaders' }))).toMatchObject({ mood: 'coding', roam: true })
-    expect(catStateForAgent(mkAgent({ state: 'idle' }), { night: true })).toMatchObject({ mood: 'night', tone: 'rest' })
+    expect(catStateForAgent(mkAgent({ state: 'idle' }))).toMatchObject({ bubble: '', tone: 'rest' })
+    expect(catStateForAgent(mkAgent({ state: 'idle' }), { night: true })).toMatchObject({ mood: 'night', bubble: '', tone: 'rest' })
   })
 
   it('builds multi-level orchestra trees with live communication edges and standby/approval roles', () => {
@@ -134,5 +135,35 @@ describe('CatLounge hierarchy, communication edges & multi-session zones', () =>
     const pt = nextRoamSpot(filtered.cats[0], 3)
     expect(pt.x).toBeGreaterThanOrEqual(14)
     expect(pt.x).toBeLessThanOrEqual(86)
+  })
+
+  it('computes maxRowCount and dynamic canvas width so 8+ roles never overlap', () => {
+    const members = [
+      { role: 'orchestrator', kind: 'agy' },
+      ...Array.from({ length: 8 }, (_, i) => ({
+        role: `worker-${i + 1}`,
+        kind: i % 2 === 0 ? 'claude' : 'agy',
+        reports_to: 'orchestrator',
+      })),
+    ]
+    const bigTeam: Session = {
+      id: 's-big',
+      project: 'demo',
+      title: 'Large squad',
+      created_at: 1,
+      updated_at: 10,
+      state: 'idle',
+      team: { members },
+      agents: [mkAgent({ id: 'a-orch', role: 'orchestrator', kind: 'agy', state: 'idle' })],
+    }
+
+    const scene = buildLoungeScene([{ device: 'd1', session: bigTeam }], { singleSession: true })
+    expect(scene.maxRowCount).toBe(8)
+    expect(loungeCanvasWidth(740, scene.maxRowCount)).toBe(8 * 124)
+    expect(loungeCanvasWidth(1200, scene.maxRowCount)).toBe(1200)
+    // Resting/standby cats carry no noisy Napping/Reading/Standby bubbles.
+    for (const c of scene.cats) {
+      expect(c.bubble).toBe('')
+    }
   })
 })

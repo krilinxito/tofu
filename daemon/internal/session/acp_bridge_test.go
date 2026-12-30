@@ -29,6 +29,8 @@ type mockACPDriver struct {
 	configs     map[string]map[string]string
 	lastNew     acp.SessionNewParams
 	lastPrompt  acp.SessionPromptParams
+	prompts     []string
+	promptHook  func(ctx context.Context, p acp.SessionPromptParams) (acp.SessionPromptResult, error, bool)
 	needPerm    bool
 	permOutcome chan acp.PermissionOutcome
 	closedIDs   []string
@@ -93,9 +95,19 @@ func (m *mockACPDriver) SessionClose(ctx context.Context, sessionID string) erro
 func (m *mockACPDriver) SessionPrompt(ctx context.Context, p acp.SessionPromptParams) (acp.SessionPromptResult, error) {
 	m.mu.Lock()
 	m.lastPrompt = p
+	if len(p.Prompt) > 0 {
+		m.prompts = append(m.prompts, p.Prompt[0].Text)
+	}
 	sink := m.sinks[p.SessionID]
 	needPerm := m.needPerm
+	hook := m.promptHook
 	m.mu.Unlock()
+
+	if hook != nil {
+		if res, err, handled := hook(ctx, p); handled {
+			return res, err
+		}
+	}
 
 	if sink != nil && needPerm {
 		out := sink.OnPermission(ctx, acp.RequestPermissionParams{
@@ -586,5 +598,134 @@ func TestTurboPersistenceAutoUnblockAndLiveOrchestraEdit(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for auto-unblock when switching live ACP agent to bypass")
+	}
+}
+
+func TestACPQueueFollowUpsAndCancel(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "tofu.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertProject(ctx, store.Project{ID: "p1", Name: "p1", Root: dir, Source: "local"}); err != nil {
+		t.Fatal(err)
+	}
+
+	drv := newMockACPDriver()
+	startedCh := make(chan string, 10)
+	releaseCh := make(chan string, 10) // "" = normal end_turn, "cancelled" = cancelled stop reason
+	drv.promptHook = func(ctx context.Context, p acp.SessionPromptParams) (acp.SessionPromptResult, error, bool) {
+		txt := ""
+		if len(p.Prompt) > 0 {
+			txt = p.Prompt[0].Text
+		}
+		startedCh <- txt
+		stopReason := <-releaseCh
+		if stopReason == "" {
+			stopReason = "end_turn"
+		}
+		return acp.SessionPromptResult{StopReason: stopReason}, nil, true
+	}
+
+	reg := New(Deps{
+		Store:       st,
+		Mux:         mux.NewFake(),
+		Device:      "pc",
+		APIURL:      "http://127.0.0.1:47800",
+		DataDir:     dir,
+		TofuExe:     "tofu.exe",
+		Transcripts: transcript.Dirs{filepath.Join(dir, "acp-transcripts")},
+		Commands:    map[string]string{"agy": "agy"},
+		Runtime: func() settings.RuntimeSettings {
+			return settings.RuntimeSettings{Agy: settings.RuntimeACP}
+		},
+		StartACP: func(ctx context.Context, kind string) (acp.Driver, error) {
+			return drv, nil
+		},
+	})
+	defer reg.CloseACP()
+
+	v, err := reg.Create(ctx, CreateOpts{Project: "p1", Title: "acp-queue", Agent: "agy", Mode: "bypass"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ag := v.Agents[0]
+
+	// 1. Send prompt 1, then prompt 2 & 3 while prompt 1 is still active — zero 409 error!
+	if err := reg.Input(ctx, v.ID, ag.ID, "first turn", true); err != nil {
+		t.Fatalf("input 1: %v", err)
+	}
+	if got := <-startedCh; got != "first turn" {
+		t.Fatalf("expected first turn started, got %q", got)
+	}
+	if err := reg.Input(ctx, v.ID, ag.ID, "second turn", true); err != nil {
+		t.Fatalf("input 2 mid-turn must enqueue without 409: %v", err)
+	}
+	if err := reg.Input(ctx, v.ID, ag.ID, "third turn", true); err != nil {
+		t.Fatalf("input 3 mid-turn must enqueue without 409: %v", err)
+	}
+
+	// Release turn 1 -> turn 2 starts seamlessly -> release turn 2 -> turn 3 starts seamlessly.
+	releaseCh <- "end_turn"
+	select {
+	case got := <-startedCh:
+		if got != "second turn" {
+			t.Fatalf("expected second turn next, got %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for queued second turn")
+	}
+	releaseCh <- "end_turn"
+	select {
+	case got := <-startedCh:
+		if got != "third turn" {
+			t.Fatalf("expected third turn next, got %q", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for queued third turn")
+	}
+	releaseCh <- "end_turn"
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _ := reg.AgentView(ctx, v.ID, ag.ID)
+		if cur.State == StateIdle {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if cur, _ := reg.AgentView(ctx, v.ID, ag.ID); cur.State != StateIdle {
+		t.Fatalf("expected idle after queue drained, got %s", cur.State)
+	}
+
+	// 2. Cancel clears pending queued follow-ups so cancelled work does not keep firing.
+	if err := reg.Input(ctx, v.ID, ag.ID, "turn four", true); err != nil {
+		t.Fatalf("input 4: %v", err)
+	}
+	if got := <-startedCh; got != "turn four" {
+		t.Fatalf("expected turn four started, got %q", got)
+	}
+	if err := reg.Input(ctx, v.ID, ag.ID, "must not run", true); err != nil {
+		t.Fatalf("input 5 queued: %v", err)
+	}
+	if err := reg.Keys(ctx, v.ID, ag.ID, []string{"Escape"}); err != nil {
+		t.Fatalf("cancel via Escape: %v", err)
+	}
+	releaseCh <- "cancelled"
+
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cur, _ := reg.AgentView(ctx, v.ID, ag.ID)
+		if cur.State == StateIdle {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	select {
+	case got := <-startedCh:
+		t.Fatalf("queued prompt should have been cleared on cancel, but started %q", got)
+	case <-time.After(80 * time.Millisecond):
 	}
 }

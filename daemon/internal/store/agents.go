@@ -38,10 +38,12 @@ type Agent struct {
 	// TeamKey is the SHA-256 of the key the agent was started with
 	// (TOFU_TEAM_KEY), which `tofu team` sends back (ADR 0024).
 	TeamKey string `json:"-"`
-	// Budget in percent of the 5-hour window (DESIGN §18); nil = the default.
-	WarnPct    *float64 `json:"-"`
-	StopPct    *float64 `json:"-"`
-	SubWarnPct *float64 `json:"-"`
+	// Budget in percent of the 5-hour and weekly windows (DESIGN §18); nil = the default.
+	WarnPct     *float64 `json:"-"`
+	StopPct     *float64 `json:"-"`
+	SubWarnPct  *float64 `json:"-"`
+	WeekWarnPct *float64 `json:"-"`
+	WeekStopPct *float64 `json:"-"`
 	// Stopped: it reached its budget, and Tofu refuses to send it anything.
 	Stopped bool `json:"stopped,omitempty"`
 	// Alert is a budget warning the user hasn't seen: "warn" (the agent's)
@@ -92,23 +94,25 @@ type Context struct {
 
 // Budget is an agent's budget as it applies; 0 = none.
 type Budget struct {
-	WarnPct    float64 `json:"warn_pct"`
-	StopPct    float64 `json:"stop_pct"`
-	SubWarnPct float64 `json:"sub_warn_pct"`
-	Custom     bool    `json:"custom,omitempty"` // set for this agent, not the defaults
+	WarnPct     float64 `json:"warn_pct"`
+	StopPct     float64 `json:"stop_pct"`
+	SubWarnPct  float64 `json:"sub_warn_pct"`
+	WeekWarnPct float64 `json:"week_warn_pct"`
+	WeekStopPct float64 `json:"week_stop_pct"`
+	Custom      bool    `json:"custom,omitempty"` // set for this agent, not the defaults
 }
 
 const agentCols = `id, session_id, kind, state, COALESCE(attention,0),
 COALESCE(mux_session,''), COALESCE(mux_window,''), COALESCE(mux_pane,''), COALESCE(cwd,''),
 COALESCE(agent_session_id,''), COALESCE(transcript_path,''), COALESCE(task,''), COALESCE(worktree,''), COALESCE(branch,''),
-warn_pct, stop_pct, sub_warn_pct, stopped, alert, COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0),
+warn_pct, stop_pct, sub_warn_pct, week_warn_pct, week_stop_pct, stopped, alert, COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0),
 model, effort, role, team_key, COALESCE(runtime,'pty'), COALESCE(mode,'')`
 
 func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 	var a Agent
 	err := sc.Scan(&a.ID, &a.SessionID, &a.Kind, &a.State, &a.Attention,
 		&a.MuxSession, &a.MuxWindow, &a.MuxPane, &a.Cwd, &a.Conversation, &a.Transcript,
-		&a.Task, &a.Worktree, &a.Branch, &a.WarnPct, &a.StopPct, &a.SubWarnPct, &a.Stopped, &a.Alert,
+		&a.Task, &a.Worktree, &a.Branch, &a.WarnPct, &a.StopPct, &a.SubWarnPct, &a.WeekWarnPct, &a.WeekStopPct, &a.Stopped, &a.Alert,
 		&a.CreatedAt, &a.UpdatedAt, &a.EndedAt, &a.Model, &a.Effort, &a.Role, &a.TeamKey, &a.Runtime, &a.Mode)
 	if a.Runtime == "" {
 		a.Runtime = "pty"
@@ -123,10 +127,10 @@ func (s *Store) InsertAgent(ctx context.Context, a Agent) error {
 	}
 	_, err := s.db.ExecContext(ctx, `
 INSERT INTO agents (id, session_id, kind, state, attention, mux_session, mux_window, mux_pane, cwd,
-  task, worktree, branch, warn_pct, stop_pct, sub_warn_pct, created_at, updated_at, ended_at, model, effort, role, runtime, mode)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?)`,
+  task, worktree, branch, warn_pct, stop_pct, sub_warn_pct, week_warn_pct, week_stop_pct, created_at, updated_at, ended_at, model, effort, role, runtime, mode)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULLIF(?, ''), NULLIF(?, ''), NULLIF(?, ''), ?, ?, ?, ?, ?, ?, ?, NULLIF(?, 0), ?, ?, ?, ?, ?)`,
 		a.ID, a.SessionID, a.Kind, a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Cwd,
-		a.Task, a.Worktree, a.Branch, a.WarnPct, a.StopPct, a.SubWarnPct, a.CreatedAt, a.UpdatedAt, a.EndedAt,
+		a.Task, a.Worktree, a.Branch, a.WarnPct, a.StopPct, a.SubWarnPct, a.WeekWarnPct, a.WeekStopPct, a.CreatedAt, a.UpdatedAt, a.EndedAt,
 		a.Model, a.Effort, a.Role, rt, a.Mode)
 	return err
 }
@@ -140,9 +144,10 @@ func (s *Store) UpdateAgent(ctx context.Context, a Agent) error {
 	res, err := s.db.ExecContext(ctx, `
 UPDATE agents SET state = ?, attention = ?, mux_session = ?, mux_window = ?, mux_pane = ?,
   agent_session_id = ?, transcript_path = ?, task = NULLIF(?, ''), warn_pct = ?, stop_pct = ?, sub_warn_pct = ?,
+  week_warn_pct = ?, week_stop_pct = ?,
   stopped = ?, alert = ?, updated_at = ?, ended_at = NULLIF(?, 0), model = ?, effort = ?, role = ?, team_key = ?, runtime = ?, mode = ? WHERE id = ?`,
 		a.State, a.Attention, a.MuxSession, a.MuxWindow, a.MuxPane, a.Conversation, a.Transcript,
-		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.Model, a.Effort, a.Role, a.TeamKey, rt, a.Mode, a.ID)
+		a.Task, a.WarnPct, a.StopPct, a.SubWarnPct, a.WeekWarnPct, a.WeekStopPct, a.Stopped, a.Alert, a.UpdatedAt, a.EndedAt, a.Model, a.Effort, a.Role, a.TeamKey, rt, a.Mode, a.ID)
 	if err != nil {
 		return err
 	}
