@@ -21,3 +21,5 @@ workspace `.agents/hooks.json`. Check the result for personal data before commit
   folder with example values; the plugin lists are rewritten with example names.
 - `acp/opencode_turn.jsonl`: OpenCode 2.3.0 over `opencode acp` with a free model, 2026-12-30 (ADR 0051): its options, a file written, a shell
   command, a script that lists tools, and what the turn used and cost.
+- `acp/codex_turn.jsonl`: Codex CLI 0.180.0 over `codex app-server` with a free plan, 2026-12-30 (ADR 0052): what it sent in one turn, with an MCP
+  tool, a command and a changed file, each after asking, and what it used. Paths and ids replaced.

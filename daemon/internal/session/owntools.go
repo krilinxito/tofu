@@ -67,6 +67,18 @@ func ownTool(req acp.RequestPermissionParams) string {
 	return tool
 }
 
+// freeTools are the ones allowed in every mode.
+func freeTools() []string {
+	var out []string
+	for tool, auto := range ownTools {
+		if !auto {
+			out = append(out, tool)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // ownToolAllowed reports whether to allow a permission request by itself.
 func (s *acpSession) ownToolAllowed(req acp.RequestPermissionParams) bool {
 	tool := ownTool(req)

@@ -277,6 +277,8 @@ ALTER TABLE agents ADD COLUMN stop_tokens INTEGER;
 ALTER TABLE agents ADD COLUMN stop_usd REAL;
 ALTER TABLE agents ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
 ALTER TABLE agents ADD COLUMN cost_conv REAL NOT NULL DEFAULT 0;
+`, `
+ALTER TABLE quota_read ADD COLUMN minutes INTEGER NOT NULL DEFAULT 0;
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

@@ -43,6 +43,26 @@ func (r *Registry) row(ctx context.Context, l *ledger, k usage.Key) (*store.Usag
 	return l.rows[k], nil
 }
 
+// noteLength keeps how long a pool's short window lasts, to call it by its name.
+func (r *Registry) noteLength(q agent.Quota) {
+	if q.Window != agent.Window5h {
+		return
+	}
+	if r.shortMins == nil {
+		r.shortMins = map[string]int64{}
+	}
+	r.shortMins[q.Pool] = q.Minutes
+}
+
+// shortName is what to call an agent's short window: "5h", or "24h" for a plan
+// whose window lasts a day.
+func (r *Registry) shortName(a store.Agent) string {
+	if m := r.shortMins[r.poolOf(a)]; m > 0 {
+		return fmt.Sprintf("%dh", (m+59)/60)
+	}
+	return "5h"
+}
+
 // loadQuota tells the tracker where each window stood before a restart.
 func (r *Registry) loadQuota(ctx context.Context) error {
 	if r.usage != nil {
@@ -55,6 +75,7 @@ func (r *Registry) loadQuota(ctx context.Context) error {
 	}
 	for _, q := range qs {
 		r.usage.Know(q.Quota, time.Unix(q.At, 0))
+		r.noteLength(q.Quota)
 	}
 	return nil
 }
@@ -158,6 +179,7 @@ func (r *Registry) heard(ctx context.Context, quota []agent.Quota, now time.Time
 // unless it changed.
 func (r *Registry) noteRead(ctx context.Context, q agent.Quota, now time.Time) error {
 	key := q.Pool + "/" + q.Window
+	r.noteLength(q)
 	if r.usage.Old(q, now) || !r.usage.Changed(q, now) && now.Sub(r.quotaRead[key]) < time.Minute {
 		return nil
 	}
@@ -165,7 +187,7 @@ func (r *Registry) noteRead(ctx context.Context, q agent.Quota, now time.Time) e
 		r.quotaRead = map[string]time.Time{}
 	}
 	r.quotaRead[key] = now
-	return r.d.Store.QuotaRead(ctx, q.Pool, q.Window, now.Unix())
+	return r.d.Store.QuotaRead(ctx, q, now.Unix())
 }
 
 // expireWindows resets any subscription window whose reset time has already
@@ -193,6 +215,9 @@ func (r *Registry) expireWindows(ctx context.Context, now time.Time) error {
 func (r *Registry) agentMatchesPool(a store.Agent, pool string) bool {
 	if pool == "claude" {
 		return a.Kind == "claude"
+	}
+	if pool == agent.CodexPool {
+		return a.Kind == "codex"
 	}
 	if a.Kind != "agy" {
 		return false
@@ -417,7 +442,7 @@ func (r *Registry) budgetOf(ctx context.Context, a store.Agent) store.Budget {
 			*f.dst, b.Custom = *f.v, true
 		}
 	}
-	if a.Kind != "claude" && a.Kind != "agy" {
+	if r.poolOf(a) == "" {
 		b.AccountWeekStopPct = 0 // its provider reports no quota
 	} else {
 		if x, err := r.d.Store.GetSession(ctx, a.SessionID); err == nil {
@@ -455,6 +480,8 @@ func (r *Registry) poolOf(a store.Agent) string {
 			model = x.(store.Running).Model
 		}
 		return acpPoolFor(a.Kind, model)
+	case "codex":
+		return agent.CodexPool
 	}
 	return ""
 }
@@ -471,7 +498,7 @@ func (r *Registry) accountOf(ctx context.Context, a store.Agent) *store.Account 
 	if !ok5 && !okWeek {
 		return nil
 	}
-	return &store.Account{Pool: pool, Used5h: five, UsedWeek: week}
+	return &store.Account{Pool: pool, Used5h: five, UsedWeek: week, ShortMinutes: r.shortMins[pool]}
 }
 
 // sessionShare is what a session's agents, also ended ones, used of the
@@ -485,7 +512,7 @@ func (r *Registry) sessionShare(ctx context.Context, sessionID, pool string) (fl
 	if i < 0 {
 		return 0, nil
 	}
-	shares, err := r.d.Store.SessionShares(ctx, sessionID, r.d.Now().Unix()-windowLength[agent.Window5h])
+	shares, err := r.d.Store.SessionShares(ctx, sessionID, r.d.Now().Unix()-windowSeconds(qs[i]))
 	if err != nil {
 		return 0, err
 	}
@@ -502,20 +529,20 @@ func (r *Registry) sessionShare(ctx context.Context, sessionID, pool string) (fl
 // subscription, and not of an agent that ended in an earlier one.
 func (r *Registry) shareIn(s store.AgentShare, q store.QuotaReading) bool {
 	return r.poolOf(store.Agent{ID: s.AgentID, Kind: s.Kind, Model: s.Model}) == q.Pool &&
-		(s.EndedAt == 0 || q.Resets != 0 && s.EndedAt >= q.Resets-windowLength[q.Window])
+		(s.EndedAt == 0 || q.Resets != 0 && s.EndedAt >= q.Resets-windowSeconds(q))
 }
 
 // overStop says which of its limits an agent reached, "" for none.
 func (r *Registry) overStop(ctx context.Context, a store.Agent, b store.Budget, share5h, shareWeek float64) string {
 	if b.StopPct > 0 && share5h >= b.StopPct {
-		return fmt.Sprintf("5h budget %g%% reached", b.StopPct)
+		return fmt.Sprintf("%s budget %g%% reached", r.shortName(a), b.StopPct)
 	}
 	if b.WeekStopPct > 0 && shareWeek >= b.WeekStopPct {
 		return fmt.Sprintf("weekly budget %g%% reached", b.WeekStopPct)
 	}
 	if b.AccountStopPct > 0 {
 		if acc := r.accountOf(ctx, a); acc != nil && acc.Used5h >= b.AccountStopPct {
-			return fmt.Sprintf("whole-account 5h cap %g%% reached", b.AccountStopPct)
+			return fmt.Sprintf("whole-account %s cap %g%% reached", r.shortName(a), b.AccountStopPct)
 		}
 	}
 	if b.AccountWeekStopPct > 0 {
@@ -525,7 +552,7 @@ func (r *Registry) overStop(ctx context.Context, a store.Agent, b store.Budget, 
 	}
 	if b.SessionStopPct > 0 {
 		if used, err := r.sessionShare(ctx, a.SessionID, r.poolOf(a)); err == nil && used >= b.SessionStopPct {
-			return fmt.Sprintf("session 5h limit %g%% reached", b.SessionStopPct)
+			return fmt.Sprintf("session %s limit %g%% reached", r.shortName(a), b.SessionStopPct)
 		}
 	}
 	return r.overOwnTotals(ctx, a, b)
@@ -631,6 +658,14 @@ func (r *Registry) accountMoved(ctx context.Context, pools map[string]bool) erro
 // windowLength is how long a subscription window lasts, in seconds.
 var windowLength = map[string]int64{agent.Window5h: 5 * 3600, agent.WindowWeek: 7 * 24 * 3600}
 
+// windowSeconds is windowLength for a window whose provider says its own.
+func windowSeconds(q store.QuotaReading) int64 {
+	if q.Minutes > 0 {
+		return q.Minutes * 60
+	}
+	return windowLength[q.Window]
+}
+
 // forgetOldShares clears what an ended agent used of windows that have been
 // renewed since: they are cleared at the reset only for running agents.
 func (r *Registry) forgetOldShares(ctx context.Context, a *store.Agent) error {
@@ -644,7 +679,7 @@ func (r *Registry) forgetOldShares(ctx context.Context, a *store.Agent) error {
 	old := map[string]bool{}
 	for _, q := range qs {
 		if q.Pool == r.poolOf(*a) {
-			old[q.Window] = q.Resets == 0 && q.Used == 0 || q.Resets != 0 && a.EndedAt < q.Resets-windowLength[q.Window]
+			old[q.Window] = q.Resets == 0 && q.Used == 0 || q.Resets != 0 && a.EndedAt < q.Resets-windowSeconds(q)
 		}
 	}
 	if !old[agent.Window5h] && !old[agent.WindowWeek] {
@@ -1028,7 +1063,7 @@ func (r *Registry) fill(ctx context.Context, a store.Agent) (store.Agent, error)
 }
 
 // Usual context windows, when the agent hasn't reported its own.
-var usualWindow = map[string]int64{"claude": 200_000, "agy": 1_048_576, "opencode": 200_000}
+var usualWindow = map[string]int64{"claude": 200_000, "agy": 1_048_576, "opencode": 200_000, "codex": 272_000}
 
 // contextOf is how full the context window was at an owner's last call
 // (nil before its first). Subagents may run on another model than their
@@ -1083,7 +1118,7 @@ type WindowUse struct {
 }
 
 func unknownQuota(q store.QuotaReading, now int64) bool {
-	return q.At > q.ReadAt || q.Resets == 0 && now-q.ReadAt > windowLength[q.Window]
+	return q.At > q.ReadAt || q.Resets == 0 && now-q.ReadAt > windowSeconds(q)
 }
 
 // windowUses reads the account's windows and adds up the agents' shares.
@@ -1092,7 +1127,11 @@ func (r *Registry) windowUses(ctx context.Context) ([]WindowUse, error) {
 	if err != nil {
 		return nil, err
 	}
-	shares, err := r.d.Store.Shares(ctx, r.d.Now().Unix()-windowLength[agent.WindowWeek])
+	since := windowLength[agent.WindowWeek]
+	for _, q := range qs {
+		since = max(since, windowSeconds(q))
+	}
+	shares, err := r.d.Store.Shares(ctx, r.d.Now().Unix()-since)
 	if err != nil {
 		return nil, err
 	}

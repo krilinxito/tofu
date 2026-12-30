@@ -23,6 +23,9 @@ type Quota struct {
 	Window string
 	Used   float64 // percent, 0-100
 	Resets int64   // unix seconds, 0 = unknown
+	// Minutes is how long the window lasts when it isn't the usual 5 hours or
+	// week: Codex's depend on the plan. 0 = the usual.
+	Minutes int64 `json:",omitempty"`
 }
 
 // Tokens is what one model call (or a sum of them) used.

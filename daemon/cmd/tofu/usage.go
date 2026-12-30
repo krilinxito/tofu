@@ -65,7 +65,7 @@ func getInternal(u, agentID string, out any) error {
 	return json.NewDecoder(res.Body).Decode(out)
 }
 
-var poolNames = map[string]string{"claude": "Claude", "agy-gemini": "Antigravity, Gemini", "agy-3p": "Antigravity, other models"}
+var poolNames = map[string]string{"claude": "Claude", "agy-gemini": "Antigravity, Gemini", "agy-3p": "Antigravity, other models", "codex": "Codex"}
 
 func printUsage(w io.Writer, r session.Report, now time.Time) {
 	fmt.Fprintln(w, "Subscription windows")
@@ -85,9 +85,13 @@ func printUsage(w io.Writer, r session.Report, now time.Time) {
 		var parts []string
 		for _, win := range []struct{ key, name string }{{agent.Window5h, "5-hour"}, {agent.WindowWeek, "week"}} {
 			if q, ok := windows[p][win.key]; ok {
-				s := fmt.Sprintf("%s %.0f %% used", win.name, q.Used)
+				name := win.name
+				if q.Minutes > 0 {
+					name = fmt.Sprintf("%d-hour", (q.Minutes+59)/60)
+				}
+				s := fmt.Sprintf("%s %.0f %% used", name, q.Used)
 				if q.Unknown {
-					s = win.name + " unknown (renewed since the last reading)"
+					s = name + " unknown (renewed since the last reading)"
 				} else if q.Resets > now.Unix() {
 					s += ", resets in " + until(time.Unix(q.Resets, 0).Sub(now))
 				}

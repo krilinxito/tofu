@@ -115,6 +115,9 @@ type MCPServer struct {
 	Command string   `json:"command"`
 	Args    []string `json:"args"`
 	Env     []EnvVar `json:"env,omitempty"`
+	// Allowed are the tools that need no permission, for the agents that take
+	// that with the server (Codex).
+	Allowed []string `json:"-"`
 }
 
 // SessionNewParams creates a new session inside a multiplexed ACP server.
@@ -288,6 +291,7 @@ type SessionUpdate struct {
 	Used              int64              `json:"used,omitempty"`
 	Size              int64              `json:"size,omitempty"`
 	Cost              *Cost              `json:"cost,omitempty"`
+	Call              *TurnUsage         `json:"-"` // what one call to the model used, when the agent says it before the turn ends
 	Meta              map[string]any     `json:"_meta,omitempty"`
 }
 

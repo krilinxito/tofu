@@ -168,6 +168,9 @@ func (w *TranscriptWriter) HandleUpdate(u SessionUpdate) {
 			_ = w.appendLocked(agent.ACPRecord{TofuACP: 1, At: at, Item: &it})
 		}
 
+	case "usage_update":
+		w.appendUsageLocked(u.Call, at)
+
 	case "plan":
 		if len(u.Entries) == 0 {
 			return
@@ -199,6 +202,10 @@ func (w *TranscriptWriter) EndTurn(usage *TurnUsage, stopReason string) {
 		it := agent.Item{Kind: agent.ItemNote, Text: "Interrupted", At: at}
 		_ = w.appendLocked(agent.ACPRecord{TofuACP: 1, At: at, Item: &it})
 	}
+	w.appendUsageLocked(usage, at)
+}
+
+func (w *TranscriptWriter) appendUsageLocked(usage *TurnUsage, at int64) {
 	if usage != nil && (usage.InputTokens+usage.OutputTokens+usage.CachedReadTokens+usage.CachedWriteTokens) > 0 {
 		w.seq++
 		_ = w.appendLocked(agent.ACPRecord{

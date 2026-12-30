@@ -12,7 +12,7 @@
   import { buildAgentMentions, type ParsedMention } from '../mentions'
   import { allRolePresets } from '../roles'
   import { FALLBACK_KINDS, formatTargetLabel, nextFallbackTarget, normalizeFallback } from '../fallback'
-  import { efforts, modeForKind, modelsOf, opencodeModes } from '../models.svelte'
+  import { codexModes, efforts, modeForKind, modelsOf, opencodeModes } from '../models.svelte'
   import { modelText, pct, poolName, raiseTarget, saveBudget, sessionUse, stopReason } from '../usage'
   import { pick, recall, remember, target } from '../tabs'
   import { canClear, clearAsk, clearCommand } from '../clear'
@@ -411,7 +411,7 @@
   }
 
   function relayLabelFor(t: FallbackTarget): string {
-    const ms = dev && (t.kind === 'claude' || t.kind === 'agy' || t.kind === 'opencode') ? modelsOf(dev.api, dev.url, t.kind) : undefined
+    const ms = dev && t.kind !== 'shell' ? modelsOf(dev.api, dev.url, t.kind) : undefined
     return formatTargetLabel(t, ms)
   }
 
@@ -503,7 +503,7 @@
       (q) =>
         q.Window === '5h' &&
         q.Resets > nowSec &&
-        ((kind === 'claude' && q.Pool === 'claude') || (kind === 'agy' && q.Pool.startsWith('agy'))),
+        ((kind === 'claude' && q.Pool === 'claude') || (kind === 'codex' && q.Pool === 'codex') || (kind === 'agy' && q.Pool.startsWith('agy'))),
     )
     if (!w) return ''
     return new Date(w.Resets * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
@@ -926,7 +926,7 @@
     }
     acpCfgModel = a.model ?? ''
     acpCfgEffort = a.effort || a.running?.effort || ''
-    acpCfgMode = a.mode || 'default'
+    acpCfgMode = a.mode || (a.kind === 'codex' ? '' : 'default')
     acpCfgOpen = true
   }
 
@@ -1218,7 +1218,7 @@
           <span class="fb-stat mono small">Gate: {s.factory.verify_cmd}</span>
         {/if}
         {#each factoryStats.use as u (u.pool)}
-          <span class="fb-stat small muted" title="What this session used of the account's 5 hours (an estimate)">{poolName[u.pool] ?? u.pool} ≈ {pct(u.used)} of 5h</span>
+          <span class="fb-stat small muted" title="What this session used of the account's {u.of} (an estimate)">{poolName[u.pool] ?? u.pool} ≈ {pct(u.used)} of {u.of}</span>
         {/each}
         {#if s.factory.quiet_night}<span class="fb-stat small muted">Quiet night</span>{/if}
         {#each factoryFailover.paused as p (p.agent.id)}
@@ -1748,12 +1748,12 @@
               </select>
             </label>
           {/if}
-          {#if current.kind === 'opencode'}
+          {#if current.kind === 'opencode' || current.kind === 'codex'}
             <label class="acp-row">
               <span class="small muted">Effort (if the model has it)</span>
               <select class="field" bind:value={acpCfgEffort}>
                 <option value="">Current</option>
-                {#each efforts.opencode as e (e)}
+                {#each efforts[current.kind] as e (e)}
                   <option value={e}>{e}</option>
                 {/each}
               </select>
@@ -1776,6 +1776,10 @@
               {#if current.kind === 'opencode'}
                 {#each opencodeModes as m (m.id)}
                   <option value={m.id || 'default'}>{m.name}</option>
+                {/each}
+              {:else if current.kind === 'codex'}
+                {#each codexModes.filter((m) => m.id || !current.mode) as m (m.id)}
+                  <option value={m.id}>{m.name}</option>
                 {/each}
               {:else}
                 <option value="default">Default</option>

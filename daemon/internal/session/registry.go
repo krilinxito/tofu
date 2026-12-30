@@ -100,6 +100,7 @@ type Registry struct {
 	windows    sync.Map
 	running    sync.Map // agent id → store.Running, from the statusline
 	agentModes sync.Map // agent id → permission mode string launched with
+	shortMins  map[string]int64     // pool → minutes of its short window, when it says so
 	quotaRead  map[string]time.Time // pool/window → last time QuotaRead kept it
 	waitingCmd sync.Map // agent id → string, running command label when not spending tokens
 	turnBase   sync.Map // agent id → agent.Tokens, usage at the start of the current turn
@@ -147,6 +148,7 @@ type Registry struct {
 	preFactoryMode map[string]string      // agentID -> mode before Factory switch; guarded by mu
 	agyUsageMu     sync.Mutex
 	lastAgyUsage   time.Time
+	lastCodexUsage time.Time
 	agyTimer       *time.Timer // the next reading, guarded by agyUsageMu
 	acpRate        float64     // weighted tokens per second of ended agy turns
 

@@ -91,16 +91,16 @@ func (s *Store) AddQuota(ctx context.Context, q agent.Quota, at int64) error {
 
 // QuotaRead notes that the provider said a window's use at that time, whether
 // or not it changed.
-func (s *Store) QuotaRead(ctx context.Context, pool, window string, at int64) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO quota_read (pool, bucket, at) VALUES (?, ?, ?)
-ON CONFLICT (pool, bucket) DO UPDATE SET at = MAX(at, excluded.at)`, pool, window, at)
+func (s *Store) QuotaRead(ctx context.Context, q agent.Quota, at int64) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO quota_read (pool, bucket, at, minutes) VALUES (?, ?, ?, ?)
+ON CONFLICT (pool, bucket) DO UPDATE SET at = MAX(at, excluded.at), minutes = excluded.minutes`, q.Pool, q.Window, at, q.Minutes)
 	return err
 }
 
 // LatestQuota returns the newest reading of each window.
 func (s *Store) LatestQuota(ctx context.Context) ([]QuotaReading, error) {
 	rows, err := s.db.QueryContext(ctx, `
-SELECT q.pool, q.bucket, q.ts, q.used_pct, COALESCE(q.resets_at, 0), COALESCE(x.at, 0)
+SELECT q.pool, q.bucket, q.ts, q.used_pct, COALESCE(q.resets_at, 0), COALESCE(x.at, 0), COALESCE(x.minutes, 0)
 FROM account_quota q LEFT JOIN quota_read x ON x.pool = q.pool AND x.bucket = q.bucket
 WHERE q.rowid = (SELECT rowid FROM account_quota WHERE pool = q.pool AND bucket = q.bucket ORDER BY ts DESC, rowid DESC LIMIT 1)
 ORDER BY q.pool, q.bucket`)
@@ -111,7 +111,7 @@ ORDER BY q.pool, q.bucket`)
 	var out []QuotaReading
 	for rows.Next() {
 		var q QuotaReading
-		if err := rows.Scan(&q.Pool, &q.Window, &q.At, &q.Used, &q.Resets, &q.ReadAt); err != nil {
+		if err := rows.Scan(&q.Pool, &q.Window, &q.At, &q.Used, &q.Resets, &q.ReadAt, &q.Minutes); err != nil {
 			return nil, err
 		}
 		out = append(out, q)

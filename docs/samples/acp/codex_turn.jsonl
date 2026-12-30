@@ -1,0 +1,119 @@
+{"method":"turn/started","params":{"threadId":"thr-1","turn":{"id":"turn-1","clientTurnId":null,"rootTurnId":"turn-1","items":[],"itemsView":"notLoaded","status":"inProgress","error":null,"startedAt":1798659392,"completedAt":null,"durationMs":null}}}
+{"method":"item/started","params":{"item":{"type":"agentMessage","moderation":null,"id":"msg-1","text":"","phase":"commentary","memoryCitation":null,"delivery":null,"questions":null,"fileEnvironment":null,"startedAtMs":1798659395712,"completedAtMs":null},"threadId":"thr-1","turnId":"turn-1","startedAtMs":1798659395712}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":"I"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":"’ll"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" identify"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" the"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" current"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" MCP"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" user"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":","}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" inspect"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" `"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":"hello"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":".txt"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":"`,"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" then"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" attempt"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" the"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" requested"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" edit"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" and"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" create"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" the"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" two"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":"-step"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":" plan"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-1","delta":"."}}
+{"method":"item/completed","params":{"item":{"type":"agentMessage","moderation":null,"id":"msg-1","text":"I’ll identify the current MCP user, inspect `hello.txt`, then attempt the requested edit and create the two-step plan.","phase":"commentary","memoryCitation":null,"delivery":null,"questions":null,"fileEnvironment":null,"startedAtMs":1798659395712,"completedAtMs":1798659396370},"threadId":"thr-1","turnId":"turn-1","contentTokenCount":26,"completedAtMs":1798659396370}}
+{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","limitName":null,"normalModelSlug":null,"primary":{"usedPercent":0,"windowDurationMins":1440,"resetsAt":1798745792},"secondary":null,"credits":{"hasCredits":false,"unlimited":false,"balance":null},"individualLimit":null,"spendControlReached":null,"planType":"free","rateLimitReachedType":null}}}
+{"method":"thread/tokenUsage/updated","params":{"threadId":"thr-1","turnId":"turn-1","tokenUsage":{"total":{"totalTokens":10097,"inputTokens":9984,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":113,"reasoningOutputTokens":42},"last":{"totalTokens":10097,"inputTokens":9984,"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":113,"reasoningOutputTokens":42},"modelContextWindow":258400}}}
+{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","limitName":null,"normalModelSlug":null,"primary":{"usedPercent":0,"windowDurationMins":1440,"resetsAt":1798745792},"secondary":null,"credits":{"hasCredits":false,"unlimited":false,"balance":null},"individualLimit":null,"spendControlReached":null,"planType":"free","rateLimitReachedType":null}}}
+{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","limitName":null,"normalModelSlug":null,"primary":{"usedPercent":2,"windowDurationMins":1440,"resetsAt":1798745794},"secondary":null,"credits":{"hasCredits":false,"unlimited":false,"balance":null},"individualLimit":null,"spendControlReached":null,"planType":"free","rateLimitReachedType":null}}}
+{"method":"item/started","params":{"item":{"type":"mcpToolCall","id":"exec-2","server":"who","environmentId":null,"tool":"whoami","status":"inProgress","arguments":{},"appContext":null,"mcpAppUi":null,"pluginId":null,"readOnlyHint":null,"result":null,"error":null,"durationMs":null,"startedAtMs":1798659399812,"completedAtMs":null},"threadId":"thr-1","turnId":"turn-1","startedAtMs":1798659399812}}
+{"method":"mcpServer/elicitation/request","id":1,"params":{"threadId":"thr-1","turnId":"turn-1","serverName":"who","environmentId":null,"mode":"form","_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],"tool_name":"whoami","tool_description":"Tells who you are","tool_params":{},"tool_params_display":[]},"message":"Allow the who MCP server to run tool \"whoami\"?","requestedSchema":{"type":"object","properties":{}}}}
+{"method":"serverRequest/resolved","params":{"threadId":"thr-1","requestId":1}}
+{"method":"item/completed","params":{"item":{"type":"mcpToolCall","id":"exec-2","server":"who","environmentId":null,"tool":"whoami","status":"completed","arguments":{},"appContext":null,"mcpAppUi":null,"pluginId":null,"readOnlyHint":null,"result":{"content":[{"type":"text","text":"you are A"}],"structuredContent":null,"_meta":null},"error":null,"durationMs":3,"startedAtMs":1798659399812,"completedAtMs":1798659399818},"threadId":"thr-1","turnId":"turn-1","contentTokenCount":null,"completedAtMs":1798659399818}}
+{"method":"thread/tokenUsage/updated","params":{"threadId":"thr-1","turnId":"turn-1","tokenUsage":{"total":{"totalTokens":25938,"inputTokens":25714,"cachedInputTokens":9981,"cacheWriteInputTokens":0,"outputTokens":224,"reasoningOutputTokens":125},"last":{"totalTokens":15841,"inputTokens":15730,"cachedInputTokens":9981,"cacheWriteInputTokens":0,"outputTokens":111,"reasoningOutputTokens":83},"modelContextWindow":258400}}}
+{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","limitName":null,"normalModelSlug":null,"primary":{"usedPercent":4,"windowDurationMins":1440,"resetsAt":1798745794},"secondary":null,"credits":{"hasCredits":false,"unlimited":false,"balance":null},"individualLimit":null,"spendControlReached":null,"planType":"free","rateLimitReachedType":null}}}
+{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","limitName":null,"normalModelSlug":null,"primary":{"usedPercent":4,"windowDurationMins":1440,"resetsAt":1798745794},"secondary":null,"credits":{"hasCredits":false,"unlimited":false,"balance":null},"individualLimit":null,"spendControlReached":null,"planType":"free","rateLimitReachedType":null}}}
+{"method":"item/started","params":{"item":{"type":"commandExecution","id":"exec-3","pluginId":null,"scriptPath":null,"command":"\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"Get-Content -Raw .\\\\hello.txt\"","cwd":"C:\\code\\proj","processId":null,"source":"agent","status":"inProgress","commandActions":[{"type":"read","command":"Get-Content -Raw .\\hello.txt","name":"hello.txt","path":"C:\\code\\proj\\hello.txt"}],"aggregatedOutput":null,"exitCode":null,"durationMs":null,"startedAtMs":1798659402011,"completedAtMs":null},"threadId":"thr-1","turnId":"turn-1","startedAtMs":1798659402011}}
+{"method":"item/commandExecution/requestApproval","id":2,"params":{"kind":"command","threadId":"thr-1","turnId":"turn-1","itemId":"exec-3","startedAtMs":1798659402011,"environmentId":"local","command":"\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"Get-Content -Raw .\\\\hello.txt\"","cwd":"C:\\code\\proj","commandActions":[{"type":"read","command":"Get-Content -Raw .\\hello.txt","name":"hello.txt","path":"C:\\code\\proj\\hello.txt"}],"proposedExecpolicyAmendment":["Get-Content","-Raw",".\\hello.txt"],"availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["Get-Content","-Raw",".\\hello.txt"]}},"cancel"]}}
+{"method":"serverRequest/resolved","params":{"threadId":"thr-1","requestId":2}}
+{"method":"item/completed","params":{"item":{"type":"commandExecution","id":"exec-3","pluginId":null,"scriptPath":null,"command":"\"C:\\\\WINDOWS\\\\System32\\\\WindowsPowerShell\\\\v1.0\\\\powershell.exe\" -Command \"Get-Content -Raw .\\\\hello.txt\"","cwd":"C:\\code\\proj","processId":"84443","source":"unifiedExecStartup","status":"completed","commandActions":[{"type":"read","command":"Get-Content -Raw .\\hello.txt","name":"hello.txt","path":"C:\\code\\proj\\hello.txt"}],"aggregatedOutput":"hi\n\r\n","exitCode":0,"durationMs":69,"startedAtMs":1798659402011,"completedAtMs":1798659402263},"threadId":"thr-1","turnId":"turn-1","contentTokenCount":null,"completedAtMs":1798659402263}}
+{"method":"thread/tokenUsage/updated","params":{"threadId":"thr-1","turnId":"turn-1","tokenUsage":{"total":{"totalTokens":41892,"inputTokens":41593,"cachedInputTokens":25708,"cacheWriteInputTokens":0,"outputTokens":299,"reasoningOutputTokens":125},"last":{"totalTokens":15954,"inputTokens":15879,"cachedInputTokens":15727,"cacheWriteInputTokens":0,"outputTokens":75,"reasoningOutputTokens":0},"modelContextWindow":258400}}}
+{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","limitName":null,"normalModelSlug":null,"primary":{"usedPercent":5,"windowDurationMins":1440,"resetsAt":1798745794},"secondary":null,"credits":{"hasCredits":false,"unlimited":false,"balance":null},"individualLimit":null,"spendControlReached":null,"planType":"free","rateLimitReachedType":null}}}
+{"method":"item/started","params":{"item":{"type":"agentMessage","moderation":null,"id":"msg-4","text":"","phase":"commentary","memoryCitation":null,"delivery":null,"questions":null,"fileEnvironment":null,"startedAtMs":1798659403408,"completedAtMs":null},"threadId":"thr-1","turnId":"turn-1","startedAtMs":1798659403408}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":"The"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" MCP"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" identity"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" is"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" “"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":"A"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":",”"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" and"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" `"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":"hello"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":".txt"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":"`"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" currently"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" contains"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" `"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":"hi"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":"`."}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" I"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":"’m"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" applying"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" the"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" requested"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" replacement"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" now"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":","}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" then"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" I"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":"’ll"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" record"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" the"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" two"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":"-step"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":" plan"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-4","delta":"."}}
+{"method":"item/completed","params":{"item":{"type":"agentMessage","moderation":null,"id":"msg-4","text":"The MCP identity is “A,” and `hello.txt` currently contains `hi`. I’m applying the requested replacement now, then I’ll record the two-step plan.","phase":"commentary","memoryCitation":null,"delivery":null,"questions":null,"fileEnvironment":null,"startedAtMs":1798659403408,"completedAtMs":1798659404292},"threadId":"thr-1","turnId":"turn-1","contentTokenCount":35,"completedAtMs":1798659404292}}
+{"method":"item/started","params":{"item":{"type":"fileChange","id":"exec-5","changes":[{"path":"C:\\code\\proj\\hello.txt","kind":{"type":"update","move_path":null},"diff":"@@ -1 +1 @@\n-hi\n+hello\n"}],"status":"inProgress","startedAtMs":1798659405560,"completedAtMs":null},"threadId":"thr-1","turnId":"turn-1","startedAtMs":1798659405560}}
+{"method":"item/fileChange/requestApproval","id":3,"params":{"threadId":"thr-1","turnId":"turn-1","itemId":"exec-5","startedAtMs":1798659405563,"reason":null,"grantRoot":null}}
+{"method":"serverRequest/resolved","params":{"threadId":"thr-1","requestId":3}}
+{"method":"item/completed","params":{"item":{"type":"fileChange","id":"exec-5","changes":[{"path":"C:\\code\\proj\\hello.txt","kind":{"type":"update","move_path":null},"diff":"@@ -1 +1 @@\n-hi\n+hello\n"}],"status":"completed","startedAtMs":1798659405560,"completedAtMs":1798659408178},"threadId":"thr-1","turnId":"turn-1","contentTokenCount":null,"completedAtMs":1798659408178}}
+{"method":"thread/tokenUsage/updated","params":{"threadId":"thr-1","turnId":"turn-1","tokenUsage":{"total":{"totalTokens":57988,"inputTokens":57572,"cachedInputTokens":41584,"cacheWriteInputTokens":0,"outputTokens":416,"reasoningOutputTokens":125},"last":{"totalTokens":16096,"inputTokens":15979,"cachedInputTokens":15876,"cacheWriteInputTokens":0,"outputTokens":117,"reasoningOutputTokens":0},"modelContextWindow":258400}}}
+{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","limitName":null,"normalModelSlug":null,"primary":{"usedPercent":6,"windowDurationMins":1440,"resetsAt":1798745794},"secondary":null,"credits":{"hasCredits":false,"unlimited":false,"balance":null},"individualLimit":null,"spendControlReached":null,"planType":"free","rateLimitReachedType":null}}}
+{"method":"thread/tokenUsage/updated","params":{"threadId":"thr-1","turnId":"turn-1","tokenUsage":{"total":{"totalTokens":74165,"inputTokens":73692,"cachedInputTokens":57560,"cacheWriteInputTokens":0,"outputTokens":473,"reasoningOutputTokens":125},"last":{"totalTokens":16177,"inputTokens":16120,"cachedInputTokens":15976,"cacheWriteInputTokens":0,"outputTokens":57,"reasoningOutputTokens":0},"modelContextWindow":258400}}}
+{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","limitName":null,"normalModelSlug":null,"primary":{"usedPercent":6,"windowDurationMins":1440,"resetsAt":1798745794},"secondary":null,"credits":{"hasCredits":false,"unlimited":false,"balance":null},"individualLimit":null,"spendControlReached":null,"planType":"free","rateLimitReachedType":null}}}
+{"method":"item/started","params":{"item":{"type":"agentMessage","moderation":null,"id":"msg-6","text":"","phase":"final_answer","memoryCitation":null,"delivery":null,"questions":null,"fileEnvironment":null,"startedAtMs":1798659411639,"completedAtMs":null},"threadId":"thr-1","turnId":"turn-1","startedAtMs":1798659411639}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":"Done"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":":"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" who"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":"ami"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" returned"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" “"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":"A"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":",”"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" `"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":"hello"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":".txt"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":"`"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" now"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" says"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" “"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":"hello"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":",”"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" and"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" the"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" two"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":"-step"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" plan"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" was"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":" created"}}
+{"method":"item/agentMessage/delta","params":{"threadId":"thr-1","turnId":"turn-1","itemId":"msg-6","delta":"."}}
+{"method":"item/completed","params":{"item":{"type":"agentMessage","moderation":null,"id":"msg-6","text":"Done: whoami returned “A,” `hello.txt` now says “hello,” and the two-step plan was created.","phase":"final_answer","memoryCitation":null,"delivery":null,"questions":null,"fileEnvironment":null,"startedAtMs":1798659411639,"completedAtMs":1798659412141},"threadId":"thr-1","turnId":"turn-1","contentTokenCount":26,"completedAtMs":1798659412141}}
+{"method":"thread/tokenUsage/updated","params":{"threadId":"thr-1","turnId":"turn-1","tokenUsage":{"total":{"totalTokens":90584,"inputTokens":90037,"cachedInputTokens":73677,"cacheWriteInputTokens":0,"outputTokens":547,"reasoningOutputTokens":168},"last":{"totalTokens":16419,"inputTokens":16345,"cachedInputTokens":16117,"cacheWriteInputTokens":0,"outputTokens":74,"reasoningOutputTokens":43},"modelContextWindow":258400}}}
+{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","limitName":null,"normalModelSlug":null,"primary":{"usedPercent":7,"windowDurationMins":1440,"resetsAt":1798745794},"secondary":null,"credits":{"hasCredits":false,"unlimited":false,"balance":null},"individualLimit":null,"spendControlReached":null,"planType":"free","rateLimitReachedType":null}}}
+{"method":"turn/completed","params":{"threadId":"thr-1","turn":{"id":"turn-1","clientTurnId":null,"rootTurnId":"turn-1","items":[{"type":"agentMessage","moderation":null,"id":"msg-6","text":"Done: whoami returned “A,” `hello.txt` now says “hello,” and the two-step plan was created.","phase":"final_answer","memoryCitation":null,"delivery":null,"questions":null,"fileEnvironment":null,"startedAtMs":1798659411639,"completedAtMs":1798659412141}],"itemsView":"summary","status":"completed","error":null,"startedAt":1798659392,"completedAt":1798659412,"durationMs":19670}}}

@@ -293,8 +293,10 @@ func candidateHasQuota(x store.Session, cand settings.FallbackTarget, poolUsed m
 		pool = "claude"
 	case "agy":
 		pool = agent.AgyPool(cand.Model)
+	case "codex":
+		pool = agent.CodexPool
 	default:
-		return true // codex / opencode don't report a 5h meter
+		return true // opencode doesn't report a 5h meter
 	}
 	used, known := poolUsed[pool]
 	if !known {

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/krilinxito/tofu/daemon/internal/acp"
 	"github.com/krilinxito/tofu/daemon/internal/api"
 	"github.com/krilinxito/tofu/daemon/internal/ext"
 	"github.com/krilinxito/tofu/daemon/internal/session"
@@ -56,6 +59,8 @@ func (m *modelList) get(ctx context.Context, kind string) ([]api.Model, error) {
 		ms = agyModels(ctx)
 	case "opencode":
 		ms = opencodeModels(ctx)
+	case "codex":
+		ms = codexModels(ctx)
 	default:
 		return []api.Model{}, nil
 	}
@@ -150,6 +155,28 @@ func opencodeModels(ctx context.Context) []api.Model {
 		return []api.Model{}
 	}
 	return parseOpenCodeModels(string(out))
+}
+
+// codexModels asks Codex which models the account may use: they depend on its
+// plan. Nothing is sent to a model.
+func codexModels(ctx context.Context) []api.Model {
+	ms := []api.Model{}
+	path, err := ext.Find("codex")
+	if err != nil {
+		return ms
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	err = acp.CodexOnce(ctx, path, func(c *acp.CodexAppServerClient) error {
+		for _, m := range c.Models(ctx) {
+			ms = append(ms, api.Model{ID: m.ID, Name: cmp.Or(m.DisplayName, m.ID)})
+		}
+		return nil
+	})
+	if err != nil {
+		slog.Debug("codex models", "err", err)
+	}
+	return ms
 }
 
 // parseOpenCodeModels reads "provider/model" lines from `opencode models`.

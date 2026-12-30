@@ -24,11 +24,13 @@ var (
 		"agy":    {"none", "low", "medium", "high", "xhigh", "max"},
 		// Each OpenCode model takes some of them (ADR 0051).
 		"opencode": {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		// Each Codex model takes some of them (ADR 0052).
+		"codex": {"minimal", "low", "medium", "high", "xhigh", "max"},
 	}
 	modesByKind = map[string][]string{
 		"agy":    {"default", "accept-edits", "auto", "plan", "bypass"},
 		"claude": {"default", "accept-edits", "auto", "plan", "bypass"},
-		"codex":  {"default", "auto", "bypass"},
+		"codex":  {"default", "auto", "plan", "bypass"},
 		// OpenCode asks by its own configuration; Tofu only answers for it in bypass.
 		"opencode": {"default", "plan", "bypass"},
 	}
@@ -119,6 +121,10 @@ func flags(kind, model, effort, mode string) string {
 	}
 	effort = specEffort(kind, model, effort)
 	var b strings.Builder
+	if kind == "codex" && effort != "" { // it has no --effort
+		fmt.Fprintf(&b, " -c model_reasoning_effort='%s'", effort)
+		effort = ""
+	}
 	for _, f := range [][2]string{{"--model", model}, {"--effort", effort}} {
 		if f[1] != "" {
 			fmt.Fprintf(&b, " %s '%s'", f[0], f[1]) // checked: no quotes in them
@@ -146,6 +152,8 @@ func flags(kind, model, effort, mode string) string {
 				b.WriteString(" --dangerously-bypass-approvals-and-sandbox")
 			} else if mode == "auto" {
 				b.WriteString(" -a never")
+			} else if mode == "plan" {
+				b.WriteString(" -s read-only")
 			}
 		default:
 			fmt.Fprintf(&b, " --mode '%s'", mode)

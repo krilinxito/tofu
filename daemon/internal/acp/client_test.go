@@ -289,6 +289,8 @@ type testSink struct {
 	permFn  func(RequestPermissionParams) PermissionOutcome
 	exited  chan error
 	tw      *TranscriptWriter
+
+	onUpdate func(SessionUpdate)
 }
 
 func (s *testSink) OnUpdate(u SessionUpdate) {
@@ -297,6 +299,9 @@ func (s *testSink) OnUpdate(u SessionUpdate) {
 	s.mu.Unlock()
 	if s.tw != nil {
 		s.tw.HandleUpdate(u)
+	}
+	if s.onUpdate != nil {
+		s.onUpdate(u)
 	}
 }
 
@@ -510,7 +515,7 @@ func TestCodexAppServerAdapter(t *testing.T) {
 				continue
 			}
 			switch m.Method {
-			case "initialize":
+			case "initialize", "model/list":
 				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{}})
 			case "thread/start":
 				send(map[string]any{"jsonrpc": "2.0", "id": m.ID, "result": map[string]any{"thread": map[string]any{"id": "thr-1"}}})
@@ -550,7 +555,7 @@ func TestCodexAppServerAdapter(t *testing.T) {
 		SessionID: sr.SessionID,
 		Prompt:    []ContentBlock{{Type: "text", Text: "run tests"}},
 	})
-	if err != nil || res.StopReason != "completed" {
+	if err != nil || res.StopReason != "end_turn" {
 		t.Fatalf("SessionPrompt: %+v %v", res, err)
 	}
 	if len(sink.updates) == 0 || sink.updates[0].TextContent() != "All tests pass" {

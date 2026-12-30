@@ -7,6 +7,7 @@ export const efforts: Record<string, string[]> = {
   claude: ['low', 'medium', 'high', 'xhigh', 'max'],
   agy: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
   opencode: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], // each model takes some of them
+  codex: ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'], // the same
 }
 
 /** Permission modes supported by agy and claude (ADR 0031, ADR 0036). */
@@ -21,8 +22,10 @@ export const modes: { id: string; name: string }[] = [
 export const claudeModes = modes
 
 export const codexModes: { id: string; name: string }[] = [
-  { id: '', name: 'Asks first' },
-  { id: 'auto', name: 'Auto' },
+  { id: '', name: "Codex's own rules" },
+  { id: 'default', name: 'Asks first' },
+  { id: 'auto', name: 'Auto (Codex reviews)' },
+  { id: 'plan', name: 'Plans only' },
   { id: 'bypass', name: 'Turbo (Full Auto)' },
 ]
 

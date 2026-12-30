@@ -4,6 +4,7 @@
   import {
     chipLabel,
     amount,
+    article,
     compactPct,
     level,
     nextStop,
@@ -16,10 +17,12 @@
     saveBudget,
     short,
     splitWindow,
+    shortWindow,
     subOver,
     tightest,
     tokenCount,
     usd,
+    windowName,
   } from '../usage'
   import { kindLabel, since } from '../sessions'
   import Icon from './Icon.svelte'
@@ -62,7 +65,7 @@
 
   const lv = $derived(level(agent))
   const b = $derived(agent.budget)
-  const known = $derived(reportsQuota(agent.kind))
+  const known = $derived(reportsQuota(agent))
   const subs = $derived((agent.subagents ?? []).filter((s) => s.usage).sort((x, y) => y.usage!.share_5h - x.usage!.share_5h))
 
   // The account's windows for this agent's provider, read while it is open.
@@ -83,6 +86,12 @@
   })
   const five = $derived(windows.find((w) => w.Window === '5h'))
   const week = $derived(windows.find((w) => w.Window === 'week'))
+  // Some plans have only one of the two windows (Codex's free one: a day).
+  const hasFive = $derived(!!five || !week)
+  const hasWeek = $derived(!!week || !five)
+  const span = $derived(shortWindow(agent.account))
+  const weekSpan = $derived(windowName(week ?? { Window: 'week' }))
+  const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
   const next = $derived(nextStop(agent))
   const parts = $derived(five ? splitWindow(five, agent.usage?.share_5h ?? 0, agent.account?.session_5h) : null)
 
@@ -202,7 +211,7 @@
               <span class="muted small plain">last change {since(five.at)}</span>
             </div>
             <div class="row">
-              <span>5 hours</span>
+              <span>{cap(span)}</span>
               <span><strong>{Math.round(parts.left)}% left</strong>{#if resetsIn(five)}<span class="muted">, renews {resetsIn(five)}</span>{/if}</span>
             </div>
             <div class="track" class:marked={!!b?.account_stop_pct}>
@@ -222,7 +231,7 @@
               <li><i class="others"></i><span>Other sessions in Tofu</span><span class="num">≈ {compactPct(parts.others)}</span></li>
               <li><i class="rest"></i><span>Outside Tofu or unknown</span><span class="num">≈ {compactPct(parts.rest)}</span></li>
             </ul>
-          {:else}
+          {:else if !week}
             <p class="muted hint">What is left appears once the agent reports it.</p>
           {/if}
         </section>
@@ -230,7 +239,7 @@
         {#if week}
           <section class="week">
             <div class="row">
-              <span>Week</span>
+              <span>{cap(weekSpan)}</span>
               <span>
                 <strong>{Math.max(0, 100 - Math.round(week.Used))}% left</strong>{#if weekResetLabel(week)}<span class="muted">, {weekResetLabel(week)}</span>{/if}
               </span>
@@ -259,18 +268,20 @@
             </p>
           {/if}
           <h4>This agent <span class="muted">used ≈ {compactPct(agent.usage?.share_5h ?? 0)}</span></h4>
-          {@render limit('uses this much of 5 hours', 'stop_pct')}
-          {@render limit('uses this much of the week', 'week_stop_pct')}
-          <h4>This session, all agents <span class="muted">used ≈ {compactPct(agent.account?.session_5h ?? 0)}</span></h4>
-          {@render limit('uses this much of 5 hours', 'session_stop_pct')}
+          {#if hasFive}{@render limit(`uses this much of ${article(span)}`, 'stop_pct')}{/if}
+          {#if hasWeek}{@render limit(`uses this much of ${article(weekSpan)}`, 'week_stop_pct')}{/if}
+          {#if hasFive}
+            <h4>This session, all agents <span class="muted">used ≈ {compactPct(agent.account?.session_5h ?? 0)}</span></h4>
+            {@render limit(`uses this much of ${article(span)}`, 'session_stop_pct')}
+          {/if}
           <h4>The whole account <span class="muted">anyone, also outside Tofu</span></h4>
-          {@render limit('5 hours reach (this agent stops)', 'account_stop_pct')}
-          {@render limit('the week reaches (this session stops)', 'account_week_stop_pct')}
+          {#if hasFive}{@render limit(`${article(span)} ${/^\d/.test(span) ? 'reach' : 'reaches'} (this agent stops)`, 'account_stop_pct')}{/if}
+          {#if hasWeek}{@render limit(`${article(weekSpan)} ${/^\d/.test(weekSpan) ? 'reach' : 'reaches'} (this session stops)`, 'account_week_stop_pct')}{/if}
           <details>
             <summary class="muted small">Warn me earlier</summary>
-            {@render limit('its share of 5 hours is at', 'warn_pct')}
-            {@render limit('its share of the week is at', 'week_warn_pct')}
-            {@render limit("a subagent's share of 5 hours is at", 'sub_warn_pct')}
+            {#if hasFive}{@render limit(`its share of ${article(span)} is at`, 'warn_pct')}{/if}
+            {#if hasWeek}{@render limit(`its share of ${article(weekSpan)} is at`, 'week_warn_pct')}{/if}
+            {#if hasFive && agent.kind !== 'codex'}{@render limit(`a subagent's share of ${article(span)} is at`, 'sub_warn_pct')}{/if}
           </details>
           <p class="muted small hint">Empty = off. ≈ is an estimate. This agent used {tokenCount(agent.usage?.tokens)} tokens.</p>
         </section>

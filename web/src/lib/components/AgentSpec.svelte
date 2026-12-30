@@ -44,18 +44,6 @@
 
 {#if kind === 'opencode' && !choices.length}
   <p class="muted hint">OpenCode uses its default model, or switch inside the session with <span class="mono">/models</span>.</p>
-{:else if kind === 'codex'}
-  <div class="spec">
-    <label>
-      <span class="label">Model (optional)</span>
-      <input
-        class="field"
-        placeholder="Default (or e.g. gpt-5-codex, o4-mini)"
-        value={model ?? ''}
-        oninput={(e) => (model = e.currentTarget.value.trim() || undefined)}
-      />
-    </label>
-  </div>
 {:else if kind !== 'shell'}
   <div class="spec">
     <label>
@@ -101,8 +89,7 @@
   .label {
     font-size: 11px;
   }
-  select,
-  input {
+  select {
     height: 34px;
     padding: 0 8px;
     min-width: 0;

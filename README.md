@@ -142,8 +142,8 @@ Includes touch-friendly chat reader, swipeable tabs, desktop Split View, on-scre
 |---|---|---|
 | **Claude Code** (`claude`) | Chat + Terminal | Structured transcript, interactive dialogs, model/effort/`--permission-mode` pickers, subagents, context & quota budgets, hooks, skills (`/` & `+ Create skill`), MCP (`tofu mcp`), plugins, temporary & permanent Orchestras |
 | **Antigravity CLI** (`agy`) | Chat + Terminal | Structured transcript, interactive dialogs, model/effort/mode pickers, subagents, budgets, skills (`/` & `+ Create skill`), MCP, temporary & permanent Orchestras |
-| **OpenCode** (`opencode`) | Terminal | Auto-discovers CLI & OpenCode Desktop binary, worktrees, Orchestra roles, `/` command palette |
-| **Codex** (`codex`) | Terminal | Optional `--model`, worktrees, Orchestra roles, `/` command palette |
+| **OpenCode** (`opencode`) | Chat | Model/effort/mode pickers, limits in tokens and dollars, auto-discovers CLI & OpenCode Desktop binary, MCP, worktrees, Orchestra roles, `/` command palette |
+| **Codex** (`codex`) | Chat | Model/effort/permission pickers, quota of your ChatGPT plan and limits, MCP, worktrees, Orchestra roles, `/` command palette |
 | **Shell** (`shell`) | Terminal | Git Bash (Windows) / default shell (Linux & macOS), image paste, quick git commands |
 
 ---

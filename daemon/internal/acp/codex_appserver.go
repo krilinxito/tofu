@@ -3,24 +3,28 @@ package acp
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
+
+	"github.com/krilinxito/tofu/daemon/internal/agent"
 )
 
 // CodexAppServerClient adapts OpenAI Codex CLI's `codex app-server` JSON-RPC
 // stdio protocol (`thread/start`, `thread/resume`, `turn/start`, `turn/interrupt`,
 // `item/*`, and approval requests) onto Tofu's unified ACP Driver interface
-// (ADR 0037). This gives Codex structured Chat/Reader and UI approvals even when
-// `codex-acp` is not installed.
+// (ADR 0037, ADR 0052). This gives Codex structured Chat/Reader and UI approvals
+// even when `codex-acp` is not installed.
 type CodexAppServerClient struct {
 	stdin  io.WriteCloser
 	stdout io.ReadCloser
@@ -32,6 +36,11 @@ type CodexAppServerClient struct {
 	pending map[string]chan rpcResponse
 	sinks   map[string]SessionSink
 	turns   map[string]*codexTurnWaiter // threadID -> active turn waiter
+	threads map[string]*codexThread     // what Tofu knows of each open thread
+	parents map[string]string           // subagent thread -> the thread that started it
+	asks    map[string]context.CancelFunc
+	models  []CodexModel
+	onQuota func([]agent.Quota)
 	initRes InitializeResult
 	closed  bool
 	exitErr error
@@ -40,8 +49,14 @@ type CodexAppServerClient struct {
 }
 
 type codexTurnWaiter struct {
-	turnID string
-	done   chan SessionPromptResult
+	turnID    string
+	cancelled bool // asked to stop before its id was known
+	done      chan codexTurnEnd
+}
+
+type codexTurnEnd struct {
+	res SessionPromptResult
+	err error
 }
 
 // StartCodexAppServer starts `codex app-server` and attaches a CodexAppServerClient.
@@ -89,6 +104,9 @@ func newCodexAppServerClient(w io.WriteCloser, r io.ReadCloser, cmd *exec.Cmd, o
 		pending: map[string]chan rpcResponse{},
 		sinks:   map[string]SessionSink{},
 		turns:   map[string]*codexTurnWaiter{},
+		threads: map[string]*codexThread{},
+		parents: map[string]string{},
+		asks:    map[string]context.CancelFunc{},
 		done:    make(chan struct{}),
 		onExit:  onExit,
 	}
@@ -122,7 +140,6 @@ func (c *CodexAppServerClient) BindSession(sessionID string, sink SessionSink) {
 func (c *CodexAppServerClient) UnbindSession(sessionID string) {
 	c.mu.Lock()
 	delete(c.sinks, sessionID)
-	delete(c.turns, sessionID)
 	c.mu.Unlock()
 }
 
@@ -138,7 +155,8 @@ func (c *CodexAppServerClient) Initialize(ctx context.Context) (InitializeResult
 		ProtocolVersion: 1,
 		AgentInfo:       AgentInfo{Name: "Codex App Server", Version: "1"},
 		AgentCapabilities: AgentCapabilities{
-			LoadSession: true,
+			LoadSession:        true,
+			PromptCapabilities: json.RawMessage(`{"image":true}`),
 		},
 	}
 	c.mu.Lock()
@@ -148,59 +166,79 @@ func (c *CodexAppServerClient) Initialize(ctx context.Context) (InitializeResult
 }
 
 func (c *CodexAppServerClient) SessionNew(ctx context.Context, p SessionNewParams) (SessionNewResult, error) {
-	var out struct {
-		Thread struct {
-			ID string `json:"id"`
-		} `json:"thread"`
-		ThreadID string `json:"threadId"`
+	params := map[string]any{"cwd": p.Cwd}
+	if cfg := codexMCPConfig(p.MCPServers); cfg != nil {
+		params["config"] = cfg
 	}
-	if err := c.call(ctx, "thread/start", map[string]any{"cwd": p.Cwd}, &out); err != nil {
+	var out codexThreadResult
+	if err := c.call(ctx, "thread/start", params, &out); err != nil {
 		return SessionNewResult{}, err
 	}
-	id := out.Thread.ID
-	if id == "" {
-		id = out.ThreadID
-	}
-	if id == "" {
-		return SessionNewResult{}, errors.New("codex app-server returned empty thread id")
-	}
-	return SessionNewResult{SessionID: id}, nil
+	return c.opened(ctx, out, "")
 }
 
 func (c *CodexAppServerClient) SessionResume(ctx context.Context, p SessionResumeParams) (SessionNewResult, error) {
-	var out struct {
-		Thread struct {
-			ID string `json:"id"`
-		} `json:"thread"`
-		ThreadID string `json:"threadId"`
+	params := map[string]any{"threadId": p.SessionID, "cwd": p.Cwd, "excludeTurns": true}
+	if cfg := codexMCPConfig(p.MCPServers); cfg != nil {
+		params["config"] = cfg
 	}
-	if err := c.call(ctx, "thread/resume", map[string]any{"threadId": p.SessionID, "cwd": p.Cwd}, &out); err != nil {
+	var out codexThreadResult
+	err := c.call(ctx, "thread/resume", params, &out)
+	var rpcErr *RPCError
+	if errors.As(err, &rpcErr) {
+		// Tofu used to archive a conversation when its agent ended.
+		if c.call(ctx, "thread/unarchive", map[string]any{"threadId": p.SessionID}, nil) == nil {
+			err = c.call(ctx, "thread/resume", params, &out)
+		}
+	}
+	if err != nil {
 		return SessionNewResult{}, err
 	}
-	id := out.Thread.ID
-	if id == "" {
-		id = out.ThreadID
-	}
-	if id == "" {
-		id = p.SessionID
-	}
-	return SessionNewResult{SessionID: id}, nil
+	return c.opened(ctx, out, p.SessionID)
 }
 
+// opened keeps what a started or resumed thread runs with.
+func (c *CodexAppServerClient) opened(ctx context.Context, out codexThreadResult, fallback string) (SessionNewResult, error) {
+	id := cmp.Or(out.Thread.ID, out.ThreadID, fallback)
+	if id == "" {
+		return SessionNewResult{}, errors.New("codex app-server returned empty thread id")
+	}
+	t := &codexThread{model: out.Model, effort: out.Effort, items: map[string]codexItem{}}
+	if out.Sandbox["type"] == "workspaceWrite" {
+		t.workspace = out.Sandbox // with the folders the user's configuration adds
+	}
+	c.mu.Lock()
+	c.threads[id] = t
+	c.mu.Unlock()
+	c.loadModels(ctx)
+	return SessionNewResult{SessionID: id, ConfigOptions: c.options(id)}, nil
+}
+
+// SessionClose stops a turn in progress and lets go of the thread. Codex keeps
+// the conversation, so it can be resumed.
 func (c *CodexAppServerClient) SessionClose(ctx context.Context, sessionID string) error {
-	_ = c.call(ctx, "thread/archive", map[string]any{"threadId": sessionID}, nil)
 	c.UnbindSession(sessionID)
-	return nil
+	c.mu.Lock()
+	t := c.threads[sessionID]
+	delete(c.threads, sessionID)
+	maps.DeleteFunc(c.parents, func(_, parent string) bool { return parent == sessionID })
+	turnID := ""
+	if t != nil {
+		turnID = t.turnID
+	}
+	c.mu.Unlock()
+	if turnID != "" {
+		_ = c.call(ctx, "turn/interrupt", map[string]any{"threadId": sessionID, "turnId": turnID}, nil)
+	}
+	return c.call(ctx, "thread/unsubscribe", map[string]any{"threadId": sessionID}, nil)
 }
 
 func (c *CodexAppServerClient) SessionPrompt(ctx context.Context, p SessionPromptParams) (SessionPromptResult, error) {
-	var parts []map[string]any
-	for _, b := range p.Prompt {
-		if b.Type == "text" {
-			parts = append(parts, map[string]any{"type": "text", "text": b.Text})
-		}
-	}
-	waiter := &codexTurnWaiter{done: make(chan SessionPromptResult, 1)}
+	params := c.turnSettings(p.SessionID)
+	params["threadId"] = p.SessionID
+	params["input"] = codexInput(p.Prompt)
+
+	waiter := &codexTurnWaiter{done: make(chan codexTurnEnd, 1)}
 	c.mu.Lock()
 	c.turns[p.SessionID] = waiter
 	c.mu.Unlock()
@@ -218,23 +256,20 @@ func (c *CodexAppServerClient) SessionPrompt(ctx context.Context, p SessionPromp
 		} `json:"turn"`
 		TurnID string `json:"turnId"`
 	}
-	if err := c.call(ctx, "turn/start", map[string]any{
-		"threadId": p.SessionID,
-		"input":    parts,
-	}, &out); err != nil {
+	if err := c.call(ctx, "turn/start", params, &out); err != nil {
 		return SessionPromptResult{}, err
 	}
 	c.mu.Lock()
-	if out.Turn.ID != "" {
-		waiter.turnID = out.Turn.ID
-	} else {
-		waiter.turnID = out.TurnID
-	}
+	waiter.turnID = cmp.Or(out.Turn.ID, out.TurnID)
+	stop := waiter.cancelled
 	c.mu.Unlock()
+	if stop {
+		_ = c.SessionCancel(ctx, p.SessionID)
+	}
 
 	select {
-	case res := <-waiter.done:
-		return res, nil
+	case end := <-waiter.done:
+		return end.res, end.err
 	case <-c.done:
 		return SessionPromptResult{}, ErrClosed
 	case <-ctx.Done():
@@ -242,28 +277,34 @@ func (c *CodexAppServerClient) SessionPrompt(ctx context.Context, p SessionPromp
 	}
 }
 
+// codexInput turns a prompt into Codex's own input parts.
+func codexInput(blocks []ContentBlock) []map[string]any {
+	parts := []map[string]any{}
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			parts = append(parts, map[string]any{"type": "text", "text": b.Text, "text_elements": []any{}})
+		case "image":
+			parts = append(parts, map[string]any{"type": "image", "url": "data:" + b.MimeType + ";base64," + b.Data})
+		}
+	}
+	return parts
+}
+
 func (c *CodexAppServerClient) SessionCancel(ctx context.Context, sessionID string) error {
 	c.mu.Lock()
 	w := c.turns[sessionID]
-	var turnID string
-	if w != nil {
-		turnID = w.turnID
+	if w == nil {
+		c.mu.Unlock()
+		return nil
 	}
+	turnID := w.turnID
+	w.cancelled = true
 	c.mu.Unlock()
-	params := map[string]any{"threadId": sessionID}
-	if turnID != "" {
-		params["turnId"] = turnID
+	if turnID == "" {
+		return nil // SessionPrompt stops it as soon as it has started
 	}
-	return c.call(ctx, "turn/interrupt", params, nil)
-}
-
-func (c *CodexAppServerClient) SetConfigOption(ctx context.Context, sessionID, configID, value string) ([]ConfigOption, error) {
-	// Codex app-server configures model/approval per thread or turn; store via thread/configure if available.
-	_ = c.call(ctx, "thread/configure", map[string]any{
-		"threadId": sessionID,
-		configID:   value,
-	}, nil)
-	return nil, nil
+	return c.call(ctx, "turn/interrupt", map[string]any{"threadId": sessionID, "turnId": turnID}, nil)
 }
 
 func (c *CodexAppServerClient) Close() error {
@@ -400,7 +441,7 @@ func (c *CodexAppServerClient) handleLine(line []byte) {
 		return
 	}
 	if len(msg.ID) > 0 && msg.Method != "" {
-		go c.handleApprovalRequest(msg)
+		go c.handleRequest(msg)
 		return
 	}
 	if msg.Method != "" {
@@ -419,137 +460,4 @@ func (c *CodexAppServerClient) handleLine(line []byte) {
 			ch <- rpcResponse{Result: msg.Result, Error: msg.Error}
 		}
 	}
-}
-
-func (c *CodexAppServerClient) handleEvent(msg rpcMessage) {
-	var base struct {
-		ThreadID string `json:"threadId"`
-		Delta    string `json:"delta"`
-		ItemID   string `json:"itemId"`
-		Item     struct {
-			ID      string `json:"id"`
-			Type    string `json:"type"`
-			Command string `json:"command"`
-			Text    string `json:"text"`
-			Output  string `json:"aggregatedOutput"`
-			Status  string `json:"status"`
-		} `json:"item"`
-		Turn struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-		} `json:"turn"`
-	}
-	if json.Unmarshal(msg.Params, &base) != nil || base.ThreadID == "" {
-		return
-	}
-	c.mu.Lock()
-	sink := c.sinks[base.ThreadID]
-	waiter := c.turns[base.ThreadID]
-	c.mu.Unlock()
-
-	switch msg.Method {
-	case "item/agentMessage/delta":
-		if sink != nil && base.Delta != "" {
-			raw, _ := json.Marshal(map[string]string{"type": "text", "text": base.Delta})
-			sink.OnUpdate(SessionUpdate{SessionUpdate: "agent_message_chunk", MessageID: base.ItemID, Content: raw})
-		}
-	case "item/reasoning/delta", "item/reasoning/summaryTextDelta":
-		if sink != nil && base.Delta != "" {
-			raw, _ := json.Marshal(map[string]string{"type": "text", "text": base.Delta})
-			sink.OnUpdate(SessionUpdate{SessionUpdate: "agent_thought_chunk", MessageID: base.ItemID, Content: raw})
-		}
-	case "item/started":
-		if sink != nil && (base.Item.Type == "commandExecution" || base.Item.Type == "fileChange") {
-			kind := "execute"
-			name := "command"
-			title := base.Item.Command
-			if base.Item.Type == "fileChange" {
-				kind, name, title = "edit", "edit", "Edit file"
-			}
-			sink.OnUpdate(SessionUpdate{
-				SessionUpdate: "tool_call",
-				ToolCallID:    base.Item.ID,
-				Name:          name,
-				Kind:          kind,
-				Status:        "in_progress",
-				Title:         title,
-			})
-		}
-	case "item/completed":
-		if sink != nil && (base.Item.Type == "commandExecution" || base.Item.Type == "fileChange") {
-			outText := base.Item.Output
-			raw, _ := json.Marshal([]ToolContentItem{{Type: "text", Text: outText}})
-			st := "completed"
-			if strings.EqualFold(base.Item.Status, "failed") || strings.EqualFold(base.Item.Status, "declined") {
-				st = "failed"
-			}
-			sink.OnUpdate(SessionUpdate{
-				SessionUpdate: "tool_call_update",
-				ToolCallID:    base.Item.ID,
-				Name:          base.Item.Type,
-				Status:        st,
-				Content:       raw,
-			})
-		}
-	case "turn/completed":
-		if waiter != nil {
-			reason := base.Turn.Status
-			if reason == "" {
-				reason = "end_turn"
-			}
-			select {
-			case waiter.done <- SessionPromptResult{StopReason: reason}:
-			default:
-			}
-		}
-	}
-}
-
-func (c *CodexAppServerClient) handleApprovalRequest(msg rpcMessage) {
-	var p struct {
-		ThreadID string `json:"threadId"`
-		ItemID   string `json:"itemId"`
-		Command  string `json:"command"`
-		Reason   string `json:"reason"`
-	}
-	_ = json.Unmarshal(msg.Params, &p)
-	c.mu.Lock()
-	sink := c.sinks[p.ThreadID]
-	c.mu.Unlock()
-
-	decision := "decline"
-	if sink != nil {
-		title := p.Command
-		if title == "" {
-			title = p.Reason
-		}
-		if title == "" {
-			title = msg.Method
-		}
-		req := RequestPermissionParams{
-			SessionID: p.ThreadID,
-			ToolCall: SessionUpdate{
-				ToolCallID: p.ItemID,
-				Name:       msg.Method,
-				Title:      title,
-				Kind:       "execute",
-			},
-			Options: []PermissionOption{
-				{OptionID: "accept", Name: "Allow", Kind: "allow_once"},
-				{OptionID: "decline", Name: "Deny", Kind: "reject_once"},
-			},
-		}
-		ctx, cancel := context.WithCancel(context.Background())
-		go func() {
-			<-c.done
-			cancel()
-		}()
-		out := sink.OnPermission(ctx, req)
-		cancel()
-		if out.Outcome == "selected" && out.OptionID == "accept" {
-			decision = "accept"
-		}
-	}
-	resBytes, _ := json.Marshal(map[string]string{"decision": decision})
-	_ = c.writeMessage(rpcMessage{JSONRPC: "2.0", ID: msg.ID, Result: resBytes})
 }

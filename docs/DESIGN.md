@@ -539,7 +539,7 @@ CREATE TABLE usage (                -- one row per agent ('' owner) and per suba
   PRIMARY KEY (agent_id, owner)
 );
 CREATE TABLE account_quota (pool TEXT, bucket TEXT, ts INTEGER, used_pct REAL, resets_at INTEGER); -- bucket = 5h | week
-CREATE TABLE quota_read (pool TEXT, bucket TEXT, at INTEGER, PRIMARY KEY (pool, bucket)); -- when the provider last said it
+CREATE TABLE quota_read (pool TEXT, bucket TEXT, at INTEGER, minutes INTEGER, PRIMARY KEY (pool, bucket)); -- when the provider last said it; minutes: how long it lasts, 0 = as usual
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); -- changes made in the app (ADR 0009)
 CREATE TABLE phones (endpoint TEXT PRIMARY KEY, key TEXT, auth TEXT, device TEXT, name TEXT, created INTEGER,
   paired_device TEXT);                -- push (ADR 0014); paired_device = who registered it (ADR 0019)
@@ -941,7 +941,9 @@ The user is on subscriptions, so the unit is the account's own: **the 5-hour win
   to the local daemon without `X-Tofu-Agent`. The daemon records only the account window percentages and reads only token counts from their
   transcripts (still restricted to the agents' own transcript folders, S12) so their work takes its share of any rise instead of charging Tofu's
   agents; nothing else about those sessions is stored. The agent's limits panel shows what is left of the account's 5-hour window and week, and who
-  used it: this agent, Tofu's others, and the rest. Codex and OpenCode report no quota: the panel shows their tokens, and OpenCode's cost, instead.
+  used it: this agent, Tofu's others, and the rest. Codex reports its account's windows with
+  their length, which depends on the plan (the free one: a day), and the panel calls them by it (ADR 0052). OpenCode, and Codex with an API key,
+  report no quota: the panel shows their tokens, and OpenCode's cost, instead.
 - **Context window** (ADR 0023): how full it was at the last call, the tokens that call read (input + cache read + cache write) against the
   window size the statusline reports (`context_window.context_window_size`, both agents). Shown per agent and per subagent. Before a
   report, and for subagents (which may run on another model), the size is the agent's usual one (Claude 200k, agy 1M) or the agent's
@@ -1188,6 +1190,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.39.0:** Codex is managed like the others (ADR 0052): its models, effort and permissions (its own rules, asks first, auto, plan, Turbo), Tofu's
+  tools with the right identity, its requests answered as each needs, its account's windows with their real length, and limits in %.
 - **v0.38.0:** "Connect OpenCode" really connects it (ADR 0036): Tofu is added to its global config, not to the folder the daemon runs in, and its
   list of servers is read right, so the notice goes away.
   OpenCode is managed like Antigravity (ADR 0051): its model, effort and mode are chosen at the start and live, in teams and schedules too; limits in

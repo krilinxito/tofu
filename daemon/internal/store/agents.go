@@ -130,6 +130,9 @@ type Account struct {
 	UsedWeek float64 `json:"used_week"`
 	// Session5h is what the agent's session used of the 5 hours (an estimate).
 	Session5h float64 `json:"session_5h"`
+	// ShortMinutes is how long the "5 hours" of this account last when it isn't
+	// that: Codex's free plan has a day.
+	ShortMinutes int64 `json:"short_minutes,omitempty"`
 }
 
 const agentCols = `id, session_id, kind, state, COALESCE(attention,0),

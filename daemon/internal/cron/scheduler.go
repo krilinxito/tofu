@@ -33,11 +33,12 @@ var (
 		"claude":   {"low", "medium", "high", "xhigh", "max"},
 		"agy":      {"none", "low", "medium", "high", "xhigh", "max"},
 		"opencode": {"none", "minimal", "low", "medium", "high", "xhigh", "max"},
+		"codex":    {"minimal", "low", "medium", "high", "xhigh", "max"},
 	}
 	modesByKind = map[string][]string{
 		"agy":      {"default", "accept-edits", "auto", "plan", "bypass"},
 		"claude":   {"default", "accept-edits", "auto", "plan", "bypass"},
-		"codex":    {"default", "auto", "bypass"},
+		"codex":    {"default", "auto", "plan", "bypass"},
 		"opencode": {"default", "plan", "bypass"},
 	}
 )

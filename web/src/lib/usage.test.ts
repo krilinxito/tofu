@@ -24,6 +24,7 @@ import {
   tokenCount,
   turnTokensText,
   validWorktree,
+  windowName,
   worktreeSlug,
 } from './usage'
 
@@ -100,6 +101,15 @@ describe('limits', () => {
     expect(chipLabel({ kind: 'claude', account: { ...account, used_week: 95 } })).toBe('Week 5% left')
     expect(chipLabel({ kind: 'claude' })).toBe('Limits')
     expect(chipLabel({ kind: 'codex' })).toBe('0 tokens')
+    // With a plan it says what is left, and its window may last a day.
+    const day = { pool: 'codex', used_5h: 30, used_week: 0, session_5h: 12, short_minutes: 1440 }
+    expect(chipLabel({ kind: 'codex', account: day })).toBe('70% left')
+    expect(limitsOf({ kind: 'codex', usage: use(1), account: day, budget: { ...budget, session_stop_pct: 20 } }).at(-1)!.of).toBe('this session’s share of the day')
+    expect(sessionUse([{ account: day }, { account }])).toEqual([
+      { pool: 'claude', used: 0, of: '5 hours' },
+      { pool: 'codex', used: 12, of: 'the day' },
+    ])
+    expect([300, 1440, 10080, 90].map((Minutes) => windowName({ Window: '5h', Minutes }))).toEqual(['5 hours', 'day', '7 days', '1.5 hours'])
   })
   it('says who used it', () => {
     const w = { Pool: 'claude', Window: '5h', Used: 72, Resets: 0, at: 0, tofu: 57 }
@@ -138,8 +148,8 @@ describe('limits', () => {
       {},
     ]
     expect(sessionUse(agents)).toEqual([
-      { pool: 'agy-gemini', used: 1 },
-      { pool: 'claude', used: 4 },
+      { pool: 'agy-gemini', used: 1, of: '5 hours' },
+      { pool: 'claude', used: 4, of: '5 hours' },
     ])
   })
 })

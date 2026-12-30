@@ -115,7 +115,7 @@
   const levels = $derived(at.choice?.efforts.length ? at.choice.efforts : (efforts[kind] ?? []))
   const modeList = $derived(modesFor(kind))
   const hasTuneOptions = $derived(
-    kind !== 'shell' && (levels.length > 0 || modeList.length > 0 || isGit || kind === 'codex'),
+    kind !== 'shell' && (levels.length > 0 || modeList.length > 0 || isGit),
   )
   const hasCustomTune = $derived(!!(effort || permMode || (isGit && useWorktree)))
 
@@ -655,7 +655,7 @@
       </div>
 
       <!-- Direct live-detected Model picker (native select: never clipped) -->
-      {#if kind && kind !== 'shell' && kind !== 'codex'}
+      {#if kind && kind !== 'shell'}
         <select
           class="ctl model-select"
           aria-label="Model"
@@ -707,9 +707,6 @@
     <!-- Inline Effort / Permissions / Worktree bar (zero overlays, zero clipping) -->
     {#if showTune && hasTuneOptions}
       <div class="tune-row">
-        {#if kind === 'codex'}
-          <input class="ctl codex-model" placeholder="Model (e.g. gpt-5-codex)" bind:value={model} />
-        {/if}
         {#if levels.length}
           <select class="ctl" aria-label="Effort" value={at.fixed ?? effort} onchange={pickEffort}>
             {#if !at.fixed}<option value="">Default effort</option>{/if}
@@ -1089,11 +1086,6 @@
     padding: 8px 10px;
     border-radius: 6px;
     background: var(--bg-side);
-  }
-  .codex-model {
-    min-width: 170px;
-    color: var(--fg);
-    background: var(--bg);
   }
   .pop-chk {
     display: inline-flex;

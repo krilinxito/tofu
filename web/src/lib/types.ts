@@ -143,6 +143,7 @@ export interface QuotaWindow {
   Window: '5h' | 'week' | string
   Used: number
   Resets: number // unix s, 0 = unknown
+  Minutes?: number // how long it lasts, when not 5 hours or a week (daemon 0.39)
   at: number
   read_at?: number // when the provider last said it, 0 = never (daemon 0.36)
   unknown?: boolean // renewed since then: Used is only a guess
@@ -155,6 +156,7 @@ export interface Account {
   used_5h: number
   used_week: number
   session_5h?: number // what the agent's session used of the 5 hours
+  short_minutes?: number // how long its "5 hours" last, when not that (daemon 0.39)
 }
 
 export interface RunningTask {

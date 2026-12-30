@@ -86,7 +86,7 @@ Press **New session** (`+` in the sidebar, or `+` next to any project):
    **Scratch** is always available for quick chats.
 3. **How it works:** **Solo** (faster for small linear tasks) or **Orchestra** (parallel or multi-model teamwork).
 4. **Solo options:** choose one or more agents (`claude`, `agy`, `opencode`, `codex`, `shell`), pick each agent's **Model**, **Effort**, and
-   **Permissions** mode (`asks first`, `accept-edits`, `auto`, `plan`; OpenCode has its own rules, `plan` and `turbo`), and optionally write a first message and title.
+   **Permissions** mode (`asks first`, `accept-edits`, `auto`, `plan`; OpenCode has its own rules, `plan` and `turbo`; Codex its own rules, `asks first`, `auto`, `plan` and `turbo`), and optionally write a first message and title.
 
 ### Chat view vs. Terminal view
 
@@ -112,8 +112,11 @@ Press **New session** (`+` in the sidebar, or `+` next to any project):
     buttons directly in the composer (also on your phone).
   - **Waiting vs. Working:** while an agent waits on a running shell command (like `pytest` or a build) or its team, Tofu shows a calm
     **Waiting: …** state instead of a working cat, and displays live **turn tokens** (`↑ … · ↓ …`) while tokens are actually being generated.
-- **Codex** and **Shell** open directly in the full **Terminal view** (`xterm.js`), also equipped with image paste and a `/`
-  CLI command menu. You can switch between Chat and Terminal at any time for Claude and agy.
+- **Antigravity**, **OpenCode** and **Codex** have the same chat. Set them to *Terminal* in **Settings** to run them in one instead.
+- **Shell** opens directly in the full **Terminal view** (`xterm.js`), also equipped with image paste and a `/` CLI command menu.
+  You can switch between Chat and Terminal at any time for Claude.
+- **Codex on Windows:** unless Codex's own sandbox is set up, it asks before every change. In *Auto*, Codex's
+  own reviewer answers instead of you.
 
 ### Multiple agents & git worktrees in one session
 
@@ -316,9 +319,9 @@ Each project has a **Board** (todo, doing, review, done) and a **Roadmap** store
 
 ## 13. Usage and Budgets
 
-**Usage** (gauge icon) tracks what actually matters on subscription plans: your **5-hour** and **weekly** windows across Claude and Antigravity
-pools (including external sessions outside Tofu so outside work never distorts Tofu's per-agent attribution).
-- **Fresh numbers:** opening Usage reads Antigravity again, and so does **Refresh** (at most once a minute); it sends no message. Claude says its
+**Usage** (gauge icon) tracks what actually matters on subscription plans: your **5-hour** and **weekly** windows across Claude, Antigravity
+and Codex (including external sessions outside Tofu so outside work never distorts Tofu's per-agent attribution).
+- **Fresh numbers:** opening Usage reads Antigravity and Codex again, and so does **Refresh** (at most once a minute); it sends no message. Claude says its
   numbers only when it answers in a terminal, in Tofu or outside it. *No recent data* means the window was renewed since the last reading.
 - Every agent has a **limits button** in its header with what is left of your account (`28% left`). Open it to see who used it (this agent, Tofu's
   other agents, or something outside Tofu) and to set when this agent stops. Shares (`≈`) are estimates.
@@ -328,7 +331,8 @@ pools (including external sessions outside Tofu so outside work never distorts T
   work this way. **Settings → Default agent limits** sets a weekly stop for every session; it is off until you set it.
 - The panel says which limit comes **next**, and a stopped agent says which one it reached, with a button to raise it. Empty = off. A new session
   takes its limits under **Advanced**.
-- **OpenCode and Codex** don't say how much of a plan is left. Their limits are in **tokens** (`200k`, `1.5M`) and, for OpenCode, in **dollars** as it
+- **Codex** has the windows of your ChatGPT plan: the free one has a single window of a day, and Tofu shows that instead of 5 hours.
+- **OpenCode**, and Codex with an API key, don't say how much of a plan is left. Their limits are in **tokens** (`200k`, `1.5M`) and, for OpenCode, in **dollars** as it
   reports them. They say what they used when a turn ends, so a limit stops them then, not in the middle.
 - **Stop budget:** when reached, Tofu sends Escape once and holds new messages until you raise the cap (you can still type directly in the
   terminal anytime — it's a guardrail, not a lock).
@@ -408,7 +412,7 @@ Run in any terminal on the host computer. Sessions and agents accept full IDs or
 | **Can't reach** / computer offline | Check the PC is on, Tofu/daemon is running, Tailscale is connected on both devices, and `tailscale serve --bg 47800` was run. |
 | **Token rejected: pair again** | The device was revoked or reset. Forget the computer in Settings and pair with a fresh code. |
 | **That code was used or has expired** | Codes are single-use and valid for 5 minutes — generate a new one. |
-| An agent only shows "Open terminal" (no chat) | Run `tofu integrate` on that host and start a fresh agent. (Codex and Shell always use terminal view.) |
+| An agent only shows "Open terminal" (no chat) | Run `tofu integrate` on that host and start a fresh agent. (Shell always uses terminal view.) |
 | `psmux` missing on Windows | Run `winget install marlocarlo.psmux` and restart Tofu. |
 | No phone notifications | Check **Settings → This phone → Notifications**, verify ntfy is installed & unrestricted (Xiaomi: section 14), and send a test. |
 | Something else | Run `tofu doctor` and check `%LOCALAPPDATA%\tofu\daemon.log`. |

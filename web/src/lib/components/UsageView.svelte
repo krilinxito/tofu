@@ -3,7 +3,7 @@
   import { app, type Dev } from '../state.svelte'
   import { ago, kindLabel, since } from '../sessions'
   import type { AuditReport, QuotaWindow, UsageReport } from '../types'
-  import { fill, level, parsePct, pct, poolName, refreshHint, resetsIn, splitWindow, tokenCount } from '../usage'
+  import { fill, level, parsePct, pct, poolName, refreshHint, resetsIn, splitWindow, tokenCount, windowName } from '../usage'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
   import Icon from './Icon.svelte'
@@ -203,7 +203,7 @@
         <section>
           <div class="sub-head">
             <h3 class="label">Your subscriptions</h3>
-            <button class="btn" title="Reads Antigravity again without sending any message, at most once a minute" disabled={!!refreshing[d.url]} onclick={() => refresh(d, true)}>
+            <button class="btn" title="Reads Antigravity and Codex again without sending any message, at most once a minute" disabled={!!refreshing[d.url]} onclick={() => refresh(d, true)}>
               <Icon name="refresh-cw" size={13} />{refreshing[d.url] ? 'Refreshing…' : 'Refresh'}
             </button>
           </div>
@@ -217,15 +217,16 @@
                 <span class="muted small">{lost ? 'No recent data · ' : ''}{readAt ? `last read ${since(readAt)}` : 'never read'}</span>
               </div>
               {#if !lost}
-                {#each [['5 hours', p.five], ['Week', p.week]] as const as [label, w] (label)}
+                {#each [p.five, p.week] as w, i (i)}
+                  {@const label = windowName(w)}
                   {#if w?.unknown}
                     <div class="win">
-                      <span class="muted small">{label}</span>
+                      <span class="muted small win-name">{label}</span>
                       <span class="muted small gone">Renewed since the last reading</span>
                     </div>
                   {:else if w}
                     <div class="win">
-                      <span class="muted small">{label}</span>
+                      <span class="muted small win-name">{label}</span>
                       <div class="bar two" title="≈ {pct(w.tofu ?? 0)} by Tofu's agents, the rest outside Tofu or unknown">
                         <span style:width="{splitWindow(w, 0).others}%" class:hot={w.Used >= 80}></span><span
                           class="rest"
@@ -634,6 +635,9 @@
     align-items: center;
     gap: 10px;
     margin-top: 6px;
+  }
+  .win-name::first-letter {
+    text-transform: uppercase;
   }
   .bar {
     height: 8px;

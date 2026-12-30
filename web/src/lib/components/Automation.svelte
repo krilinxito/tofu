@@ -826,6 +826,7 @@
               <option value="">Default permissions</option>
               <option value="bypass">Turbo (Full Auto)</option>
               {#if cronModal.kind !== 'opencode'}<option value="auto">Auto</option>{/if}
+              {#if cronModal.kind === 'codex'}<option value="plan">Plans only</option>{/if}
               {#if cronModal.kind !== 'codex' && cronModal.kind !== 'opencode'}<option value="accept-edits">Accept edits</option>{/if}
             </select>
           {/if}

@@ -244,8 +244,14 @@ func TestOpenCodeAndCodexSupport(t *testing.T) {
 	if err := checkSpec("codex", "gpt-5-codex", "", ""); err != nil {
 		t.Fatalf("codex should allow --model: %v", err)
 	}
-	if err := checkSpec("codex", "gpt-5-codex", "high", ""); !errors.Is(err, errs.BadRequest) {
-		t.Fatalf("codex should reject --effort: %v", err)
+	if err := checkSpec("codex", "gpt-5-codex", "high", "plan"); err != nil {
+		t.Fatalf("codex takes an effort and plan: %v", err)
+	}
+	if err := checkSpec("codex", "", "none", ""); !errors.Is(err, errs.BadRequest) {
+		t.Fatalf("codex has no effort none: %v", err)
+	}
+	if got := flags("codex", "gpt-5-codex", "low", "plan"); got != " -c model_reasoning_effort='low' --model 'gpt-5-codex' -s read-only" {
+		t.Fatalf("codex in a terminal: %q", got)
 	}
 }
 

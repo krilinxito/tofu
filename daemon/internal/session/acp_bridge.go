@@ -217,7 +217,12 @@ func (r *Registry) spawnACPDriver(ctx context.Context, kind string) (acp.Driver,
 		if p, err := exec.LookPath("codex-acp"); err == nil && p != "" {
 			return acp.StartProcess(ctx, p, nil, "", nil, onExit)
 		}
-		return acp.StartCodexAppServer(ctx, binary, "", nil, onExit)
+		drv, err := acp.StartCodexAppServer(ctx, binary, "", nil, onExit)
+		if err != nil {
+			return nil, err
+		}
+		drv.OnQuota(func(qs []agent.Quota) { r.heardQuota(context.Background(), qs) })
+		return drv, nil
 	default:
 		return nil, fmt.Errorf("unsupported acp kind %q", kind)
 	}
@@ -260,6 +265,7 @@ func (r *Registry) acpMCPServers(a store.Agent, projID, teamKey string) []acp.MC
 		Command: r.d.TofuExe,
 		Args:    []string{"mcp"},
 		Env:     env,
+		Allowed: freeTools(),
 	}}
 }
 
@@ -821,8 +827,8 @@ func (r *Registry) setACPConfigLocked(ctx context.Context, a *store.Agent, model
 	callCtx, cancel := context.WithTimeout(ctx, acpCallTimeout)
 	defer cancel()
 	sendMode := nextMode
-	if a.Kind == "opencode" && mode != nil && nextMode == "" {
-		sendMode = "default" // out of plan mode
+	if (a.Kind == "opencode" || a.Kind == "codex") && mode != nil && nextMode == "" {
+		sendMode = "default" // out of the mode it was in
 	}
 	opts := applyACPConfig(callCtx, drv, acpID, a.Kind, nextModel, nextEffort, sendMode)
 
@@ -1040,6 +1046,9 @@ func applyACPConfig(ctx context.Context, drv acp.Driver, sid, kind, model, effor
 		if mode == "bypass" {
 			acpMode = "auto" // Tofu auto-approves remaining permissions in OnPermission (< 1 ms)
 		}
+		if kind == "codex" {
+			acpMode = mode // it knows them all (ADR 0052)
+		}
 		if kind == "opencode" && mode != "plan" {
 			acpMode = "build" // its only other mode
 		}
@@ -1052,7 +1061,7 @@ func applyACPConfig(ctx context.Context, drv acp.Driver, sid, kind, model, effor
 
 // effortOption is the id of the option that sets the effort.
 func effortOption(kind string) string {
-	if kind == "opencode" {
+	if kind == "opencode" || kind == "codex" {
 		return "effort"
 	}
 	return "thought_level"
@@ -1168,6 +1177,8 @@ func acpPermissionToPrompt(req acp.RequestPermissionParams) agent.Prompt {
 	}
 	if cmd, ok := input["CommandLine"].(string); ok && cmd != "" {
 		body = cmd
+	} else if diff, ok := input["diff"].(string); ok && diff != "" {
+		body = clip(diff, 4000)
 	} else if len(input) > 0 {
 		if b, err := json.MarshalIndent(input, "", "  "); err == nil {
 			body = clip(string(b), 1200)
@@ -1231,10 +1242,57 @@ func (r *Registry) agyTurnOpen() bool {
 	return false
 }
 
-// RefreshQuota reads Antigravity's windows when the user looks at them, at most
-// once a minute: `agy usage` sends no message and spends nothing. Claude has no
-// such command, so its windows wait for an agent to report them (ADR 0046).
+// RefreshQuota reads Antigravity's and Codex's windows when the user looks at
+// them, at most once a minute: asking sends no message and spends nothing.
+// Claude has no such command, so its windows wait for an agent to report them
+// (ADR 0046, ADR 0052).
 func (r *Registry) RefreshQuota(ctx context.Context) error {
+	codex := make(chan struct{})
+	go func() {
+		defer close(codex)
+		if err := r.refreshCodex(ctx); err != nil { // e.g. not signed in: the others still count
+			slog.Debug("codex usage refresh", "err", err)
+		}
+	}()
+	err := r.refreshAgy(ctx)
+	<-codex
+	return err
+}
+
+// refreshCodex asks the running Codex, or one started only for that.
+func (r *Registry) refreshCodex(ctx context.Context) error {
+	rawCmd, ok := r.commandFor("codex")
+	binary := stripShellQuotes(rawCmd)
+	if !ok || binary == "" || r.d.StartACP != nil || !r.wantACP("codex") {
+		return nil
+	}
+	r.agyUsageMu.Lock()
+	if r.d.Now().Sub(r.lastCodexUsage) < agyUsageMinRefresh {
+		r.agyUsageMu.Unlock()
+		return nil
+	}
+	r.lastCodexUsage = r.d.Now()
+	r.agyUsageMu.Unlock()
+
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	read := func(c *acp.CodexAppServerClient) error {
+		qs, err := c.Quota(ctx)
+		if err != nil || len(qs) == 0 {
+			return err
+		}
+		return r.heardQuota(ctx, qs)
+	}
+	r.acpDriverMu.Lock()
+	running, _ := r.acpDrivers["codex"].(*acp.CodexAppServerClient)
+	r.acpDriverMu.Unlock()
+	if running != nil && running.Alive() {
+		return read(running)
+	}
+	return acp.CodexOnce(ctx, binary, read)
+}
+
+func (r *Registry) refreshAgy(ctx context.Context) error {
 	rawCmd, ok := r.commandFor("agy")
 	cmdStr := strings.TrimSpace(rawCmd)
 	if (!ok || cmdStr == "") && r.d.FetchAgyUsage == nil {
@@ -1270,10 +1328,15 @@ func (r *Registry) readAgyUsage(ctx context.Context, cmdStr string) error {
 	if len(quotas) == 0 {
 		return fmt.Errorf("%w: Antigravity didn't say its quota", errs.Conflict)
 	}
+	return r.heardQuota(ctx, quotas)
+}
+
+// heardQuota records what a provider said about the account's windows.
+func (r *Registry) heardQuota(ctx context.Context, quotas []agent.Quota) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if err := r.accountReading(ctx, quotas, r.d.Now()); err != nil {
-		slog.Debug("acp agy usage measure", "err", err)
+		slog.Debug("account windows", "err", err)
 		return err
 	}
 	return nil

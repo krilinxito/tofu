@@ -1,6 +1,6 @@
 // How usage and budgets read (DESIGN §18). Shares are percentage points of
 // a subscription window, estimated by the daemon.
-import type { Agent, Budget, BudgetPatch, Context, LimitsPatch, QuotaWindow, Session, Subagent, Tokens } from './types'
+import type { Account, Agent, Budget, BudgetPatch, Context, LimitsPatch, QuotaWindow, Session, Subagent, Tokens } from './types'
 
 export function pct(v: number): string {
   if (!v) return '0 %'
@@ -63,13 +63,25 @@ export const poolName: Record<string, string> = {
   claude: 'Claude',
   'agy-gemini': 'Antigravity · Gemini',
   'agy-3p': 'Antigravity · other models',
+  codex: 'Codex',
 }
+
+/** How long a window lasts, in words: "5 hours", "week", "day", "30 days". */
+export function windowName(w?: Pick<QuotaWindow, 'Window' | 'Minutes'>): string {
+  const min = w?.Minutes
+  if (!min) return w?.Window === 'week' ? 'week' : '5 hours'
+  if (min === 1440) return 'day'
+  return min % 1440 === 0 ? `${min / 1440} days` : `${Number((min / 60).toFixed(1))} hours`
+}
+
+/** The same for the short window of an agent's account. */
+export const shortWindow = (a?: Pick<Account, 'short_minutes'>): string => windowName({ Window: '5h', Minutes: a?.short_minutes })
 
 /** How to get a recent reading of a subscription. */
 export const refreshHint = (pool: string): string =>
   pool === 'claude'
     ? 'Claude says it only when it answers in a terminal, in Tofu or outside it.'
-    : 'Press Refresh. If it stays like this, open Antigravity and check that you are signed in.'
+    : `Press Refresh. If it stays like this, open ${pool === 'codex' ? 'Codex' : 'Antigravity'} and check that you are signed in.`
 
 export type Level = 'ok' | 'warn' | 'over'
 
@@ -104,8 +116,10 @@ export function compactPct(v: number): string {
   return `${Math.round(v)}%`
 }
 
-/** Whether an agent's provider says how much of the subscription is used. */
-export const reportsQuota = (kind: string) => kind === 'claude' || kind === 'agy'
+/** Whether an agent's provider says how much of the subscription is used.
+ *  Codex does with a ChatGPT plan, not with an API key. */
+export const reportsQuota = (a: { kind?: string; account?: Account }) =>
+  a.kind === 'claude' || a.kind === 'agy' || (a.kind === 'codex' && !!a.account)
 
 /** The window of the account with the least left. */
 export function tightest(a: Pick<Agent, 'account'>): { week: boolean; used: number } | null {
@@ -125,7 +139,7 @@ const allTokens = (t?: Tokens) => (t ? t.input + t.output + t.cache_read + t.cac
 /** The limits button: what is left of the account, "28% left"; for a
  *  provider without quota, what the agent used. */
 export function chipLabel(a: Pick<Agent, 'account' | 'kind'> & Partial<Pick<Agent, 'usage' | 'cost_usd'>>): string {
-  if (!reportsQuota(a.kind)) return a.cost_usd ? usd(a.cost_usd) : `${short(allTokens(a.usage?.tokens))} tokens`
+  if (!reportsQuota(a)) return a.cost_usd ? usd(a.cost_usd) : `${short(allTokens(a.usage?.tokens))} tokens`
   const t = tightest(a)
   if (!t) return 'Limits'
   const left = `${Math.max(0, 100 - Math.round(t.used))}% left`
@@ -153,21 +167,25 @@ export interface Limit {
   of: string // what it is a part of: "this session's 5 hours"
 }
 
+/** "5 hours", but "the day". */
+export const article = (span: string) => (/^\d/.test(span) ? span : `the ${span}`)
+
 /** The limits that can stop an agent. */
 export function limitsOf(a: Limited): Limit[] {
   const b = a.budget
+  const span = shortWindow(a.account)
   const own: [StopKey, number | undefined, string][] = [
     ['stop_tokens', allTokens(a.usage?.tokens), 'this agent’s tokens'],
     ['stop_usd', a.cost_usd ?? 0, 'this agent’s cost'],
   ]
   const pcts: [StopKey, number | undefined, string][] = [
-    ['stop_pct', a.usage?.share_5h ?? 0, 'this agent’s share of 5 hours'],
+    ['stop_pct', a.usage?.share_5h ?? 0, `this agent’s share of ${article(span)}`],
     ['week_stop_pct', a.usage?.share_week ?? 0, 'this agent’s share of the week'],
-    ['session_stop_pct', a.account?.session_5h, 'this session’s share of 5 hours'],
-    ['account_stop_pct', a.account?.used_5h, 'the account’s 5 hours'],
+    ['session_stop_pct', a.account?.session_5h, `this session’s share of ${article(span)}`],
+    ['account_stop_pct', a.account?.used_5h, `the account’s ${span}`],
     ['account_week_stop_pct', a.account?.used_week, 'the account’s week'],
   ]
-  const all = a.kind && !reportsQuota(a.kind) ? own : [...pcts, ...own]
+  const all = a.kind && !reportsQuota(a) ? own : [...pcts, ...own]
   return all.flatMap(([key, used, of]) => (b?.[key] && used !== undefined ? [{ key, at: b[key]!, used, of }] : []))
 }
 
@@ -219,10 +237,15 @@ export function raiseTarget(a: Limited): { patch: BudgetPatch; label: string } {
 
 /** What a session used of each subscription's 5 hours. They don't add up:
  *  each is a part of another account. */
-export function sessionUse(agents: Pick<Agent, 'account'>[]): { pool: string; used: number }[] {
+export function sessionUse(agents: Pick<Agent, 'account'>[]): { pool: string; used: number; of: string }[] {
   const by = new Map<string, number>()
-  for (const { account } of agents) if (account) by.set(account.pool, Math.max(by.get(account.pool) ?? 0, account.session_5h ?? 0))
-  return [...by].map(([pool, used]) => ({ pool, used })).sort((x, y) => x.pool.localeCompare(y.pool))
+  const spans = new Map<string, string>()
+  for (const { account } of agents) {
+    if (!account) continue
+    by.set(account.pool, Math.max(by.get(account.pool) ?? 0, account.session_5h ?? 0))
+    spans.set(account.pool, article(shortWindow(account)))
+  }
+  return [...by].map(([pool, used]) => ({ pool, used, of: spans.get(pool)! })).sort((x, y) => x.pool.localeCompare(y.pool))
 }
 
 /** A worktree name from a task: short, lowercase, letters, digits and -. */
