@@ -1,5 +1,6 @@
 <script lang="ts">
   import { dialog } from '../dialog.svelte'
+  import { ApiError } from '../api'
   import Resizer from './Resizer.svelte'
   import { widths } from '../widths.svelte'
   import { teamLayout } from '../teamLayout.svelte'
@@ -92,6 +93,7 @@
   let factoryMessages = $state<TeamMessage[]>([])
   let factoryWindows = $state<QuotaWindow[]>([])
   let resumingId = $state('')
+  let resumingAgentId = $state('')
   let fallbackCfg = $state<FallbackSettings | null>(null)
   let relayingId = $state('')
   let relayModalAgent = $state<Agent | null>(null)
@@ -328,13 +330,16 @@
     if (unseen && !document.hidden && s) app.seen(device, s.id)
   })
 
+  const cleanErr = (e: unknown) =>
+    e instanceof Error ? e.message.replace(/^(conflict|bad request|not found|forbidden): /i, '') : String(e)
+
   async function act(f: () => Promise<unknown>) {
     error = ''
     try {
       await f()
       if (dev) await app.refreshDev(dev)
     } catch (e) {
-      error = e instanceof Error ? e.message : String(e)
+      error = cleanErr(e)
     }
   }
 
@@ -373,12 +378,27 @@
     return { patch: { stop_pct: next5h }, label: `Raise 5h cap to ${next5h}%` }
   }
   const raise = (a: Agent) => act(() => dev!.api.changeAgent(s!.id, a.id, raiseTarget(a).patch))
-  const resume = (a: Agent) => {
+  async function resume(a: Agent) {
+    if (!dev || !s || resumingAgentId === a.id) return
     addOpen = false
-    act(async () => {
-      await dev!.api.resumeAgent(s!.id, a.id)
+    resumingAgentId = a.id
+    error = ''
+    try {
+      await dev.api.resumeAgent(s.id, a.id)
       tab = a.id
-    })
+      await app.refreshDev(dev)
+    } catch (e) {
+      // Idempotent UI: if the agent is already running (double-click or background relink),
+      // simply select it and refresh instead of showing a confusing conflict banner.
+      if (e instanceof ApiError && e.status === 409 && /still running/i.test(e.message)) {
+        tab = a.id
+        await app.refreshDev(dev)
+      } else {
+        error = cleanErr(e)
+      }
+    } finally {
+      if (resumingAgentId === a.id) resumingAgentId = ''
+    }
   }
 
   // Load device fallback rules so 1-click Relay banners and toolbar know the next backup target.
@@ -856,6 +876,12 @@
       if (app.session(device, id)) app.notify('Session ended', 'sleepy')
     })
   }
+  $effect(() => {
+    void device
+    void id
+    error = ''
+  })
+
   // The session went away while on screen: deleted, or ended with nothing in it.
   let shown = ''
   $effect(() => {
@@ -1225,7 +1251,14 @@
       </div>
     {/if}
 
-    {#if error}<p class="error">{error}</p>{/if}
+    {#if error}
+      <div class="error" role="alert">
+        <span>{error}</span>
+        <button type="button" class="btn icon small-btn" title="Dismiss" aria-label="Dismiss error" onclick={() => (error = '')}>
+          <Icon name="x" size={13} />
+        </button>
+      </div>
+    {/if}
 
     {#if showCatchUp && dev.online !== false}
       <CatchUpBar
@@ -1466,8 +1499,8 @@
                       </button>
                     {/each}
                     {#each resumable as a (a.id)}
-                      <button role="menuitem" onclick={() => resume(a)}>
-                        <span class="kind"><Icon name="play" size={13} /></span>Resume {kindLabel[a.kind] ?? a.kind}
+                      <button role="menuitem" disabled={resumingAgentId === a.id} onclick={() => resume(a)}>
+                        <span class="kind"><Icon name="play" size={13} /></span>{resumingAgentId === a.id ? 'Resuming…' : `Resume ${kindLabel[a.kind] ?? a.kind}`}
                         <span class="grow"></span><span class="muted small">{ago(a.ended_at ?? 0)}</span>
                       </button>
                     {/each}
@@ -2147,8 +2180,12 @@
     color: var(--muted);
   }
   .error {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
     margin: 0;
-    padding: 6px 16px;
+    padding: 6px 10px 6px 16px;
     font-size: 13px;
     color: var(--red);
     border-bottom: 1px solid var(--line);

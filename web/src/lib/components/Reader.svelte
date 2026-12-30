@@ -62,7 +62,7 @@
     peers?: { id: string; label: string; kind: string }[]
     agentMentions?: AgentMentionOption[]
     onterminal?: () => void
-    onresume?: () => void
+    onresume?: () => void | Promise<void>
     onclose?: () => void
     onhandoff?: (targetId: string, text: string) => void
     onopenfile?: (path: string) => void
@@ -230,6 +230,7 @@
   let fileInput: HTMLInputElement | undefined = $state()
   let error = $state('')
   let stopping = $state(false)
+  let resuming = $state(false)
   let uploading = $state(false)
   let dragging = $state(false)
   let dragDepth = 0
@@ -1263,7 +1264,23 @@
       {:else if ended && !sub}
         <div class="bar">
           <span class="grow muted">Ended {since(agent.ended_at ?? 0)}</span>
-          {#if agent.resumable && onresume}<button class="btn primary" onclick={onresume}><Icon name="play" size={13} stroke={2} />Resume</button>{/if}
+          {#if agent.resumable && onresume}
+            <button
+              class="btn primary"
+              disabled={resuming}
+              onclick={async () => {
+                if (resuming) return
+                resuming = true
+                try {
+                  await onresume()
+                } finally {
+                  resuming = false
+                }
+              }}
+            >
+              <Icon name="play" size={13} stroke={2} />{resuming ? 'Resuming…' : 'Resume'}
+            </button>
+          {/if}
         </div>
       {/if}
     </div>
