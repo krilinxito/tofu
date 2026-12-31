@@ -1193,7 +1193,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
-- **Unreleased:** Agents look busy when they are, and ask once (ADR 0053): commands left in the background and work resumed by a hook no longer show
+- **v0.39.1:** Agents look busy when they are, and ask once (ADR 0053): commands left in the background and work resumed by a hook no longer show
   as resting; the cats, the sidebar and the chat say what each agent does and since when; an approval is told once and answering it twice is no error.
 - **v0.39.0:** Codex is managed like the others (ADR 0052): its models, effort and permissions (its own rules, asks first, auto, plan, Turbo), Tofu's
   tools with the right identity, its requests answered as each needs, its account's windows with their real length, and limits in %.
