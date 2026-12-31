@@ -59,6 +59,7 @@ func (s *Server) teamAsk(w http.ResponseWriter, r *http.Request) {
 		To       string `json:"to"`
 		Text     string `json:"text"`
 		Fresh    bool   `json:"fresh"`
+		Continue bool   `json:"continue"`
 		Worktree string `json:"worktree"`
 	}
 	if !readJSON(w, r, &body) {
@@ -66,7 +67,7 @@ func (s *Server) teamAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	id, key := s.caller(r)
 	h, err := s.Registry.AskWithOpts(r.Context(), id, key, session.AskOpts{
-		To: body.To, Text: body.Text, Fresh: body.Fresh, Worktree: body.Worktree,
+		To: body.To, Text: body.Text, Fresh: body.Fresh, Continue: body.Continue, Worktree: body.Worktree,
 	})
 	if err != nil {
 		writeFail(w, err)
@@ -160,6 +161,31 @@ func (s *Server) teamMerge(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// teamVerify is `tofu team verify <id>`: the project's checks, on a finished task.
+func (s *Server) teamVerify(w http.ResponseWriter, r *http.Request) {
+	var body struct{ ID string }
+	if !readJSON(w, r, &body) {
+		return
+	}
+	id, key := s.caller(r)
+	h, err := s.Registry.VerifyMember(r.Context(), id, key, body.ID)
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h)
+}
+
+// verifyHandoff is the same for the user.
+func (s *Server) verifyHandoff(w http.ResponseWriter, r *http.Request) {
+	h, err := s.Registry.VerifyHandoff(r.Context(), r.PathValue("s"), r.PathValue("h"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h)
 }
 
 // teamAddNote is `tofu team note "<text>"`.

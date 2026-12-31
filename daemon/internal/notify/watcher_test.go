@@ -388,3 +388,14 @@ func TestBookKeepsOneAddressPerDevice(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestStuckIsTold(t *testing.T) {
+	x := newWorld(t, "claude")
+	x.live[0].Factory = &store.FactoryConfig{Enabled: true, QuietNight: true}
+	x.state(0, session.StateWorking)
+	x.pass(10 * time.Second)
+	x.want()
+	x.live[0].Agents[0].QuietSince = x.now.Unix() // also at night: nobody else will notice
+	x.pass(20 * time.Second)
+	x.want("Claude Code may be stuck")
+}

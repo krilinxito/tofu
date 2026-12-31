@@ -135,7 +135,20 @@ func (s *Server) internalTasksDone(w http.ResponseWriter, r *http.Request) {
 		writeFail(w, err)
 		return
 	}
+	if by, checked := verifiedBy(ci.Project.Root, res); checked {
+		s.Registry.NoteCheck(r.Context(), ci.Agent.ID, res.Passed, by, res.Tail)
+	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+// verifiedBy says what checked a finished card; nothing did if it has no
+// verification and the project no checks.
+func verifiedBy(root string, res board.VerifyResult) (by string, checked bool) {
+	if !res.Passed || strings.TrimSpace(res.Command) != "" {
+		return strings.TrimSpace(res.Command), true
+	}
+	list, err := board.ListChecks(root)
+	return "project checks", err == nil && len(list) > 0
 }
 
 func (s *Server) internalTasksBlock(w http.ResponseWriter, r *http.Request) {

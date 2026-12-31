@@ -156,6 +156,66 @@ func Diff(ctx context.Context, root, worktree, relPath string) (DiffResult, erro
 	return res, nil
 }
 
+// CleanMain refuses a main checkout with uncommitted changes to tracked files.
+func CleanMain(ctx context.Context, root string) error {
+	out, err := gitRun(ctx, root, "status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		return fmt.Errorf("%w: %v", errs.Conflict, err)
+	}
+	if strings.TrimSpace(out) != "" {
+		return fmt.Errorf("%w: main checkout has uncommitted tracked changes; commit or stash them first", errs.Conflict)
+	}
+	return nil
+}
+
+// BehindMain returns the main checkout's commit and whether a worktree's
+// branch lacks something of it.
+func BehindMain(ctx context.Context, root, name string) (head string, behind bool, err error) {
+	if _, err := WorktreePath(root, name); err != nil {
+		return "", false, err
+	}
+	if head, err = gitRun(ctx, root, "rev-parse", "--verify", "HEAD"); err != nil {
+		return "", false, fmt.Errorf("%w: %v", errs.Conflict, err)
+	}
+	head = strings.TrimSpace(head)
+	n, err := gitRun(ctx, root, "rev-list", "--count", BranchPrefix+name+".."+head)
+	if err != nil {
+		return "", false, fmt.Errorf("%w: %v", errs.Conflict, err)
+	}
+	return head, strings.TrimSpace(n) != "0", nil
+}
+
+// UpdateWorktree merges a commit of the main checkout into a worktree's
+// branch, in the worktree. It refuses uncommitted work there, and undoes a
+// merge with conflicts.
+func UpdateWorktree(ctx context.Context, root, name, commit string) error {
+	dir, err := WorktreePath(root, name)
+	if err != nil {
+		return err
+	}
+	if err := topLevel(ctx, dir); err != nil {
+		return err
+	}
+	if got := currentBranch(ctx, dir); got != BranchPrefix+name {
+		return fmt.Errorf("%w: worktree %s is on branch %q, not %s", errs.Conflict, name, got, BranchPrefix+name)
+	}
+	if out, err := gitRun(ctx, dir, "status", "--porcelain"); err != nil {
+		return fmt.Errorf("%w: %v", errs.Conflict, err)
+	} else if strings.TrimSpace(out) != "" {
+		return fmt.Errorf("%w: worktree %s has uncommitted files; commit them first", errs.Conflict, name)
+	}
+	// Not cut short: an unfinished merge would stay in the agent's worktree.
+	ctx = context.WithoutCancel(ctx)
+	out, err := gitRun(ctx, dir, "merge", "--no-edit", commit)
+	if err == nil {
+		return nil
+	}
+	if _, merging := gitRun(ctx, dir, "rev-parse", "--verify", "--quiet", "MERGE_HEAD"); merging == nil {
+		_, _ = gitRun(ctx, dir, "merge", "--abort")
+	}
+	return fmt.Errorf("%w: worktree %s conflicts with main; merge main into its branch there, fix the conflicts and commit: %s", errs.Conflict, name, out)
+}
+
 // MergeWorktree merges branch tofu/<name> into the project's main checkout.
 // It refuses if the main checkout has uncommitted tracked changes. On merge
 // conflicts it immediately runs `git merge --abort` and returns errs.Conflict.
@@ -187,12 +247,8 @@ func MergeWorktree(ctx context.Context, root, name string, removeAfter bool) (Me
 		return res, fmt.Errorf("%w: worktree %s", errs.NotFound, name)
 	}
 
-	statusOut, err := gitRun(ctx, root, "status", "--porcelain", "--untracked-files=no")
-	if err != nil {
-		return res, fmt.Errorf("%w: %v", errs.Conflict, err)
-	}
-	if strings.TrimSpace(statusOut) != "" {
-		return res, fmt.Errorf("%w: main checkout has uncommitted tracked changes; commit or stash them first", errs.Conflict)
+	if err := CleanMain(ctx, root); err != nil {
+		return res, err
 	}
 
 	branch := BranchPrefix + name

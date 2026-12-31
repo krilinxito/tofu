@@ -150,11 +150,15 @@ export const runningText = (cmd: string) => (cmd === 'command' ? 'Running a comm
 /** "In background: npm test, npm run dev". */
 export const backgroundText = (tasks: string[]) => (tasks.length ? `In background: ${tasks.join(', ')}` : '')
 
-type Doing = Pick<Agent, 'state' | 'waiting' | 'waiting_cmd' | 'background'>
+/** Since when a working agent shows no progress, 0 if it does: it may be stuck. */
+export const quietSince = (a: Pick<Agent, 'state' | 'quiet_since'>): number => (a.state === 'working' && a.quiet_since) || 0
+
+type Doing = Pick<Agent, 'state' | 'waiting' | 'waiting_cmd' | 'background' | 'quiet_since'>
 
 /** What an agent is doing, in words. */
 export function agentStateText(a: Doing): string {
   const cmd = runningCommand(a)
+  if (quietSince(a)) return 'May be stuck'
   return waitingLabel(a) || (cmd && runningText(cmd)) || backgroundText(inBackground(a)) || stateLabel[a.state] || a.state
 }
 
@@ -181,6 +185,7 @@ export function sessionStatus(s: Session): { text: string; tone: 'ask' | 'done' 
   if (has('auth_required')) return { text: 'Sign in', tone: 'ask' }
   if (has('error')) return { text: 'Error', tone: 'bad' }
   if (has('over_limit') || live.some((a) => a.stopped)) return { text: 'At its limit', tone: 'bad' }
+  if (live.some((a) => quietSince(a))) return { text: 'May be stuck', tone: 'bad' }
   if (has('working')) return { text: sessionWaits(s) ? 'Waiting' : 'Working', tone: '' }
   if (live.some((a) => a.attention && !inBackground(a).length)) return { text: 'Finished', tone: 'done' }
   if (live.some((a) => inBackground(a).length)) return { text: 'In background', tone: '' }

@@ -219,6 +219,7 @@ var mcpTools = []map[string]any{
 				"to":       map[string]any{"type": "string"},
 				"text":     map[string]any{"type": "string"},
 				"fresh":    map[string]any{"type": "boolean"},
+				"continue": map[string]any{"type": "boolean"},
 				"worktree": map[string]any{"type": "string"},
 			},
 		},
@@ -677,6 +678,7 @@ func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) 
 		if err := json.Unmarshal(raw, &p); err != nil || strings.TrimSpace(p.Target) == "" {
 			return "target is required", true
 		}
+		t.timeout = checksTimeout
 		var res project.MergeResult
 		if err := t.do("POST", "/internal/team/merge", map[string]any{"target": strings.TrimSpace(p.Target), "remove": p.Remove}, &res); err != nil {
 			return err.Error(), true
@@ -738,18 +740,23 @@ func execMCPTool(t teamClient, name string, raw json.RawMessage) (string, bool) 
 			To       string `json:"to"`
 			Text     string `json:"text"`
 			Fresh    bool   `json:"fresh"`
+			Continue bool   `json:"continue"`
 			Worktree string `json:"worktree"`
 		}
 		if err := json.Unmarshal(raw, &p); err != nil || strings.TrimSpace(p.To) == "" || strings.TrimSpace(p.Text) == "" {
 			return "to and text are required", true
 		}
-		var h session.Handoff
-		if err := t.do("POST", "/internal/team/ask", map[string]any{
+		body := map[string]any{
 			"to":       strings.TrimSpace(p.To),
 			"text":     p.Text,
 			"fresh":    p.Fresh,
 			"worktree": strings.TrimSpace(p.Worktree),
-		}, &h); err != nil {
+		}
+		if p.Continue {
+			body["continue"] = true
+		}
+		var h session.Handoff
+		if err := t.do("POST", "/internal/team/ask", body, &h); err != nil {
 			return err.Error(), true
 		}
 		var extra []string

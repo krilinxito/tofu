@@ -33,7 +33,22 @@ type HandoffRecord struct {
 	WTDirty       int
 	WTStat        string
 	GateAlerts    []string
+	// What it left, kept when it finished (ADR 0054): the agent's context may
+	// be cleared right after.
+	Reply        string
+	Conversation string
+	Transcript   string
+	Keep         bool
+	Verified     string
+	VerifiedBy   string
+	VerifyNote   string
+	MergedAt     int64
 }
+
+const handoffCols = `id, session_id, from_agent, by_role, to_agent, role, kind, device,
+	remote_session, remote_agent, remote_reply, text, state, reason,
+	at, done_at, fresh, worktree, branch, files, tokens, wt_commits, wt_dirty, wt_stat, gate_alerts,
+	reply, conversation, transcript, keep, verified, verified_by, verify_note, merged_at`
 
 func (s *Store) PutHandoff(ctx context.Context, h HandoffRecord) error {
 	filesJSON := "[]"
@@ -56,8 +71,9 @@ func (s *Store) PutHandoff(ctx context.Context, h HandoffRecord) error {
 INSERT INTO handoffs (
   id, session_id, from_agent, by_role, to_agent, role, kind, device,
   remote_session, remote_agent, remote_reply, text, state, reason,
-  at, done_at, fresh, worktree, branch, files, tokens, wt_commits, wt_dirty, wt_stat, gate_alerts
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  at, done_at, fresh, worktree, branch, files, tokens, wt_commits, wt_dirty, wt_stat, gate_alerts,
+  reply, conversation, transcript, keep, verified, verified_by, verify_note, merged_at
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(id) DO UPDATE SET
   by_role = excluded.by_role, to_agent = excluded.to_agent, role = excluded.role,
   device = excluded.device, remote_session = excluded.remote_session,
@@ -66,11 +82,14 @@ ON CONFLICT(id) DO UPDATE SET
   done_at = excluded.done_at, fresh = excluded.fresh, worktree = excluded.worktree,
   branch = excluded.branch, files = excluded.files, tokens = excluded.tokens,
   wt_commits = excluded.wt_commits, wt_dirty = excluded.wt_dirty, wt_stat = excluded.wt_stat,
-  gate_alerts = excluded.gate_alerts`,
+  gate_alerts = excluded.gate_alerts, reply = excluded.reply, conversation = excluded.conversation,
+  transcript = excluded.transcript, keep = excluded.keep, verified = excluded.verified,
+  verified_by = excluded.verified_by, verify_note = excluded.verify_note, merged_at = excluded.merged_at`,
 		h.ID, h.Session, h.From, h.By, h.To, h.Role, h.Kind, h.Device,
 		h.RemoteSession, h.RemoteAgent, h.RemoteReply, h.Text, h.State, h.Reason,
 		h.At, h.DoneAt, fresh, h.Worktree, h.Branch, filesJSON, h.Tokens,
 		h.WTCommits, h.WTDirty, h.WTStat, alertsJSON,
+		h.Reply, h.Conversation, h.Transcript, h.Keep, h.Verified, h.VerifiedBy, h.VerifyNote, h.MergedAt,
 	)
 	return err
 }
@@ -81,22 +100,21 @@ func (s *Store) ListHandoffs(ctx context.Context, sessionID string, limit int) (
 	if limit <= 0 {
 		limit = 500
 	}
-	var query string
-	var args []any
 	if sessionID != "" {
-		query = `SELECT id, session_id, from_agent, by_role, to_agent, role, kind, device,
-			remote_session, remote_agent, remote_reply, text, state, reason,
-			at, done_at, fresh, worktree, branch, files, tokens, wt_commits, wt_dirty, wt_stat, gate_alerts
-			FROM handoffs WHERE session_id = ? ORDER BY at ASC, rowid ASC LIMIT ?`
-		args = []any{sessionID, limit}
-	} else {
-		query = `SELECT id, session_id, from_agent, by_role, to_agent, role, kind, device,
-			remote_session, remote_agent, remote_reply, text, state, reason,
-			at, done_at, fresh, worktree, branch, files, tokens, wt_commits, wt_dirty, wt_stat, gate_alerts
-			FROM (SELECT *, rowid FROM handoffs ORDER BY at DESC, rowid DESC LIMIT ?)
-			ORDER BY at ASC, rowid ASC`
-		args = []any{limit}
+		return s.handoffs(ctx, `SELECT `+handoffCols+` FROM handoffs WHERE session_id = ? ORDER BY at ASC, rowid ASC LIMIT ?`, sessionID, limit)
 	}
+	return s.handoffs(ctx, `SELECT `+handoffCols+` FROM (SELECT *, rowid FROM handoffs ORDER BY at DESC, rowid DESC LIMIT ?)
+		ORDER BY at ASC, rowid ASC`, limit)
+}
+
+// HandoffHistory returns a session's handoffs, newest first: all of them, or
+// those an agent was given.
+func (s *Store) HandoffHistory(ctx context.Context, sessionID, agent string, limit int) ([]HandoffRecord, error) {
+	return s.handoffs(ctx, `SELECT `+handoffCols+` FROM handoffs
+		WHERE session_id = ? AND (? = '' OR to_agent = ?) ORDER BY at DESC, rowid DESC LIMIT ?`, sessionID, agent, agent, limit)
+}
+
+func (s *Store) handoffs(ctx context.Context, query string, args ...any) ([]HandoffRecord, error) {
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
@@ -112,6 +130,7 @@ func (s *Store) ListHandoffs(ctx context.Context, sessionID string, limit int) (
 			&h.RemoteSession, &h.RemoteAgent, &h.RemoteReply, &h.Text, &h.State, &h.Reason,
 			&h.At, &h.DoneAt, &fresh, &h.Worktree, &h.Branch, &filesJSON, &h.Tokens,
 			&h.WTCommits, &h.WTDirty, &h.WTStat, &alertsJSON,
+			&h.Reply, &h.Conversation, &h.Transcript, &h.Keep, &h.Verified, &h.VerifiedBy, &h.VerifyNote, &h.MergedAt,
 		); err != nil {
 			return nil, err
 		}

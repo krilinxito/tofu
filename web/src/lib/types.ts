@@ -219,6 +219,7 @@ export interface Agent {
   approvals?: number // its handoffs waiting for the user
   waiting?: string[] // roles whose answers it waits for in `tofu team wait`
   waiting_cmd?: string // command/tool running while not spending model tokens
+  quiet_since?: number // working, but nothing has moved since then: it may be stuck
   background?: string[] // what it left running when its turn ended; it goes on when that is done
   turn_tokens?: Tokens // tokens spent in the current turn while working
   available_commands?: { name: string; description?: string }[] // live ACP commands/skills
@@ -308,7 +309,7 @@ export interface Handoff {
   kind: string
   text: string
   state: 'approval' | 'remote' | 'starting' | 'sent' | 'working' | 'done' | 'needs_input' | 'ended' | 'refused' | 'canceled' | string
-  reason?: 'question' | 'budget' | 'auth' | 'review_cap' | string
+  reason?: 'question' | 'budget' | 'auth' | 'review_cap' | 'crash' | string
   at: number
   done_at?: number
   fresh?: boolean
@@ -320,10 +321,42 @@ export interface Handoff {
   wt_dirty?: number
   wt_stat?: string
   gate_alerts?: string[]
+  conversation?: string // the one it was done in
+  continue?: boolean // asked to go on in the same context
+  verified?: 'passed' | 'failed' | '' // unset = finished, but nobody checked the work
+  verified_by?: string
+  verify_note?: string
+  merged_at?: number
   device?: string // remote target device name/tag (ADR 0027)
   remote_session?: string
   remote_agent?: string
   remote_reply?: string
+}
+
+/** A task as the history keeps it: with what the agent answered. */
+export interface DoneTask extends Handoff {
+  reply?: string
+  reply_cut?: boolean
+}
+
+/** One an agent had; clearing its context starts another. */
+export interface PastConversation {
+  id: string
+  started_at: number
+  title?: string
+}
+
+/** What was done in a session, or by one of its agents (ADR 0054). */
+export interface WorkHistory {
+  tasks: DoneTask[]
+  conversations: PastConversation[] // newest first; empty without an agent
+}
+
+/** A worktree on its way into the main checkout. */
+export interface MergeJob {
+  worktree: string
+  state: 'waiting' | 'updating' | 'checking' | 'merging' | string
+  at: number
 }
 
 export interface RelayUpdate {
@@ -624,6 +657,7 @@ export interface Session {
   notes?: TeamNote[]
   team_request?: TeamRequest
   factory?: FactoryConfig
+  merges?: MergeJob[] // the project's merge queue, the current one first
 }
 
 export interface CatchUpStep {

@@ -182,6 +182,31 @@ func After(s Source, start int64) (Page, error) {
 	}
 }
 
+// FirstMessage is the first thing the user said, "" if it isn't near the start.
+func FirstMessage(s Source) (string, error) {
+	f, err := os.Open(s.Path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	buf, err := io.ReadAll(io.LimitReader(f, blockSize))
+	if err != nil {
+		return "", err
+	}
+	for {
+		i := bytes.IndexByte(buf, '\n')
+		if i < 0 {
+			return "", nil
+		}
+		for _, it := range s.parse(buf[:i], 0) {
+			if it.Kind == agent.ItemUser && strings.TrimSpace(it.Text) != "" {
+				return it.Text, nil
+			}
+		}
+		buf = buf[i+1:]
+	}
+}
+
 // parse reads one line and names its items after the line's offset, so the
 // same item always has the same id.
 func (s Source) parse(line []byte, at int64) []agent.Item {

@@ -95,6 +95,7 @@ const (
 	evError  = "error"
 	evDone   = "done"
 	evBudget = "budget"
+	evStuck  = "stuck"
 )
 
 func New(d Deps) *Watcher {
@@ -229,7 +230,7 @@ func (w *Watcher) Look(ctx context.Context, live []session.View) {
 				switch d.m.event.kind {
 				case evBudget:
 					d.m.told = true // suppress soft budget warnings at night
-				case evLimit, evError, evAuth:
+				case evLimit, evError, evAuth, evStuck:
 					filtered = append(filtered, d)
 				case evDone, evNeeds:
 					if !anyWorking {
@@ -342,6 +343,9 @@ func kindOf(a store.Agent) string {
 		if a.Attention { // finished, and the user hasn't looked yet
 			return evDone
 		}
+	}
+	if a.QuietSince != 0 { // working, but nothing has moved for long
+		return evStuck
 	}
 	if a.Alert != "" { // past a budget warning, and the user hasn't looked yet
 		return evBudget
@@ -484,6 +488,7 @@ var says = []struct {
 	{evAuth, " needs you to sign in", "key", PriorityHigh},
 	{evLimit, " reached its budget", "hourglass", PriorityHigh},
 	{evError, " stopped with an error", "warning", PriorityHigh},
+	{evStuck, " may be stuck", "snail", PriorityHigh},
 	{evBudget, " is past its budget warning", "hourglass_flowing_sand", PriorityDefault},
 	{evDone, " finished", "white_check_mark", PriorityDefault},
 }

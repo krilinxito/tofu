@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Block } from './conversation'
-import { placeOf, talks, talkState, talkTitle, taskOf } from './teamTalk'
+import { checkOf, crashLoops, placeOf, talks, talkState, talkTitle, taskOf, tookText } from './teamTalk'
 import type { Handoff, Member } from './types'
 
 const h = (x: Partial<Handoff>): Handoff => ({
@@ -52,4 +52,23 @@ it('says where a role sits', () => {
 it('titles a task by its first line', () => {
   expect(talkTitle('\n## **Fix** the `menu`\nmore')).toBe('Fix the menu')
   expect(talkState(h({ files: ['a'] }))).toBe('done · 1 file')
+})
+
+describe('what became of a task', () => {
+  const h = (o: Partial<Handoff>): Handoff => ({ id: 'h', session: 's', from: 'a', role: 'coder', kind: 'agy', text: 't', state: 'done', at: 100, ...o })
+  it('never calls finished work checked', () => {
+    expect(checkOf(h({ files: ['a.ts'] }))).toBe('unchecked')
+    expect(checkOf(h({}))).toBe('') // nothing to check
+    expect(checkOf(h({ state: 'working', files: ['a.ts'] }))).toBe('')
+    expect(checkOf(h({ verified: 'failed' }))).toBe('failed')
+  })
+  it('says how long it took', () => {
+    expect([tookText(h({})), tookText(h({ done_at: 130 })), tookText(h({ done_at: 100 + 90 * 60 }))]).toEqual(['', '30s', '1h 30m'])
+  })
+  it('notices an agent that keeps failing', () => {
+    const crash = h({ state: 'ended', reason: 'crash' })
+    expect(crashLoops([crash, h({}), crash])).toEqual([])
+    expect(crashLoops([crash, crash, h({ role: 'reviewer' })])).toEqual([{ role: 'coder', times: 2 }])
+    expect(crashLoops([h({ state: 'ended' }), h({ state: 'ended' })])).toEqual([]) // the user stopped them
+  })
 })

@@ -7,7 +7,7 @@
   import { teamLayout } from '../teamLayout.svelte'
   import { app } from '../state.svelte'
   import { ROW } from '../keys'
-  import { agentStateText, ago, hasReader, inBackground, kindLabel, sessionTitle, since, waitingLabel } from '../sessions'
+  import { agentStateText, ago, hasReader, inBackground, kindLabel, quietSince, sessionTitle, since, waitingLabel } from '../sessions'
   import type { Agent, Card, FactoryConfig, FallbackSettings, FallbackTarget, QuotaWindow, RoleFile, TeamMessage } from '../types'
   import { buildAgentMentions, type ParsedMention } from '../mentions'
   import { allRolePresets } from '../roles'
@@ -37,6 +37,7 @@
   import TeamPlace from './TeamPlace.svelte'
   import Subagents from './Subagents.svelte'
   import TerminalPane from './TerminalPane.svelte'
+  import WorkDone from './WorkDone.svelte'
 
   let { device, id }: { device: string; id: string } = $props()
 
@@ -76,6 +77,7 @@
   let splitTab = $state('')
   let showFiles = $state(false)
   let showMemory = $state(false)
+  let showDone = $state(false) // what the agents have done
   let showCanvas = $state(false)
   let showCatchUp = $state(false)
   let catchUpCheckedFor = ''
@@ -120,6 +122,7 @@
   let exporting = $state(false)
   let panes: Record<string, TerminalPane> = $state({})
   let dismissedRot = $state<Record<string, boolean>>({})
+  let dismissedQuiet = $state<Record<string, number>>({}) // agent id → the quiet it was hidden for
   const effectiveDock = $derived(app.narrow ? 'top' : teamLayout.dock)
   const catNavOpen = $derived(Boolean(s?.team && !app.narrow && teamLayout.open))
 
@@ -985,21 +988,23 @@
   const PANELS = [
     { id: 'files', label: 'Files', icon: 'folder', help: 'The project’s files and what changed' },
     { id: 'memory', label: 'Notes', icon: 'file-text', help: 'What the agents should remember: notes, specs and checks' },
+    { id: 'done', label: 'Done', icon: 'list-checks', help: 'What each agent has done, also before its context was cleared' },
     { id: 'canvas', label: 'Preview', icon: 'layout-template', help: 'See the web page you are building and edit it' },
   ] as const
   type Panel = (typeof PANELS)[number]['id']
-  const panelOpen = (p: Panel) => (p === 'files' ? showFiles : p === 'memory' ? showMemory : showCanvas)
+  const panelOpen = (p: Panel) => (p === 'files' ? showFiles : p === 'memory' ? showMemory : p === 'done' ? showDone : showCanvas)
   function togglePanel(p: Panel) {
     const on = !panelOpen(p)
     showFiles = on && p === 'files'
     showMemory = on && p === 'memory'
+    showDone = on && p === 'done'
     showCanvas = on && p === 'canvas'
     if (!showCanvas) canvasExpanded = false
   }
   // A panel next to the chat leaves less room: the agent's name goes before the details.
   // The meters shorten before the agent's name does.
   let stripWidth = $state(0)
-  const tight = $derived(showFiles || showMemory || showCanvas || (stripWidth > 0 && stripWidth < 1000))
+  const tight = $derived(showFiles || showMemory || showDone || showCanvas || (stripWidth > 0 && stripWidth < 1000))
   const modeHelp = $derived(
     s?.factory?.enabled
       ? 'It works on its own, up to your limits. Open to change them or go back to Co-Pilot'
@@ -1193,7 +1198,7 @@
         canRecap={!ended && !!current && current.kind !== 'shell' && !current.stopped && current.state !== 'ended'}
         onopenfile={(path) => {
           showFiles = true
-          showMemory = false
+          showMemory = showDone = false
           showCanvas = false
           canvasExpanded = false
           openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
@@ -1265,7 +1270,7 @@
         <button class="btn fb-btn outline" disabled={modeBusy || dev.online === false} title="Switch this session back to interactive Co-Pilot mode" onclick={switchToCoPilot}>
           <Icon name="sun" size={13} />Co-Pilot
         </button>
-        <button class="btn fb-btn outline" onclick={() => ((showFiles = true), (showMemory = false), (showCanvas = false))}>
+        <button class="btn fb-btn outline" onclick={() => ((showFiles = true), (showMemory = showDone = false), (showCanvas = false))}>
           <Icon name="git-merge" size={13} />Review &amp; Merge
         </button>
       </div>
@@ -1286,7 +1291,7 @@
           onclear={clearContext}
           onopenfile={(path) => {
             showFiles = true
-            showMemory = false
+            showMemory = showDone = false
             showCanvas = false
             canvasExpanded = false
             openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
@@ -1332,7 +1337,7 @@
               onclear={clearContext}
               onopenfile={(path) => {
                 showFiles = true
-                showMemory = false
+                showMemory = showDone = false
                 showCanvas = false
                 canvasExpanded = false
                 openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
@@ -1570,6 +1575,21 @@
                       </button>
                     </div>
                   </div>
+                {:else if !ended && quietSince(a) && dismissedQuiet[a.id] !== a.quiet_since}
+                  <div class="rot-guard high" role="status">
+                    <strong class="rot-pct">May be stuck</strong>
+                    <span class="rot-msg">No sign of progress since {since(quietSince(a))}. Tofu leaves it as it is: look at what it does, or stop its turn.</span>
+                    <div class="rot-actions">
+                      {#if a.runtime !== 'acp' && view(a) !== 'terminal'}
+                        <button class="btn outline rot-btn" onclick={() => (app.views[a.id] = 'terminal')}>
+                          <Icon name="terminal" size={12} />Open terminal
+                        </button>
+                      {/if}
+                      <button class="btn icon rot-x" title="Hide this" onclick={() => (dismissedQuiet[a.id] = a.quiet_since ?? 0)}>
+                        <Icon name="x" size={13} />
+                      </button>
+                    </div>
+                  </div>
                 {:else if !ended && hasReader(a) && !dismissedRot[a.id] && contextRatio(a) >= 0.6}
                   {@const ctxPct = Math.round(contextRatio(a) * 100)}
                   <div class="rot-guard" class:high={ctxPct >= 80} role="status">
@@ -1622,7 +1642,7 @@
                     onhandoff={(targetId, text) => handoffTo(a, targetId, text)}
                     onopenfile={(path) => {
                       showFiles = true
-                      showMemory = false
+                      showMemory = showDone = false
                       showCanvas = false
                       canvasExpanded = false
                       openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
@@ -1674,7 +1694,7 @@
           onclear={clearContext}
           onopenfile={(path) => {
             showFiles = true
-            showMemory = false
+            showMemory = showDone = false
             showCanvas = false
             canvasExpanded = false
             openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
@@ -1716,6 +1736,22 @@
             roles={agents.map((a) => a.role || a.kind).filter((r, i, arr) => r !== 'shell' && arr.indexOf(r) === i)}
             onSaveAndClear={current && hasReader(current) && !ended ? saveMemoryAndClear : undefined}
             onclose={() => (showMemory = false)}
+          />
+        </aside>
+      {/if}
+      {#if showDone}
+        {#if !app.narrow}<Resizer name="files" panel="after" min={300} max={900} />{/if}
+        <aside class="files" class:full={app.narrow} style:width={app.narrow ? undefined : widths.css('files')}>
+          <WorkDone
+            api={dev.api}
+            {s}
+            agent={tab}
+            onopenfile={(path) => {
+              showFiles = true
+              showDone = false
+              openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
+            }}
+            onclose={() => (showDone = false)}
           />
         </aside>
       {/if}

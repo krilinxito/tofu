@@ -991,6 +991,9 @@ func (r *Registry) fill(ctx context.Context, a store.Agent) (store.Agent, error)
 	}
 	a.Resumable = resumable(a)
 	a.Budget = r.budgetOf(ctx, a)
+	if since, ok := r.quiet.Load(a.ID); ok && a.EndedAt == 0 && a.State == StateWorking {
+		a.QuietSince = since.(int64)
+	}
 	if a.EndedAt == 0 {
 		if a.Account = r.accountOf(ctx, a); a.Account != nil {
 			if a.Account.Session5h, err = r.sessionShare(ctx, a.SessionID, a.Account.Pool); err != nil {

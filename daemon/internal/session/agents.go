@@ -128,21 +128,7 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 	if o.Mode != "" {
 		r.agentModes.Store(a.ID, o.Mode)
 	}
-	nativeName := ""
-	if x.Team != nil && o.Role != "" {
-		if m, ok := x.Team.Member(o.Role); ok {
-			rf := board.RoleFile{
-				Slug: m.Role, Kind: o.Kind, Model: o.Model, Effort: o.Effort, Mode: o.Mode,
-				Owns: m.Owns, Skills: m.Skills, Worktree: m.Worktree, Fresh: m.Fresh,
-				NativeAgent: m.NativeAgent, Fallback: m.Fallback, Note: m.Note, Body: m.Context,
-			}
-			if m.NativeAgent {
-				if p, err := board.SyncNativeAgent(proj.Root, rf); err == nil && p != "" {
-					nativeName = board.NativeAgentName(m.Role)
-				}
-			}
-		}
-	}
+	nativeName := nativeRole(x, proj, o.Role, o.Kind, o.Model, o.Effort, o.Mode)
 	if r.wantACP(o.Kind) {
 		if acpAgent, err := r.startACPLocked(ctx, a, proj, o); err == nil {
 			return acpAgent, nil
@@ -152,6 +138,26 @@ func (r *Registry) addAgentLocked(ctx context.Context, x store.Session, proj sto
 	}
 	cmd, _ := r.commandFor(o.Kind)
 	return r.startLocked(ctx, a, proj, cmd+flags(o.Kind, o.Model, o.Effort, o.Mode)+agentFlag(o.Kind, nativeName))
+}
+
+// nativeRole writes the agent file of a role that has one, and names it.
+func nativeRole(x store.Session, proj store.Project, role, kind, model, effort, mode string) string {
+	if x.Team == nil || role == "" {
+		return ""
+	}
+	m, ok := x.Team.Member(role)
+	if !ok || !m.NativeAgent {
+		return ""
+	}
+	p, err := board.SyncNativeAgent(proj.Root, board.RoleFile{
+		Slug: m.Role, Kind: kind, Model: model, Effort: effort, Mode: mode,
+		Owns: m.Owns, Skills: m.Skills, Worktree: m.Worktree, Fresh: m.Fresh,
+		NativeAgent: m.NativeAgent, Fallback: m.Fallback, Note: m.Note, Body: m.Context,
+	})
+	if err != nil || p == "" {
+		return ""
+	}
+	return board.NativeAgentName(m.Role)
 }
 
 // startLocked runs an agent's command in its own multiplexer session.
@@ -266,7 +272,7 @@ func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (sto
 	}
 	a.Runtime = settings.RuntimePTY
 	cmd, _ := r.commandFor(a.Kind)
-	a, err = r.startLocked(ctx, a, proj, cmd+flags(a.Kind, a.Model, a.Effort, mode)+" "+resumeFlag[a.Kind]+" "+a.Conversation)
+	a, err = r.startLocked(ctx, a, proj, cmd+flags(a.Kind, a.Model, a.Effort, mode)+" "+resumeFlag[a.Kind]+" "+a.Conversation+agentFlag(a.Kind, nativeRole(x, proj, a.Role, a.Kind, a.Model, a.Effort, mode)))
 	if err == nil {
 		err = r.touchSession(ctx, a.SessionID, now)
 	}
@@ -406,6 +412,9 @@ func (r *Registry) endAgent(ctx context.Context, a *store.Agent) error {
 	}
 	// Immediately settle any open handoffs targeting this ended agent and wake WaitMany.
 	r.teamMoved(ctx, *a)
+	delete(r.crashed, a.ID)
+	r.told.Delete(a.ID)
+	r.quiet.Delete(a.ID)
 	return nil
 }
 

@@ -102,10 +102,11 @@ When your session is an **Orchestra** (or a composed/temporary team), use `tofu 
 
 If you are the **orchestrator** or a **lead** (roles report to you):
 
-- `tofu team ask [--fresh] [--worktree <name>] [--file <path|->] <role|agent> "<task>"` / `team_ask` — hand a concise, file-targeted task to a direct report. Prefer `--fresh` for unrelated tasks so context stays crisp. Tasks for Claude roles may wait for user approval.
+- `tofu team ask [--fresh|--continue] [--worktree <name>] [--file <path|->] <role|agent> "<task>"` / `team_ask` — hand a concise, file-targeted task to a direct report. Prefer `--fresh` for unrelated tasks so context stays crisp (Tofu tells the agent its role again), and `--continue` for corrections of what it just did. Tasks for Claude roles may wait for user approval.
 - **Review loop cap (`max_review_loops`):** Teams default to `max_review_loops = 3` (configurable `0` = unlimited, `1..10`). After N automated review/bounce rounds since the last user message, round N+1 is held in `approval` with reason `review_cap` so the user can approve another round or decide to merge. Do not work around the cap by spawning extra roles — summarize the remaining disagreements and wait for the user's decision.
 - `tofu team wait <id> [<id>...] [--any] [--timeout SECONDS] [--full]` / `team_wait` — wait for one or more handoffs to finish and read their files changed, mechanical diff/scope gate alerts, and answer.
-- `tofu team merge <id|agent|wt> [--remove]` — merge a worker's committed worktree branch back into the main checkout.
+- `tofu team verify <id>` — run the project's checks where a finished task was done. `done` only means the turn ended; this says whether the work holds.
+- `tofu team merge <id|agent|wt> [--remove]` — merge a worker's committed worktree branch into the main checkout. Merges go one at a time: the branch takes in main, `.tofu/checks/` run on both together, and main changes only if they pass. On a conflict or a failure, hand the fix back with `--continue`.
 - `tofu team clear <agent>` — send `/clear` to an idle direct report before an unrelated task.
 - `tofu team cancel <id>` — cancel an open handoff (pending approval or stuck).
 - `tofu team stop <agent>` — stop a direct report that is no longer needed.
@@ -143,4 +144,4 @@ If the user explicitly asks to activate one of their saved team blueprints:
 - **Do not** kill `psmux`/`tmux` sessions or run `tofu stop` / `tofu end` unless the user explicitly asks you to.
 - Respect role ownership (`owns`) and git worktrees in team sessions; commit your worktree changes cleanly before finishing a worktree handoff.
 
-<!-- tofu-bundled-skill: v9 -->
+<!-- tofu-bundled-skill: v10 -->

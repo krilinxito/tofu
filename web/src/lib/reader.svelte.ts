@@ -1,5 +1,6 @@
 import { ApiError, type Daemon } from './api'
 import { append, emptyFeed, prepend, sameMessage, type Feed, type Shot } from './conversation'
+import { splitSystemPrompt } from './promptFold'
 import type { Progress } from './types'
 
 const WAIT = 25 // seconds a request waits for something new
@@ -34,6 +35,7 @@ export class Conversation {
     private session: string,
     private agent: string,
     private sub: string | undefined,
+    private past?: string, // an earlier conversation, by id
   ) {}
 
   /** Reads what's new until stopped; with `follow` false, just once. */
@@ -62,6 +64,7 @@ export class Conversation {
           this.agent,
           {
             sub: this.sub,
+            past: this.past,
             conversation: this.feed.conversation,
             after: loaded ? this.feed.end : undefined,
             wait: first || !hold ? undefined : WAIT,
@@ -106,7 +109,7 @@ export class Conversation {
     this.loadingOlder = true
     try {
       const { conversation, start } = this.feed
-      const p = await this.api.transcript(this.session, this.agent, { sub: this.sub, conversation, before: start })
+      const p = await this.api.transcript(this.session, this.agent, { sub: this.sub, past: this.past, conversation, before: start })
       if (this.feed.conversation === conversation) this.feed = prepend(this.feed, p)
     } catch {
       /* scrolling up again retries */
@@ -162,7 +165,9 @@ export class Conversation {
     }
     const said = this.feed.items.slice(before.conversation ? before.items.length : 0).filter((i) => i.kind === 'user')
     for (const s of said) {
-      const i = this.pending.findIndex((p) => sameMessage(p.text, s.text ?? ''))
+      // An agent whose context was cleared gets its role before the message.
+      const said = [s.text ?? '', splitSystemPrompt(s.text ?? '').userBody]
+      const i = this.pending.findIndex((p) => said.some((t) => sameMessage(p.text, t)))
       if (i >= 0) this.pending.splice(i, 1)
     }
   }
@@ -176,10 +181,11 @@ export class ConversationSlot {
   #session = ''
   #agentId = ''
   #subId?: string
+  #past?: string
   #conv?: Conversation
 
-  get(api: Daemon, session: string, agentId: string, subId?: string): Conversation {
-    if (this.#conv && this.#api === api && this.#session === session && this.#agentId === agentId && this.#subId === subId) {
+  get(api: Daemon, session: string, agentId: string, subId?: string, past?: string): Conversation {
+    if (this.#conv && this.#api === api && this.#session === session && this.#agentId === agentId && this.#subId === subId && this.#past === past) {
       return this.#conv
     }
     this.#conv?.dispose()
@@ -187,7 +193,8 @@ export class ConversationSlot {
     this.#session = session
     this.#agentId = agentId
     this.#subId = subId
-    this.#conv = new Conversation(api, session, agentId, subId)
+    this.#past = past
+    this.#conv = new Conversation(api, session, agentId, subId, past)
     return this.#conv
   }
 

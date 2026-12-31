@@ -32,7 +32,7 @@ func (s *Server) transcript(w http.ResponseWriter, r *http.Request) {
 	defer context.AfterFunc(s.Ctx, cancel)()
 	p, err := s.Registry.Transcript(ctx, r.PathValue("s"), r.PathValue("a"), session.TranscriptQuery{
 		Sub: v.Get("sub"), Conversation: v.Get("conversation"), Before: offset("before"), After: offset("after"),
-		Limit: limit, Wait: time.Duration(min(max(wait, 0), 60)) * time.Second,
+		Past: v.Get("past"), Limit: limit, Wait: time.Duration(min(max(wait, 0), 60)) * time.Second,
 	})
 	if ctx.Err() != nil {
 		return // nobody is waiting for an answer
@@ -63,6 +63,16 @@ func (s *Server) transcriptImage(w http.ResponseWriter, r *http.Request) {
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	h.Set("Cache-Control", "private, max-age=86400, immutable")
 	w.Write(data)
+}
+
+// history is what was done in a session, or by one of its agents (ADR 0054).
+func (s *Server) history(w http.ResponseWriter, r *http.Request) {
+	h, err := s.Registry.History(r.Context(), r.PathValue("s"), r.PathValue("a"))
+	if err != nil {
+		writeFail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, h)
 }
 
 func (s *Server) prompt(w http.ResponseWriter, r *http.Request) {

@@ -22,6 +22,10 @@ import (
 
 const defaultWaitReply = 2_500
 
+// checksTimeout is for what runs the project's checks, maybe after others
+// in the merge queue.
+const checksTimeout = 10 * time.Minute
+
 const teamHelp = `tofu team: work with the other agents of this session's team (DESIGN §9.7)
 
   tofu team                         who is in the team, context/tokens, and tasks (with files changed)
@@ -29,6 +33,8 @@ const teamHelp = `tofu team: work with the other agents of this session's team (
                                     hand a role (or one agent) a task; prints the handoff id.
                                     Tofu starts an agent of that role if none is free.
       --fresh                       clear an idle agent's context (/clear) before sending the task
+      --continue                    keep its context, for a correction to what it just did
+                                    (also when its role starts each task fresh)
       --worktree <name>             run in (or target) git worktree <name> (branch tofu/<name>)
       --file <path|->               read the task text from a file (or stdin with -)
   tofu team wait <id> [<id>...] [--any] [--timeout SECONDS] [--full]
@@ -37,7 +43,9 @@ const teamHelp = `tofu team: work with the other agents of this session's team (
   tofu team diff [id|agent|wt] [path]
                                     show the git diff of a worktree/checkout, or snapshot changes when not using git
   tofu team merge <id|agent|wt> [--remove]
-                                    merge a worker's committed worktree branch into main checkout
+                                    merge a worker's committed worktree branch into main checkout, in turn
+                                    and after the project's checks pass on it together with main
+  tofu team verify <id>             run the project's checks where a finished task was done
   tofu team note "<text>"           pin a shared contract, asset path, or decision on the team board
   tofu team note rm <id>            remove a note from the team board
   tofu team msg <role|all> "<text>" send a non-blocking mailbox message to another role (no wait)
@@ -92,6 +100,8 @@ func runTeam(args []string) error {
 		}
 		if h.Fresh {
 			extra = append(extra, "fresh")
+		} else if h.Continue {
+			extra = append(extra, "same context")
 		}
 		suffix := ""
 		if len(extra) > 0 {
@@ -188,6 +198,7 @@ func runTeam(args []string) error {
 		if err != nil {
 			return err
 		}
+		t.timeout = checksTimeout
 		var res project.MergeResult
 		if err := t.do("POST", "/internal/team/merge", map[string]any{"target": target, "remove": remove, "skip_checks": skipChecks}, &res); err != nil {
 			return err
@@ -196,6 +207,17 @@ func runTeam(args []string) error {
 		if res.Summary != "" {
 			fmt.Println(res.Summary)
 		}
+		return nil
+	case args[0] == "verify" && len(args) == 2:
+		t.timeout = checksTimeout
+		var h session.Handoff
+		if err := t.do("POST", "/internal/team/verify", map[string]string{"id": args[1]}, &h); err != nil {
+			return err
+		}
+		if h.Verified == session.VerifyFailed {
+			return fmt.Errorf("%s: the checks failed\n%s", h.ID, h.VerifyNote)
+		}
+		fmt.Printf("%s: the checks passed.\n", h.ID)
 		return nil
 	case args[0] == "note" && len(args) >= 2:
 		if args[1] == "rm" && len(args) == 3 {
@@ -355,6 +377,7 @@ type askPayload struct {
 	To       string `json:"to"`
 	Text     string `json:"text"`
 	Fresh    bool   `json:"fresh,omitempty"`
+	Continue bool   `json:"continue,omitempty"`
 	Worktree string `json:"worktree,omitempty"`
 }
 
@@ -372,6 +395,9 @@ func parseAskArgs(args []string, stdin io.Reader) (askPayload, error) {
 				continue
 			case a == "--fresh":
 				p.Fresh = true
+				continue
+			case a == "--continue":
+				p.Continue = true
 				continue
 			case a == "--worktree":
 				if i+1 >= len(args) {
@@ -597,7 +623,11 @@ func printTeam(w io.Writer, v session.TeamView) {
 		} else if a.Worktree != "" {
 			wtStr = "wt:" + a.Worktree
 		}
-		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.ID[len(a.ID)-6:], a.Role, a.Kind, a.State, ctxStr, tokStr, wtStr)
+		state := a.State
+		if a.QuietSince > 0 {
+			state += " (quiet for " + formatDur(time.Since(time.Unix(a.QuietSince, 0))) + ", may be stuck)"
+		}
+		fmt.Fprintf(tw, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\n", a.ID[len(a.ID)-6:], a.Role, a.Kind, state, ctxStr, tokStr, wtStr)
 	}
 	tw.Flush()
 	if len(v.Notes) > 0 {
@@ -613,7 +643,7 @@ func printTeam(w io.Writer, v session.TeamView) {
 		tw = tabwriter.NewWriter(w, 2, 4, 2, ' ', 0)
 		for _, h := range v.Handoffs {
 			state := h.State
-			if h.State == session.HandNeeds && h.Reason != "" {
+			if (h.State == session.HandNeeds || h.State == session.HandEnded) && h.Reason != "" {
 				state = h.State + "(" + h.Reason + ")"
 			}
 			meta := handoffMeta(h)
@@ -632,6 +662,14 @@ func printWait(w io.Writer, h session.Handoff, reply string, full bool) {
 			fmt.Fprintf(w, "%s is done (%s · %s).\n", h.ID, h.Role, meta)
 		} else {
 			fmt.Fprintf(w, "%s is done (%s).\n", h.ID, h.Role)
+		}
+		switch h.Verified {
+		case session.VerifyFailed:
+			fmt.Fprintf(w, "Its checks FAILED (%s):\n%s\n", h.VerifiedBy, h.VerifyNote)
+		case "":
+			if len(h.Files) > 0 || h.WTCommits > 0 {
+				fmt.Fprintln(w, "Nobody has checked this work yet.")
+			}
 		}
 		if len(h.Files) > 0 {
 			fmt.Fprintf(w, "Files changed: %s\n", strings.Join(h.Files, ", "))
@@ -669,6 +707,10 @@ func printWait(w io.Writer, h session.Handoff, reply string, full bool) {
 	case session.HandPaused:
 		fmt.Fprintf(w, "%s: held while the team is paused by the user. Run tofu team wait %s again once resumed.\n", h.ID, h.ID)
 	case session.HandEnded:
+		if h.Reason == session.ReasonCrash {
+			fmt.Fprintf(w, "%s: the %s's agent failed before finishing.\n", h.ID, h.Role)
+			return
+		}
 		fmt.Fprintf(w, "%s: the %s's agent ended before finishing.\n", h.ID, h.Role)
 	case session.HandRefused:
 		fmt.Fprintf(w, "%s: the user didn't let this task through.\n", h.ID)
@@ -731,6 +773,15 @@ func handoffMeta(h session.Handoff) string {
 	}
 	if h.WTDirty > 0 {
 		parts = append(parts, fmt.Sprintf("%d uncommitted!", h.WTDirty))
+	}
+	switch h.Verified {
+	case session.VerifyPassed:
+		parts = append(parts, "checks passed")
+	case session.VerifyFailed:
+		parts = append(parts, "checks FAILED")
+	}
+	if h.MergedAt > 0 {
+		parts = append(parts, "merged")
 	}
 	return strings.Join(parts, " · ")
 }

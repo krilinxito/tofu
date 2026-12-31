@@ -78,6 +78,9 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 			wasActive := a.State == StateWorking || a.State == StateNeedsInput || a.State == StateError || r.hasOpenHandoffLocked(a.ID)
 			prevAgent := a
 			delete(r.born, a.ID)
+			if a.State == StateWorking {
+				r.crashed[a.ID] = true
+			}
 			if err := r.endAgent(ctx, &a); err != nil {
 				return err
 			}
@@ -97,6 +100,7 @@ func (r *Registry) Reconcile(ctx context.Context) error {
 	if err := r.settleLocked(ctx, alive); err != nil {
 		return err
 	}
+	r.watchQuiet(ctx, alive)
 	if err := r.expireWindows(ctx, r.d.Now()); err != nil {
 		slog.Warn("expire usage windows", "err", err)
 	}

@@ -279,6 +279,34 @@ ALTER TABLE agents ADD COLUMN cost_usd REAL NOT NULL DEFAULT 0;
 ALTER TABLE agents ADD COLUMN cost_conv REAL NOT NULL DEFAULT 0;
 `, `
 ALTER TABLE quota_read ADD COLUMN minutes INTEGER NOT NULL DEFAULT 0;
+`, `
+ALTER TABLE agents ADD COLUMN needs_brief INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE handoffs ADD COLUMN reply TEXT NOT NULL DEFAULT '';
+ALTER TABLE handoffs ADD COLUMN conversation TEXT NOT NULL DEFAULT '';
+ALTER TABLE handoffs ADD COLUMN transcript TEXT NOT NULL DEFAULT '';
+ALTER TABLE handoffs ADD COLUMN keep INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE handoffs ADD COLUMN verified TEXT NOT NULL DEFAULT '';
+ALTER TABLE handoffs ADD COLUMN verified_by TEXT NOT NULL DEFAULT '';
+ALTER TABLE handoffs ADD COLUMN verify_note TEXT NOT NULL DEFAULT '';
+ALTER TABLE handoffs ADD COLUMN merged_at INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX handoffs_agent ON handoffs(to_agent, at);
+CREATE TABLE conversations (
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  id TEXT NOT NULL, transcript TEXT NOT NULL,
+  started_at INTEGER NOT NULL, title TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (agent_id, id)
+);
+INSERT INTO conversations (agent_id, id, transcript, started_at)
+  SELECT id, agent_session_id, transcript_path, COALESCE(created_at, 0) FROM agents
+  WHERE COALESCE(agent_session_id, '') != '' AND COALESCE(transcript_path, '') != '';
+CREATE TRIGGER conversations_agents_au AFTER UPDATE OF agent_session_id, transcript_path ON agents
+WHEN COALESCE(new.agent_session_id, '') != '' AND COALESCE(new.transcript_path, '') != ''
+  AND (new.agent_session_id IS NOT old.agent_session_id OR new.transcript_path IS NOT old.transcript_path)
+BEGIN
+  INSERT INTO conversations (agent_id, id, transcript, started_at)
+  VALUES (new.id, new.agent_session_id, new.transcript_path, CAST(strftime('%s', 'now') AS INTEGER))
+  ON CONFLICT(agent_id, id) DO UPDATE SET transcript = excluded.transcript;
+END;
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

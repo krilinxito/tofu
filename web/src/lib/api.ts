@@ -34,6 +34,7 @@ import type {
   ImportProjectResult,
   Memory,
   MergeResult,
+  WorkHistory,
   Model,
   Peer,
   PreviewSession,
@@ -441,8 +442,8 @@ export class Daemon {
     return this.json<DiffResult>('GET', `/projects/${enc(project)}/diff${qs ? `?${qs}` : ''}`)
   }
   /** Merges a tofu/<name> worktree into the main branch. */
-  mergeWorktree(project: string, name: string, remove = false) {
-    return this.json<MergeResult>('POST', `/projects/${enc(project)}/worktrees/${enc(name)}/merge`, { remove })
+  mergeWorktree(project: string, name: string, remove = false, skipChecks = false) {
+    return this.json<MergeResult>('POST', `/projects/${enc(project)}/worktrees/${enc(name)}/merge`, { remove, ...(skipChecks ? { skip_checks: true } : {}) })
   }
   /** Updates a running orchestra session's org chart. */
   updateTeam(session: string, team: Team, renames?: Record<string, string>, applyLive = false) {
@@ -575,6 +576,14 @@ export class Daemon {
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== '') p.set(k, String(v))
     return this.json<TranscriptPage>('GET', `${agentPath(session, agent)}/transcript?${p}`, undefined, signal)
   }
+  /** What was done in a session, or by one of its agents. */
+  history(session: string, agent = '') {
+    return this.json<WorkHistory>('GET', agent ? `${agentPath(session, agent)}/history` : `/sessions/${enc(session)}/history`)
+  }
+  /** Runs the project's checks where a finished task was done. */
+  verifyTask(session: string, id: string) {
+    return this.json<Handoff>('POST', `/sessions/${enc(session)}/handoffs/${enc(id)}/verify`)
+  }
   /** The n-th image of an item of a conversation. */
   async image(session: string, agent: string, q: { sub?: string; conversation: string; item: string; n: number }) {
     const p = new URLSearchParams({ conversation: q.conversation, item: q.item, n: String(q.n) })
@@ -629,6 +638,7 @@ export class Daemon {
 
 export interface TranscriptQuery {
   sub?: string
+  past?: string // an earlier conversation of the agent, by id
   conversation?: string
   before?: number
   after?: number

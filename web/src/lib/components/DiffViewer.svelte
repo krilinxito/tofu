@@ -193,16 +193,19 @@
     selectedPath = selectedPath === path ? '' : path
   }
 
+  const BLOCKED = 'merge blocked by .tofu/checks/'
+
   async function mergeSelected() {
     if (!selectedWorktree || busy) return
     const wtName = selectedWorktree
     const branchLabel = activeWorktree?.branch || `tofu/${wtName}`
     const intoLabel = result?.base || 'main'
+    const steps = `When it is its turn, Tofu runs the project’s checks on ${branchLabel} together with ${intoLabel}, and merges it if they pass. A conflict or a failure leaves ${intoLabel} as it is.`
     const ok = await dialog.confirm({
       title: `Merge ${branchLabel} into ${intoLabel}?`,
       body: removeAfter
-        ? `Merges ${branchLabel} into the main checkout and removes the worktree afterward. If there are conflicts, the merge is aborted safely.`
-        : `Merges ${branchLabel} into the main checkout. If there are conflicts, the merge is aborted safely.`,
+        ? `${steps} Then the worktree is removed.`
+        : steps,
       ok: 'Merge',
     })
     if (!ok) return
@@ -210,7 +213,19 @@
     busy = true
     error = ''
     try {
-      const merged = await api.mergeWorktree(project, wtName, removeAfter)
+      const merged = await api.mergeWorktree(project, wtName, removeAfter).catch(async (e) => {
+        const why = e instanceof Error ? e.message : String(e)
+        if (!why.includes(BLOCKED)) throw e
+        const anyway = await dialog.confirm({
+          title: 'The checks failed',
+          body: `${why.slice(why.indexOf('\n') + 1).slice(-600)}\n\nNothing was merged. You can merge it anyway, without checks.`,
+          ok: 'Merge anyway',
+          danger: true,
+          mood: 'grumpy',
+        })
+        if (!anyway) throw e
+        return api.mergeWorktree(project, wtName, removeAfter, true)
+      })
       app.notify(
         removeAfter
           ? `Merged ${merged.branch} into ${merged.into} and removed worktree`

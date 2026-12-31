@@ -11,14 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/krilinxito/tofu/daemon/internal/agent"
-	"github.com/krilinxito/tofu/daemon/internal/board"
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/files"
 	"github.com/krilinxito/tofu/daemon/internal/project"
 	"github.com/krilinxito/tofu/daemon/internal/settings"
 	"github.com/krilinxito/tofu/daemon/internal/store"
-	"github.com/krilinxito/tofu/daemon/internal/transcript"
 )
 
 // A team (DESIGN §9.7, ADR 0024, ADR 0025, ADR 0028) works by handoffs: its
@@ -51,6 +48,7 @@ const (
 	ReasonBudget    = "budget"
 	ReasonAuth      = "auth"
 	ReasonReviewCap = "review_cap"
+	ReasonCrash     = "crash" // HandEnded: the agent failed, nobody stopped it
 )
 
 // Handoff is one task the orchestrator gave another agent of its team.
@@ -81,9 +79,20 @@ type Handoff struct {
 	WTStat        string   `json:"wt_stat,omitempty"`
 	GateAlerts    []string `json:"gate_alerts,omitempty"`
 
-	startTokens  int64
-	startSnap    files.Snapshot
-	filesScanned bool
+	// Conversation is the one it was done in, which outlives the agent's
+	// context (ADR 0054).
+	Conversation string `json:"conversation,omitempty"`
+	Continue     bool   `json:"continue,omitempty"` // asked to go on in the same context
+	Verified     string `json:"verified,omitempty"` // passed | failed; "" = nobody checked it
+	VerifiedBy   string `json:"verified_by,omitempty"`
+	VerifyNote   string `json:"verify_note,omitempty"`
+	MergedAt     int64  `json:"merged_at,omitempty"`
+
+	startTokens int64
+	startSnap   files.Snapshot
+	reply       string
+	transcript  string
+	captured    bool // its result is kept (outcome.go)
 }
 
 // AskOpts configures a team handoff (ADR 0024, ADR 0025, ADR 0028).
@@ -91,6 +100,7 @@ type AskOpts struct {
 	To       string
 	Text     string
 	Fresh    bool   // clear an idle agent's context (/clear) before sending the task
+	Continue bool   // keep its context, also when its role starts each task fresh
 	Worktree string // optional git worktree name for a new agent (or to match an existing one)
 }
 
@@ -186,6 +196,8 @@ func handoffToRecord(h Handoff) store.HandoffRecord {
 		Files: slices.Clone(h.Files), Tokens: h.Tokens,
 		WTCommits: h.WTCommits, WTDirty: h.WTDirty, WTStat: h.WTStat,
 		GateAlerts: slices.Clone(h.GateAlerts),
+		Reply:      h.reply, Conversation: h.Conversation, Transcript: h.transcript, Keep: h.Continue,
+		Verified: h.Verified, VerifiedBy: h.VerifiedBy, VerifyNote: h.VerifyNote, MergedAt: h.MergedAt,
 	}
 }
 
@@ -198,8 +210,11 @@ func handoffFromRecord(rec store.HandoffRecord) Handoff {
 		Fresh: rec.Fresh, Worktree: rec.Worktree, Branch: rec.Branch,
 		Files: rec.Files, Tokens: rec.Tokens,
 		WTCommits: rec.WTCommits, WTDirty: rec.WTDirty, WTStat: rec.WTStat,
-		GateAlerts:   rec.GateAlerts,
-		filesScanned: rec.State == HandDone && len(rec.Files) > 0,
+		GateAlerts: rec.GateAlerts,
+		reply:      rec.Reply, Conversation: rec.Conversation, transcript: rec.Transcript, Continue: rec.Keep,
+		Verified: rec.Verified, VerifiedBy: rec.VerifiedBy, VerifyNote: rec.VerifyNote, MergedAt: rec.MergedAt,
+		// One from before results were kept has no conversation to read.
+		captured: rec.State == HandDone && (rec.Conversation == "" || rec.Reply != "" || len(rec.Files) > 0),
 	}
 }
 
@@ -307,67 +322,10 @@ func (r *Registry) Team(ctx context.Context, agentID, key string) (TeamView, err
 		m := &t.Members[i]
 		m.Brief, m.Context, m.X, m.Y = "", "", 0, 0
 	}
-	var toScan []Handoff
-	for _, h := range handoffs {
-		if h.State == HandDone && h.Device == "" && ((!h.filesScanned && h.To != "") || h.Worktree != "") {
-			toScan = append(toScan, h)
-		}
-	}
 	r.mu.Unlock()
-
-	if len(toScan) > 0 {
-		type scanOut struct {
-			files   []string
-			scanned bool
-			tokens  int64
-			wt      *project.WorktreeInfo
-		}
-		resMap := map[string]scanOut{}
-		for _, h := range toScan {
-			var so scanOut
-			if !h.filesScanned && h.To != "" {
-				_, fs := r.turnOutcome(ctx, h, proj.Root)
-				so.files, so.scanned = fs, true
-				if h.Tokens == 0 {
-					if d := r.agentTotalTokens(ctx, h.To) - h.startTokens; d > 0 {
-						so.tokens = d
-					}
-				}
-			}
-			if h.Worktree != "" && proj.Root != "" {
-				if info, err := project.WorktreeStatus(ctx, proj.Root, h.Worktree); err == nil {
-					so.wt = &info
-				}
-			}
-			resMap[h.ID] = so
-		}
-		var updated []Handoff
-		r.mu.Lock()
-		r.hset(func() {
-			for _, h := range r.handoffs {
-				so, ok := resMap[h.ID]
-				if !ok {
-					continue
-				}
-				changed := false
-				if so.scanned {
-					h.Files, h.filesScanned, changed = so.files, true, true
-				}
-				if so.tokens > 0 && h.Tokens == 0 {
-					h.Tokens, changed = so.tokens, true
-				}
-				if so.wt != nil && (h.WTCommits != so.wt.Commits || h.WTDirty != so.wt.Dirty || h.WTStat != so.wt.Stat) {
-					h.WTCommits, h.WTDirty, h.WTStat, changed = so.wt.Commits, so.wt.Dirty, so.wt.Stat, true
-				}
-				if changed {
-					updated = append(updated, *h)
-				}
-			}
-		})
-		handoffs = r.handoffsOf(x.ID)
-		r.mu.Unlock()
-		for _, u := range updated {
-			r.saveHandoff(ctx, u)
+	for i, h := range handoffs {
+		if h.State == HandDone && h.Device == "" {
+			handoffs[i] = r.refreshWorktree(ctx, r.capture(ctx, h), proj.Root)
 		}
 	}
 	notes, _ := r.d.Store.ListTeamNotes(ctx, x.ID, maxTeamNotes)
@@ -389,6 +347,9 @@ func (r *Registry) AskWithOpts(ctx context.Context, agentID, key string, opts As
 	opts.Worktree = strings.TrimSpace(opts.Worktree)
 	if opts.Text == "" || len(opts.Text) > maxMessage {
 		return Handoff{}, fmt.Errorf("%w: the task is empty or longer than %d characters", errs.BadRequest, maxMessage)
+	}
+	if opts.Fresh && opts.Continue {
+		return Handoff{}, fmt.Errorf("%w: a task either starts fresh or continues, not both", errs.BadRequest)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -420,11 +381,11 @@ func (r *Registry) AskWithOpts(ctx context.Context, agentID, key string, opts As
 	if !r.isLocalDevice(m.Device) {
 		device = m.Device
 	}
-	fresh := opts.Fresh || (m.Fresh && supportsClear(m.Kind))
+	fresh := opts.Fresh || (m.Fresh && supportsClear(m.Kind) && !opts.Continue)
 	h := &Handoff{
 		ID: "h-" + strings.ToLower(NewULID(now)[16:]), Session: x.ID, From: from.ID, By: from.Role, To: target.ID,
 		Role: m.Role, Kind: m.Kind, Device: device, Text: opts.Text, At: now.Unix(),
-		Fresh: fresh, Worktree: opts.Worktree,
+		Fresh: fresh, Continue: opts.Continue, Worktree: opts.Worktree,
 	}
 	if x.Team.Paused {
 		h.State = HandPaused
@@ -705,11 +666,9 @@ func (r *Registry) deliverLocked(ctx context.Context, x store.Session, h *Handof
 		if !supportsClear(a.Kind) {
 			return fmt.Errorf("%w: %s does not support --fresh (only claude and agy)", errs.BadRequest, a.Kind)
 		}
-		// Native --agent survives /clear with zero brief re-injection (ADR 0036).
-		msg := h.Text
-		if !(m.NativeAgent && (a.Kind == "claude" || a.Kind == "agy")) {
-			msg = FirstMessage(m, h.Text)
-		}
+		// Also with a native --agent file: it doesn't name the role's lead or
+		// reports, and the agent may have started without it (ADR 0054).
+		msg := FirstMessage(m, h.Text)
 		if len(msg) > maxMessage {
 			return fmt.Errorf("%w: the task and %s's brief together are longer than %d characters", errs.BadRequest, m.Role, maxMessage)
 		}
@@ -1003,100 +962,15 @@ func (r *Registry) WaitMany(ctx context.Context, agentID, key string, ids []stri
 		done := (anyDone && ready > 0) || (!anyDone && ready == len(clean)) || !time.Now().Before(deadline)
 		if done {
 			out := make([]WaitResult, len(got))
-			type metaUpdate struct {
-				files      []string
-				scanned    bool
-				tokens     int64
-				wt         *project.WorktreeInfo
-				wtStat     string
-				gateAlerts []string
-				hasGate    bool
-			}
-			updates := map[string]metaUpdate{}
 			for i, h := range got {
+				h = r.refreshWorktree(ctx, r.capture(ctx, h), projRoot)
 				reply := ""
 				if h.State == HandDone {
-					var touched []string
-					reply, touched = r.turnOutcome(ctx, h, projRoot)
-					var u metaUpdate
-					if h.Device == "" && h.To != "" {
-						h.Files = touched
-						u.files, u.scanned = touched, true
-						if h.Tokens == 0 {
-							if d := r.agentTotalTokens(ctx, h.To) - h.startTokens; d > 0 {
-								h.Tokens, u.tokens = d, d
-							}
-						}
-					}
-					if h.Worktree != "" && projRoot != "" {
-						if info, err := project.WorktreeStatus(ctx, projRoot, h.Worktree); err == nil {
-							h.WTCommits, h.WTDirty, h.WTStat = info.Commits, info.Dirty, info.Stat
-							u.wt = &info
-						}
-					}
-					if h.Device == "" {
-						workDir := projRoot
-						if h.To != "" {
-							if ag, aerr := r.d.Store.GetAgent(ctx, h.To); aerr == nil && ag.Cwd != "" {
-								workDir = ag.Cwd
-							}
-						}
-						owns := ""
-						if x.Team != nil {
-							if m, ok := x.Team.Member(h.Role); ok {
-								owns = m.Owns
-							}
-						}
-						gate := board.CheckDiffGate(ctx, workDir, owns)
-						if h.WTStat == "" && gate.Summary() != "" {
-							h.WTStat = gate.Summary()
-							u.wtStat = h.WTStat
-						}
-						var alerts []string
-						for _, hi := range gate.HardIssues {
-							alerts = append(alerts, "BLOCKER: "+hi)
-						}
-						alerts = append(alerts, gate.Warnings...)
-						h.GateAlerts = alerts
-						u.gateAlerts, u.hasGate = alerts, true
-					}
-					if u.scanned || u.wt != nil || u.hasGate || u.wtStat != "" {
-						updates[h.ID] = u
+					if reply = h.reply; reply == "" {
+						reply = h.RemoteReply
 					}
 				}
 				out[i] = WaitResult{Handoff: h, Reply: reply}
-			}
-			if len(updates) > 0 {
-				var toSave []Handoff
-				r.mu.Lock()
-				r.hset(func() {
-					for _, o := range r.handoffs {
-						u, ok := updates[o.ID]
-						if !ok {
-							continue
-						}
-						if u.scanned {
-							o.Files, o.filesScanned = u.files, true
-						}
-						if u.tokens > 0 && o.Tokens == 0 {
-							o.Tokens = u.tokens
-						}
-						if u.wt != nil {
-							o.WTCommits, o.WTDirty, o.WTStat = u.wt.Commits, u.wt.Dirty, u.wt.Stat
-						} else if u.wtStat != "" && o.WTStat == "" {
-							o.WTStat = u.wtStat
-						}
-						if u.hasGate {
-							o.GateAlerts = slices.Clone(u.gateAlerts)
-						}
-						toSave = append(toSave, *o)
-					}
-				})
-				r.publish(ctx, EventUpdated, x.ID)
-				r.mu.Unlock()
-				for _, s := range toSave {
-					r.saveHandoff(ctx, s)
-				}
 			}
 			return out, nil
 		}
@@ -1321,23 +1195,7 @@ func (r *Registry) TeamMergeWithOpts(ctx context.Context, agentID, key, target s
 		}
 		return project.MergeResult{}, fmt.Errorf("%w: worktree %s has %d uncommitted file(s); ask the %s to commit its changes first", errs.Conflict, wt, info.Dirty, who)
 	}
-	if !skipChecks {
-		if wtPath, werr := project.WorktreePath(proj.Root, wt); werr == nil {
-			rep, cerr := board.RunChecks(ctx, proj.Root, wtPath, "")
-			if cerr != nil {
-				return project.MergeResult{}, cerr
-			}
-			if !rep.Passed {
-				_, tail := rep.FailureSummary()
-				return project.MergeResult{}, fmt.Errorf("%w: merge blocked by .tofu/checks/ in worktree %s (fix or pass --skip-checks):\n%s", errs.Conflict, wt, tail)
-			}
-		}
-	}
-	res, err := project.MergeWorktree(ctx, proj.Root, wt, removeAfter)
-	if err == nil {
-		r.AutoSettleMergedWorktree(ctx, proj.ID, wt)
-	}
-	return res, err
+	return r.MergeWorktree(ctx, proj, wt, MergeOpts{Remove: removeAfter, SkipChecks: skipChecks})
 }
 
 // startWaitingMany marks agent as blocked in `tofu team wait` for handoffs,
@@ -1900,9 +1758,16 @@ func (r *Registry) settleHandoff(ctx context.Context, h *Handoff, paused bool) {
 	var snapshot Handoff
 	changed := false
 	r.hmu.Lock()
+	followed := false
+	if err == nil && !pending && (a.State == StateWorking || h.State == HandWorking || h.State == HandNeeds) {
+		followed = h.follow(a)
+	}
 	switch {
 	case err != nil || a.EndedAt != 0 || a.State == StateError:
 		h.State, h.Reason, h.DoneAt = HandEnded, "", now
+		if a.State == StateError || r.crashed[a.ID] {
+			h.Reason = ReasonCrash
+		}
 	case a.State == StateWorking && !clearing:
 		h.State, h.Reason = HandWorking, ""
 	case a.State == StateNeedsInput && !clearing:
@@ -1925,8 +1790,12 @@ func (r *Registry) settleHandoff(ctx context.Context, h *Handoff, paused bool) {
 		r.wakeWaitersLocked()
 	}
 	r.hmu.Unlock()
-	if changed {
+	if changed || followed {
+		snapshot = *h
 		r.saveHandoff(ctx, snapshot)
+	}
+	if changed && snapshot.State == HandDone {
+		go r.capture(context.WithoutCancel(ctx), snapshot)
 	}
 }
 
@@ -1951,54 +1820,6 @@ func (r *Registry) agentTotalTokens(ctx context.Context, agentID string) int64 {
 		sum += u.Tokens.Total()
 	}
 	return sum
-}
-
-// turnOutcome reads what the agent said and which files it edited/wrote in its
-// last turn (items after the last user message), merging observe-only disk
-// snapshot changes so shell/script-generated outputs (e.g. 3D/game assets in
-// non-git projects) are also captured.
-func (r *Registry) turnOutcome(ctx context.Context, h Handoff, projRoot string) (string, []string) {
-	if h.RemoteReply != "" {
-		return h.RemoteReply, nil
-	}
-	var parts []string
-	var touched []string
-	seen := map[string]bool{}
-	addFile := func(p string) {
-		if p != "" && !seen[p] && len(touched) < maxTouchedFile {
-			seen[p] = true
-			touched = append(touched, p)
-		}
-	}
-	if a, err := r.d.Store.GetAgent(ctx, h.To); err == nil {
-		if src, _, err := r.source(ctx, a, ""); err == nil && src.Path != "" {
-			if p, err := transcript.Before(src, -1, 200); err == nil {
-				for _, it := range p.Items {
-					switch it.Kind {
-					case agent.ItemUser:
-						parts = parts[:0]
-						touched = touched[:0]
-						clear(seen)
-					case agent.ItemText:
-						parts = append(parts, it.Text)
-					case agent.ItemTool:
-						if it.Tool != nil && (it.Tool.Kind == "edit" || it.Tool.Kind == "write") && it.Tool.Title != "" {
-							addFile(it.Tool.Title)
-						}
-					}
-				}
-			}
-		}
-	}
-	if !h.startSnap.Empty() && projRoot != "" {
-		curr := files.TakeSnapshot(projRoot)
-		for _, ch := range files.DiffSnapshot(h.startSnap, curr) {
-			if ch.Kind != "dir" {
-				addFile(ch.Path)
-			}
-		}
-	}
-	return clip(strings.Join(parts, "\n\n"), maxReply), touched
 }
 
 func (r *Registry) handoffSignal() <-chan struct{} {

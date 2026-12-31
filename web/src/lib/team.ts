@@ -204,7 +204,7 @@ const sentence = (s: string) => s.trim().replace(/\.?$/, '.')
 function teamLines(team: Team, lead: string, hasGit = true): string[] {
   const mine = reportsOf(team.members, lead)
   const parallel = mine.length > 1 || mine.some((m) => (m.max ?? 1) > 1)
-  const askFlags = hasGit ? '`--fresh`, `--worktree <name>`, `--file <path>`' : '`--fresh`, `--file <path>`'
+  const askFlags = hasGit ? '`--fresh`, `--continue`, `--worktree <name>`, `--file <path>`' : '`--fresh`, `--continue`, `--file <path>`'
   const extraCmds = hasGit ? '`note`, `diff`, `merge`, `clear`, `cancel`, `stop`' : '`note`, `diff`, `clear`, `cancel`, `stop`'
   const lines = [
     'Your team (keep tasks short & file-targeted; put multi-part specs in a repo file or `tofu team note`):',
@@ -225,8 +225,8 @@ function teamLines(team: Team, lead: string, hasGit = true): string[] {
     '',
     `Delegate via \`tofu team ask <role> "<task>"\` (${askFlags}) and \`tofu team wait <id...> [--any]\`. Other commands (${extraCmds}) are in the \`tofu\` skill / \`tofu team --help\`.`,
     parallel
-      ? 'Dispatch independent tasks together, wait with `--any` or all IDs, use `--fresh` for unrelated tasks, and verify before finishing.'
-      : 'Use `--fresh` before unrelated tasks or when context gets full, and verify before finishing.',
+      ? 'Dispatch independent tasks together, wait with `--any` or all IDs, use `--fresh` for unrelated tasks and `--continue` for corrections, and verify before finishing.'
+      : 'Use `--fresh` before unrelated tasks or when context gets full, `--continue` for corrections, and verify before finishing.',
   ]
   if (!hasGit) {
     lines.push('Not a git repository (no worktrees): assign distinct folders/files to parallel workers.')

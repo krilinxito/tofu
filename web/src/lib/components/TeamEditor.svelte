@@ -653,7 +653,7 @@
             <input type="checkbox" checked={!!sel.fresh} onchange={(e) => update(sel.role, { fresh: e.currentTarget.checked || undefined })} />
             <span>
               Fresh context per task
-              <span class="muted small"> — clears idle worker before each new task (great for independent code/UI)</span>
+              <span class="muted small"> — clears it before each new task and tells it its role again; its lead can still ask it to go on where it was</span>
             </span>
           </label>
           <label class="check" class:disabled={!isGit && !sel.worktree}>

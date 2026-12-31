@@ -150,3 +150,24 @@ it('keeps the same Conversation instance and prepended feed when agent object up
   await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:keep'))
   slot.dispose()
 })
+
+it('knows a sent message that got the role before it', async () => {
+  const api = fake([page('c', 0, 20, ['hi'])])
+  const c = new Conversation(api, 's', 'a', undefined)
+  c.start(false)
+  await vi.waitFor(() => expect(c.status).toBe('live'))
+  await c.send('go on', now)
+  Object.assign(api, { transcript: fake([page('c', 20, 30, ['[Role: coder | reports to orchestrator]\nBe careful.\n---\n[Task]\n\ngo on'])]).transcript })
+  c.start(false)
+  await vi.waitFor(() => expect(c.pending).toEqual([]))
+})
+
+it('reads an earlier conversation by its id', async () => {
+  const api = fake([page('old', 10, 20, ['a']), page('old', 0, 10, ['z'])])
+  const c = new Conversation(api, 's', 'a', undefined, 'old')
+  c.start(false)
+  await vi.waitFor(() => expect(c.status).toBe('live'))
+  await c.older()
+  expect(texts(c)).toBe('z,a')
+  expect(api.asked.every((q) => q.past === 'old')).toBe(true)
+})

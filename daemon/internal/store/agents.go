@@ -38,6 +38,9 @@ type Agent struct {
 	// TeamKey is the SHA-256 of the key the agent was started with
 	// (TOFU_TEAM_KEY), which `tofu team` sends back (ADR 0024).
 	TeamKey string `json:"-"`
+	// NeedsBrief: its context was cleared, so the next message it gets starts
+	// with who it is (ADR 0054). Set with SetNeedsBrief, not UpdateAgent.
+	NeedsBrief bool `json:"-"`
 	// Budget in percent of the 5-hour and weekly windows (DESIGN §18); nil = the default.
 	WarnPct     *float64 `json:"-"`
 	StopPct     *float64 `json:"-"`
@@ -81,6 +84,9 @@ type Agent struct {
 	// Background is what it left running when its turn ended, such as a build:
 	// it goes on by itself when that is done.
 	Background []string `json:"background,omitempty"`
+	// QuietSince is set while it works but has shown no sign of it for long:
+	// it may be stuck (ADR 0054).
+	QuietSince int64 `json:"quiet_since,omitempty"`
 	// TurnTokens is the tokens spent in the current turn while working.
 	TurnTokens *agent.Tokens `json:"turn_tokens,omitempty"`
 	// AvailableCommands lists slash commands/skills advertised live via ACP (ADR 0037).
@@ -142,7 +148,7 @@ const agentCols = `id, session_id, kind, state, COALESCE(attention,0),
 COALESCE(mux_session,''), COALESCE(mux_window,''), COALESCE(mux_pane,''), COALESCE(cwd,''),
 COALESCE(agent_session_id,''), COALESCE(transcript_path,''), COALESCE(task,''), COALESCE(worktree,''), COALESCE(branch,''),
 warn_pct, stop_pct, sub_warn_pct, week_warn_pct, week_stop_pct, account_stop_pct, stopped, alert, COALESCE(created_at,0), COALESCE(updated_at,0), COALESCE(ended_at,0),
-model, effort, role, team_key, COALESCE(runtime,'pty'), COALESCE(mode,''), stop_tokens, stop_usd, cost_usd, cost_conv`
+model, effort, role, team_key, COALESCE(runtime,'pty'), COALESCE(mode,''), stop_tokens, stop_usd, cost_usd, cost_conv, needs_brief`
 
 func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 	var a Agent
@@ -150,7 +156,7 @@ func scanAgent(sc interface{ Scan(...any) error }) (Agent, error) {
 		&a.MuxSession, &a.MuxWindow, &a.MuxPane, &a.Cwd, &a.Conversation, &a.Transcript,
 		&a.Task, &a.Worktree, &a.Branch, &a.WarnPct, &a.StopPct, &a.SubWarnPct, &a.WeekWarnPct, &a.WeekStopPct, &a.AccountStopPct, &a.Stopped, &a.Alert,
 		&a.CreatedAt, &a.UpdatedAt, &a.EndedAt, &a.Model, &a.Effort, &a.Role, &a.TeamKey, &a.Runtime, &a.Mode,
-		&a.StopTokens, &a.StopUSD, &a.CostUSD, &a.CostConv)
+		&a.StopTokens, &a.StopUSD, &a.CostUSD, &a.CostConv, &a.NeedsBrief)
 	if a.Runtime == "" {
 		a.Runtime = "pty"
 	}
@@ -194,6 +200,19 @@ UPDATE agents SET state = ?, attention = ?, mux_session = ?, mux_window = ?, mux
 		return ErrNotFound
 	}
 	return nil
+}
+
+// SetNeedsBrief says an agent must be told its role again.
+func (s *Store) SetNeedsBrief(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE agents SET needs_brief = 1 WHERE id = ?`, id)
+	return err
+}
+
+// Briefed says an agent was told its role in a conversation. If it has moved
+// to another one meanwhile, it still needs to be.
+func (s *Store) Briefed(ctx context.Context, id, conversation string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE agents SET needs_brief = 0 WHERE id = ? AND COALESCE(agent_session_id, '') = ?`, id, conversation)
+	return err
 }
 
 func (s *Store) GetAgent(ctx context.Context, id string) (Agent, error) {

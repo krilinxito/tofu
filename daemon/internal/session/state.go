@@ -142,6 +142,13 @@ func (r *Registry) Observe(ctx context.Context, agentID, kind string, at time.Ti
 			return err
 		}
 		a.Attention = false
+		// agy only reports its new conversation with the first message in it,
+		// which may be the one that told it its role.
+		if at, ok := r.told.LoadAndDelete(a.ID); !ok || r.d.Now().Sub(at.(time.Time)) > justTold {
+			if err := r.forgetsRole(ctx, a); err != nil {
+				return err
+			}
+		}
 	} else if wasClosed && b.Switch {
 		t.closed = false
 	}

@@ -37,7 +37,7 @@
   import { app } from '../state.svelte'
   import { ORCHESTRATOR } from '../team'
   import { filesText, roleLabel, talks as teamTalks, talkState, talkTitle, taskOf } from '../teamTalk'
-  import type { Agent, Answer, ExtItem, Handoff, Prompt, Subagent } from '../types'
+  import type { Agent, Answer, ExtItem, Handoff, PastConversation, Prompt, Subagent } from '../types'
   import { turnTokensText } from '../usage'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
@@ -54,13 +54,14 @@
   // An agent's conversation as a chat (DESIGN §9.6). Mount it again for
   // another agent or subagent: these props pick what it follows once.
   let {
-    api, session, project = '', agent, sub, visible = true, away = '', peers = [], agentMentions = [], onterminal, onresume, onclose, onhandoff, onopenfile, onmentionroute, handoffs = [], onagent,
+    api, session, project = '', agent, sub, past, visible = true, away = '', peers = [], agentMentions = [], onterminal, onresume, onclose, onhandoff, onopenfile, onmentionroute, handoffs = [], onagent,
   }: {
     api: Daemon
     session: string
     project?: string
     agent: Agent
     sub?: Subagent
+    past?: PastConversation // read only: one it had before its context was cleared
     visible?: boolean
     away?: string // the name of its computer, when that doesn't answer
     peers?: { id: string; label: string; kind: string }[]
@@ -78,17 +79,18 @@
   const agentId = $derived(agent.id)
   const agentKind = $derived(agent.kind)
   const subId = $derived(sub?.id)
-  const isSub = $derived(!!sub)
+  const pastId = $derived(past?.id)
+  const isSub = $derived(!!sub || !!past) // read only
   const ended = $derived(agent.state === 'ended')
   const talks = $derived(!isSub && !ended) // it can be written to
   const name = $derived(kindLabel[agentKind] ?? agentKind)
-  const phase = $derived(sub ? (sub.ended_at || ended ? 'ended' : 'working') : agent.state)
+  const phase = $derived(past ? 'ended' : sub ? (sub.ended_at || ended ? 'ended' : 'working') : agent.state)
   const isEnded = $derived(phase === 'ended')
 
   // Key Conversation only on stable identity primitives so SSE `session.updated`
   // replacements of the `agent`/`sub` objects never recreate the feed or unmount Viewer.
   const convSlot = new ConversationSlot()
-  const conv = $derived(convSlot.get(api, session, agentId, subId))
+  const conv = $derived(convSlot.get(api, session, agentId, subId, pastId))
   const list = $derived(blocks(conv.feed.items))
   const teamLines = $derived(isSub ? new Map() as ReturnType<typeof teamTalks> : teamTalks(list, agentId, handoffs))
   // An answer the user passed on with "Send to" (SessionView.handoffTo).
@@ -566,11 +568,11 @@
   let draining = $state(false)
   const queued = $derived.by((): QueuedMessage[] => {
     void queueTick
-    return sub ? [] : messageQueue.list(agent.id)
+    return isSub ? [] : messageQueue.list(agent.id)
   })
   const queuePaused = $derived.by(() => {
     void queueTick
-    return sub ? '' : messageQueue.pausedError(agent.id)
+    return isSub ? '' : messageQueue.pausedError(agent.id)
   })
   $effect(() => messageQueue.subscribe(() => queueTick++))
 
@@ -818,7 +820,7 @@
   // Detect an open shell command in the live transcript too, so waiting works
   // immediately even if PreToolUse wasn't integrated yet.
   const openRun = $derived.by(() => {
-    if (phase !== 'working' || sub) return ''
+    if (phase !== 'working' || isSub) return ''
     if ((agent.subagents ?? []).some((s) => !s.ended_at)) return ''
     const last = list[list.length - 1]
     if (!last || last.type !== 'work') return ''
@@ -826,21 +828,21 @@
     if (!s || s.result || s.item.tool?.kind !== 'run') return ''
     return stepTitle(s) || 'command'
   })
-  const turnTok = $derived(sub ? null : turnTokensText(agent.turn_tokens))
+  const turnTok = $derived(isSub ? null : turnTokensText(agent.turn_tokens))
   const line = $derived.by((): { mood: Mood; text: string } | null => {
     // What it last said it did is old news when its computer is gone.
     if (away && phase !== 'ended') return { mood: 'grumpy', text: `Can’t reach ${away}` }
     // In `tofu team wait` it only waits for its team (DESIGN §9.7).
-    const waits = sub ? [] : waitsFor(agent)
+    const waits = isSub ? [] : waitsFor(agent)
     if (phase === 'working' && waits.length) return { mood: 'thinking', text: `${waitingText(waits)}…` }
-    const cmd = sub ? '' : runningCommand(agent) || openRun
+    const cmd = isSub ? '' : runningCommand(agent) || openRun
     if (phase === 'working' && cmd) return { mood: 'coding', text: `${runningText(cmd)}…` }
     // Between an answer and the agent's next move it's working too.
     if (phase === 'working' || (asking && !prompt && misses <= 3)) return { mood: 'walking', text: 'Working…' }
     if (phase === 'starting') return { mood: 'stretch', text: 'Waking up…' }
     if (trouble[phase]) return { mood: 'grumpy', text: trouble[phase] }
     // Its turn is over, but it goes on by itself when this is done.
-    if (!sub && inBackground(agent).length) return { mood: 'thinking', text: `${backgroundText(agent.background!)}…` }
+    if (!isSub && inBackground(agent).length) return { mood: 'thinking', text: `${backgroundText(agent.background!)}…` }
     return null
   })
   // An agent that never reports back isn't set up for Tofu (`tofu integrate`).
@@ -870,6 +872,14 @@
       </div>
     {/if}
 
+    {#if past}
+      <div class="subhead">
+        <Icon name="clock" size={15} />
+        <span class="subtitle">{past.title || 'An earlier conversation'}</span>
+        <button class="btn outline" onclick={onclose}><Icon name="arrow-left" size={13} />Back</button>
+      </div>
+    {/if}
+
     {#if hasProgress && (!wide || step)}<Progress progress={conv.progress} live={phase === 'working'} line />{/if}
 
     <div class="scroller scroll" bind:this={scroller} {onscroll}>
@@ -879,7 +889,7 @@
         {:else if conv.status === 'loading'}
           <div class="blank wait"><Cat mood="stretch" size={96} /></div>
         {:else if empty && !line && !prompt}
-          <div class="blank"><Cat mood={ended ? 'sleepy' : 'coding'} size={96} /><p>{ended || sub ? 'Nothing here' : 'Ready when you are'}</p></div>
+          <div class="blank"><Cat mood={ended ? 'sleepy' : 'coding'} size={96} /><p>{ended || isSub ? 'Nothing here' : 'Ready when you are'}</p></div>
         {/if}
         {#if conv.more && list.length}<div class="older wait"><Loading size={32} text="Loading earlier messages…" /></div>{/if}
 
@@ -1009,7 +1019,7 @@
                     <Icon name={copiedKey === b.key ? 'check' : 'copy'} size={13} />
                     {#if copiedKey === b.key}<span>Copied</span>{/if}
                   </button>
-                  {#if !sub && onhandoff && peers.length}
+                  {#if !isSub && onhandoff && peers.length}
                     {#each peers.slice(0, 3) as peer (peer.id)}
                       <button
                         class="act handoff"
@@ -1313,7 +1323,7 @@
             </div>
           {/if}
         </form>
-      {:else if ended && !sub}
+      {:else if ended && !isSub}
         <div class="bar">
           <span class="grow muted">Ended {since(agent.ended_at ?? 0)}</span>
           {#if agent.resumable && onresume}

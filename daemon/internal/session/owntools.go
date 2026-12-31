@@ -25,7 +25,7 @@ var ownTools = map[string]bool{
 // The same for the CLI, which Claude can also use from its shell.
 var (
 	ownCommands     = []string{"spec", "mem", "usage", "team ask", "team wait", "team msg", "team inbox", "team note", "team diff"}
-	ownCommandsAuto = []string{"tasks", "check", "team merge"}
+	ownCommandsAuto = []string{"tasks", "check", "team merge", "team verify"}
 )
 
 // claudeAllowed is Claude's own flag that allows them, by the mode it starts in.

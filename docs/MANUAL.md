@@ -131,7 +131,18 @@ Click `+` at the end of the tab bar (**Add agent**) to add another agent or shel
 - When an agent starts subagents of its own, a **Subagents** bar appears above the chat with live status, tokens, context %, and a clickable
   **Read its conversation** view.
 - Each agent's header (and Team graph node) displays its **Context meter** (`Context 29% 58k/200k` — amber past 60%, red past 85%). Click it
-  between turns and press **Clear context** to confirm and send the agent's native `/clear`.
+  between turns and press **Clear context** to confirm and send the agent's native `/clear`. In a team, Tofu tells it its role again with the next message.
+
+### What was done (**Done**)
+
+**Done**, at the top of a session, lists what each agent (or the whole team) has done, also before its context was cleared and in ended sessions:
+- Each task shows what was asked, what was answered, the files, how long it took and its tokens. **Read conversation** opens the one it was done in.
+- **Done** means the agent ended its turn. **Checks passed / failed / not checked** says whether the project's checks (`.tofu/checks/`) ran on it.
+  **Run checks** runs them now.
+- Below are the agent's earlier conversations, to read. Work from before this version has no answer stored.
+
+An agent that works for 10 minutes without any sign of progress (30 with a command running) shows **May be stuck**, and you are notified once.
+Tofu never stops it by itself.
 
 ### End, resume, and history
 
@@ -165,7 +176,8 @@ Start from a built-in template (**Claude leads, Neon builds**, **Architect, desi
   - **Instructions** (`context`, up to 6000 chars) and **May use subagents** switch.
   - **Owns / folders** (e.g. `src/ui/`, `models/, assets/`): tells the lead and worker which paths belong to this role so parallel workers never
     overwrite each other.
-  - **Fresh context per task** (`fresh`): automatically runs `/clear` on an idle worker before handing it an unrelated task.
+  - **Fresh context per task** (`fresh`): automatically runs `/clear` on an idle worker before each task its lead hands it, and tells it its role
+    again. For a correction, the lead can ask it to go on where it was (`tofu team ask --continue`).
   - **Own git worktree** (`worktree`): isolates each new worker of that role on its own git worktree & branch (`tofu/<role>-<id>`) with commit
     guidance so leads can review with `tofu team diff` and integrate with `tofu team merge --remove`.
   - **Per-role 5h budget (`Warn at %` / `Stop at %`)**: cap expensive roles individually.
@@ -189,6 +201,8 @@ While an orchestra runs (and in ended sessions), the **Team** panel gives you fu
 - **Clickable file chips:** each completed handoff lists the exact files edited/written in that turn — click any chip to open it in **Files**.
 - **Live team editing (`Edit team`):** add, rename, duplicate, re-link, or tune roles while a session is already running (or on an ended session
   before resuming).
+- **Merge queue:** branches go into main one at a time. Each is first joined with main in its own worktree and checked there; main only changes if that
+  passes. In **Changes**, **Merge anyway** skips failed checks.
 - **Handoffs survive restarts:** all team handoffs and shared board notes persist in SQLite.
 
 ### Blueprints (reusable team architectures)
@@ -378,10 +392,11 @@ Run in any terminal on the host computer. Sessions and agents accept full IDs or
 | `tofu end <session>` · `tofu rm <session>` | End a session · delete an ended session from history |
 | `tofu usage` | Subscription windows and running tasks (or current agent's budget) |
 | `tofu team` | Show team roster, shared board notes, context %, tokens, and handoffs |
-| `tofu team ask [--fresh] [--worktree W] [--file PATH\|-] <role\|agent> "<task>"` | Hand a task to a direct report |
+| `tofu team ask [--fresh\|--continue] [--worktree W] [--file PATH\|-] <role\|agent> "<task>"` | Hand a task to a direct report |
 | `tofu team wait <id...> [--any] [--timeout S] [--full]` | Wait for one or more handoffs and print changed files & replies |
 | `tofu team diff [id\|agent\|wt] [path]` | Inspect git diff (or non-git disk snapshot changes) |
-| `tofu team merge <id\|agent\|wt> [--remove]` | Merge a worker's committed worktree branch into main |
+| `tofu team verify <id>` | Run the project's checks where a finished task was done |
+| `tofu team merge <id\|agent\|wt> [--remove] [--skip-checks]` | Merge a worker's committed branch into main, in turn and checked together with main |
 | `tofu team note "<text>"` · `tofu team note rm <id>` | Pin or remove a shared note on the team board |
 | `tofu team msg <role\|all> "<text>"` · `tofu team inbox [--all]` | Send a non-blocking async mailbox message · read unread (or all) mailbox messages |
 | `tofu team clear <agent>` · `cancel <id>` · `stop <agent>` | Clear an idle worker's context · cancel an open handoff · stop an agent |

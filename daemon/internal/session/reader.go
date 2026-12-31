@@ -36,6 +36,7 @@ type TranscriptQuery struct {
 	After        int64  // < 0 = unset
 	Limit        int
 	Wait         time.Duration // how long to wait for something after After
+	Past         string        // an earlier conversation of the agent, by id
 }
 
 // TranscriptPage is a page plus the conversation it belongs to. Reset means
@@ -61,6 +62,10 @@ func (r *Registry) Transcript(ctx context.Context, sessionRef, agentRef string, 
 			return TranscriptPage{}, err
 		}
 		src, conv, err := r.source(ctx, a, q.Sub)
+		if q.Past != "" {
+			conv = q.Past
+			src, err = r.pastConversation(ctx, a, q.Past)
+		}
 		if err != nil {
 			return TranscriptPage{}, err
 		}
@@ -131,7 +136,12 @@ func (r *Registry) Image(ctx context.Context, sessionRef, agentRef, sub, convers
 		return "", nil, err
 	}
 	if conv == "" || conv != conversation {
-		return "", nil, fmt.Errorf("%w: the agent is in another conversation", errs.NotFound)
+		if sub != "" {
+			return "", nil, fmt.Errorf("%w: the agent is in another conversation", errs.NotFound)
+		}
+		if src, err = r.pastConversation(ctx, a, conversation); err != nil {
+			return "", nil, err
+		}
 	}
 	return r.d.Transcripts.Image(src, item, n)
 }
@@ -193,7 +203,7 @@ func (r *Registry) Input(ctx context.Context, sessionRef, agentRef, text string,
 	return r.inputInternal(ctx, sessionRef, agentRef, text, submit, true)
 }
 
-func (r *Registry) inputInternal(ctx context.Context, sessionRef, agentRef, text string, submit, fromUser bool) error {
+func (r *Registry) inputInternal(ctx context.Context, sessionRef, agentRef, text string, submit, fromUser bool) (err error) {
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	if len(text) > maxMessage {
 		return fmt.Errorf("%w: the message is too long (%d characters at most)", errs.BadRequest, maxMessage)
@@ -220,7 +230,27 @@ func (r *Registry) inputInternal(ctx context.Context, sessionRef, agentRef, text
 		}
 		r.mu.Unlock()
 	}
-	if a.Runtime == settings.RuntimeACP {
+	if submit && isClear(a, text) {
+		if isACP(a) {
+			return r.clearACP(ctx, a)
+		}
+		defer func() {
+			if err == nil {
+				err = r.forgetsRole(ctx, a)
+			}
+		}()
+	} else if submit {
+		var told bool
+		if text, told = r.withIdentity(ctx, a, text); told {
+			r.told.Store(a.ID, r.d.Now())
+			defer func() {
+				if err == nil {
+					err = r.d.Store.Briefed(ctx, a.ID, a.Conversation)
+				}
+			}()
+		}
+	}
+	if isACP(a) {
 		return r.inputACP(ctx, a, text, submit)
 	}
 	defer r.typingLock(a.ID)()

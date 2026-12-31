@@ -104,6 +104,8 @@
     margin: 6px 0 0;
     font-size: 14px;
     line-height: 1.45;
+    white-space: pre-line;
+    overflow-wrap: anywhere;
   }
   .field {
     width: 100%;

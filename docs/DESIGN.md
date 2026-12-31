@@ -392,7 +392,7 @@ the architecture with the user first; `blueprint` names the blueprint it came fr
   ask the user questions (with its own question tool, §9.6) until the architecture is settled, write the plan down and wait
   for the user's OK before any handoff; Tofu enforces nothing. The client builds the briefs and shows them before starting;
   the daemon adds nothing. Every agent of a team gets `TOFU_TEAM_KEY`, a random key per start; the daemon keeps its SHA-256.
-- **Handoffs.** Inside an agent, `tofu team ask [--fresh] [--worktree W] [--file PATH|-] <role|agent> "<task>"` hands out a task to one of the caller's **direct
+- **Handoffs.** Inside an agent, `tofu team ask [--fresh|--continue] [--worktree W] [--file PATH|-] <role|agent> "<task>"` hands out a task to one of the caller's **direct
   reports** (403 otherwise, and for an agent with none): Tofu types it into an idle agent of that role, or starts one if the
   role has room (409 when all are busy or it is full). `--fresh` clears an idle `claude`/`agy` agent (`/clear`) and waits for
   its new conversation before sending the role's `brief` + task; `--worktree` targets or creates a named worktree. A new agent gets its role's `brief` and the task in one message; the
@@ -410,6 +410,14 @@ the architecture with the user first; `blueprint` names the blueprint it came fr
   and `tofu team merge <id|agent|wt> [--remove]` (refuses uncommitted worktrees), cancel open handoffs with `tofu team cancel <id>`,
   and configure per-role 5h budgets (`warn_pct`, `stop_pct`) on `Member`. `HandNeeds` carries `reason` (`question` | `budget` | `auth`);
   a wait goes on for a minute while the user answers a `question`. Tofu's own git calls take no optional locks (ADR 0049).
+- **After a clear (ADR 0054).** An agent whose context was cleared, by anyone, gets its role again before the next message, as visible text.
+  `--continue` keeps the context, also for a role marked `fresh`. A task records its `conversation` and its answer when it is done, so the **Done**
+  panel shows them after any number of clears.
+- **Checked (ADR 0054).** `done` means the turn ended. `verified` (`passed` | `failed`, with `verified_by` and `verify_note`) means the project's
+  checks ran: `tofu team verify <id>`, **Run checks**, finishing a task card, or a merge.
+- **Merge queue (ADR 0054).** One merge at a time per project (`merges` on the session: `waiting` | `updating` | `checking` | `merging`). The branch
+  takes in main in its worktree, the checks run on both together, and that goes into main; anything else leaves main as it was.
+- **May be stuck (ADR 0054).** `quiet_since` on an agent: working without progress for 10 minutes, 30 with a command running. It is only told.
 - An orchestrator with handoffs waiting for approval counts as needing the user (notifications, §14).
 - **Blueprints** (ADR 0025): a saved architecture, `{id, name, team, source}`, where `team` keeps the members (links,
   instructions, places) and `plan_first`, and nothing else: no goal, no project, no `claude_auto`, no briefs. A device keeps
@@ -611,6 +619,8 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `POST /sessions` | `{project, title?, agent?, model?, effort?, mode?, task?, team?, limits?}` → session (+ first agent if given, or the team's orchestrator; if it fails to start, the error and no session) |
 | `GET /blueprints` · `POST /blueprints` · `PUT /blueprints/{id}` · `DELETE /blueprints/{id}` | this device's team blueprints (§9.7): list; `{name, team}` → blueprint (201 new, 200 replaced); 400 for a team of the wrong shape |
 | `GET /projects/{p}/blueprints` · `POST /projects/{p}/blueprints` | the project's blueprints in `.tofu/blueprints`; `{name, team, replace?}` writes `<slug>.json` (409 if it exists and `replace` is not set) |
+| `GET /sessions/{s}/history`, `GET …/agents/{a}/history` | `{tasks, conversations}`: what was done, newest first, with the answers (ADR 0054) |
+| `POST /sessions/{s}/handoffs/{h}/verify` | runs the project's checks where a finished task was done; returns the handoff (ADR 0054) |
 | `POST /sessions/{s}/handoffs/{h}` | `{approve, text?}`: send a handoff waiting for approval (maybe edited) or refuse it (§9.7) |
 | `GET /models/{kind}` | `{models: [{id, name, base?, effort?}]}`: what an agent kind can start with (Claude's aliases; `agy models`, cached for an hour). `base` and `effort` mark a model that is one effort of another (§9.3) |
 | `GET /sessions/{s}` · `PATCH /sessions/{s}` `{title?, limits?}` | detail · rename, or change its limits `{session_stop_pct?, account_week_stop_pct?}` (§18) |
@@ -622,7 +632,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 | `PATCH /sessions/{s}/agents/{a}` | `{task?, warn_pct?, stop_pct?, sub_warn_pct?, stop_tokens?, stop_usd?, default?}`: its budget, live. Raised past what it used, a stopped agent may go on |
 | `POST …/agents/{a}/input` | `{text, submit: true}` → typed, line breaks included, then Enter. 409 while a dialog is open or the agent reached its budget |
 | `POST …/agents/{a}/keys` | `{keys: ["Escape"]}` (allow-listed key names; only `Escape` and `C-c` once it reached its budget) |
-| `GET …/agents/{a}/transcript?sub=&conversation=&before=&after=&limit=&wait=` | `{items, start, end, conversation, reset, progress}` (§9.6): the latest page, the one before `before`, or what came after `after`. `wait` (s, max 25) holds the request until there is something new. `sub` = a subagent |
+| `GET …/agents/{a}/transcript?sub=&past=&conversation=&before=&after=&limit=&wait=` | `{items, start, end, conversation, reset, progress}` (§9.6): the latest page, the one before `before`, or what came after `after`. `wait` (s, max 25) holds the request until there is something new. `sub` = a subagent |
 | `GET …/agents/{a}/transcript/image?conversation=&item=&n=&sub=` | the `n`-th image of an item (§9.6, S13) |
 | `GET …/agents/{a}/prompt` | `{prompt}`: the dialog on screen `{id, title, body, multi, options[], submit?}`, or null |
 | `POST …/agents/{a}/prompt` | `{id, option \| submit \| cancel, text?}` → answers it; returns the dialog that follows, if any. 409 if it changed |
@@ -1193,6 +1203,9 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **Unreleased:** What agents did outlives their context (ADR 0054): the role is told again after any clear, a **Done** panel with each task, its answer
+  and its conversation, `--continue`, finished apart from checked, a notice for agents that may be stuck, and a merge queue that checks each branch
+  together with main.
 - **v0.39.1:** Agents look busy when they are, and ask once (ADR 0053): commands left in the background and work resumed by a hook no longer show
   as resting; the cats, the sidebar and the chat say what each agent does and since when; an approval is told once and answering it twice is no error.
 - **v0.39.0:** Codex is managed like the others (ADR 0052): its models, effort and permissions (its own rules, asks first, auto, plan, Turbo), Tofu's

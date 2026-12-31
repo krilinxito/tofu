@@ -117,5 +117,9 @@ func (s *Server) internalChecksRun(w http.ResponseWriter, r *http.Request) {
 		writeFail(w, err)
 		return
 	}
+	if body.Name == "" && len(rep.Checks) > 0 { // one check alone doesn't vouch for the task
+		_, tail := rep.FailureSummary()
+		s.Registry.NoteCheck(r.Context(), ci.Agent.ID, rep.Passed, "project checks", tail)
+	}
 	writeJSON(w, http.StatusOK, rep)
 }

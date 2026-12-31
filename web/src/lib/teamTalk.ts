@@ -2,7 +2,7 @@
 // receiver come from the handoffs the daemon keeps, never from the text.
 import type { Block } from './conversation'
 import { ORCHESTRATOR, leadOf, reportsOf } from './team'
-import type { Handoff, Member } from './types'
+import type { Handoff, Member, MergeJob } from './types'
 
 export const roleLabel = (r: string) => (r ? r[0].toUpperCase() + r.slice(1) : '')
 
@@ -89,6 +89,49 @@ const states: Record<string, string> = {
   refused: 'not sent',
   canceled: 'canceled',
 }
+
+export type Check = 'passed' | 'failed' | 'unchecked' | ''
+
+/** Whether a finished task was checked. Ending a turn says nothing about the
+ *  work, so one nobody checked says so; '' where there is nothing to check. */
+export function checkOf(h: Handoff): Check {
+  if (h.verified) return h.verified
+  return h.state === 'done' && !h.device && (h.files?.length || h.wt_commits) ? 'unchecked' : ''
+}
+
+export const checkText: Record<Exclude<Check, ''>, string> = {
+  passed: 'checks passed',
+  failed: 'checks failed',
+  unchecked: 'not checked',
+}
+
+/** How long a task took, '' while it isn't over. */
+export function tookText(h: Pick<Handoff, 'at' | 'done_at'>): string {
+  if (!h.done_at || h.done_at < h.at) return ''
+  const s = h.done_at - h.at
+  if (s < 60) return `${s}s`
+  const m = Math.round(s / 60)
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${m % 60}m`
+}
+
+/** Roles whose agent failed in their last tasks, twice or more in a row. */
+export function crashLoops(handoffs: Handoff[]): { role: string; times: number }[] {
+  const runs = new Map<string, number>()
+  for (const h of handoffs) {
+    if (h.state === 'ended' && h.reason === 'crash') runs.set(h.role, (runs.get(h.role) ?? 0) + 1)
+    else if (h.state === 'done') runs.delete(h.role)
+  }
+  return [...runs].filter(([, times]) => times > 1).map(([role, times]) => ({ role, times }))
+}
+
+const mergeSteps: Record<string, string> = {
+  waiting: 'waiting its turn',
+  updating: 'taking in main',
+  checking: 'being checked together with main',
+  merging: 'going into main',
+}
+
+export const mergeText = (j: MergeJob) => `${j.worktree}: ${mergeSteps[j.state] ?? j.state}`
 
 export function filesText(h: Handoff): string {
   const n = h.state === 'done' ? (h.files?.length ?? 0) : 0

@@ -137,6 +137,19 @@ type Registry struct {
 	// lastUserAt tracks the latest unix timestamp of direct user input per
 	// session, used to scope multi-model review loop caps (ADR 0039); guarded by mu.
 	lastUserAt map[string]int64
+	// crashed are agents whose process went away while they worked; guarded by mu.
+	crashed map[string]bool
+	// capturing holds a *sync.Mutex per finished task (outcome.go).
+	capturing sync.Map
+	// The merge queue of each project (merge.go).
+	mergeMu sync.Mutex
+	merges  map[string][]*MergeJob
+	// quiet is since when an agent shows no progress (agent id → unix seconds);
+	// the times are guarded by mu (quiet.go).
+	quiet                sync.Map
+	quietLook, quietFrom time.Time
+	// told is when an agent was told its role again (agent id → time.Time).
+	told sync.Map
 	// Goals and steps of the conversations being read.
 	progress transcript.Progress
 
@@ -176,6 +189,8 @@ type View struct {
 	// TeamRequest is a pending request by an agent to activate a temporary
 	// blueprint orchestra on this session (ADR 0029).
 	TeamRequest *TeamRequest `json:"team_request,omitempty"`
+	// Merges is the project's merge queue, the current one first.
+	Merges []MergeJob `json:"merges,omitempty"`
 }
 
 func New(d Deps) *Registry {
@@ -188,7 +203,7 @@ func New(d Deps) *Registry {
 		ended: map[string]time.Time{}, waits: map[string][]string{}, sessionSnaps: map[string]files.Snapshot{},
 		teamReqs: map[string]*teamReqEntry{}, failoverNotified: map[string]bool{},
 		relayLineage: map[string]*relayChain{}, relayedFrom: map[string]bool{}, autoTrusted: map[string]bool{}, born: map[string]time.Time{},
-		lastUserAt: map[string]int64{},
+		lastUserAt: map[string]int64{}, crashed: map[string]bool{}, merges: map[string][]*MergeJob{},
 		sharedKey: newTeamKey(), acpDrivers: map[string]acp.Driver{}, acpSessions: map[string]*acpSession{}, preFactoryMode: map[string]string{},
 		hnotify: make(chan struct{}),
 	}
@@ -384,6 +399,9 @@ func (r *Registry) viewOf(ctx context.Context, x store.Session) (View, error) {
 		for i := range v.Agents {
 			v.Agents[i].Waiting = r.waitingFor(v.Agents[i].ID, v.Handoffs)
 		}
+	}
+	if x.EndedAt == 0 {
+		v.Merges = r.mergesOf(x.ProjectID)
 	}
 	if req := r.pendingTeamRequest(x.ID); req != nil {
 		v.TeamRequest = req

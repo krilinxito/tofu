@@ -8,6 +8,7 @@ import (
 
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/project"
+	"github.com/krilinxito/tofu/daemon/internal/session"
 )
 
 // maxTransferUpload bounds incoming project transfer archives (220 MiB).
@@ -95,18 +96,18 @@ func (s *Server) mergeWorktree(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		Remove bool `json:"remove"`
+		Remove     bool `json:"remove"`
+		SkipChecks bool `json:"skip_checks"`
 	}
 	if r.ContentLength > 0 {
 		if !readJSON(w, r, &body) {
 			return
 		}
 	}
-	res, err := project.MergeWorktree(r.Context(), p.Root, r.PathValue("name"), body.Remove)
+	res, err := s.Registry.QueueMerge(r.Context(), p.ID, r.PathValue("name"), session.MergeOpts{Remove: body.Remove, SkipChecks: body.SkipChecks})
 	if err != nil {
 		writeFail(w, err)
 		return
 	}
-	s.Registry.AutoSettleMergedWorktree(r.Context(), p.ID, r.PathValue("name"))
 	writeJSON(w, http.StatusOK, res)
 }

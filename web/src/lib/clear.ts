@@ -25,7 +25,7 @@ export function clearAsk(name: string, a: Pick<Agent, 'subagents'>) {
   return {
     title: `Clear ${name}’s context?`,
     body:
-      'Tofu types /clear into it: it starts a new, empty conversation and forgets everything so far. This can’t be undone.' +
+      'Tofu types /clear into it: it starts a new, empty conversation and forgets everything so far. This can’t be undone, but you can still read what it said in Done.' +
       (subs ? ` Its ${subs} running subagent${subs > 1 ? 's' : ''} end with it.` : '') +
       ' A single subagent can’t be cleared: its context lives inside its agent.',
     ok: 'Clear context',

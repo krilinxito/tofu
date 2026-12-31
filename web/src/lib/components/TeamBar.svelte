@@ -3,7 +3,7 @@
   import { dialog } from '../dialog.svelte'
   import { isActionableRemote } from '../relay'
   import { agentStateText, ago, kindLabel, waitingLabel, waitingText, waitsFor } from '../sessions'
-  import { talkTitle } from '../teamTalk'
+  import { checkOf, checkText, crashLoops, mergeText, talkTitle } from '../teamTalk'
   import { ORCHESTRATOR, architecture, nextRoleName, placed, teamProblem, tidy, withBriefs } from '../team'
   import { clampRect, teamLayout, type TeamDock } from '../teamLayout.svelte'
   import { widths } from '../widths.svelte'
@@ -604,6 +604,7 @@
       if (h.reason === 'budget') return 'budget cap'
       if (h.reason === 'auth') return 'sign in'
     }
+    if (h.state === 'ended' && h.reason === 'crash') return 'failed'
     return stateText[h.state] ?? h.state
   }
   const roleName = (r: string) => (r ? r[0].toUpperCase() + r.slice(1) : '')
@@ -808,6 +809,17 @@
 
       {#if error}<p class="error">{error}</p>{/if}
 
+      {#each crashLoops(handoffs) as c (c.role)}
+        <p class="error">{roleName(c.role)} has failed {c.times} times in a row. Look at its last conversation in Done before handing it more work.</p>
+      {/each}
+      {#if s.merges?.length}
+        <ul class="merges" aria-label="Merge queue">
+          {#each s.merges as j (j.worktree)}
+            <li><Icon name="git-merge" size={12} />{mergeText(j)}</li>
+          {/each}
+        </ul>
+      {/if}
+
       {#if recent.length}
         <ul class="tasks">
           {#each recent as h (h.id)}
@@ -817,6 +829,12 @@
                 <span class="who">{roleName(h.by || ORCHESTRATOR)} → {roleName(h.role)}</span>
                 {#if h.branch}<span class="muted small mono">{h.branch}</span>{/if}
                 {#if h.wt_stat}<span class="muted small mono">{h.wt_stat}</span>{/if}
+                {#if checkOf(h)}
+                  <span class="st check-{checkOf(h)}" title={h.verify_note || (h.verified ? `By ${h.verified_by}` : 'It finished its turn, but nobody ran any checks on its work')}>
+                    {checkText[checkOf(h) as keyof typeof checkText]}
+                  </span>
+                {/if}
+                {#if h.merged_at}<span class="muted small">merged</span>{/if}
                 {#if h.wt_dirty}<span class="st needs_input">{h.wt_dirty} dirty</span>{/if}
                 {#if h.gate_alerts?.length}
                   <span class="st gate-flag" title={h.gate_alerts.join('\n')}>
@@ -1589,6 +1607,24 @@
     color: var(--fg);
     text-decoration: underline;
     text-underline-offset: 2px;
+  }
+  .st.check-passed {
+    color: var(--green);
+  }
+  .st.check-failed {
+    color: var(--red);
+  }
+  .merges {
+    margin: 0;
+    padding: 4px 12px;
+    list-style: none;
+    font-size: 12px;
+    color: var(--fg-soft);
+  }
+  .merges li {
+    display: flex;
+    align-items: center;
+    gap: 6px;
   }
   .st.gate-flag {
     border: 1px solid color-mix(in srgb, var(--amber) 48%, var(--line));
