@@ -1203,7 +1203,7 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
-- **Unreleased:** What agents did outlives their context (ADR 0054): the role is told again after any clear, a **Done** panel with each task, its answer
+- **v0.40.0:** What agents did outlives their context (ADR 0054): the role is told again after any clear, a **Done** panel with each task, its answer
   and its conversation, `--continue`, finished apart from checked, a notice for agents that may be stuck, and a merge queue that checks each branch
   together with main.
 - **v0.39.1:** Agents look busy when they are, and ask once (ADR 0053): commands left in the background and work resumed by a hook no longer show
