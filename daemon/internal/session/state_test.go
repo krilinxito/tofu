@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -272,4 +273,75 @@ func TestSubscribe(t *testing.T) {
 	}
 	cancel()
 	cancel()
+}
+
+// Claude can end its turn with a command running: it isn't resting.
+func TestBackgroundCommands(t *testing.T) {
+	r, _, _, c := setup(t)
+	id, get := newAgent(t, r, "claude")
+	obs(t, r, c, id, "x", false, agent.Event{Type: agent.Prompted})
+	obs(t, r, c, id, "x", false, agent.Event{Type: agent.TurnDone, Background: []string{"npm test"}})
+	if a := get(); a.State != StateIdle || !slices.Equal(a.Background, []string{"npm test"}) {
+		t.Fatalf("%+v", a)
+	}
+	_, ch, cancel, err := r.Subscribe(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	obs(t, r, c, id, "x", false, agent.Event{Type: agent.TurnDone})
+	if a := get(); a.Background != nil || len(ch) != 1 {
+		t.Fatalf("%+v, %d events", a, len(ch))
+	}
+	// A new conversation has nothing running.
+	obs(t, r, c, id, "x", false, agent.Event{Type: agent.TurnDone, Background: []string{"npm test"}})
+	obs(t, r, c, id, "y", true, agent.Event{Type: agent.Registered})
+	if a := get(); a.Background != nil {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// A Stop hook can make Claude go on after its turn ended.
+func TestWorkingAgainWithoutAPrompt(t *testing.T) {
+	r, _, _, c := setup(t)
+	id, get := newAgent(t, r, "claude")
+	obs(t, r, c, id, "x", false, agent.Event{Type: agent.Prompted})
+	obs(t, r, c, id, "x", false, agent.Event{Type: agent.TurnDone})
+	// A report from before the end changes nothing.
+	r.Observe(ctx, id, "claude", c.t.Add(-500*time.Millisecond), agent.Batch{Conversation: "x", Events: []agent.Event{{Type: agent.Busy}}})
+	if a := get(); a.State != StateIdle || !a.Attention {
+		t.Fatalf("%+v", a)
+	}
+	obs(t, r, c, id, "x", false, agent.Event{Type: agent.Busy})
+	if a := get(); a.State != StateWorking || a.Attention {
+		t.Fatalf("%+v", a)
+	}
+}
+
+// Once the user answered, nothing asks for them again: not the tool that is
+// still running, nor Claude's late notice about the same question.
+func TestAnsweredStopsAsking(t *testing.T) {
+	r, _, _, c := setup(t)
+	id, get := newAgent(t, r, "claude")
+	obs(t, r, c, id, "x", false, agent.Event{Type: agent.Prompted},
+		agent.Event{Type: agent.SubStarted, Sub: agent.Subagent{ID: "s1"}}, agent.Event{Type: agent.Waiting, Owner: "s1", Key: "Bash"})
+	r.answered(ctx, id)
+	if s := get().State; s != StateWorking {
+		t.Fatal(s)
+	}
+	obs(t, r, c, id, "x", false, agent.Event{Type: agent.Waiting})
+	if s := get().State; s != StateWorking {
+		t.Fatalf("late notice: %s", s)
+	}
+	// A real new question counts at once, and a notice alone later on.
+	obs(t, r, c, id, "x", false, agent.Event{Type: agent.Waiting, Key: "Edit"})
+	if s := get().State; s != StateNeedsInput {
+		t.Fatal(s)
+	}
+	r.answered(ctx, id)
+	c.t = c.t.Add(lateNotice)
+	obs(t, r, c, id, "x", false, agent.Event{Type: agent.Waiting})
+	if s := get().State; s != StateNeedsInput {
+		t.Fatal(s)
+	}
 }

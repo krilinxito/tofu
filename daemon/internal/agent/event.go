@@ -33,6 +33,7 @@ const (
 	Snapshot                    // full picture: State, Confirm and Subs (agy)
 	Closed                      // the conversation ended
 	ToolStarted                 // a command tool started (Owner, Key=tool_use_id, Detail=label)
+	Busy                        // the agent itself is using some tool
 )
 
 // Event is one thing that happened. Which fields are set depends on Type.
@@ -47,6 +48,8 @@ type Event struct {
 	ToolUse bool // agy: currently running a tool (not generating tokens)
 	Sub     Subagent
 	Subs    []Subagent
+	// Background is what else keeps running after the turn, in words (TurnDone).
+	Background []string
 }
 
 // State is an agent's own report of what it is doing (Snapshot only).

@@ -219,6 +219,7 @@ export interface Agent {
   approvals?: number // its handoffs waiting for the user
   waiting?: string[] // roles whose answers it waits for in `tofu team wait`
   waiting_cmd?: string // command/tool running while not spending model tokens
+  background?: string[] // what it left running when its turn ended; it goes on when that is done
   turn_tokens?: Tokens // tokens spent in the current turn while working
   available_commands?: { name: string; description?: string }[] // live ACP commands/skills
 }

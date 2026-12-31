@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -71,10 +73,19 @@ type sessionMemory struct {
 	phones []Phone   // phones that still show one
 }
 
-// event is something worth telling. Its time makes each occurrence unique.
+// event is something worth telling, and what it is about. An agent can have
+// several things to ask at once, such as two tasks to let through.
 type event struct {
-	kind string // "" = nothing
-	at   int64
+	kind string   // "" = nothing
+	why  []string // each names one occurrence
+}
+
+// news reports whether e has something old hadn't. One question less isn't.
+func (e event) news(old event) bool {
+	if e.kind != old.kind {
+		return true
+	}
+	return slices.ContainsFunc(e.why, func(w string) bool { return !slices.Contains(old.why, w) })
 }
 
 const (
@@ -185,7 +196,7 @@ func (w *Watcher) Look(ctx context.Context, live []session.View) {
 				continue
 			}
 			agents[a.ID] = true
-			m := w.remember(a, now, time.Duration(set.IdleAfter)*time.Minute)
+			m := w.remember(v, a, now, time.Duration(set.IdleAfter)*time.Minute)
 			if m.event.kind != "" {
 				open = true
 			}
@@ -258,7 +269,7 @@ type due struct {
 }
 
 // remember updates what is known about an agent.
-func (w *Watcher) remember(a store.Agent, now time.Time, idleAfter time.Duration) *agentMemory {
+func (w *Watcher) remember(v session.View, a store.Agent, now time.Time, idleAfter time.Duration) *agentMemory {
 	m := w.agents[a.ID]
 	if m == nil {
 		m = &agentMemory{}
@@ -277,17 +288,41 @@ func (w *Watcher) remember(a store.Agent, now time.Time, idleAfter time.Duration
 			m.worked, m.turnAt = now.Sub(m.turnAt), time.Time{}
 		}
 	}
-	e := event{kind: kindOf(a), at: a.UpdatedAt}
+	e := event{kind: kindOf(a)}
 	if e.kind == evDone && m.worked < idleAfter {
 		e.kind = ""
 	}
-	if e.kind == "" {
-		e.at = 0
+	if e.kind != "" {
+		e.why = reasons(v, a, e.kind)
 	}
-	if e != m.event {
-		m.event, m.from, m.told = e, now, false
+	if e.news(m.event) {
+		m.from, m.told = now, false
 	}
+	m.event = e
 	return m
+}
+
+// reasons names what an event is about. What waits for the user's approval
+// goes by its own id: the agent that asked can go on working or finish its
+// turn meanwhile, and that isn't a new question.
+func reasons(v session.View, a store.Agent, kind string) []string {
+	at := strconv.FormatInt(a.UpdatedAt, 10)
+	if kind != evNeeds {
+		return []string{at}
+	}
+	var why []string
+	if a.State == session.StateNeedsInput {
+		why = append(why, at)
+	}
+	for _, h := range v.Handoffs {
+		if h.State == session.HandApproval && h.From == a.ID {
+			why = append(why, h.ID)
+		}
+	}
+	if v.TeamRequest != nil && v.TeamRequest.Agent == a.ID {
+		why = append(why, v.TeamRequest.ID)
+	}
+	return why
 }
 
 func kindOf(a store.Agent) string {

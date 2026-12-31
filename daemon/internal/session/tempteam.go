@@ -351,6 +351,9 @@ func (r *Registry) ApproveTeamStart(ctx context.Context, sessionRef string, appr
 	pending := entry != nil && entry.req.State == TeamReqPending
 	r.teamReqMu.RUnlock()
 	if !pending {
+		if approve && x.Team != nil && x.Team.Temporary {
+			return r.viewOf(ctx, x) // approved already, on another screen
+		}
 		return View{}, fmt.Errorf("%w: no pending team activation request", errs.NotFound)
 	}
 	if !approve {

@@ -328,6 +328,14 @@ func (r *Registry) Answer(ctx context.Context, sessionRef, agentRef string, ans 
 	if err != nil {
 		return nil, err
 	}
+	next, err := r.answer(ctx, a, ans)
+	if err == nil && next == nil && a.Runtime != settings.RuntimeACP {
+		r.answered(context.WithoutCancel(ctx), a.ID)
+	}
+	return next, err
+}
+
+func (r *Registry) answer(ctx context.Context, a store.Agent, ans Answer) (*agent.Prompt, error) {
 	if err := r.refused(ctx, a); err != nil && !ans.Cancel {
 		return nil, err
 	}

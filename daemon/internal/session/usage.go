@@ -1036,6 +1036,11 @@ func (r *Registry) fill(ctx context.Context, a store.Agent) (store.Agent, error)
 		run := x.(store.Running)
 		a.Running = &run
 	}
+	if a.EndedAt == 0 {
+		if x, ok := r.background.Load(a.ID); ok {
+			a.Background = x.([]string)
+		}
+	}
 	if a.EndedAt == 0 && a.State == StateWorking {
 		if x, ok := r.waitingCmd.Load(a.ID); ok {
 			a.WaitingCmd = x.(string)

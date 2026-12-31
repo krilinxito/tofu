@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatWakeTime, snoozeUntilPreset, type SnoozePreset } from '../inboxSidebar'
   import { app } from '../state.svelte'
-  import { ago, kindLabel, liveAgents, sessionStatus, sessionTitle, sessionWaitingLabel, summarizeAgents, type DeviceSession } from '../sessions'
+  import { ago, kindLabel, liveAgents, sessionDoing, sessionStatus, sessionTitle, sessionWaits, summarizeAgents, inBackground, type DeviceSession } from '../sessions'
   import AgentIcon from './AgentIcon.svelte'
   import Dot from './Dot.svelte'
   import Icon from './Icon.svelte'
@@ -94,7 +94,7 @@
 
 <div class="row-wrap" class:can-triage={canTriage} class:menu-open={snoozeOpen}>
   <button class="row" class:active class:ended={!!s.ended_at} class:settled={!!s.settled} onclick={open}>
-    <Dot state={s.state} attention={s.agents.some((a) => a.attention)} waiting={sessionWaitingLabel(s)} {away} />
+    <Dot state={s.state} attention={s.agents.some((a) => a.attention)} waiting={sessionWaits(s) ? 'Waiting for its team' : ''} background={liveAgents(s).some((a) => inBackground(a).length > 0)} doing={s.ended_at ? '' : sessionDoing(s)} {away} />
     <span class="main">
       <span class="name">{sessionTitle(s)}</span>
       <span class="meta">
@@ -108,7 +108,7 @@
             {#if g.count > 1}<span class="kcnt mono">×{g.count}</span>{/if}
           </span>
         {/each}
-        {#if status}<span class="status {status.tone}">{status.text}</span>{/if}
+        {#if status}<span class="status {status.tone}" title={sessionDoing(s) || undefined}>{status.text}</span>{/if}
         {#if project}<span class="where muted">{s.project}</span>{/if}
         {#if devName}<span class="where muted">{devName}</span>{/if}
       </span>

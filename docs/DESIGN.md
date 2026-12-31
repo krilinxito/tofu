@@ -468,8 +468,9 @@ starting ──► idle ◄──────────────► working
 |---|---|---|---|
 | Registered | `SessionStart` | `SessionStart` hook / first statusline | idle |
 | Prompt sent | `UserPromptSubmit` | `agent_state` ∈ {working, tool_use, reviewing} | working |
+| Goes on by itself | `PreToolUse` of the agent itself while idle | (as above) | working |
 | Needs you | `PermissionRequest`; `Notification` (permission/elicitation/needs_input) as fallback; a dialog on screen while starting | `tool_confirmation_pending`; a dialog on screen while starting or working | needs_input |
-| Answered | `PostToolUse` of that tool, or progress in the statusline | `tool_confirmation_pending` gone | working |
+| Answered | the user's answer in Tofu, `PostToolUse` of that tool, or progress in the statusline | `tool_confirmation_pending` gone | working |
 | Turn done | `Stop` with no subagent in `background_tasks` | `agent_state=idle` after working, no subagent running | idle + `attention=true` |
 | Interrupted | `Interrupt` | (looks like turn done) | idle |
 | Failure | `StopFailure` | `agent_state=error` | error |
@@ -479,7 +480,8 @@ starting ──► idle ◄──────────────► working
 
 `attention` is cleared when any client has the session on screen (`POST /sessions/{s}/seen`) or a new turn starts.
 
-An agent whose turn ended while its subagents keep running stays `working`. Hooks run in parallel, so each report carries its start time and
+An agent whose turn ended while its subagents keep running stays `working`. One that left commands running is `idle` with `background` naming them
+(Claude's `Stop`, ADR 0053): it takes messages, and is shown as busy. Hooks run in parallel, so each report carries its start time and
 older ones never undo a newer turn change. Reports from another conversation than the linked one are ignored (an agent started from this
 agent's shell inherits `TOFU_AGENT_ID`), unless they announce a switch (`/clear`, resume).
 
@@ -855,6 +857,7 @@ Base: `http://127.0.0.1:47800/api/v1` (remote: `https://<host>.<tailnet>.ts.net/
 - Transport: JSON `POST` to the server (`https://ntfy.sh` or self-hosted without login): `title`, `message`, `priority` (4; finished = 3), `tags`,
   `sequence_id` (a hash of the session), `click`.
 - **Content:** which agent and what happened. Session name, project, device and the link only with "Show session names". Never conversation text.
+- An approval is told once, recognized by its own id whatever the agent that asked does next; one question less isn't news (ADR 0053).
 - One per session, at most one every 60 s: a new one replaces the last. It is cleared from the phone when nothing in the session is waiting.
 - Quiet while the user is using Tofu on any device (activity in the last 60 s); questions and finished turns are told when they leave.
 - A failed delivery is retried after 30 s and shown in Settings.
@@ -1190,6 +1193,8 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **Unreleased:** Agents look busy when they are, and ask once (ADR 0053): commands left in the background and work resumed by a hook no longer show
+  as resting; the cats, the sidebar and the chat say what each agent does and since when; an approval is told once and answering it twice is no error.
 - **v0.39.0:** Codex is managed like the others (ADR 0052): its models, effort and permissions (its own rules, asks first, auto, plan, Turbo), Tofu's
   tools with the right identity, its requests answered as each needs, its account's windows with their real length, and limits in %.
 - **v0.38.0:** "Connect OpenCode" really connects it (ADR 0036): Tofu is added to its global config, not to the folder the daemon runs in, and its

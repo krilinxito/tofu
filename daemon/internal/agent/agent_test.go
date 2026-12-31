@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -33,7 +34,7 @@ func TestFixtures(t *testing.T) {
 		{"claude/UserPromptSubmit.json", "claude", SourceHook, []Type{Prompted}},
 		{"claude/PermissionRequest.json", "claude", SourceHook, []Type{Waiting}},
 		{"claude/PostToolUse.json", "claude", SourceHook, []Type{Resolved}},
-		{"claude/PreToolUse.json", "claude", SourceHook, []Type{ToolStarted}},
+		{"claude/PreToolUse.json", "claude", SourceHook, []Type{Busy, ToolStarted}},
 		{"claude/Notification.json", "claude", SourceHook, []Type{Waiting}},
 		{"claude/Stop.json", "claude", SourceHook, []Type{TurnDone}},
 		{"claude/Interrupt.json", "claude", SourceHook, []Type{Interrupted}},
@@ -52,6 +53,26 @@ func TestFixtures(t *testing.T) {
 		if len(c.want) > 0 && c.file != "agy/statusline-idle.json" && b.Conversation == "" {
 			t.Errorf("%s: no conversation id", c.file)
 		}
+	}
+}
+
+// What Claude leaves running is told apart from its subagents.
+func TestClaudeBackground(t *testing.T) {
+	b, err := Parse("claude", SourceHook, []byte(`{"hook_event_name":"Stop","session_id":"x","background_tasks":[
+		{"id":"b1","type":"shell","status":"running","description":"Run the tests","command":"npm test"},
+		{"id":"b2","type":"shell","status":"running","command":"npm run dev\nsecond line"},
+		{"id":"b3","type":"shell","status":"completed","command":"ls"},
+		{"id":"b4","type":"monitor","status":"running"},
+		{"id":"s1","type":"subagent","status":"running","agent_type":"Explore"}]}`))
+	if err != nil || len(b.Events) != 1 {
+		t.Fatal(b, err)
+	}
+	e := b.Events[0]
+	if want := []string{"Run the tests", "npm run dev", "monitor"}; !reflect.DeepEqual(e.Background, want) || len(e.Subs) != 1 {
+		t.Fatalf("%q, want %q; %+v", e.Background, want, e.Subs)
+	}
+	if b, _ = Parse("claude", SourceHook, sample(t, "claude/PreToolUse-subagent.json")); slices.Contains(types(b), Busy) {
+		t.Fatal("a subagent's tool isn't its agent's")
 	}
 }
 

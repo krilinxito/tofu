@@ -27,22 +27,41 @@ export interface Notice {
 }
 
 interface Memory {
-  event: string // '' = nothing to tell
-  kind: Kind | ''
+  kind: Kind | '' // '' = nothing to tell
+  why: string[] // what it is about, each occurrence with its own name
   from: number // when it was first seen
   told: boolean
   turnAt: number // when the running turn started, 0 = none
   worked: number // how long the last turn took
 }
 
-function kindOf(a: Agent): Kind | '' {
-  if (a.state === 'needs_input') return 'needs'
+/** What an agent has to tell, '' if nothing. */
+export function kindOf(a: Agent): Kind | '' {
+  if (a.state === 'needs_input' || a.approvals) return 'needs'
   if (a.state === 'auth_required') return 'auth'
   if (a.state === 'over_limit') return 'limit'
   if (a.state === 'error') return 'error'
   if (a.attention) return 'done'
   return a.alert ? 'budget' : ''
 }
+
+/** Names what an event is about. Approvals go by their own id: the agent that
+ *  asked can go on or end its turn meanwhile, and that isn't a new question. */
+function reasons(s: DeviceSession, a: Agent, kind: Kind): string[] {
+  if (kind !== 'needs') return [`${a.updated_at}`]
+  const why = (s.handoffs ?? []).filter((h) => h.state === 'approval' && h.from === a.id).map((h) => h.id)
+  if (s.team_request?.agent === a.id) why.push(s.team_request.id)
+  if (a.state === 'needs_input') why.push(`${a.updated_at}`)
+  return why
+}
+
+/** Which notifications a browser still shows are old news: their session has
+ *  nothing to tell any more. Unknown sessions keep theirs. */
+export const oldNews = <N extends { data?: { session?: string } | null }>(notes: N[], sessions: DeviceSession[]): N[] =>
+  notes.filter((n) => {
+    const s = sessions.find((x) => x.id === n.data?.session)
+    return !!s && (!!s.ended_at || !s.agents.some((a) => a.state !== 'ended' && kindOf(a)))
+  })
 
 export class Notices {
   #agents = new Map<string, Memory>()
@@ -62,8 +81,8 @@ export class Notices {
       for (const a of s.agents) {
         if (a.state === 'ended') continue
         alive.add(a.id)
-        const m = this.#remember(a, now)
-        if (!m.event) continue
+        const m = this.#remember(s, a, now)
+        if (!m.kind) continue
         waiting.add(s.id)
         // Nothing from before the app knew this device.
         if (watching || !this.#devices.has(s.device)) m.told = true
@@ -89,9 +108,9 @@ export class Notices {
     return { show, clear }
   }
 
-  #remember(a: Agent, now: number): Memory {
+  #remember(s: DeviceSession, a: Agent, now: number): Memory {
     let m = this.#agents.get(a.id)
-    if (!m) this.#agents.set(a.id, (m = { event: '', kind: '', from: 0, told: false, turnAt: 0, worked: 0 }))
+    if (!m) this.#agents.set(a.id, (m = { kind: '', why: [], from: 0, told: false, turnAt: 0, worked: 0 }))
     if (a.state === 'working' || a.state === 'needs_input') {
       // The device says since when, unless its clock is ahead.
       if (!m.turnAt) m.turnAt = Math.min(now, a.updated_at * 1000)
@@ -101,8 +120,11 @@ export class Notices {
     }
     let kind = kindOf(a)
     if (kind === 'done' && m.worked < LONG_TURN) kind = ''
-    const event = kind && `${kind} ${a.updated_at}`
-    if (event !== m.event) Object.assign(m, { event, kind, from: now, told: false })
+    const why = kind ? reasons(s, a, kind) : []
+    // One question less isn't news.
+    const was = m.why
+    if (kind !== m.kind || why.some((w) => !was.includes(w))) Object.assign(m, { from: now, told: false })
+    Object.assign(m, { kind, why })
     return m
   }
 }

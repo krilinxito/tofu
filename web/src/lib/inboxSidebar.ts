@@ -1,5 +1,5 @@
 import { collectInbox, isActionableRemote } from './relay'
-import type { DeviceSession } from './sessions'
+import { sessionBusy, type DeviceSession } from './sessions'
 import type { Dev } from './state.svelte'
 import type { Session } from './types'
 
@@ -10,6 +10,7 @@ export interface InboxBuckets {
   pinned: DeviceSession[]
   needsYou: DeviceSession[]
   working: DeviceSession[]
+  idle: DeviceSession[]
   snoozed: DeviceSession[]
   settled: DeviceSession[]
 }
@@ -48,11 +49,12 @@ function needsUrgency(s: Session): number {
 }
 
 /** Buckets live sessions for the Inbox-first Sidebar (ADR 0039):
- *  Pinned -> Needs you -> Working -> Snoozed -> Settled. */
+ *  Pinned -> Needs you -> Working -> Idle -> Snoozed -> Settled. */
 export function bucketInboxSessions(live: DeviceSession[], nowSec = Math.floor(Date.now() / 1000)): InboxBuckets {
   const pinned: DeviceSession[] = []
   const needsYou: DeviceSession[] = []
   const working: DeviceSession[] = []
+  const idle: DeviceSession[] = []
   const snoozed: DeviceSession[] = []
   const settled: DeviceSession[] = []
 
@@ -66,23 +68,22 @@ export function bucketInboxSessions(live: DeviceSession[], nowSec = Math.floor(D
       settled.push(s)
     } else if (sessionNeedsYou(s, nowSec)) {
       needsYou.push(s)
-    } else {
+    } else if (sessionBusy(s)) {
       working.push(s)
+    } else {
+      idle.push(s)
     }
   }
 
   const byUpdatedDesc = (a: DeviceSession, b: DeviceSession) => (b.updated_at || 0) - (a.updated_at || 0)
   pinned.sort((a, b) => Number(sessionNeedsYou(b, nowSec)) - Number(sessionNeedsYou(a, nowSec)) || byUpdatedDesc(a, b))
   needsYou.sort((a, b) => needsUrgency(a) - needsUrgency(b) || byUpdatedDesc(a, b))
-  working.sort(
-    (a, b) =>
-      Number(b.state === 'working' || b.state === 'starting') - Number(a.state === 'working' || a.state === 'starting') ||
-      byUpdatedDesc(a, b),
-  )
+  working.sort(byUpdatedDesc)
+  idle.sort(byUpdatedDesc)
   snoozed.sort((a, b) => (a.snoozed_until ?? 0) - (b.snoozed_until ?? 0))
   settled.sort(byUpdatedDesc)
 
-  return { pinned, needsYou, working, snoozed, settled }
+  return { pinned, needsYou, working, idle, snoozed, settled }
 }
 
 /** Computes a unix-seconds wake timestamp for one of the standard snooze presets. */

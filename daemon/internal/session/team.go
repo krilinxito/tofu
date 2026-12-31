@@ -114,6 +114,29 @@ func (h *Handoff) open() bool {
 	return h.State == HandApproval || h.State == HandPaused || h.State == HandRemote || h.State == HandStarting || h.State == HandSent || h.State == HandWorking || h.State == HandNeeds
 }
 
+// decided reports whether the user already gave this answer: let it through
+// (ok) or refused it.
+func (h *Handoff) decided(ok bool) bool {
+	if !ok {
+		return h.State == HandRefused
+	}
+	return h.State == HandDone || (h.open() && h.State != HandApproval)
+}
+
+// sameRequest finds a task the user hasn't let through yet that its agent
+// hands out again, word by word: agents repeat a call that seemed to fail, and
+// the user would be asked twice for one thing.
+func (r *Registry) sameRequest(from store.Agent, opts AskOpts) *Handoff {
+	i := slices.IndexFunc(r.handoffs, func(h *Handoff) bool {
+		return h.State == HandApproval && h.From == from.ID && h.Text == opts.Text && h.Worktree == opts.Worktree &&
+			(h.Role == opts.To || (h.To != "" && h.To == opts.To))
+	})
+	if i < 0 {
+		return nil
+	}
+	return r.handoffs[i]
+}
+
 const (
 	maxHandoffs    = 200 // kept in memory per daemon, oldest finished ones go first
 	maxWait        = 9 * time.Minute
@@ -384,6 +407,9 @@ func (r *Registry) AskWithOpts(ctx context.Context, agentID, key string, opts As
 		if _, err := project.WorktreePath(proj.Root, opts.Worktree); err != nil {
 			return Handoff{}, err
 		}
+	}
+	if h := r.sameRequest(from, opts); h != nil {
+		return *h, nil
 	}
 	target, m, err := r.pickTarget(ctx, x, from, opts)
 	if err != nil {
@@ -745,6 +771,9 @@ func (r *Registry) Approve(ctx context.Context, sessionRef, id string, ok bool, 
 	}
 	h := r.handoffs[i]
 	if h.State != HandApproval {
+		if h.decided(ok) && (text == "" || strings.TrimSpace(text) == h.Text) {
+			return *h, nil // answered already, on another screen: nothing to complain about
+		}
 		return *h, fmt.Errorf("%w: it is no longer waiting for you", errs.Conflict)
 	}
 	defer r.publish(ctx, EventUpdated, x.ID)

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte'
-  import { buildLoungeScene, loungeCanvasWidth, nextRoamSpot, type LoungeCat, type LoungeEdge, type SessionSource } from '../lounge'
+  import { buildLoungeScene, loungeCanvasWidth, loungeSummary, nextRoamSpot, type LoungeCat, type LoungeEdge, type SessionSource } from '../lounge'
   import type { Mood } from '../mood'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
@@ -71,9 +71,15 @@
   const cats = $derived(scene.cats)
   const edges = $derived(scene.edges)
   const zones = $derived(scene.zones)
-  const liveCount = $derived(cats.filter((c) => !c.standby).length)
-  const workingCount = $derived(cats.filter((c) => !c.standby && c.tone === 'work').length)
-  const askCount = $derived(cats.filter((c) => c.urgent).length)
+  const sum = $derived(loungeSummary(cats))
+  const askCount = $derived(sum.asking)
+  const workingCount = $derived(sum.working)
+  // The rest of the sign, without the parts that are zero.
+  const others = $derived(
+    [askCount && sum.working && `${sum.working} working`, sum.idle && `${sum.idle} idle`, sum.absent && `${sum.absent} not started`, scene.hidden && `${scene.hidden} more ${scene.hidden === 1 ? 'session' : 'sessions'}`]
+      .filter(Boolean)
+      .join(' · '),
+  )
   const deepTree = $derived(scene.maxDepth >= 2)
   const hasTree = $derived(edges.length > 0)
   const canvasW = $derived(loungeCanvasWidth(boxW, scene.maxRowCount))
@@ -191,12 +197,12 @@
           {emptyLine}
         {:else if askCount > 0}
           <span>{askCount} {askCount === 1 ? 'needs' : 'need'} you</span>
-          <span class="stamp-sep">{liveCount} active</span>
+          {#if others}<span class="stamp-sep">{others}</span>{/if}
         {:else if workingCount > 0}
           <span>{workingCount} working</span>
-          <span class="stamp-sep">{cats.length} {hasTree ? 'roles' : cats.length === 1 ? 'cat' : 'cats'}</span>
+          {#if others}<span class="stamp-sep">{others}</span>{/if}
         {:else}
-          <span>{cats.length} {cats.length === 1 ? 'cat resting' : 'cats resting'}</span>
+          <span>{others || 'Nobody working'}</span>
         {/if}
       </span>
 
@@ -333,6 +339,7 @@
                   <AgentIcon kind={c.kind} size={13} />
                   <span class="tname">{c.label}</span>
                 </span>
+                {#if c.status}<span class="tstatus">{c.status}</span>{/if}
                 {#if oneditrole && c.role}
                   <span
                     class="tag-edit"
@@ -524,13 +531,15 @@
   .tag-wrap {
     position: relative;
     display: inline-flex;
+    flex-direction: column;
     align-items: center;
+    gap: 1px;
     margin-top: -5px;
   }
   .tag-edit {
     position: absolute;
     right: -10px;
-    top: 50%;
+    top: 11px;
     transform: translateY(-50%);
     display: inline-flex;
     align-items: center;
@@ -897,6 +906,29 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .tstatus {
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.2;
+    padding: 0 5px;
+    border-radius: 3px;
+    white-space: nowrap;
+    background: rgba(255, 253, 250, 0.86);
+    color: #5c554d;
+  }
+  .lounge.night .tstatus {
+    background: rgba(24, 30, 44, 0.86);
+    color: #b8b5ae;
+  }
+  /* Whoever works moves; whoever rests doesn't. */
+  .resident.work .sprite {
+    animation: bob 1.5s ease-in-out infinite;
+  }
+  @keyframes bob {
+    50% {
+      translate: 0 -4px;
+    }
+  }
   .tname {
     min-width: 0;
     overflow: hidden;
@@ -956,6 +988,7 @@
   }
   @media (prefers-reduced-motion: reduce) {
     .resident,
+    .resident.work .sprite,
     .bubble.ask,
     .edge {
       transition: none;

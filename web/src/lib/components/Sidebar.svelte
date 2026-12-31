@@ -14,6 +14,7 @@
 
   // Inbox-first Sidebar (default) with instant Inbox | Projects toggle (ADR 0039).
   let mode = $state<SidebarMode>(localStorage.getItem('tofu.sidebar.mode') === 'projects' ? 'projects' : 'inbox')
+  let idleOpen = $state(localStorage.getItem('tofu.sidebar.idle') !== 'closed')
   let workingOpen = $state(localStorage.getItem('tofu.sidebar.working') !== 'closed')
   let snoozedOpen = $state(localStorage.getItem('tofu.sidebar.snoozed') === 'open')
   let settledOpen = $state(localStorage.getItem('tofu.sidebar.settled') === 'open')
@@ -21,6 +22,10 @@
   function setMode(next: SidebarMode) {
     mode = next
     localStorage.setItem('tofu.sidebar.mode', next)
+  }
+  function toggleIdle() {
+    idleOpen = !idleOpen
+    localStorage.setItem('tofu.sidebar.idle', idleOpen ? 'open' : 'closed')
   }
   function toggleWorking() {
     workingOpen = !workingOpen
@@ -152,7 +157,7 @@
         {#each buckets.needsYou as s (s.device + s.id)}
           <SessionRow {s} project device={multi} triage />
         {/each}
-      {:else if !buckets.pinned.length && !buckets.working.length && !buckets.snoozed.length}
+      {:else if !buckets.pinned.length && !buckets.working.length && !buckets.idle.length && !buckets.snoozed.length}
         {#if !app.narrow && m.line !== 'Nothing running'}<p class="empty muted">Inbox is clear</p>{/if}
       {/if}
 
@@ -164,6 +169,19 @@
         </button>
         {#if workingOpen}
           {#each buckets.working as s (s.device + s.id)}
+            <SessionRow {s} project device={multi} triage />
+          {/each}
+        {/if}
+      {/if}
+
+      {#if buckets.idle.length}
+        <button type="button" class="bucket-toggle" aria-expanded={idleOpen} onclick={toggleIdle}>
+          <Icon name={idleOpen ? 'chevron-down' : 'chevron-right'} size={13} />
+          <span>Idle</span>
+          <span class="bcount">{buckets.idle.length}</span>
+        </button>
+        {#if idleOpen}
+          {#each buckets.idle as s (s.device + s.id)}
             <SessionRow {s} project device={multi} triage />
           {/each}
         {/if}

@@ -3,6 +3,8 @@ package notify
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -323,5 +325,66 @@ func TestManualTestNotifiesPhonesWithoutNtfy(t *testing.T) {
 	}
 	if len(x.f.pushed) != 1 || x.f.pushed[0].Device != phone.Device || x.f.pushed[0].Kind != "test" {
 		t.Fatalf("unexpected test push: %+v", x.f.pushed)
+	}
+}
+
+// One task to approve is told once, whatever the agent that asked does next.
+func TestApprovalIsToldOnce(t *testing.T) {
+	x := newWorld(t, "claude")
+	ask := func(ids ...string) {
+		x.live[0].Handoffs = nil
+		for _, id := range ids {
+			x.live[0].Handoffs = append(x.live[0].Handoffs, session.Handoff{ID: id, From: "a", State: session.HandApproval})
+		}
+		x.live[0].Agents[0].Approvals = len(ids)
+	}
+	x.state(0, session.StateWorking)
+	ask("h1")
+	x.pass(10 * time.Second)
+	x.want("Claude Code needs you")
+	x.state(0, session.StateIdle) // it asked and ended its turn
+	x.pass(2 * time.Minute)
+	x.state(0, session.StateWorking)
+	x.pass(2 * time.Minute)
+	x.want("Claude Code needs you")
+	// A second task is news; answering one of the two isn't.
+	ask("h1", "h2")
+	x.pass(10 * time.Second)
+	x.want("Claude Code needs you", "Claude Code needs you")
+	ask("h2")
+	x.pass(2 * time.Minute)
+	x.want("Claude Code needs you", "Claude Code needs you")
+	ask()
+	x.pass(4 * time.Second)
+	if len(x.f.cleared) != 1 {
+		t.Fatal(x.f.cleared)
+	}
+}
+
+// A browser that subscribes again replaces its old address.
+func TestBookKeepsOneAddressPerDevice(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	b, err := NewBook(context.Background(), st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []struct{ at, paired string }{{"1", "phone"}, {"2", "phone"}, {"3", "laptop"}, {"4", ""}, {"5", ""}} {
+		ph := Phone{Endpoint: "https://push.test/" + p.at, Paired: p.paired, Auth: "BTBZMqHH6r4Tts7J_aSIgg",
+			Key: "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"}
+		if _, err := b.Add(context.Background(), ph); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var got []string
+	for _, p := range b.List() {
+		got = append(got, p.Endpoint[len(p.Endpoint)-1:])
+	}
+	slices.Sort(got)
+	if strings.Join(got, "") != "2345" {
+		t.Fatal(got)
 	}
 }

@@ -3,20 +3,25 @@
   import type { SessionState } from '../types'
 
   // waiting: it works by its state, but only waits for its team (DESIGN §9.7).
+  // background: its turn ended and something it started goes on.
+  // doing: what it is at, for the tooltip.
   // away: its computer doesn't answer, so the state is only the last one known.
   let {
     state,
     attention = false,
     waiting = '',
+    background = false,
+    doing = '',
     away = false,
-  }: { state: SessionState; attention?: boolean; waiting?: string; away?: boolean } = $props()
+  }: { state: SessionState; attention?: boolean; waiting?: string; background?: boolean; doing?: string; away?: boolean } = $props()
 </script>
 
 <span
   class="dot {away ? 'away' : state}"
   class:attention={attention && !away}
   class:waiting={!!waiting && state === 'working' && !away}
-  title={away ? `Can’t reach its computer · last seen ${stateLabel[state] ?? state}` : waiting || stateLabel[state] || state}
+  class:background={background && state === 'idle' && !attention && !away}
+  title={away ? `Can’t reach its computer · last seen ${stateLabel[state] ?? state}` : waiting || doing || stateLabel[state] || state}
 ></span>
 
 <style>
@@ -38,7 +43,8 @@
     opacity: 1;
     animation: pulse 1.6s ease-in-out infinite;
   }
-  .working.waiting {
+  .working.waiting,
+  .idle.background {
     background: transparent;
     box-shadow: inset 0 0 0 1.75px var(--blue);
     animation: none;

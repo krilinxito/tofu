@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { agentStateText, ago, groupByProject, isWaiting, sessionStatus, sessionTitle, sessionWaitingLabel, sessionWaits, sortSessions, summarizeAgents, type DeviceSession, since, waitingLabel, waitsFor } from './sessions'
+import { agentStateText, ago, groupByProject, sessionDoing, sessionStatus, sessionTitle, sessionWaits, sortSessions, summarizeAgents, type DeviceSession, since, waitsFor } from './sessions'
 
 const s = (id: string, updated: number, ended?: number): DeviceSession => ({
   id,
@@ -74,28 +74,32 @@ describe('sessions', () => {
   })
 })
 
-describe('waiting on a team or command', () => {
-  const agent = (state: string, waiting?: string[], waiting_cmd?: string) =>
-    ({ id: state, kind: 'claude', state, waiting, waiting_cmd }) as unknown as DeviceSession['agents'][0]
-  it('shows a working agent in tofu team wait or running a command as waiting', () => {
-    expect(waitsFor(agent('working', ['frontend']))).toEqual(['frontend'])
-    expect(agentStateText(agent('working', ['frontend', 'reviewer']))).toBe('Waiting for Frontend, Reviewer')
-    expect(agentStateText(agent('working', undefined, 'go test'))).toBe('Waiting: go test')
-    expect(waitingLabel(agent('working', undefined, 'command'))).toBe('Waiting for command')
-    expect(isWaiting(agent('working', undefined, 'go test'))).toBe(true)
+describe('what an agent is doing', () => {
+  const agent = (state: string, more: object = {}) => ({ id: state, kind: 'claude', state, ...more }) as unknown as DeviceSession['agents'][0]
+  const ses = (...agents: DeviceSession['agents']) => ({ agents }) as DeviceSession
+  it('says it in words', () => {
+    expect(waitsFor(agent('working', { waiting: ['frontend'] }))).toEqual(['frontend'])
+    expect(agentStateText(agent('working', { waiting: ['frontend', 'reviewer'], waiting_cmd: 'x' }))).toBe('Waiting for Frontend, Reviewer')
+    expect(agentStateText(agent('working', { waiting_cmd: 'go test' }))).toBe('Running: go test')
+    expect(agentStateText(agent('working', { waiting_cmd: 'command' }))).toBe('Running a command')
     expect(agentStateText(agent('working'))).toBe('Working')
-    // Only while it works: a stale flag on an idle agent means nothing.
-    expect(waitsFor(agent('idle', ['frontend']))).toEqual([])
-    expect(isWaiting(agent('idle', undefined, 'go test'))).toBe(false)
+    expect(agentStateText(agent('idle', { background: ['npm test', 'dev server'] }))).toBe('In background: npm test, dev server')
+    expect(agentStateText(agent('idle'))).toBe('Idle')
+    // A stale flag means nothing.
+    expect(waitsFor(agent('idle', { waiting: ['frontend'] }))).toEqual([])
+    expect(agentStateText(agent('idle', { waiting_cmd: 'go test' }))).toBe('Idle')
+    expect(agentStateText(agent('working', { background: ['npm test'] }))).toBe('Working')
   })
-  it('says a session waits only when every working agent waits', () => {
-    const s = (agents: DeviceSession['agents']) => ({ agents }) as DeviceSession
-    expect(sessionWaits(s([agent('working', ['x']), agent('idle')]))).toBe(true)
-    expect(sessionWaitingLabel(s([agent('working', ['x']), agent('idle')]))).toBe('Waiting for its team')
-    expect(sessionWaits(s([agent('working', undefined, 'go test')]))).toBe(true)
-    expect(sessionWaitingLabel(s([agent('working', undefined, 'go test')]))).toBe('Waiting for command')
-    expect(sessionWaits(s([agent('working', ['x']), agent('working')]))).toBe(false)
-    expect(sessionWaits(s([agent('idle')]))).toBe(false)
+  it('counts a running command as work, and waiting for a team as waiting', () => {
+    expect(sessionWaits(ses(agent('working', { waiting: ['x'] }), agent('idle')))).toBe(true)
+    expect(sessionWaits(ses(agent('working', { waiting_cmd: 'go test' })))).toBe(false)
+    expect(sessionWaits(ses(agent('working', { waiting: ['x'] }), agent('working')))).toBe(false)
+    expect(sessionWaits(ses(agent('idle')))).toBe(false)
+    expect(sessionDoing(ses(agent('working', { waiting_cmd: 'go test' }), agent('idle')))).toBe('Running: go test')
+    expect(sessionDoing(ses(agent('working'), agent('idle', { background: ['x'] })))).toBe('2 agents working')
+    expect(sessionDoing(ses(agent('idle')))).toBe('')
+    expect(sessionStatus(ses(agent('idle', { background: ['x'], attention: true })))?.text).toBe('In background')
+    expect(summarizeAgents([agent('working', { waiting_cmd: 'go test' })])[0].busy).toBe(true)
   })
 })
 

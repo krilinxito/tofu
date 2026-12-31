@@ -36,12 +36,12 @@ func claudeHook(b []byte) (Batch, error) {
 	case "UserPromptSubmit":
 		add(Event{Type: Prompted})
 	case "PreToolUse":
+		if owner == "" {
+			add(Event{Type: Busy})
+		}
 		if name := f.str("tool_name"); name == "Bash" || name == "PowerShell" || name == "Monitor" {
 			in := f.obj("tool_input")
-			label := firstLine(either(in.str("description"), in.str("command")))
-			if len(label) > 80 {
-				label = label[:80]
-			}
+			label := taskLabel(in.str("description"), in.str("command"))
 			add(Event{Type: ToolStarted, Owner: owner, Key: f.str("tool_use_id"), Detail: label})
 		}
 	case "PermissionRequest":
@@ -55,8 +55,16 @@ func claudeHook(b []byte) (Batch, error) {
 	case "Stop":
 		e := Event{Type: TurnDone}
 		for _, t := range f.list("background_tasks") {
-			if t.str("type") == "subagent" && t.str("status") == "running" && t.str("id") != "" {
+			switch {
+			case t.str("status") != "running" || t.str("id") == "":
+			case t.str("type") == "subagent":
 				e.Subs = append(e.Subs, claudeSub(out.Transcript, t.str("id"), t.str("agent_type"), t.str("description")))
+			default: // a shell command, mostly
+				label := taskLabel(t.str("description"), t.str("command"))
+				if label == "" {
+					label = either(t.str("type"), "task")
+				}
+				e.Background = append(e.Background, label)
 			}
 		}
 		add(e)
@@ -88,6 +96,12 @@ func claudeHook(b []byte) (Batch, error) {
 		add(Event{Type: Closed})
 	}
 	return out, nil
+}
+
+// taskLabel names a command by its description, or by itself without one.
+func taskLabel(desc, command string) string {
+	r := []rune(firstLine(either(desc, command)))
+	return string(r[:min(len(r), 80)])
 }
 
 func claudeNotification(kind string) (Event, bool) {

@@ -78,6 +78,9 @@ type Agent struct {
 	// WaitingCmd is set while the agent is waiting for a shell command or tool
 	// to finish (not spending model tokens): shown as waiting, like teams.
 	WaitingCmd string `json:"waiting_cmd,omitempty"`
+	// Background is what it left running when its turn ended, such as a build:
+	// it goes on by itself when that is done.
+	Background []string `json:"background,omitempty"`
 	// TurnTokens is the tokens spent in the current turn while working.
 	TurnTokens *agent.Tokens `json:"turn_tokens,omitempty"`
 	// AvailableCommands lists slash commands/skills advertised live via ACP (ADR 0037).

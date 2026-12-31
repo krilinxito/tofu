@@ -7,7 +7,7 @@
   import { teamLayout } from '../teamLayout.svelte'
   import { app } from '../state.svelte'
   import { ROW } from '../keys'
-  import { agentStateText, ago, hasReader, kindLabel, sessionTitle, since, waitingLabel } from '../sessions'
+  import { agentStateText, ago, hasReader, inBackground, kindLabel, sessionTitle, since, waitingLabel } from '../sessions'
   import type { Agent, Card, FactoryConfig, FallbackSettings, FallbackTarget, QuotaWindow, RoleFile, TeamMessage } from '../types'
   import { buildAgentMentions, type ParsedMention } from '../mentions'
   import { allRolePresets } from '../roles'
@@ -1353,7 +1353,7 @@
                   title="Switch active agent (Alt+1..9)"
                   onclick={() => (agentMenuOpen = !agentMenuOpen)}
                 >
-                  <Dot state={current.state} attention={current.attention} waiting={waitingLabel(current)} {away} />
+                  <Dot state={current.state} attention={current.attention} waiting={waitingLabel(current)} background={inBackground(current).length > 0} doing={agentStateText(current)} {away} />
                   <AgentIcon kind={current.kind} size={14} />
                   <span class="ap-name">{names[current.id]}</span>
                   <span class="ap-count muted">{agents.length}</span>
@@ -1376,10 +1376,10 @@
                             select(a.id, true, e.shiftKey)
                           }}
                         >
-                          <Dot state={a.state} attention={a.attention} waiting={waitingLabel(a)} {away} />
+                          <Dot state={a.state} attention={a.attention} waiting={waitingLabel(a)} background={inBackground(a).length > 0} doing={agentStateText(a)} {away} />
                           <AgentIcon kind={a.kind} size={14} />
                           <span class="am-label">{names[a.id]}</span>
-                          {#if a.state === 'needs_input'}<span class="needs-tag">Needs you</span>{/if}
+                          {#if a.state === 'needs_input'}<span class="needs-tag">Needs you</span>{:else}<span class="am-doing muted">{agentStateText(a)}</span>{/if}
                           {#if on}<Icon name="check" size={13} />{/if}
                         </button>
                         {#if a.state !== 'ended' && !ended}
@@ -1402,7 +1402,7 @@
               </div>
             {:else if current}
               <div class="active-agent">
-                <Dot state={current.state} attention={current.attention} waiting={waitingLabel(current)} {away} />
+                <Dot state={current.state} attention={current.attention} waiting={waitingLabel(current)} background={inBackground(current).length > 0} doing={agentStateText(current)} {away} />
                 <AgentIcon kind={current.kind} size={14} />
                 <span class="ap-name">{names[current.id]}</span>
                 {#if current.state === 'needs_input'}<span class="needs-tag">Needs you</span>{/if}
@@ -1503,7 +1503,7 @@
               >
                 {#if splitting && visible}
                   <div class="pane-head">
-                    <Dot state={a.state} attention={a.attention} waiting={waitingLabel(a)} {away} />
+                    <Dot state={a.state} attention={a.attention} waiting={waitingLabel(a)} background={inBackground(a).length > 0} doing={agentStateText(a)} {away} />
                     <AgentIcon kind={a.kind} size={13} />
                     <strong class="pane-name">{names[a.id]}</strong>
                     {#if modelText(a)}<span class="model small">{modelText(a)}</span>{/if}
@@ -2490,6 +2490,14 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+  .am-doing {
+    flex: 0 1 auto;
+    max-width: 150px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11.5px;
   }
   .am-stop {
     width: 24px !important;

@@ -248,6 +248,10 @@ func TestTeamHandoffs(t *testing.T) {
 	if vv.Agents[0].Approvals != 1 || len(vv.Handoffs) != 4 {
 		t.Fatalf("%+v %d", vv.Agents[0], len(vv.Handoffs))
 	}
+	// The agent repeats its call: still one question for the user.
+	if again, err := r.Ask(ctx, o.ID, key, "reviewer", "Review the header"); err != nil || again.ID != hr.ID {
+		t.Fatalf("%+v %v", again, err)
+	}
 	if _, err := r.Ask(ctx, o.ID, key, "reviewer", "Again"); !errors.Is(err, errs.Conflict) {
 		t.Fatalf("an approval holds the role's place: %v", err)
 	}
@@ -260,8 +264,16 @@ func TestTeamHandoffs(t *testing.T) {
 	if p, _ := f.Get(rv.MuxSession); rv.Role != "reviewer" || p.Opts.Command != "claude --model 'opus' --effort 'max'"+claudeAllowed("") {
 		t.Fatalf("%+v %q", rv, p.Opts.Command)
 	}
-	if _, err := r.Approve(ctx, v.ID, hr.ID, true, ""); !errors.Is(err, errs.Conflict) {
-		t.Fatalf("twice: %v", err)
+	// Letting it through again, from another screen, is no error and starts
+	// nothing; another answer comes too late.
+	if x, err := r.Approve(ctx, v.ID, hr.ID, true, ""); err != nil || x.To != ok.To {
+		t.Fatalf("twice: %+v %v", x, err)
+	}
+	if vv, _ := r.Get(ctx, v.ID); len(vv.Agents) != 4 {
+		t.Fatalf("%d agents", len(vv.Agents))
+	}
+	if _, err := r.Approve(ctx, v.ID, hr.ID, false, ""); !errors.Is(err, errs.Conflict) {
+		t.Fatalf("refused after letting it through: %v", err)
 	}
 	// It answers; wait gives back what it said after the task.
 	transcriptAt(t, r, rv.ID, `{"type":"user","message":{"role":"user","content":"Review the header"}}`+"\n"+

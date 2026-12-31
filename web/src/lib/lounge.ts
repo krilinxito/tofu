@@ -1,6 +1,6 @@
 import type { Mood } from './mood'
 import { isActionableRemote } from './relay'
-import { kindLabel, waitingLabel } from './sessions'
+import { ago, inBackground, kindLabel, runningCommand, runningText, sessionBusy, waitingLabel } from './sessions'
 import { ORCHESTRATOR, leadOf } from './team'
 import type { Agent, Handoff, Member, Session } from './types'
 
@@ -19,6 +19,7 @@ export interface LoungeCat {
   mood: Mood
   bubble: string
   tone: LoungeTone
+  status: string // under its name: what it is up to, and since when
   x: number // percent 8..92
   y: number // percent 28..86
   depth: number // 0 = root/solo, 1 = direct report, 2+ = nested
@@ -55,6 +56,7 @@ export interface LoungeZone {
 }
 
 export interface LoungeScene {
+  hidden: number // sessions that don't fit in the room
   cats: LoungeCat[]
   edges: LoungeEdge[]
   zones: LoungeZone[]
@@ -91,7 +93,7 @@ function clip(s: string, max = 24): string {
 
 export function catStateForAgent(
   a: Agent,
-  opts: { night?: boolean; approvals?: number } = {},
+  opts: { night?: boolean; approvals?: number; nowSec?: number } = {},
 ): { mood: Mood; bubble: string; tone: LoungeTone; roam: boolean; urgent: boolean } {
   const approvals = opts.approvals ?? a.approvals ?? 0
   if (a.state === 'needs_input') {
@@ -115,7 +117,7 @@ export function catStateForAgent(
   if (a.stopped || a.state === 'over_limit') {
     return { mood: 'sleepy', bubble: 'Limit reached', tone: 'err', roam: false, urgent: false }
   }
-  if (a.state === 'starting') {
+  if (a.state === 'starting' && !silent(a, opts.nowSec)) {
     return { mood: 'running', bubble: 'Waking up…', tone: 'work', roam: true, urgent: false }
   }
   if (a.state === 'working') {
@@ -129,8 +131,9 @@ export function catStateForAgent(
         urgent: false,
       }
     }
-    if (a.waiting_cmd) {
-      return { mood: 'thinking', bubble: clip(a.waiting_cmd, 22), tone: 'work', roam: false, urgent: false }
+    const cmd = runningCommand(a)
+    if (cmd) {
+      return { mood: 'coding', bubble: clip(cmd === 'command' ? runningText(cmd) : cmd, 22), tone: 'work', roam: false, urgent: false }
     }
     if (a.role === ORCHESTRATOR) {
       return { mood: 'conductor', bubble: 'Directing team…', tone: 'work', roam: false, urgent: false }
@@ -142,6 +145,10 @@ export function catStateForAgent(
       roam: true,
       urgent: false,
     }
+  }
+  const background = inBackground(a)
+  if (background.length) {
+    return { mood: 'thinking', bubble: clip(background[0], 22), tone: 'work', roam: false, urgent: false }
   }
   if (a.attention) {
     return { mood: 'happy', bubble: 'Finished!', tone: 'done', roam: false, urgent: false }
@@ -156,6 +163,33 @@ export function catStateForAgent(
     tone: 'rest',
     roam: false,
     urgent: false,
+  }
+}
+
+/** An open shell, or an agent that never reported back (it isn't set up with
+ *  `tofu integrate`): "starting" is all that is known, not that it works. */
+const silent = (a: Agent, nowSec = 0) => a.state === 'starting' && (a.kind === 'shell' || nowSec - a.updated_at > 90)
+
+/** What a cat is up to in two words, and for how long: "Working · 4m". */
+export function catStatus(a: Agent, nowSec: number): string {
+  const says =
+    a.state === 'needs_input' ? 'Needs you'
+    : a.state === 'working' ? (waitingLabel(a) ? 'Waiting for team' : 'Working')
+    : silent(a, nowSec) ? (a.kind === 'shell' ? 'Open' : 'No reports')
+    : a.state === 'starting' ? 'Starting'
+    : a.state === 'idle' && !a.stopped ? (inBackground(a).length ? 'In background' : 'Idle')
+    : ''
+  return says && `${says} · ${ago(a.updated_at, nowSec)}`
+}
+
+/** Counts for the lounge's sign: who works, who is free, who isn't there yet. */
+export function loungeSummary(cats: LoungeCat[]): { asking: number; working: number; idle: number; absent: number } {
+  const here = cats.filter((c) => !c.standby)
+  return {
+    asking: cats.filter((c) => c.urgent).length,
+    working: here.filter((c) => c.tone === 'work').length,
+    idle: here.filter((c) => c.tone === 'rest' || c.tone === 'done').length,
+    absent: cats.filter((c) => c.standby && !c.urgent).length,
   }
 }
 
@@ -250,6 +284,7 @@ function pickPrimaryAgent(list: Agent[]): Agent | undefined {
     list.find((a) => a.state === 'needs_input' || (a.approvals ?? 0) > 0) ??
     list.find((a) => a.state === 'error' || a.state === 'auth_required') ??
     list.find((a) => a.state === 'working' || a.state === 'starting') ??
+    list.find((a) => inBackground(a).length) ??
     list.find((a) => a.attention) ??
     list[0]
   )
@@ -277,17 +312,18 @@ export function buildLoungeScene(
   })
 
   if (!active.length) {
-    return { cats: [], edges: [], zones: [], maxDepth: 0, maxRowCount: 0 }
+    return { hidden: 0, cats: [], edges: [], zones: [], maxDepth: 0, maxRowCount: 0 }
   }
 
-  // Sort teams & urgent sessions first, capped at 4 visible zones on Home for legibility.
+  // Urgent sessions first, then the ones at work and teams, capped at 4 visible zones on Home for legibility.
   const ordered = [...active]
     .sort((l, r) => {
       const score = (s: Session) => {
         const urg = s.agents.some((a) => a.state !== 'ended' && (a.state === 'needs_input' || (a.approvals ?? 0) > 0))
         if (urg) return 0
-        if (s.team?.members?.length) return 1
-        return 2
+        if (sessionBusy(s)) return 1
+        if (s.team?.members?.length) return 2
+        return 3
       }
       const d = score(l.session) - score(r.session)
       if (d !== 0) return d
@@ -366,7 +402,7 @@ export function buildLoungeScene(
         if (primary) {
           // For the orchestrator, approvals belong to its target roles on the tree;
           // only mark orchestrator urgent if it itself needs user input.
-          const st = catStateForAgent(primary, { night, approvals: m.role === ORCHESTRATOR ? 0 : pendingApproval })
+          const st = catStateForAgent(primary, { night, nowSec, approvals: m.role === ORCHESTRATOR ? 0 : pendingApproval })
           mood = st.mood
           bubble =
             st.tone === 'work' && activeHandoff?.text && !primary.waiting_cmd && !primary.waiting?.length && !primary.task
@@ -413,6 +449,7 @@ export function buildLoungeScene(
           mood,
           bubble,
           tone,
+          status: primary ? catStatus(primary, nowSec) : urgent ? '' : 'Not started',
           x: cx,
           y: cy,
           depth: node.depth,
@@ -462,7 +499,7 @@ export function buildLoungeScene(
         const frac = count === 1 ? 0.5 : (idx + 0.5) / count
         const cx = Math.round((x1 + w * frac) * 10) / 10
         const cy = count > 2 && idx % 2 === 1 ? 79 : 71
-        const st = catStateForAgent(a, { night })
+        const st = catStateForAgent(a, { night, nowSec })
         cats.push({
           id: `${src.device}:${s.id}:${a.id}`,
           device: src.device,
@@ -472,6 +509,7 @@ export function buildLoungeScene(
           label: kindLabel[a.kind] ?? a.kind,
           sublabel: clip(opts.singleSession ? a.running?.model || '' : s.title || s.project, 20),
           ...st,
+          status: catStatus(a, nowSec),
           x: cx,
           y: cy,
           depth: 0,
@@ -505,7 +543,7 @@ export function buildLoungeScene(
     if (n > maxRowCount) maxRowCount = n
   }
 
-  return { cats, edges, zones, maxDepth: globalMaxDepth, maxRowCount }
+  return { hidden: active.length - ordered.length, cats, edges, zones, maxDepth: globalMaxDepth, maxRowCount }
 }
 
 /** Convenience wrapper returning just the placed cats. */

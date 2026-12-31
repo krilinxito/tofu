@@ -238,6 +238,7 @@ func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (sto
 		return a, err
 	}
 	delete(r.tracks, a.ID)
+	r.background.Delete(a.ID)
 	if err := r.forgetOldShares(ctx, &a); err != nil {
 		return a, err
 	}
@@ -390,6 +391,7 @@ func (r *Registry) endAgent(ctx context.Context, a *store.Agent) error {
 	now := r.d.Now().Unix()
 	a.State, a.EndedAt, a.UpdatedAt, a.MuxPane, a.Attention = StateEnded, now, now, "", false
 	delete(r.tracks, a.ID)
+	r.background.Delete(a.ID)
 	delete(r.tasks, a.ID)
 	delete(r.dispatching, a.ID)
 	delete(r.clearing, a.ID)

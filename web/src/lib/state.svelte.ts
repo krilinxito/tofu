@@ -17,7 +17,7 @@ import type { Mood } from './mood'
 import { inApp, native, onPhone, phone, vault, type Opened, type Update } from './native'
 import { Push } from './push.svelte'
 import { webPush } from './webPush.svelte'
-import { Notices } from './notices'
+import { Notices, oldNews } from './notices'
 import { pickUpdate } from './update'
 import { nextInboxTarget } from './inboxSidebar'
 import { RemoteRelaySupervisor } from './relay'
@@ -206,6 +206,9 @@ class App {
         if (this.locked) this.#pendingOpen = o
         else this.#open(o)
       })
+      // The daemon can't take a browser's notifications back (it may not push
+      // silently), so what was answered elsewhere is cleared from here.
+      window.setInterval(() => !document.hidden && this.#clearOldNews().catch(() => {}), 3000)
     }
     this.devices = paired.map(makeDev)
     this.applyTheme()
@@ -231,6 +234,12 @@ class App {
         this.notify(`Couldn't pair with ${name}: ${e instanceof Error ? e.message : e}`, 'grumpy'),
       )
     }
+  }
+
+  async #clearOldNews() {
+    const reg = await navigator.serviceWorker.getRegistration()
+    const live = this.devices.filter((d) => d.live).flatMap((d) => d.sessions)
+    for (const n of oldNews((await reg?.getNotifications()) ?? [], live)) n.close()
   }
 
   #startApp() {

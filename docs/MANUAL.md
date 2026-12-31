@@ -110,8 +110,9 @@ Press **New session** (`+` in the sidebar, or `+` next to any project):
     into the composer so you can add context and send it manually.
   - **Interactive questions:** when an agent asks for permission, a plan approval, or multiple-choice input, the options appear as native
     buttons directly in the composer (also on your phone).
-  - **Waiting vs. Working:** while an agent waits on a running shell command (like `pytest` or a build) or its team, Tofu shows a calm
-    **Waiting: …** state instead of a working cat, and displays live **turn tokens** (`↑ … · ↓ …`) while tokens are actually being generated.
+  - **What it is doing:** **Running: …** while a command runs (like `pytest` or a build), **Waiting for …** while its team works, and
+    **In background: …** when it ended its turn but left something running: Claude goes on by itself when that is done. Live **turn tokens**
+    (`↑ … · ↓ …`) show while it works. In the Studio, each cat says the same and for how long.
 - **Antigravity**, **OpenCode** and **Codex** have the same chat. Set them to *Terminal* in **Settings** to run them in one instead.
 - **Shell** opens directly in the full **Terminal view** (`xterm.js`), also equipped with image paste and a `/` CLI command menu.
   You can switch between Chat and Terminal at any time for Claude.

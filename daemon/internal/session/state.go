@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,6 +25,9 @@ const (
 	// startWatch is how long after starting an agent's screen is checked for
 	// a dialog; nothing is reported before its first hook.
 	startWatch = 2 * time.Minute
+	// lateNotice is how long after an answer Claude's notice about the same
+	// question can still arrive: it sends it some 6 s after asking.
+	lateNotice = 10 * time.Second
 	// eventDays is how long state changes are kept (DESIGN §10.2).
 	eventDays = 30
 )
@@ -31,14 +35,15 @@ const (
 // track is what the registry remembers about a live agent between reports.
 // It is rebuilt from the stored state after a daemon restart.
 type track struct {
-	base    string          // state without open waits and running subagents
-	waits   map[wait]bool   // what the agent is blocked on
-	running map[string]bool // subagents that haven't stopped
-	cmd     string          // running command/tool label while not spending tokens
-	marker  float64         // last progress marker
-	last    time.Time       // newest turn change applied
-	authAt  time.Time       // when agy started signing in, if it hasn't finished
-	closed  bool            // its conversation ended; the next one replaces it
+	base     string          // state without open waits and running subagents
+	waits    map[wait]bool   // what the agent is blocked on
+	running  map[string]bool // subagents that haven't stopped
+	cmd      string          // running command/tool label while not spending tokens
+	marker   float64         // last progress marker
+	last     time.Time       // newest turn change applied
+	authAt   time.Time       // when agy started signing in, if it hasn't finished
+	closed   bool            // its conversation ended; the next one replaces it
+	answered time.Time       // when the user last answered a dialog in Tofu
 }
 
 // turnChange are the events that decide whether an older report is outdated.
@@ -142,6 +147,7 @@ func (r *Registry) Observe(ctx context.Context, agentID, kind string, at time.Ti
 	}
 	subsChanged := false
 	prevCmd := t.cmd
+	bgChanged := a.Conversation != old.Conversation && r.setBackground(a.ID, nil)
 	for _, e := range b.Events {
 		// Hooks run in parallel, so a report can arrive after a newer one.
 		// Subagents are tracked regardless; states only move forward.
@@ -156,6 +162,9 @@ func (r *Registry) Observe(ctx context.Context, agentID, kind string, at time.Ti
 		subsChanged = subsChanged || ch
 		if !stale {
 			r.applyState(&a, t, e, old.State)
+			if e.Type == agent.TurnDone && r.setBackground(a.ID, e.Background) {
+				bgChanged = true
+			}
 		}
 	}
 	cmdNow := ""
@@ -169,7 +178,7 @@ func (r *Registry) Observe(ctx context.Context, agentID, kind string, at time.Ti
 		r.waitingCmd.Delete(a.ID)
 	}
 	r.syncTurnBase(ctx, a.ID, old.State, t.state())
-	if err := r.saveObserved(ctx, old, a, t, subsChanged || cmdChanged, false); err != nil {
+	if err := r.saveObserved(ctx, old, a, t, subsChanged || cmdChanged || bgChanged, false); err != nil {
 		return err
 	}
 	if err := r.measure(ctx, a, b.Quota); err != nil {
@@ -208,6 +217,12 @@ func (r *Registry) applyState(a *store.Agent, t *track, e agent.Event, prev stri
 	case agent.Prompted:
 		t.base, a.Attention, t.cmd = StateWorking, false, ""
 		t.resolveOwner("")
+	case agent.Busy:
+		// A Stop hook (a goal, a gate) can make Claude go on after its turn
+		// ended, and no new prompt says so: its next tool does.
+		if t.base == StateIdle || t.base == StateError {
+			t.base, a.Attention = StateWorking, false
+		}
 	case agent.ToolStarted:
 		if e.Owner == "" {
 			if e.Detail != "" {
@@ -217,7 +232,8 @@ func (r *Registry) applyState(a *store.Agent, t *track, e agent.Event, prev stri
 			}
 		}
 	case agent.Waiting:
-		if e.Key != "" || len(t.waits) == 0 {
+		late := e.Key == "" && r.d.Now().Sub(t.answered) < lateNotice
+		if e.Key != "" || (len(t.waits) == 0 && !late) {
 			t.waits[wait{e.Owner, e.Key}] = true
 		}
 	case agent.Resolved:
@@ -413,6 +429,44 @@ func (r *Registry) saveObserved(ctx context.Context, old, a store.Agent, t *trac
 		r.maybeAutoRelayLocked(ctx, a, "error", "agent stopped with an error")
 	}
 	return nil
+}
+
+// setBackground keeps what runs in the background of an agent whose turn
+// ended. It says whether that changed.
+func (r *Registry) setBackground(agentID string, tasks []string) bool {
+	old, _ := r.background.Load(agentID)
+	was, _ := old.([]string)
+	if slices.Equal(was, tasks) {
+		return false
+	}
+	if len(tasks) == 0 {
+		r.background.Delete(agentID)
+	} else {
+		r.background.Store(agentID, tasks)
+	}
+	return true
+}
+
+// answered ends an agent's wait as soon as the user answered its dialog in
+// Tofu. The agent only reports it when the tool it asked for is done, which
+// can be minutes later: until then it would seem to still need the user.
+func (r *Registry) answered(ctx context.Context, agentID string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	a, err := r.d.Store.GetAgent(ctx, agentID)
+	if err != nil || a.EndedAt != 0 {
+		return
+	}
+	t, err := r.trackOf(ctx, a)
+	if err != nil {
+		return
+	}
+	old := a
+	t.answered = r.d.Now()
+	clear(t.waits)
+	if err := r.saveObserved(ctx, old, a, t, false, false); err != nil {
+		slog.Warn("saving an answer", "agent", agentID, "err", err)
+	}
 }
 
 // giveTask types the task the user gave a new agent, as their first

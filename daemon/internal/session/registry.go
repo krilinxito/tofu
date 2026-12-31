@@ -103,6 +103,7 @@ type Registry struct {
 	shortMins  map[string]int64     // pool → minutes of its short window, when it says so
 	quotaRead  map[string]time.Time // pool/window → last time QuotaRead kept it
 	waitingCmd sync.Map // agent id → string, running command label when not spending tokens
+	background sync.Map // agent id → []string, what runs on after its turn
 	turnBase   sync.Map // agent id → agent.Tokens, usage at the start of the current turn
 	// handoffs are the teams' tasks in flight (team.go); persisted in SQLite.
 	handoffs       []*Handoff

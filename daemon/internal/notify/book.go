@@ -60,6 +60,15 @@ func (b *Book) Add(ctx context.Context, p Phone) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	// A browser that subscribes again gets a new address, and the old one can
+	// go on working for a while: it would show everything twice.
+	for _, old := range b.List() {
+		if p.Paired != "" && old.Paired == p.Paired && old.Endpoint != p.Endpoint {
+			if err := b.st.DeletePhone(ctx, old.Endpoint); err != nil {
+				return "", err
+			}
+		}
+	}
 	return PhoneID(p.Endpoint), b.load(ctx)
 }
 

@@ -1,4 +1,4 @@
-import { isWaiting, kindLabel } from './sessions'
+import { inBackground, kindLabel } from './sessions'
 import type { AgentState } from './types'
 
 // The cat's expressions (docs/brand/expressions, the user's artwork) and
@@ -22,7 +22,7 @@ export type Mood =
 
 export interface MoodInput {
   devices: { name: string; online: boolean | null }[]
-  live: { device: string; id: string; agents: { kind: string; state: AgentState; attention: boolean; waiting?: string[]; waiting_cmd?: string }[] }[]
+  live: { device: string; id: string; agents: { kind: string; state: AgentState; attention: boolean; background?: string[] }[] }[]
   viewing?: boolean // a past session is open on screen while nothing runs
 }
 
@@ -58,17 +58,21 @@ export function homeMood(s: MoodInput): HomeMood {
   const bad = agents.find((a) => trouble[a.state])
   if (bad) return { mood: 'grumpy', line: `${label(bad.kind)} ${trouble[bad.state]}`, open: { device: bad.at.device, id: bad.at.id } }
 
-  const done = agents.filter((a) => a.attention)
+  // Waiting for a command or its team is part of the work: the cat only rests
+  // when nobody is at anything.
+  const working = agents.filter((a) => a.state === 'working').length
+  const background = agents.filter((a) => inBackground(a).length).length
+  const done = agents.filter((a) => a.attention && !inBackground(a).length)
   if (done.length) {
     const a = done[0]
     const line = done.length > 1 ? `${done.length} agents finished` : `${label(a.kind)} finished`
+    if (working + background) return { mood: 'walking', line: `${line} · ${working + background} working`, open: { device: a.at.device, id: a.at.id } }
     return { mood: 'happy', line, open: { device: a.at.device, id: a.at.id } }
   }
 
-  // Agents waiting on their team or a shell command aren't generating tokens.
-  const working = agents.filter((a) => a.state === 'working' && !isWaiting(a)).length
   if (working) return { mood: 'walking', line: working > 1 ? `${working} agents working` : '1 agent working' }
-  if (s.live.length) return { mood: 'loaf', line: s.live.length > 1 ? `${s.live.length} sessions active` : '1 session active' }
+  if (background) return { mood: 'thinking', line: background > 1 ? `${background} running in the background` : 'Running in the background' }
+  if (s.live.length) return { mood: 'loaf', line: s.live.length > 1 ? `${s.live.length} sessions, all idle` : '1 session, idle' }
   if (s.viewing) return { mood: 'reading', line: 'Viewing history' }
   return { mood: 'sleepy', line: 'Nothing running' }
 }

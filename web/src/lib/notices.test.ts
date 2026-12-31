@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { Notices } from './notices'
+import { Notices, oldNews } from './notices'
 import type { DeviceSession } from './sessions'
 import type { Agent, AgentState } from './types'
 
@@ -24,6 +24,25 @@ describe('notices', () => {
   it('tells once that an agent needs the user, and takes it back', () => {
     const ask = [session([agent('needs_input', 0)])]
     expect(run([[0, ask], [2, ask], [3, ask], [60, ask], [61, [session([agent('working', 61)])]]])).toEqual(['', '', 'Claude Code needs you | Fix login · web', '', 'clear s1'])
+  })
+  it('tells once about a task to approve, whatever the agent does next', () => {
+    const h = (id: string) => ({ id, state: 'approval', from: 'a1' })
+    const ask = (state: AgentState, at: number, ...ids: string[]) =>
+      [session([agent(state, at, { approvals: ids.length })], { handoffs: ids.map(h) as DeviceSession['handoffs'] })]
+    const said = 'Claude Code needs you | Fix login · web'
+    const steps: [number, DeviceSession[]][] = [
+      [0, ask('working', 0, 'h1')], [4, ask('working', 0, 'h1')],
+      [9, ask('idle', 9, 'h1')], [20, ask('idle', 9, 'h1')],
+      [30, ask('idle', 9, 'h1', 'h2')], [34, ask('idle', 9, 'h1', 'h2')],
+      [40, ask('idle', 9, 'h2')], [50, ask('idle', 9, 'h2')],
+      [60, [session([agent('idle', 9)])]],
+    ]
+    expect(run(steps)).toEqual(['', said, '', '', '', said, '', '', 'clear s1'])
+  })
+  it('knows which notifications of a browser are old news', () => {
+    const n = (session: string) => ({ data: { session } })
+    const live = [session([agent('needs_input', 0)]), session([agent('working', 0)], { id: 's2' }), session([agent('idle', 0, { approvals: 1 })], { id: 's3' })]
+    expect(oldNews([n('s1'), n('s2'), n('s3'), n('elsewhere'), {}], live)).toEqual([n('s2')])
   })
   it('tells about budgets: past the warning, and stopped', () => {
     const warned = [session([agent('working', 0, { alert: 'warn' })])]

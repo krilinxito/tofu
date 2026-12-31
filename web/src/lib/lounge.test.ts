@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildLoungeScene, catStateForAgent, loungeCanvasWidth, nextRoamSpot } from './lounge'
+import { buildLoungeScene, catStateForAgent, catStatus, loungeSummary, loungeCanvasWidth, nextRoamSpot } from './lounge'
 import type { Agent, Session } from './types'
 
 function mkAgent(p: Partial<Agent> = {}): Agent {
@@ -30,6 +30,31 @@ describe('CatLounge hierarchy, communication edges & multi-session zones', () =>
     expect(catStateForAgent(mkAgent({ state: 'working', role: 'coder', task: 'Fix shaders' }))).toMatchObject({ mood: 'coding', roam: true })
     expect(catStateForAgent(mkAgent({ state: 'idle' }))).toMatchObject({ bubble: '', tone: 'rest' })
     expect(catStateForAgent(mkAgent({ state: 'idle' }), { night: true })).toMatchObject({ mood: 'night', bubble: '', tone: 'rest' })
+  })
+
+  it('tells who works from who rests', () => {
+    expect(catStateForAgent(mkAgent({ state: 'idle', attention: true, background: ['npm test'] }))).toMatchObject({ bubble: 'npm test', tone: 'work' })
+    expect(catStateForAgent(mkAgent({ state: 'working', waiting_cmd: 'command' }))).toMatchObject({ bubble: 'Running a command', tone: 'work' })
+    // A shell stays "starting": it isn't working.
+    expect(catStateForAgent(mkAgent({ kind: 'shell', state: 'starting' }))).toMatchObject({ tone: 'rest' })
+    const at = (a: Partial<Agent>) => catStatus(mkAgent({ updated_at: 1000, ...a }), 1240)
+    expect(at({ state: 'working' })).toBe('Working · 4m')
+    expect(at({ state: 'working', waiting: ['coder'] })).toBe('Waiting for team · 4m')
+    expect(at({ state: 'idle' })).toBe('Idle · 4m')
+    expect(at({ state: 'idle', background: ['x'] })).toBe('In background · 4m')
+    expect(at({ state: 'starting' })).toBe('No reports · 4m')
+    const session = {
+      id: 's', project: 'p', created_at: 1, updated_at: 1, state: 'working',
+      team: { members: ['orchestrator', 'coder', 'tester', 'reviewer'].map((role) => ({ role, kind: 'claude' })) },
+      agents: [
+        mkAgent({ id: '1', role: 'orchestrator', state: 'idle' }),
+        mkAgent({ id: '2', role: 'coder', state: 'working', waiting_cmd: 'npm test' }),
+        mkAgent({ id: '3', role: 'tester', state: 'idle', background: ['npm run e2e'] }),
+      ],
+    } as Session
+    const { cats } = buildLoungeScene([{ device: 'd', session }])
+    expect(loungeSummary(cats)).toEqual({ asking: 0, working: 2, idle: 1, absent: 1 })
+    expect(cats.find((c) => c.role === 'reviewer')?.status).toBe('Not started')
   })
 
   it('builds multi-level orchestra trees with live communication edges and standby/approval roles', () => {

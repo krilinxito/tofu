@@ -62,13 +62,13 @@ export interface AgentKindCount {
 /** Groups agents by kind (preserving first-seen order) with count and busy flag,
  *  so session rows render `[logo] ×2` instead of repeating icons. */
 export function summarizeAgents(
-  agents: Pick<Agent, 'kind' | 'state' | 'waiting' | 'waiting_cmd'>[],
+  agents: Pick<Agent, 'kind' | 'state' | 'waiting' | 'background'>[],
   away = false,
 ): AgentKindCount[] {
   const out: AgentKindCount[] = []
   const byKind = new Map<string, AgentKindCount>()
   for (const a of agents) {
-    const busy = a.state === 'working' && !isWaiting(a) && !away
+    const busy = isBusy(a) && a.state !== 'starting' && !waitsFor(a).length && !away
     let g = byKind.get(a.kind)
     if (!g) {
       g = { kind: a.kind, count: 0, busy: false }
@@ -122,45 +122,55 @@ export const stateLabel: Record<AgentState | 'empty', string> = {
 export const waitsFor = (a: Pick<Agent, 'state' | 'waiting'>): string[] =>
   a.state === 'working' && a.waiting?.length ? a.waiting : []
 
-/** A command/tool the agent is waiting on without spending model tokens. */
-export const waitingCommand = (a: Pick<Agent, 'state' | 'waiting_cmd'>): string =>
+/** The command or tool a working agent is running, '' if none. */
+export const runningCommand = (a: Pick<Agent, 'state' | 'waiting_cmd'>): string =>
   a.state === 'working' && a.waiting_cmd ? a.waiting_cmd : ''
+
+/** What goes on running after the agent ended its turn: it isn't resting. */
+export const inBackground = (a: Pick<Agent, 'state' | 'background'>): string[] => (a.state === 'idle' && a.background) || []
+
+/** Whether an agent is getting something done, by itself or in the background. */
+export const isBusy = (a: Pick<Agent, 'state' | 'background'>): boolean =>
+  a.state === 'working' || a.state === 'starting' || inBackground(a).length > 0
 
 const roleName = (r: string) => r[0].toUpperCase() + r.slice(1)
 
 /** "Waiting for Frontend, Reviewer". */
 export const waitingText = (roles: string[]) => `Waiting for ${roles.map(roleName).join(', ')}`
 
-/** Human text for whatever an agent is waiting on (team or running command), '' if not waiting. */
-export function waitingLabel(a: Pick<Agent, 'state' | 'waiting' | 'waiting_cmd'>): string {
+/** Whom a working agent waits for, '' if it does something itself. */
+export function waitingLabel(a: Pick<Agent, 'state' | 'waiting'>): string {
   const roles = waitsFor(a)
-  if (roles.length) return waitingText(roles)
-  const cmd = waitingCommand(a)
-  if (!cmd) return ''
-  return cmd === 'command' ? 'Waiting for command' : `Waiting: ${cmd}`
+  return roles.length ? waitingText(roles) : ''
 }
 
-/** True when a working agent is waiting (on its team or a running command) rather than generating tokens. */
-export const isWaiting = (a: Pick<Agent, 'state' | 'waiting' | 'waiting_cmd'>): boolean =>
-  waitsFor(a).length > 0 || !!waitingCommand(a)
+/** "Running: npm test". */
+export const runningText = (cmd: string) => (cmd === 'command' ? 'Running a command' : `Running: ${cmd}`)
 
-/** An agent's state in words, waiting on its team or command included. */
-export function agentStateText(a: Pick<Agent, 'state' | 'waiting' | 'waiting_cmd'>): string {
-  return waitingLabel(a) || stateLabel[a.state] || a.state
+/** "In background: npm test, npm run dev". */
+export const backgroundText = (tasks: string[]) => (tasks.length ? `In background: ${tasks.join(', ')}` : '')
+
+type Doing = Pick<Agent, 'state' | 'waiting' | 'waiting_cmd' | 'background'>
+
+/** What an agent is doing, in words. */
+export function agentStateText(a: Doing): string {
+  const cmd = runningCommand(a)
+  return waitingLabel(a) || (cmd && runningText(cmd)) || backgroundText(inBackground(a)) || stateLabel[a.state] || a.state
 }
 
-/** A session that only works because its agents wait (on their team or a command). */
+/** Whether any of a session's agents is getting something done. */
+export const sessionBusy = (s: Session): boolean => liveAgents(s).some((a) => a.kind !== 'shell' && isBusy(a))
+
+/** What a session's only busy agent is doing, or how many of them are. */
+export function sessionDoing(s: Session): string {
+  const busy = liveAgents(s).filter((a) => a.kind !== 'shell' && isBusy(a))
+  return busy.length === 1 ? agentStateText(busy[0]) : busy.length ? `${busy.length} agents working` : ''
+}
+
+/** A session that only works because its agents wait for their team. */
 export function sessionWaits(s: Session): boolean {
   const working = liveAgents(s).filter((a) => a.state === 'working')
-  return working.length > 0 && working.every(isWaiting)
-}
-
-/** Tooltip label when a session is only waiting. */
-export function sessionWaitingLabel(s: Session): string {
-  if (!sessionWaits(s)) return ''
-  const working = liveAgents(s).filter((a) => a.state === 'working')
-  if (working.some((a) => waitsFor(a).length > 0)) return 'Waiting for its team'
-  return 'Waiting for command'
+  return working.length > 0 && working.every((a) => waitsFor(a).length > 0)
 }
 
 /** What a live session is up to, in a word or two. */
@@ -172,7 +182,8 @@ export function sessionStatus(s: Session): { text: string; tone: 'ask' | 'done' 
   if (has('error')) return { text: 'Error', tone: 'bad' }
   if (has('over_limit') || live.some((a) => a.stopped)) return { text: 'At its limit', tone: 'bad' }
   if (has('working')) return { text: sessionWaits(s) ? 'Waiting' : 'Working', tone: '' }
-  if (live.some((a) => a.attention)) return { text: 'Finished', tone: 'done' }
+  if (live.some((a) => a.attention && !inBackground(a).length)) return { text: 'Finished', tone: 'done' }
+  if (live.some((a) => inBackground(a).length)) return { text: 'In background', tone: '' }
   return null
 }
 

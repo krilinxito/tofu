@@ -33,7 +33,7 @@
   import { messageQueue, type QueuedMessage } from '../queue'
   import type { Mood } from '../mood'
   import { Conversation, ConversationSlot, drafts } from '../reader.svelte'
-  import { kindLabel, since, waitingCommand, waitingText, waitsFor } from '../sessions'
+  import { backgroundText, inBackground, kindLabel, since, runningCommand, runningText, waitingText, waitsFor } from '../sessions'
   import { app } from '../state.svelte'
   import { ORCHESTRATOR } from '../team'
   import { filesText, roleLabel, talks as teamTalks, talkState, talkTitle, taskOf } from '../teamTalk'
@@ -231,6 +231,7 @@
     } catch (e) {
       error = message(e)
       prompt = await api.prompt(session, agent.id).catch(() => prompt)
+      if (!prompt) error = '' // answered already, on another screen or in the terminal
     } finally {
       busy = false
     }
@@ -832,15 +833,14 @@
     // In `tofu team wait` it only waits for its team (DESIGN §9.7).
     const waits = sub ? [] : waitsFor(agent)
     if (phase === 'working' && waits.length) return { mood: 'thinking', text: `${waitingText(waits)}…` }
-    // Running a shell command without generating tokens: wait like in orchestra mode.
-    const waitCmd = sub ? '' : waitingCommand(agent) || openRun
-    if (phase === 'working' && waitCmd) {
-      return { mood: 'thinking', text: waitCmd === 'command' ? 'Waiting for command…' : `Waiting: ${waitCmd}…` }
-    }
+    const cmd = sub ? '' : runningCommand(agent) || openRun
+    if (phase === 'working' && cmd) return { mood: 'coding', text: `${runningText(cmd)}…` }
     // Between an answer and the agent's next move it's working too.
     if (phase === 'working' || (asking && !prompt && misses <= 3)) return { mood: 'walking', text: 'Working…' }
     if (phase === 'starting') return { mood: 'stretch', text: 'Waking up…' }
     if (trouble[phase]) return { mood: 'grumpy', text: trouble[phase] }
+    // Its turn is over, but it goes on by itself when this is done.
+    if (!sub && inBackground(agent).length) return { mood: 'thinking', text: `${backgroundText(agent.background!)}…` }
     return null
   })
   // An agent that never reports back isn't set up for Tofu (`tofu integrate`).
