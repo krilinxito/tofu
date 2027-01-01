@@ -159,3 +159,46 @@ func TestOpenCodeSpecAndLimits(t *testing.T) {
 		}
 	}
 }
+
+// Releasing an idle OpenCode ACP driver closes the shared process only when no
+// live OpenCode sessions remain (prevents Windows worktree removal locks).
+func TestOpenCodeReleaseIdleDriver(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	st, err := store.Open(filepath.Join(dir, "tofu.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if err := st.UpsertProject(ctx, store.Project{ID: "p1", Name: "P1", Root: dir, Source: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	drv := newMockACPDriver()
+	reg := New(Deps{
+		Store: st, Mux: mux.NewFake(), Device: "pc", APIURL: "http://127.0.0.1:47800", DataDir: dir, TofuExe: "tofu.exe",
+		Transcripts: transcript.Dirs{filepath.Join(dir, "acp-transcripts")},
+		Commands:    map[string]string{"opencode": "opencode"},
+		Runtime:     func() settings.RuntimeSettings { return settings.RuntimeSettings{OpenCode: settings.RuntimeACP} },
+		StartACP:    func(context.Context, string) (acp.Driver, error) { return drv, nil },
+	})
+	defer reg.CloseACP()
+
+	v, err := reg.Create(ctx, CreateOpts{Project: "p1", Agent: "opencode"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// While a session is active, releasing must keep the driver alive.
+	reg.releaseIdleACPDriver("opencode")
+	if !drv.Alive() {
+		t.Fatal("closed opencode driver while a session was still active")
+	}
+
+	// Once the last OpenCode session is stopped, releasing closes the idle driver.
+	if _, err := reg.KillAgent(ctx, v.ID, v.Agents[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	reg.releaseIdleACPDriver("opencode")
+	if drv.Alive() {
+		t.Fatal("expected idle opencode driver to close after last session ended")
+	}
+}

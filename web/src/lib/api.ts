@@ -10,6 +10,9 @@ import type {
   ChangesReport,
   CheckInfo,
   CheckSuiteReport,
+  Checkpoint,
+  CheckpointPreview,
+  CheckpointRestoreResult,
   CLIStatus,
   CreateSessionOpts,
   DeviceInfo,
@@ -579,6 +582,22 @@ export class Daemon {
   /** What was done in a session, or by one of its agents. */
   history(session: string, agent = '') {
     return this.json<WorkHistory>('GET', agent ? `${agentPath(session, agent)}/history` : `/sessions/${enc(session)}/history`)
+  }
+  /** Saved workspace git checkpoints for an agent, newest first (ADR 0055). */
+  async checkpoints(session: string, agent: string) {
+    return (await this.json<{ checkpoints: Checkpoint[] }>('GET', `${agentPath(session, agent)}/checkpoints`)).checkpoints
+  }
+  /** Captures a manual workspace git checkpoint for an agent (ADR 0055). */
+  createCheckpoint(session: string, agent: string, label = '') {
+    return this.json<Checkpoint>('POST', `${agentPath(session, agent)}/checkpoints`, label ? { label } : {})
+  }
+  /** Shows what files would change if this checkpoint were restored right now. */
+  previewCheckpoint(session: string, agent: string, id: string) {
+    return this.json<CheckpointPreview>('GET', `${agentPath(session, agent)}/checkpoints/${enc(id)}/diff`)
+  }
+  /** Restores files to a saved checkpoint (saving a backup first), optionally clearing context. */
+  restoreCheckpoint(session: string, agent: string, id: string, clear = false) {
+    return this.json<CheckpointRestoreResult>('POST', `${agentPath(session, agent)}/checkpoints/${enc(id)}/restore`, clear ? { clear: true } : {})
   }
   /** Runs the project's checks where a finished task was done. */
   verifyTask(session: string, id: string) {

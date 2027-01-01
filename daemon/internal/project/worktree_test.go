@@ -137,3 +137,19 @@ func TestWorktreeSlug(t *testing.T) {
 		}
 	}
 }
+
+func TestIsTransientWorktreeLock(t *testing.T) {
+	for _, s := range []string{
+		"error: failed to delete 'C:/proj/.tofu/worktrees/wt1': Permission denied",
+		"Access is denied.",
+		"Directory not empty",
+		"The process cannot access the file because it is being used by another process.",
+	} {
+		if !isTransientWorktreeLock(s) {
+			t.Errorf("expected transient lock for %q", s)
+		}
+	}
+	if isTransientWorktreeLock("fatal: contains modified or untracked files") {
+		t.Error("dirty worktree must not be treated as transient lock")
+	}
+}

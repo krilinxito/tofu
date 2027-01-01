@@ -15,6 +15,7 @@ describe('routes', () => {
       { name: 'settings' },
       { name: 'usage' },
       { name: 'extensions' },
+      { name: 'guide' },
     ]
     for (const r of rs) expect(fromHash(toHash(r))).toEqual(r)
   })

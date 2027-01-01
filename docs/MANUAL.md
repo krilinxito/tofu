@@ -98,8 +98,10 @@ Press **New session** (`+` in the sidebar, or `+` next to any project):
     automatically excluded from git).
   - **`@` project file autocomplete:** type `@` in the chat composer to search and insert relative paths to files in the current project
     (respecting ignore rules and hiding secret files).
-  - **Copy, Edit & Stop+Edit:** copy any message or code block in one click; while an agent is working, click the pencil button to **stop and
-    edit** your last message cleanly.
+  - **Copy, Edit, Stop+Edit & Rewind:** copy any message or code block in one click; while an agent is working, click the pencil button to **stop and
+    edit** your last message cleanly. In git projects, Tofu automatically saves a hidden checkpoint (`refs/tofu/checkpoints/…`) before each turn so you
+    can click the rewind icon on any earlier message to preview file changes and restore your working tree (saving an undo backup first, with optional
+    message prefill and `/clear`). Use **… → Checkpoints** to inspect all turns, restore a backup, or save a manual checkpoint.
   - **Export chat & Fresh session:** use **… → Export chat** in the session header to export the full conversation to clean Markdown (`.md`),
     or click the refresh icon (**Start fresh session with same setup**) to open **New session** pre-filled with the same project and agent or
     Orchestra team.
@@ -293,8 +295,9 @@ Open **Files** (inside any project or session):
   individually; raw secrets never leave the device in bulk.
 - **Changes tab:** shows every added, modified, deleted, or renamed file (`A/M/D/R` badges + folder dots), backed by `git status` for git repos
   and an automatic baseline snapshot (with **Reset base**) for non-git folders.
-- **Diff & Worktree Merge:** inspect colorized unified diffs for the main checkout or any `tofu/*` worktree and merge committed worktree
-  branches cleanly back to main.
+- **Diff, Inline Review & Worktree Merge:** open **Diff** right inside any session (or in **Projects**) to inspect colorized unified diffs with line
+  numbers for the main checkout or any `tofu/*` worktree. Click any line number (`+`) — or `Shift+click` for a multi-line range — to leave inline
+  review comments across files and send them straight back to an agent in one click, or merge committed worktree branches cleanly back to main.
 - **Project Transfer:** send an entire project from one paired computer to another directly through your client over Tailscale (preserving git
   history when present, always excluding `.env*`, keys, certificates, `node_modules`, and build caches, and strictly enforcing `$HOME` path
   safety).

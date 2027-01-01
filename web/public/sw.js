@@ -31,7 +31,7 @@ self.addEventListener('push', (event) => {
   const title = note.title || 'Tofu'
   const options = {
     body: note.body || '',
-    icon: '/apple-touch-icon.png',
+    icon: '/pwa-icon-192.png',
     badge: '/favicon.png',
     tag,
     renotify: !!note.urgent,

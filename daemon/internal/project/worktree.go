@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/krilinxito/tofu/daemon/internal/errs"
 	"github.com/krilinxito/tofu/daemon/internal/gitenv"
@@ -176,24 +177,60 @@ func RemoveWorktree(ctx context.Context, root, name string, force bool) error {
 	if err != nil {
 		return err
 	}
-	found := false
-	for _, x := range have {
-		found = found || x.Name == name
-	}
-	if !found {
+	if !hasWorktreeNamed(have, name) {
 		return fmt.Errorf("%w: worktree %s", errs.NotFound, name)
 	}
 	args := []string{"worktree", "remove", p}
 	if force {
 		args = []string{"worktree", "remove", "--force", p}
 	}
-	if out, err := git(ctx, root, args...); err != nil {
+	var lastErr error
+	for attempt := range 4 {
+		out, err := git(ctx, root, args...)
+		if err == nil {
+			return nil
+		}
 		if strings.Contains(out, "modified or untracked") {
 			return fmt.Errorf("%w: the worktree has changes nobody committed", errs.Conflict)
 		}
-		return fmt.Errorf("%w: %v", errs.Conflict, err)
+		lastErr = err
+		if !isTransientWorktreeLock(out) || attempt == 3 {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Duration(150*(attempt+1)) * time.Millisecond):
+		}
+		// On Windows, a failed `git worktree remove` can unregister the worktree
+		// (deleting its `.git` file) before failing to delete the locked directory.
+		// If git no longer lists it, clean up the validated worktree folder directly.
+		if still, lerr := ListWorktrees(ctx, root); lerr == nil && !hasWorktreeNamed(still, name) {
+			if rmErr := os.RemoveAll(p); rmErr == nil {
+				_, _ = git(ctx, root, "worktree", "prune")
+				return nil
+			}
+		}
 	}
-	return nil
+	return fmt.Errorf("%w: %v", errs.Conflict, lastErr)
+}
+
+func hasWorktreeNamed(list []Worktree, name string) bool {
+	for _, x := range list {
+		if x.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func isTransientWorktreeLock(out string) bool {
+	low := strings.ToLower(out)
+	return strings.Contains(low, "permission denied") ||
+		strings.Contains(low, "access is denied") ||
+		strings.Contains(low, "directory not empty") ||
+		strings.Contains(low, "device or resource busy") ||
+		strings.Contains(low, "being used by another process")
 }
 
 // WorktreeSlug makes a worktree name from free text, such as a card's

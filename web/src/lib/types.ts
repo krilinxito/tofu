@@ -1035,3 +1035,30 @@ export interface PreviewSession {
   url: string
   target: string
 }
+
+// Per-turn workspace git checkpoints (ADR 0055)
+export interface Checkpoint {
+  id: string
+  session: string
+  agent: string
+  conversation?: string
+  worktree?: string
+  tree_sha: string
+  head_sha?: string
+  prompt?: string
+  kind: 'turn' | 'backup' | 'manual' | string
+  created_at: number
+}
+
+export interface CheckpointPreview {
+  diff: string
+  truncated: boolean
+  files: DiffFile[]
+}
+
+export interface CheckpointRestoreResult {
+  backup?: Checkpoint
+  restored: string[]
+  removed: string[]
+  cleared?: boolean
+}

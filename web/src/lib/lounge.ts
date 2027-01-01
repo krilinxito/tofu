@@ -71,7 +71,7 @@ export function loungeCanvasWidth(boxW: number, maxRowCount: number): number {
   return Math.max(boxW, Math.max(1, maxRowCount) * LOUNGE_COL_PX)
 }
 
-const IDLE_VARIETY: readonly Mood[] = ['loaf', 'reading', 'sleepy']
+const IDLE_VARIETY: readonly Mood[] = ['loaf', 'reading', 'sleepy', 'coffee', 'gamer']
 
 function hashStr(s: string): number {
   let h = 2166136261
@@ -138,6 +138,15 @@ export function catStateForAgent(
     if (a.role === ORCHESTRATOR) {
       return { mood: 'conductor', bubble: 'Directing team…', tone: 'work', roam: false, urgent: false }
     }
+    if (/(review|audit|qa|inspect|check)/i.test(a.role ?? '')) {
+      return {
+        mood: 'detective',
+        bubble: a.task ? clip(a.task, 22) : 'Reviewing…',
+        tone: 'work',
+        roam: false,
+        urgent: false,
+      }
+    }
     return {
       mood: 'coding',
       bubble: a.task ? clip(a.task, 22) : 'Coding…',
@@ -151,7 +160,7 @@ export function catStateForAgent(
     return { mood: 'thinking', bubble: clip(background[0], 22), tone: 'work', roam: false, urgent: false }
   }
   if (a.attention) {
-    return { mood: 'happy', bubble: 'Finished!', tone: 'done', roam: false, urgent: false }
+    return { mood: a.role === ORCHESTRATOR ? 'celebrate' : 'happy', bubble: 'Finished!', tone: 'done', roam: false, urgent: false }
   }
   if (opts.night) {
     return { mood: 'night', bubble: '', tone: 'rest', roam: false, urgent: false }
@@ -240,11 +249,11 @@ function buildRoleTree(members: Member[]): { roots: TreeNode[]; maxDepth: number
 }
 
 function levelY(depth: number, maxDepth: number): number {
-  if (maxDepth <= 0) return 68
-  if (maxDepth === 1) return depth === 0 ? 37 : 77
-  if (maxDepth === 2) return depth === 0 ? 29 : depth === 1 ? 56 : 82
+  if (maxDepth <= 0) return 64
+  if (maxDepth === 1) return depth === 0 ? 35 : 73
+  if (maxDepth === 2) return depth === 0 ? 27 : depth === 1 ? 54 : 80
   const t = depth / maxDepth
-  return Math.round((26 + t * 58) * 10) / 10
+  return Math.round((24 + t * 58) * 10) / 10
 }
 
 function edgeActivityFor(
@@ -345,9 +354,9 @@ export function buildLoungeScene(
   })
 
   const totalWeight = meta.reduce((sum, m) => sum + m.weight, 0)
-  const X_MIN = ordered.length === 1 ? 8 : 6
-  const X_MAX = ordered.length === 1 ? 92 : 94
-  const GAP = ordered.length === 1 ? 0 : 3
+  const X_MIN = ordered.length === 1 ? 8 : 7
+  const X_MAX = ordered.length === 1 ? 92 : 93
+  const GAP = ordered.length === 1 ? 0 : 2.5
   const usable = X_MAX - X_MIN - GAP * (ordered.length - 1)
 
   const cats: LoungeCat[] = []
@@ -373,7 +382,7 @@ export function buildLoungeScene(
       if (tree.maxDepth > globalMaxDepth) globalMaxDepth = tree.maxDepth
       const posByRole = new Map<string, { x: number; y: number }>()
       const totalLeaves = tree.roots.reduce((sum, r) => sum + r.leaves, 0)
-      const pad = Math.min(4, w * 0.08)
+      const pad = Math.min(4.5, Math.max(1.5, w * 0.1))
       const innerX1 = x1 + pad
       const innerW = Math.max(8, w - pad * 2)
 
@@ -498,7 +507,7 @@ export function buildLoungeScene(
       liveAgents.forEach((a, idx) => {
         const frac = count === 1 ? 0.5 : (idx + 0.5) / count
         const cx = Math.round((x1 + w * frac) * 10) / 10
-        const cy = count > 2 && idx % 2 === 1 ? 79 : 71
+        const cy = count > 2 && idx % 2 === 1 ? 74 : 66
         const st = catStateForAgent(a, { night, nowSec })
         cats.push({
           id: `${src.device}:${s.id}:${a.id}`,
@@ -541,6 +550,19 @@ export function buildLoungeScene(
   let maxRowCount = 0
   for (const n of perDepth.values()) {
     if (n > maxRowCount) maxRowCount = n
+  }
+  if (zones.length > 1) {
+    // Reserve horizontal width across multi-session zones (cats + dividers +
+    // outer pill/bubble margin) so the 4th column in Home All (4) never clips.
+    const zoneSlots = meta.reduce((sum, item) => {
+      if (item.isTeam && item.tree) {
+        const leaves = item.tree.roots.reduce((s, r) => s + r.leaves, 0)
+        return sum + Math.max(1.5, leaves)
+      }
+      const n = item.src.session.agents.filter((a) => a.state !== 'ended').length
+      return sum + Math.max(1.25, n)
+    }, 0)
+    maxRowCount = Math.max(maxRowCount, Math.ceil(zoneSlots + zones.length * 0.4))
   }
 
   return { hidden: active.length - ordered.length, cats, edges, zones, maxDepth: globalMaxDepth, maxRowCount }

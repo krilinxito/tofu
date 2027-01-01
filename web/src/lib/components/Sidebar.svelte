@@ -297,6 +297,13 @@
       </button>
       <button
         class="foot-item"
+        class:on={app.route.name === 'guide'}
+        onclick={() => (app.route = { name: 'guide' })}
+      >
+        <Icon name="book-open" size={14} /><span>Guide</span>
+      </button>
+      <button
+        class="foot-item"
         class:on={app.route.name === 'settings'}
         onclick={() => (app.route = { name: 'settings' })}
       >

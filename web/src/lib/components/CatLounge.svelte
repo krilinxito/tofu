@@ -143,13 +143,13 @@
     return positions[c.id] ?? { x: c.x, y: c.y, walking: false, flip: false }
   }
 
-  // Pixel-space smooth cubic Bezier curve between parent cat's paws and child cat's head.
+  // Pixel-space smooth cubic Bezier curve between parent cat's tag and child cat's head.
   function edgePath(e: LoungeEdge) {
     const x1 = (e.fromX / 100) * canvasW
-    const y1 = (e.fromY / 100) * boxH + (deepTree ? 20 : 24)
+    const y1 = (e.fromY / 100) * boxH + (deepTree ? 26 : 30)
     const x2 = (e.toX / 100) * canvasW
-    const y2 = (e.toY / 100) * boxH - (deepTree ? 24 : 28)
-    const dy = Math.max(20, Math.abs(y2 - y1) * 0.52)
+    const y2 = (e.toY / 100) * boxH - (deepTree ? 30 : 34)
+    const dy = Math.max(18, Math.abs(y2 - y1) * 0.5)
     const d = `M${x1.toFixed(1)},${y1.toFixed(1)} C${x1.toFixed(1)},${(y1 + dy).toFixed(1)} ${x2.toFixed(1)},${(y2 - dy).toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)}`
     return { d }
   }
@@ -180,6 +180,7 @@
   class:compact
   class:has-tree={hasTree}
   class:deep-tree={deepTree}
+  class:has-zones={zones.length > 1}
   aria-label="Tofu Cat Lounge"
 >
   <div class="scene" aria-hidden="true">
@@ -419,21 +420,35 @@
     user-select: none;
     transition: border-color 0.35s ease, height 0.25s ease;
   }
+  .lounge.has-zones {
+    height: 292px;
+  }
   .lounge.has-tree {
-    height: 326px;
+    height: 344px;
   }
   .lounge.deep-tree {
-    height: 368px;
+    height: 416px;
   }
   .lounge.compact {
-    height: 224px;
+    height: 212px;
     border-radius: 8px;
   }
   .lounge.compact.has-tree {
-    height: 268px;
+    height: 256px;
   }
   .lounge.compact.deep-tree {
-    height: 312px;
+    height: 348px;
+  }
+  @media (max-height: 860px) {
+    .lounge.compact {
+      height: 172px;
+    }
+    .lounge.compact.has-tree {
+      height: 200px;
+    }
+    .lounge.compact.deep-tree {
+      height: 320px;
+    }
   }
   .lounge.night {
     border-color: color-mix(in srgb, var(--blue) 38%, var(--line));
@@ -796,7 +811,7 @@
   }
   .resident {
     position: absolute;
-    transform: translate(-50%, -62%);
+    transform: translate(-50%, -58%);
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -818,7 +833,7 @@
     opacity: 1;
   }
   .resident:hover {
-    transform: translate(-50%, -66%) scale(1.05);
+    transform: translate(-50%, -62%) scale(1.05);
     z-index: 98 !important;
   }
   .resident.preview {
@@ -855,7 +870,7 @@
     border: 1px solid rgba(38, 35, 34, 0.18);
     border-bottom: 2px solid var(--fold);
     clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 7px, 100% 100%, 0 100%);
-    margin-bottom: -3px;
+    margin-bottom: -2px;
     z-index: 2;
   }
   .bubble::after {

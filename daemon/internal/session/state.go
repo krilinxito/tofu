@@ -135,6 +135,9 @@ func (r *Registry) Observe(ctx context.Context, agentID, kind string, at time.Ti
 	if b.Model != "" || b.Effort != "" {
 		r.running.Store(a.ID, store.Running{Model: clip(b.Model, 60), Effort: clip(b.Effort, 20)})
 	}
+	if old.Conversation == "" && a.Conversation != "" {
+		_ = r.d.Store.BackfillCheckpointConversation(ctx, a.ID, a.Conversation)
+	}
 	if a.Conversation != old.Conversation && old.Conversation != "" {
 		// A new conversation starts clean.
 		*t = track{base: StateIdle, waits: map[wait]bool{}, running: map[string]bool{}, last: t.last}

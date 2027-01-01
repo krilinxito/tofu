@@ -633,6 +633,7 @@
 <div
   class="team"
   class:open
+  class:in-factory={!!s.factory?.enabled}
   class:narrow={app.narrow}
   class:side
   class:side-left={!app.narrow && dock === 'left'}
@@ -1204,7 +1205,18 @@
     min-height: 0;
   }
   .team.open:not(.side):not(.floating) {
-    max-height: 46vh;
+    max-height: clamp(156px, 36vh, 340px);
+  }
+  .team.open.in-factory:not(.side):not(.floating) {
+    max-height: clamp(144px, 30vh, 288px);
+  }
+  @media (max-height: 820px) {
+    .team.open:not(.side):not(.floating) {
+      max-height: clamp(160px, 35vh, 280px);
+    }
+    .team.open.in-factory:not(.side):not(.floating) {
+      max-height: clamp(160px, 34vh, 268px);
+    }
   }
   .team.side {
     width: 380px;

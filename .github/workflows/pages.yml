@@ -10,6 +10,8 @@ on:
       - 'web/public/lounge/**'
       - 'web/public/logo.png'
       - 'web/public/favicon.png'
+      - 'web/public/apple-touch-icon.png'
+      - 'web/public/pwa-*.png'
       - 'docs/screenshots/**'
       - '.github/workflows/pages.yml'
   workflow_dispatch:

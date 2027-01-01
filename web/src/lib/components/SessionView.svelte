@@ -24,7 +24,9 @@
   import BudgetMeter from './BudgetMeter.svelte'
   import Cat from './Cat.svelte'
   import CatchUpBar from './CatchUpBar.svelte'
+  import CheckpointsPanel from './CheckpointsPanel.svelte'
   import ContextMeter from './ContextMeter.svelte'
+  import DiffViewer, { type ReviewTarget } from './DiffViewer.svelte'
   import TeamAlertsFloat from './TeamAlertsFloat.svelte'
   import TeamBar from './TeamBar.svelte'
   import TeamProposalCard from './TeamProposalCard.svelte'
@@ -76,9 +78,12 @@
   let tab = $state('')
   let splitTab = $state('')
   let showFiles = $state(false)
+  let showDiff = $state(false)
+  let showCheckpoints = $state(false)
   let showMemory = $state(false)
   let showDone = $state(false) // what the agents have done
   let showCanvas = $state(false)
+  let prefillTarget = $state<{ agentId: string; text: string; nonce: number } | null>(null)
   let showCatchUp = $state(false)
   let catchUpCheckedFor = ''
   let canvasExpanded = $state(false)
@@ -572,6 +577,42 @@
       : agents.find((a) => a.kind !== 'shell' && a.state !== 'ended' && !a.stopped) ?? null,
   )
 
+  const reviewTargets = $derived<ReviewTarget[]>(
+    ended || away
+      ? []
+      : agents
+          .filter((a) => a.kind !== 'shell' && a.state !== 'ended' && !a.stopped)
+          .map((a) => ({
+            id: a.id,
+            label: names[a.id] ?? kindLabel[a.kind] ?? a.kind,
+            kind: a.kind,
+            worktree: a.worktree,
+            working: a.state === 'working' || a.state === 'starting',
+          })),
+  )
+
+  async function sendDiffReview(targetId: string, prompt: string): Promise<boolean> {
+    if (!dev || !s || ended || away) return false
+    const target = agents.find((a) => a.id === targetId && a.state !== 'ended' && !a.stopped)
+    if (!target) return false
+    const label = names[target.id] ?? kindLabel[target.kind] ?? target.kind
+    if (target.id !== tab) show(target.id)
+    if (app.narrow) showDiff = false
+    if (target.state === 'working' || target.state === 'starting') {
+      messageQueue.enqueue(target.id, prompt)
+      app.notify(`Queued review comments for ${label} (sends when idle)`, 'happy')
+      return true
+    }
+    try {
+      await dev.api.send(s.id, target.id, prompt)
+      app.notify(`Sent review comments to ${label}`, 'happy')
+      return true
+    } catch (e) {
+      error = e instanceof Error ? e.message : String(e)
+      return false
+    }
+  }
+
   $effect(() => {
     const d = dev
     const p = s?.project
@@ -987,24 +1028,40 @@
   // The panels beside the chat; only one is open at a time.
   const PANELS = [
     { id: 'files', label: 'Files', icon: 'folder', help: 'The project’s files and what changed' },
+    { id: 'diff', label: 'Diff', icon: 'git-merge', help: 'Inspect diffs, leave inline review comments and merge worktrees' },
     { id: 'memory', label: 'Notes', icon: 'file-text', help: 'What the agents should remember: notes, specs and checks' },
     { id: 'done', label: 'Done', icon: 'list-checks', help: 'What each agent has done, also before its context was cleared' },
     { id: 'canvas', label: 'Preview', icon: 'layout-template', help: 'See the web page you are building and edit it' },
   ] as const
   type Panel = (typeof PANELS)[number]['id']
-  const panelOpen = (p: Panel) => (p === 'files' ? showFiles : p === 'memory' ? showMemory : p === 'done' ? showDone : showCanvas)
+  const panelOpen = (p: Panel) =>
+    p === 'files' ? showFiles : p === 'diff' ? showDiff : p === 'memory' ? showMemory : p === 'done' ? showDone : showCanvas
   function togglePanel(p: Panel) {
     const on = !panelOpen(p)
     showFiles = on && p === 'files'
+    showDiff = on && p === 'diff'
+    showCheckpoints = false
     showMemory = on && p === 'memory'
     showDone = on && p === 'done'
     showCanvas = on && p === 'canvas'
     if (!showCanvas) canvasExpanded = false
   }
+  function openCheckpointsPanel() {
+    const on = !showCheckpoints
+    showFiles = showDiff = showMemory = showDone = showCanvas = false
+    canvasExpanded = false
+    showCheckpoints = on
+  }
+  function openFileInPanel(path: string) {
+    showFiles = true
+    showDiff = showCheckpoints = showMemory = showDone = showCanvas = false
+    canvasExpanded = false
+    openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
+  }
   // A panel next to the chat leaves less room: the agent's name goes before the details.
   // The meters shorten before the agent's name does.
   let stripWidth = $state(0)
-  const tight = $derived(showFiles || showMemory || showDone || showCanvas || (stripWidth > 0 && stripWidth < 1000))
+  const tight = $derived(showFiles || showDiff || showCheckpoints || showMemory || showDone || showCanvas || (stripWidth > 0 && stripWidth < 1000))
   const modeHelp = $derived(
     s?.factory?.enabled
       ? 'It works on its own, up to your limits. Open to change them or go back to Co-Pilot'
@@ -1055,8 +1112,8 @@
           <button class="name title" onclick={startEdit} title="Rename">{sessionTitle(s)}</button>
         {/if}
         <span class="sub muted">
-          <span>{s.project}</span>
-          {#if app.devices.length > 1 || app.narrow}<span>{dev.name}</span>{/if}
+          <span title={s.project}>{s.project}</span>
+          {#if app.devices.length > 1 || app.narrow}<span title={dev.name}>{dev.name}</span>{/if}
         </span>
       </div>
       <span class="grow"></span>
@@ -1124,6 +1181,15 @@
                 )}
               {/if}
               <div class="menu-sep" role="separator"></div>
+            {/if}
+            {#if current && current.kind !== 'shell'}
+              {@render item(
+                'rotate-ccw',
+                showCheckpoints ? 'Hide checkpoints' : 'Checkpoints',
+                'Restore files from an earlier turn or save one now',
+                openCheckpointsPanel,
+                dev.online === false,
+              )}
             {/if}
             {#if current && hasReader(current)}
               {@render item(
@@ -1196,13 +1262,7 @@
         api={dev.api}
         sessionId={s.id}
         canRecap={!ended && !!current && current.kind !== 'shell' && !current.stopped && current.state !== 'ended'}
-        onopenfile={(path) => {
-          showFiles = true
-          showMemory = showDone = false
-          showCanvas = false
-          canvasExpanded = false
-          openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
-        }}
+        onopenfile={openFileInPanel}
         ondeeprecap={sendDeepRecap}
         onclose={() => (showCatchUp = false)}
       />
@@ -1220,12 +1280,12 @@
           </span>
         {/if}
         {#if s.factory.verify_cmd}
-          <span class="fb-stat mono small">Gate: {s.factory.verify_cmd}</span>
+          <span class="fb-stat fb-gate mono small" title={`Verification gate: ${s.factory.verify_cmd}`}>Gate: {s.factory.verify_cmd}</span>
         {/if}
         {#each factoryStats.use as u (u.pool)}
-          <span class="fb-stat small muted" title="What this session used of the account's {u.of} (an estimate)">{poolName[u.pool] ?? u.pool} ≈ {pct(u.used)} of {u.of}</span>
+          <span class="fb-stat fb-extra small muted" title="What this session used of the account's {u.of} (an estimate)">{poolName[u.pool] ?? u.pool} ≈ {pct(u.used)} of {u.of}</span>
         {/each}
-        {#if s.factory.quiet_night}<span class="fb-stat small muted">Quiet night</span>{/if}
+        {#if s.factory.quiet_night}<span class="fb-stat fb-extra small muted">Quiet night</span>{/if}
         {#each factoryFailover.paused as p (p.agent.id)}
           <span class="fb-pill paused" title="Paused at its limit; other providers keep advancing independent tasks">
             <span>Paused: {p.label}</span>
@@ -1270,7 +1330,7 @@
         <button class="btn fb-btn outline" disabled={modeBusy || dev.online === false} title="Switch this session back to interactive Co-Pilot mode" onclick={switchToCoPilot}>
           <Icon name="sun" size={13} />Co-Pilot
         </button>
-        <button class="btn fb-btn outline" onclick={() => ((showFiles = true), (showMemory = showDone = false), (showCanvas = false))}>
+        <button class="btn fb-btn outline" onclick={() => togglePanel('diff')}>
           <Icon name="git-merge" size={13} />Review &amp; Merge
         </button>
       </div>
@@ -1289,13 +1349,7 @@
             if (sub) reading[id] = sub
           }}
           onclear={clearContext}
-          onopenfile={(path) => {
-            showFiles = true
-            showMemory = showDone = false
-            showCanvas = false
-            canvasExpanded = false
-            openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
-          }}
+          onopenfile={openFileInPanel}
         />
         <Resizer name="team-w" panel="before" min={260} max={760} />
       {/if}
@@ -1335,19 +1389,13 @@
                 if (sub) reading[id] = sub
               }}
               onclear={clearContext}
-              onopenfile={(path) => {
-                showFiles = true
-                showMemory = showDone = false
-                showCanvas = false
-                canvasExpanded = false
-                openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
-              }}
+              onopenfile={openFileInPanel}
             />
             {#if !app.narrow && effectiveDock === 'top' && teamLayout.open}
               <Resizer axis="y" name="team-h" panel="before" min={140} max={560} />
             {/if}
           {/if}
-          <div class="strip" bind:clientWidth={stripWidth}>
+          <div class="strip" class:tight bind:clientWidth={stripWidth}>
             {#if !catNavOpen && agents.length > 1 && current}
               <div class="menu-wrap">
                 <button
@@ -1441,7 +1489,7 @@
               <div class="tools">
                 {#if current.worktree}
                   <span class="tree muted small" title={`Works in its own worktree, on branch ${current.branch}`}>
-                    <Icon name="git-branch" size={12} />{current.worktree}
+                    <Icon name="git-branch" size={12} /><span class="tree-lbl">{current.worktree}</span>
                   </span>
                 {/if}
                 {#if current.kind !== 'shell'}
@@ -1450,16 +1498,16 @@
                       <button
                         type="button"
                         class="model-btn small"
-                        title="Switch model, effort, or permissions live (ACP)"
+                        title={`${modelText(current) || kindLabel[current.kind] || current.kind}${current.mode && current.mode !== 'default' ? ` (${current.mode === 'bypass' ? 'Turbo' : current.mode})` : ''} — switch model, effort, or permissions live`}
                         onclick={() => openAcpCfg(current)}
                       >
-                        <span>{modelText(current) || kindLabel[current.kind] || current.kind}</span>
-                        {#if current.mode && current.mode !== 'default'}<span class="muted">{current.mode === 'bypass' ? 'Turbo' : current.mode}</span>{/if}
+                        <span class="model-lbl">{modelText(current) || kindLabel[current.kind] || current.kind}</span>
+                        {#if current.mode && current.mode !== 'default'}<span class="model-mode muted">{current.mode === 'bypass' ? 'Turbo' : current.mode}</span>{/if}
                         <Icon name="chevron-down" size={12} />
                       </button>
                     </div>
                   {:else if modelText(current) && !tight}
-                    <span class="model small" title="Model and effort">{modelText(current)}</span>
+                    <span class="model small" title={modelText(current)}>{modelText(current)}</span>
                   {/if}
                   {#if hasReader(current)}
                     <ContextMeter c={current.context} compact={tight} onclear={() => clearContext(current)} clearable={canClear(current)} />
@@ -1638,15 +1686,10 @@
                     handoffs={s.handoffs}
                     onagent={(id) => agents.some((x) => x.id === id) && select(id)}
                     agentMentions={sessionMentions}
+                    prefill={prefillTarget?.agentId === a.id ? { text: prefillTarget.text, nonce: prefillTarget.nonce } : null}
                     onmentionroute={routeMention}
                     onhandoff={(targetId, text) => handoffTo(a, targetId, text)}
-                    onopenfile={(path) => {
-                      showFiles = true
-                      showMemory = showDone = false
-                      showCanvas = false
-                      canvasExpanded = false
-                      openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
-                    }}
+                    onopenfile={openFileInPanel}
                     onterminal={() => (app.views[a.id] = 'terminal')}
                     onresume={() => resume(a)}
                   />
@@ -1692,13 +1735,7 @@
             if (sub) reading[id] = sub
           }}
           onclear={clearContext}
-          onopenfile={(path) => {
-            showFiles = true
-            showMemory = showDone = false
-            showCanvas = false
-            canvasExpanded = false
-            openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
-          }}
+          onopenfile={openFileInPanel}
         />
       {/if}
       {#if adding}
@@ -1746,12 +1783,41 @@
             api={dev.api}
             {s}
             agent={tab}
-            onopenfile={(path) => {
-              showFiles = true
-              showDone = false
-              openFileTarget = { path, nonce: (openFileTarget?.nonce ?? 0) + 1 }
-            }}
+            onopenfile={openFileInPanel}
             onclose={() => (showDone = false)}
+          />
+        </aside>
+      {/if}
+      {#if showDiff}
+        {#if !app.narrow}<Resizer name="files" panel="after" min={320} max={1000} />{/if}
+        <aside class="files" class:full={app.narrow} style:width={app.narrow ? undefined : (widths.css('files') ?? 'min(520px, 50%)')}>
+          <DiffViewer
+            api={dev.api}
+            project={s.project}
+            initialWorktree={current?.worktree ?? ''}
+            targets={reviewTargets}
+            defaultTarget={current?.id ?? ''}
+            onreview={sendDiffReview}
+            onclose={() => (showDiff = false)}
+            onmerged={() => dev && app.refreshDev(dev)}
+          />
+        </aside>
+      {/if}
+      {#if showCheckpoints && current}
+        {#if !app.narrow}<Resizer name="files" panel="after" min={280} max={760} />{/if}
+        <aside class="files" class:full={app.narrow} style:width={app.narrow ? undefined : widths.css('files')}>
+          <CheckpointsPanel
+            api={dev.api}
+            session={s.id}
+            agent={current}
+            agentLabel={names[current.id] ?? kindLabel[current.kind] ?? current.kind}
+            onclose={() => (showCheckpoints = false)}
+            onrestored={(_, prefillText) => {
+              if (prefillText && current) {
+                prefillTarget = { agentId: current.id, text: prefillText, nonce: (prefillTarget?.nonce ?? 0) + 1 }
+              }
+              if (dev) app.refreshDev(dev)
+            }}
           />
         </aside>
       {/if}
@@ -2056,7 +2122,8 @@
   .head {
     display: flex;
     align-items: baseline;
-    gap: 10px;
+    gap: 8px;
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
   }
@@ -2081,7 +2148,9 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
-    max-width: 50vw;
+    flex: 0 1 auto;
+    min-width: 72px;
+    max-width: min(360px, 36vw);
     text-align: left;
   }
   .title-input {
@@ -2091,10 +2160,12 @@
   .sub {
     display: inline-flex;
     align-items: baseline;
-    gap: 10px;
+    gap: 8px;
     font-size: 12.5px;
     white-space: nowrap;
-    min-width: 0;
+    flex: 0 2 auto;
+    min-width: 56px;
+    max-width: 200px;
     overflow: hidden;
   }
   .sub > span {
@@ -2260,12 +2331,23 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 10px;
-    padding: 5px 14px;
+    gap: 5px 8px;
+    padding: 4px 12px;
     border-bottom: 1px solid var(--line);
     background: var(--bg-side);
-    font-size: 12.5px;
+    font-size: 12px;
     flex: none;
+  }
+  .fb-gate {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  @media (max-width: 1180px) {
+    .fb-extra {
+      display: none;
+    }
   }
   .fb-badge {
     display: inline-flex;
@@ -2341,11 +2423,24 @@
     color: var(--muted);
     font-weight: 600;
     white-space: nowrap;
+    max-width: 160px;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .tree {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    flex: 0 2 auto;
+    min-width: 0;
+    max-width: 136px;
+    overflow: hidden;
+  }
+  .tree-lbl {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .stopped {
     display: flex;
@@ -2571,7 +2666,8 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    flex: none;
+    flex: 0 1 auto;
+    min-width: 0;
   }
   .keyrow {
     display: flex;
@@ -2602,6 +2698,7 @@
   }
   .files {
     width: 360px;
+    max-width: max(280px, calc(100% - 360px));
     flex: none;
     border-left: 1px solid var(--line);
     background: var(--bg);
@@ -2611,6 +2708,7 @@
     position: absolute;
     inset: 0;
     width: auto;
+    max-width: none;
     z-index: 5;
     border: 0;
   }
@@ -2789,18 +2887,38 @@
   }
   .acp-cfg-wrap {
     position: relative;
+    flex: 0 1 auto;
+    min-width: 0;
   }
   .model-btn {
     display: inline-flex;
     align-items: center;
     gap: 5px;
     padding: 3px 8px;
+    max-width: 204px;
+    min-width: 0;
     border: 1px solid var(--line);
     border-radius: var(--radius);
     background: transparent;
     color: var(--fg);
     cursor: pointer;
     font-size: 12px;
+  }
+  .strip.tight .model-btn {
+    max-width: 148px;
+  }
+  .strip.tight .tree {
+    max-width: 96px;
+  }
+  .model-lbl {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .model-mode {
+    flex: none;
+    white-space: nowrap;
   }
   .model-btn:hover {
     background: var(--bg-hover);

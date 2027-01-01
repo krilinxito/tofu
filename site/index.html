@@ -3,18 +3,19 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Tofu — Run coding agents in parallel from PC, laptop &amp; phone</title>
+    <title>Tofu — The orchestrator for the people</title>
     <meta
       name="description"
-      content="A personal, CLI-first workspace for running Claude Code, Antigravity (agy), OpenCode, and Codex in parallel — with a cozy Cat Lounge, overnight Factory Mode, FTS5 memory, and Vanilla Phone PWA."
+      content="The agent orchestrator built to protect your $20 subscriptions and tokens. Run Claude Code, Antigravity (agy), OpenCode, and Codex in parallel with 5h caps, inline diff reviews, turn checkpoints, built-in beginner guide, and the Tofu Cat Lounge."
     />
-    <meta property="og:title" content="Tofu — A window onto your coding agents" />
+    <meta property="og:title" content="Tofu — The orchestrator for the people" />
     <meta
       property="og:description"
-      content="Run Claude Code, Antigravity, OpenCode &amp; Codex in parallel inside real multiplexer panes, and steer them from desktop and phone over Tailscale."
+      content="Stretch your Claude Code, Antigravity, OpenCode &amp; Codex subscriptions with 5h quota guardrails, zero-token checks, worktrees, checkpoints, and a cozy Cat Lounge."
     />
     <meta property="og:image" content="assets/screenshots/home-quick.png" />
     <link rel="icon" type="image/png" href="assets/favicon.png" />
+    <link rel="apple-touch-icon" href="assets/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -33,8 +34,9 @@
         </a>
 
         <nav class="nav-links" aria-label="Primary">
+          <a href="#protector" data-i18n="nav.protector">Quota Shield</a>
           <a href="#studio" data-i18n="nav.studio">Studio</a>
-          <a href="#features" data-i18n="nav.features">Features</a>
+          <a href="#cats" data-i18n="nav.cats">Cats</a>
           <a href="#tutorial" data-i18n="nav.tutorial">Tutorial</a>
           <a href="#faq" data-i18n="nav.faq">FAQ</a>
         </nav>
@@ -52,17 +54,24 @@
     </header>
 
     <main id="top">
-      <!-- HERO + INTERACTIVE CAT LOUNGE -->
+      <!-- HERO + CORNER CAT EXPLOSION + INTERACTIVE CAT LOUNGE -->
       <section class="hero" id="download">
+        <!-- Corner cat explosion layer: Tofu cats erupting playfully from the bottom-right corner -->
+        <div class="cat-burst-layer" id="cat-burst-layer" aria-hidden="true"></div>
+        <button class="burst-trigger" id="burst-trigger" type="button" title="Launch another burst of Tofu cats!">
+          <img src="assets/cats/celebrate.webp" alt="" width="28" height="28" />
+          <span data-i18n="hero.moreCats">Launch cats!</span>
+        </button>
+
         <div class="wrap hero-inner">
           <div class="hero-copy">
             <div class="kicker">
               <span class="hanko" aria-hidden="true">豆腐</span>
-              <span data-i18n="hero.eyebrow">Open source · Windows, Laptop &amp; Phone over Tailscale</span>
+              <span data-i18n="hero.eyebrow">Open source · Built to protect your $20 subscriptions &amp; tokens</span>
             </div>
-            <h1 data-i18n="hero.title">A window onto your coding agents — never a harness.</h1>
+            <h1 data-i18n="hero.title">The orchestrator for the people.</h1>
             <p class="lead" data-i18n="hero.lead">
-              Run <strong>Claude Code</strong>, <strong>Antigravity (agy)</strong>, <strong>OpenCode</strong>, and <strong>Codex</strong> in parallel inside real multiplexer panes. Watch them work in your cozy <strong>Tofu Cat Lounge</strong>, stretch two $20 subscriptions, and steer everything from desktop or phone.
+              Stretch your own subscriptions instead of burning API bills. Run <strong>Claude Code</strong>, <strong>Antigravity (agy)</strong>, <strong>OpenCode</strong>, and <strong>Codex</strong> in parallel — with 5-hour quota caps, zero-token checks, inline diff reviews, turn checkpoints, a built-in beginner Bible, and your cozy <strong>Tofu Cat Lounge</strong>.
             </p>
 
             <div class="dl-row">
@@ -71,10 +80,11 @@
                 <span data-i18n="hero.dlWin">Download for Windows</span>
                 <span class="btn-sub mono" id="dl-win-ver">v0.40.0</span>
               </a>
-              <a class="btn outline big" href="#tutorial" data-i18n="hero.readGuide">5-min setup guide →</a>
+              <a class="btn outline big" href="#protector" data-i18n="hero.trySim">Try the Quota Shield</a>
+              <a class="btn ghost big" href="#tutorial" data-i18n="hero.readGuide">5-min setup →</a>
             </div>
             <p class="dl-note muted">
-              <span data-i18n="hero.dlNote">Signed Windows x64 installer (daemon + auto-updater included). On Android &amp; iOS, just scan your pairing QR code in Chrome or Safari to install the full-screen PWA — with encrypted VAPID Web Push and AES-256 App PIN lock, no APK or ntfy needed.</span>
+              <span data-i18n="hero.dlNote">Signed Windows x64 installer (daemon + auto-updater + built-in EN/ES Guide). On Android &amp; iOS, scan your pairing QR code in Chrome or Safari to install the full-screen PWA — zero APK or ntfy needed.</span>
               <a href="https://github.com/krilinxito/tofu/releases/latest" target="_blank" rel="noopener" data-i18n="hero.allReleases">Release notes ↗</a>
             </p>
           </div>
@@ -91,7 +101,7 @@
               <div class="lounge-hud">
                 <span class="lounge-stamp">
                   <span class="stamp-sq" aria-hidden="true"></span>
-                  <span id="hud-text" data-i18n="lounge.dayHud">3 cats in hierarchy · Click a cat to say hi</span>
+                  <span id="hud-text" data-i18n="lounge.dayHud">3 cats in hierarchy · Click any cat to interact</span>
                 </span>
                 <div class="lounge-seg" role="tablist" aria-label="Studio mode preview">
                   <button type="button" class="on" id="lounge-day-btn" role="tab" aria-selected="true">
@@ -105,7 +115,6 @@
                 </div>
               </div>
 
-              <!-- Live hierarchical tree threads connecting Orchestrator -> Coder & Verifier -->
               <svg class="hero-threads" viewBox="0 0 880 380" preserveAspectRatio="none" aria-hidden="true">
                 <path class="ht-edge work" d="M440,172 C440,224 246,216 246,264" />
                 <path class="ht-edge ret" d="M440,172 C440,224 634,216 634,264" />
@@ -130,20 +139,20 @@
                 </button>
 
                 <button class="cat-actor" type="button" style="left: 28%; top: 78%;" data-cat="coder">
-                  <span class="cat-bubble work" id="bub-coder" data-i18n="lounge.catCoder">→ Coding shaders…</span>
+                  <span class="cat-bubble work" id="bub-coder" data-i18n="lounge.catCoder">→ Building in worktree…</span>
                   <img class="cat-sprite" id="img-coder" src="assets/cats/coding.webp" alt="Coder Tofu cat" width="76" height="76" />
                   <span class="cat-tag">
                     <svg class="agent-logo" width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                       <defs><linearGradient id="site-agy" x1="10%" y1="92%" x2="90%" y2="8%"><stop offset="0%" stop-color="#FC413D"/><stop offset="32%" stop-color="#FBBC05"/><stop offset="65%" stop-color="#00B95C"/><stop offset="100%" stop-color="#3186FF"/></linearGradient></defs>
                       <path d="M3.2 20C5.8 14.6 8.6 2.8 12 2.8C15.4 2.8 18.2 14.6 20.8 20C21.3 21.1 20.1 21.8 19 20.9C16.5 18.8 14.5 10.4 12 10.4C9.5 10.4 7.5 18.8 5 20.9C3.9 21.8 2.7 21.1 3.2 20Z" fill="url(#site-agy)"/>
                     </svg>
-                    <span>Coder · Gemini Neon</span>
+                    <span>Coder · Gemini Helium</span>
                   </span>
                 </button>
 
                 <button class="cat-actor" type="button" style="left: 72%; top: 78%;" data-cat="reviewer">
-                  <span class="cat-bubble ask" id="bub-rev" data-i18n="lounge.catRev">✓ Tests pass!</span>
-                  <img class="cat-sprite" id="img-rev" src="assets/cats/happy.webp" alt="Reviewer Tofu cat" width="74" height="74" />
+                  <span class="cat-bubble ask" id="bub-rev" data-i18n="lounge.catRev">✓ Diff &amp; checks clean!</span>
+                  <img class="cat-sprite" id="img-rev" src="assets/cats/detective.webp" alt="Reviewer Tofu cat" width="74" height="74" />
                   <span class="cat-tag">
                     <svg class="agent-logo" width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true">
                       <path fill-rule="evenodd" clip-rule="evenodd" d="M4 2.5H20V21.5H4V2.5ZM8 6.5V17.5H16V6.5H8Z" fill="currentColor"/><rect x="8" y="12.5" width="8" height="5" fill="currentColor" opacity="0.32"/>
@@ -160,37 +169,82 @@
         </div>
       </section>
 
-      <!-- CORE PRINCIPLES (flat hairline 4-column grid, zero heavy boxes) -->
+      <!-- CORE PRINCIPLES -->
       <section class="principles">
         <div class="wrap">
           <div class="grid-4">
             <div class="p-item">
               <div class="p-head">
-                <img src="assets/cats/secret.webp" alt="" width="34" height="34" />
-                <h3 data-i18n="p1.t">Official CLIs only</h3>
+                <img src="assets/cats/shield.webp" alt="" width="38" height="38" />
+                <h3 data-i18n="p3.t">Built for $20 + $20 plans</h3>
               </div>
-              <p data-i18n="p1.d">Tofu never reads, copies, or proxies your Claude or Gemini credentials. Agents run unmodified inside real terminals with observe-only hooks.</p>
+              <p data-i18n="p3.d">Real 5h &amp; weekly meters, Sleep Safe caps, Context Rot Guard at 60%, fresh worker contexts, 0-token <code>.tofu/checks/</code>, and Relay chains protect your subscriptions.</p>
             </div>
             <div class="p-item">
               <div class="p-head">
-                <img src="assets/cats/loaf.webp" alt="" width="34" height="34" />
-                <h3 data-i18n="p2.t">Sessions survive everything</h3>
+                <img src="assets/cats/secret.webp" alt="" width="38" height="38" />
+                <h3 data-i18n="p1.t">Official CLIs, zero markup</h3>
               </div>
-              <p data-i18n="p2.d">Claude Code runs in immortal <code>psmux</code>/<code>tmux</code> terminals, while Antigravity, OpenCode, and Codex run over multiplexed <strong>ACP</strong> (~50 ms per worker, live model/mode switching, automatic PTY fallback).</p>
+              <p data-i18n="p1.d">Tofu never reads, copies, or proxies your Claude or Gemini credentials. Bring the subscriptions you already pay for — 100% open source, no middleman fees.</p>
             </div>
             <div class="p-item">
               <div class="p-head">
-                <img src="assets/cats/thinking.webp" alt="" width="34" height="34" />
-                <h3 data-i18n="p3.t">Tuned for $20 + $20 plans</h3>
+                <img src="assets/cats/detective.webp" alt="" width="38" height="38" />
+                <h3 data-i18n="p2.t">Inline Diff &amp; Rewind</h3>
               </div>
-              <p data-i18n="p3.d">Upsert FTS5 memory (<code>tofu mem --key</code> + compact index), <code>.tofu/specs/</code> contracts, Context Rot Guard, Sleep Safe 5h caps, and configurable Agent Relay chains (e.g. Opus → Carbon → Neon) keep spend lean.</p>
+              <p data-i18n="p2.d">Comment directly on any diff line (<code>Shift+click</code> ranges) and send to your agent. Every turn saves an invisible Git checkpoint so you can preview &amp; rewind in 1 click.</p>
             </div>
             <div class="p-item">
               <div class="p-head">
-                <img src="assets/cats/wink.webp" alt="" width="34" height="34" />
-                <h3 data-i18n="p4.t">Private over Tailscale</h3>
+                <img src="assets/cats/teacher.webp" alt="" width="38" height="38" />
+                <h3 data-i18n="p4.t">Beginner Bible inside</h3>
               </div>
-              <p data-i18n="p4.d">Daemon binds <code>127.0.0.1</code> only with per-device bearer tokens, owner checks, and direct encrypted VAPID Web Push — zero third-party cloud.</p>
+              <p data-i18n="p4.d">New to coding agents? Tofu ships with a built-in EN/ES handbook explaining context windows, worktrees, diffs, MCPs, and even a Roblox game-dev squad playbook.</p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- INTERACTIVE SUBSCRIPTION & QUOTA SHIELD PLAYGROUND -->
+      <section class="protector" id="protector">
+        <div class="wrap">
+          <div class="sec-head">
+            <img src="assets/cats/shield.webp" alt="" width="58" height="58" class="sec-cat" />
+            <div>
+              <h2 data-i18n="prot.title">Why Tofu is the orchestrator for the people</h2>
+              <p class="muted" data-i18n="prot.sub">Test how Tofu stretches everyday subscriptions instead of burning through your 5-hour quota in 20 minutes.</p>
+            </div>
+          </div>
+
+          <div class="prot-grid">
+            <div class="prot-controls">
+              <div class="prot-presets" role="tablist" aria-label="Workflow scenario">
+                <button type="button" class="prot-tab" data-scenario="solo" role="tab" aria-selected="false" data-i18n="prot.sSolo">Unprotected giant chat</button>
+                <button type="button" class="prot-tab on" data-scenario="copilot" role="tab" aria-selected="true" data-i18n="prot.sCopilot">Tofu Co-Pilot Squad</button>
+                <button type="button" class="prot-tab" data-scenario="factory" role="tab" aria-selected="false" data-i18n="prot.sFactory">Tofu Factory (Night)</button>
+                <button type="button" class="prot-tab" data-scenario="roblox" role="tab" aria-selected="false" data-i18n="prot.sRoblox">Roblox Studio Squad</button>
+              </div>
+
+              <div class="prot-sliders">
+                <label class="prot-slider-row">
+                  <span data-i18n="prot.capLabel">5-hour Claude safety cap</span>
+                  <strong class="mono" id="prot-cap-val">65%</strong>
+                  <input type="range" id="prot-cap" min="35" max="95" step="5" value="65" />
+                </label>
+
+                <label class="prot-toggle-row">
+                  <input type="checkbox" id="prot-fresh" checked />
+                  <span data-i18n="prot.freshLabel">Fresh worker contexts + 0-token <code>.tofu/checks/</code></span>
+                </label>
+              </div>
+
+              <div class="prot-verdict" id="prot-verdict"></div>
+            </div>
+
+            <div class="prot-preview">
+              <div class="prot-cats" id="prot-cats"></div>
+              <div class="prot-meters" id="prot-meters"></div>
+              <div class="prot-guards" id="prot-guards"></div>
             </div>
           </div>
         </div>
@@ -212,7 +266,7 @@
             <button type="button" class="shot-tab" data-shot="canvas" role="tab" aria-selected="false" data-i18n="show.tCanvas">Design Canvas</button>
             <button type="button" class="shot-tab" data-shot="night" role="tab" aria-selected="false" data-i18n="show.tNight">Factory (Night)</button>
             <button type="button" class="shot-tab" data-shot="orch" role="tab" aria-selected="false" data-i18n="show.tOrch">Orchestra &amp; Memory</button>
-            <button type="button" class="shot-tab" data-shot="diff" role="tab" aria-selected="false" data-i18n="show.tDiff">Dark Diff &amp; Worktrees</button>
+            <button type="button" class="shot-tab" data-shot="diff" role="tab" aria-selected="false" data-i18n="show.tDiff">Diff Review &amp; Worktrees</button>
             <button type="button" class="shot-tab" data-shot="mobile" role="tab" aria-selected="false" data-i18n="show.tMobile">Phone PWA</button>
           </div>
 
@@ -235,7 +289,7 @@
             </div>
             <div class="shot-pane" data-pane="diff">
               <img src="assets/screenshots/diff-viewer.png" alt="Tofu Dark Mode Git Diff and Worktree merge viewer" loading="lazy" />
-              <p class="shot-cap muted" data-i18n="show.cDiff">Review unified diffs per worktree in dark or light mode, merge clean branches back to main, inspect files, or manage masked .env secrets.</p>
+              <p class="shot-cap muted" data-i18n="show.cDiff">Review unified diffs per worktree, attach inline line/range comments directly to your active agent, merge clean branches back to main, or rewind to any turn checkpoint.</p>
             </div>
             <div class="shot-pane mobile-pair" data-pane="mobile">
               <div class="phones">
@@ -253,11 +307,27 @@
         </div>
       </section>
 
+      <!-- INTERACTIVE MEET THE CATS EXPRESSION GALLERY -->
+      <section class="cat-cast" id="cats">
+        <div class="wrap">
+          <div class="sec-head">
+            <img src="assets/cats/celebrate.webp" alt="" width="58" height="58" class="sec-cat" />
+            <div>
+              <h2 data-i18n="cats.title">Meet the Tofu cat cast</h2>
+              <p class="muted" data-i18n="cats.sub">Click any cat to see what it tells you at a glance — zero cryptic terminal logs needed.</p>
+            </div>
+          </div>
+
+          <div class="cast-grid" id="cast-grid"></div>
+          <div class="cast-spotlight" id="cast-spotlight" role="status" aria-live="polite"></div>
+        </div>
+      </section>
+
       <!-- FEATURE COMPARISON: CO-PILOT vs FACTORY -->
       <section class="features" id="features">
         <div class="wrap">
           <div class="sec-head">
-            <img src="assets/cats/reading.webp" alt="" width="54" height="54" class="sec-cat" />
+            <img src="assets/cats/coffee.webp" alt="" width="56" height="56" class="sec-cat" />
             <div>
               <h2 data-i18n="feat.title">Two modes. One calm workspace.</h2>
               <p class="muted" data-i18n="feat.sub">Work hands-on with a small squad during the day, or queue verified tasks before bed.</p>
@@ -269,10 +339,10 @@
               <div class="mode-tag day-tag">Co-Pilot</div>
               <h3 data-i18n="feat.cpTitle">Interactive pairing with small squads</h3>
               <ul class="clean-list">
-                <li data-i18n="feat.cp1"><strong>Design Canvas (Figma-style web editor):</strong> inspect any local dev server or project HTML in Solo or Squad, tweak typography/spacing/colors live (0 tokens), and send surgical diffs to your active agent.</li>
-                <li data-i18n="feat.cp2"><strong>Split View, Message Queue &amp; 1-click handoff:</strong> watch Claude design on the left while Gemini Neon codes on the right, queue thoughts with <code>Alt+↑</code>, and forward replies in one click.</li>
+                <li data-i18n="feat.cp1"><strong>Inline Diff Review &amp; Turn Checkpoints:</strong> leave line or range comments straight on unified diffs and send them to your agent, or click ↺ Rewind on any earlier turn to preview and restore files (with 1-click Undo).</li>
+                <li data-i18n="feat.cp2"><strong>Design Canvas, Split View &amp; Message Queue:</strong> edit local web UI visually (0 tokens), watch two agents side by side, queue thoughts with <code>Alt+↑</code>, and hand off replies in one click.</li>
                 <li data-i18n="feat.cp3"><strong>Engram v2 Memory, Specs &amp; Context Rot Guard:</strong> upsert decisions by key (<code>tofu mem --key</code>), keep short contracts in <code>.tofu/specs/</code>, and get a calm <strong>Save &amp; /clear</strong> prompt past 60% context.</li>
-                <li data-i18n="feat.cp4"><strong>Live handoff to Factory anytime:</strong> finish setting up in Co-Pilot, then flip that exact running session straight into Factory mode (and back again) without losing a single agent or line of context.</li>
+                <li data-i18n="feat.cp4"><strong>Built-in Guide + Live Factory Handoff:</strong> non-tech friends get a searchable EN/ES handbook right inside Tofu, and you can flip any live Co-Pilot session into Factory mode anytime.</li>
               </ul>
             </article>
 
@@ -280,10 +350,10 @@
               <div class="mode-tag night-tag">Factory</div>
               <h3 data-i18n="feat.faTitle">Safe overnight task runs with guardrails</h3>
               <ul class="clean-list">
-                <li data-i18n="feat.fa1"><strong>Executable Task Graph (<code>tofu tasks</code>):</strong> cards in <code>.tofu/cards</code> with <code>depends_on</code> prerequisites and atomic claiming.</li>
-                <li data-i18n="feat.fa2"><strong>Deterministic Checks (<code>.tofu/checks/</code>) &amp; 0-Token Wake-Gate Crons:</strong> run repo scripts automatically on <code>task_done</code>, <code>team merge</code>, and scheduled crons — spending 0 tokens when green and waking AI with pre-digested error tails only on failure.</li>
-                <li data-i18n="feat.fa3"><strong>Sleep Safe caps &amp; Quiet Night:</strong> auto-cap 5h usage (default Claude ≤ 65%, Neon ≤ 80%) and silence noisy turn pings while you sleep.</li>
-                <li data-i18n="feat.fa4"><strong>Configurable Agent Relay &amp; Fallback Chains:</strong> map rules like <code>Opus → Carbon → Neon</code> (globally or per role) so if an agent hits its 5h cap or crashes, Tofu hands its worktree, role, and context to the first backup provider with free quota — in both Factory and Co-Pilot.</li>
+                <li data-i18n="feat.fa1"><strong>Executable Task Graph (<code>tofu tasks</code>):</strong> cards in <code>.tofu/cards</code> with <code>depends_on</code> prerequisites, parallel worktrees, and atomic claiming.</li>
+                <li data-i18n="feat.fa2"><strong>Deterministic Checks (<code>.tofu/checks/</code>) &amp; Merge Queue:</strong> run repo scripts automatically on <code>task_done</code> and every worktree merge combined with main — spending 0 tokens when green.</li>
+                <li data-i18n="feat.fa3"><strong>Sleep Safe caps &amp; Quiet Night:</strong> auto-cap 5h usage (default Claude ≤ 65%, Gemini ≤ 80%) and silence noisy turn pings while you sleep.</li>
+                <li data-i18n="feat.fa4"><strong>Configurable Agent Relay &amp; Fallback Chains:</strong> map rules like <code>Opus → Neon → Helium</code> so if an agent hits its 5h cap or crashes, Tofu hands its worktree, role, and context to the next provider with free quota.</li>
               </ul>
             </article>
           </div>
@@ -294,7 +364,7 @@
       <section class="tutorial" id="tutorial">
         <div class="wrap">
           <div class="sec-head">
-            <img src="assets/cats/coding.webp" alt="" width="56" height="56" class="sec-cat" />
+            <img src="assets/cats/teacher.webp" alt="" width="58" height="58" class="sec-cat" />
             <div>
               <h2 data-i18n="tut.title">5-minute setup tutorial</h2>
               <p class="muted" data-i18n="tut.sub">From zero to parallel agents on desktop and phone — copy, paste, and go.</p>
@@ -307,7 +377,7 @@
               <div class="step-body">
                 <div class="step-head">
                   <h3 data-i18n="tut.s1t">Install prerequisites &amp; Tofu (Windows)</h3>
-                  <img src="assets/cats/coding.webp" alt="" width="36" height="36" />
+                  <img src="assets/cats/coding.webp" alt="" width="38" height="38" />
                 </div>
                 <p data-i18n="tut.s1d">
                   Make sure you have <a href="https://git-scm.com/download/win" target="_blank" rel="noopener">Git for Windows</a> and at least one agent CLI signed in (Claude Code, Antigravity <code>agy</code>, OpenCode, or Codex). Then install <strong>psmux</strong> (the Windows multiplexer that keeps sessions alive) and run the Tofu installer:
@@ -317,7 +387,7 @@
                   <button type="button" class="copy-btn" data-copy="cmd-1" data-i18n="tut.copy">Copy</button>
                 </div>
                 <p class="step-tip muted" data-i18n="tut.s1tip">
-                  Then run <code class="win-exe-name">Tofu_0.40.0_x64-setup.exe</code> from the Download button above. Opening Tofu starts the local daemon automatically.
+                  Then run <code class="win-exe-name">Tofu_0.40.0_x64-setup.exe</code> from the Download button above. Opening Tofu starts the local daemon automatically — and click <strong>Guide</strong> in the sidebar anytime for the complete plain-language handbook.
                 </p>
               </div>
             </li>
@@ -327,7 +397,7 @@
               <div class="step-body">
                 <div class="step-head">
                   <h3 data-i18n="tut.s2t">Connect observe-only hooks &amp; the built-in skill</h3>
-                  <img src="assets/cats/reading.webp" alt="" width="36" height="36" />
+                  <img src="assets/cats/reading.webp" alt="" width="38" height="38" />
                 </div>
                 <p data-i18n="tut.s2d">
                   Run <code>tofu integrate</code> once so Claude Code and Antigravity report live working/waiting status, quota meters, and receive the official <code>tofu</code> skill. Existing settings are backed up automatically to <code>*.tofu.bak</code>.
@@ -343,15 +413,15 @@
               <div class="step-num mono">03</div>
               <div class="step-body">
                 <div class="step-head">
-                  <h3 data-i18n="tut.s3t">Start your first Co-Pilot Squad</h3>
-                  <img src="assets/cats/conductor.webp" alt="" width="36" height="36" />
+                  <h3 data-i18n="tut.s3t">Start your first Co-Pilot Squad (or Roblox Studio team)</h3>
+                  <img src="assets/cats/gamer.webp" alt="" width="38" height="38" />
                 </div>
                 <p data-i18n="tut.s3d">
-                  Add a project folder in <strong>Projects → +</strong>. Back on <strong>Home</strong>, keep <strong>Co-Pilot</strong> selected, pick <strong>Squad · Design + Code</strong> (Claude Sonnet + Gemini Neon Medium), type your goal, and press <strong>Enter</strong>.
+                  Add a project folder in <strong>Projects → +</strong>. Back on <strong>Home</strong>, keep <strong>Co-Pilot</strong> selected, pick <strong>Squad · Design + Code</strong> (or type <code>@</code> to summon custom roles), describe your goal in plain words, and press <strong>Enter</strong>.
                 </p>
                 <ul class="mini-tips">
-                  <li data-i18n="tut.s3a">Click any cat in the <strong>Cat Lounge</strong> (or toggle <strong>Lounge | Graph</strong> inside the session) to inspect its chat or terminal.</li>
-                  <li data-i18n="tut.s3b">Click the <strong>Split</strong> icon on desktop to see two agents side by side, and use <strong>Save &amp; /clear</strong> inside the <strong>Memory</strong> drawer whenever context grows large.</li>
+                  <li data-i18n="tut.s3a">Click any cat in the <strong>Cat Lounge</strong> to jump into its chat, or click the pencil to change its model/permissions live.</li>
+                  <li data-i18n="tut.s3b">Open <strong>Diff</strong> to leave inline line comments for your agent, or click ↺ on any message to rewind files safely.</li>
                 </ul>
               </div>
             </li>
@@ -361,17 +431,17 @@
               <div class="step-body">
                 <div class="step-head">
                   <h3 data-i18n="tut.s4t">Run an overnight Factory batch safely</h3>
-                  <img src="assets/cats/night.webp" alt="" width="36" height="36" />
+                  <img src="assets/cats/night.webp" alt="" width="38" height="38" />
                 </div>
                 <p data-i18n="tut.s4d">
-                  Add cards to your project Board (or create them via CLI with <code>tofu tasks add</code>). On Home, flip the switch to <strong>Factory</strong> (watch the studio turn moonlit!), enter your test command (e.g. <code>pnpm test</code>), check your 5h Sleep Safe caps, and hit Enter.
+                  Add cards to your project Board (or via CLI with <code>tofu tasks add</code>). On Home, flip the switch to <strong>Factory</strong>, enter your check command (e.g. <code>pnpm test</code>), check your 5h Sleep Safe caps, and hit Enter.
                 </p>
                 <div class="code-box">
-                  <pre><code id="cmd-4">tofu tasks add "Add dark mode shader pass" --role coder --verify "pnpm test"</code></pre>
+                  <pre><code id="cmd-4">tofu tasks add "Add coin shop menu" --role coder --verify "pnpm test"</code></pre>
                   <button type="button" class="copy-btn" data-copy="cmd-4" data-i18n="tut.copy">Copy</button>
                 </div>
                 <p class="step-tip muted" data-i18n="tut.s4tip">
-                  If Claude hits its 5h cap overnight, Tofu automatically notifies your other providers (e.g. Neon) to keep shipping independent cards and shows a 1-click <strong>Resume</strong> button in the Morning Report once your quota resets.
+                  If Claude hits its 5h cap overnight, Tofu automatically keeps independent providers moving and shows a calm Morning Report with <strong>Review &amp; Merge</strong>.
                 </p>
               </div>
             </li>
@@ -381,17 +451,17 @@
               <div class="step-body">
                 <div class="step-head">
                   <h3 data-i18n="tut.s5t">Control from your phone + optional local MCP</h3>
-                  <img src="assets/cats/happy.webp" alt="" width="36" height="36" />
+                  <img src="assets/cats/celebrate.webp" alt="" width="38" height="38" />
                 </div>
                 <p data-i18n="tut.s5d">
-                  Expose Tofu privately on your own Tailscale network, then open <strong>Settings → Pair another device</strong> in Tofu and scan the QR code with Chrome (Android) or Safari (iOS). Tofu prompts you to install the full-screen <strong>PWA</strong>, turn on encrypted <strong>Web Push notifications</strong>, and optionally set an <strong>AES-256 App PIN</strong> that encrypts your device keys and auto-locks after 2 minutes away — zero APK or <code>ntfy</code>!
+                  Expose Tofu privately on your own Tailscale network, then open <strong>Settings → Pair another device</strong> in Tofu and scan the QR code with Chrome (Android) or Safari (iOS). Install the full-screen <strong>PWA</strong> with crisp adaptive icons, encrypted <strong>Web Push</strong>, and optional <strong>AES-256 App PIN</strong> — zero APK or <code>ntfy</code>!
                 </p>
                 <div class="code-box">
                   <pre><code id="cmd-5">tailscale serve --bg 47800</code></pre>
                   <button type="button" class="copy-btn" data-copy="cmd-5" data-i18n="tut.copy">Copy</button>
                 </div>
                 <p class="step-tip muted" data-i18n="tut.s5mcp">
-                  <strong>Bonus (optional):</strong> register Tofu's zero-dependency local MCP server so Claude calls memory, tasks, and mailbox natively without Bash quoting:
+                  <strong>Bonus (optional):</strong> register Tofu's zero-dependency local MCP server so Claude calls memory, tasks, and team tools natively:
                 </p>
                 <div class="code-box">
                   <pre><code id="cmd-6">claude mcp add tofu -- "$env:LOCALAPPDATA\Programs\Tofu\tofu.exe" mcp</code></pre>
@@ -410,7 +480,7 @@
             <img src="assets/cats/thinking.webp" alt="" width="50" height="50" class="sec-cat" />
             <div>
               <h2 data-i18n="faq.title">Frequently asked questions</h2>
-              <p class="muted" data-i18n="faq.sub">Quick answers about safety, subscriptions, and platforms.</p>
+              <p class="muted" data-i18n="faq.sub">Quick answers about safety, subscriptions, beginners, and platforms.</p>
             </div>
           </div>
 
@@ -421,11 +491,15 @@
             </details>
             <details>
               <summary data-i18n="faq.q2">Is Factory Mode safe with my $20/mo subscriptions?</summary>
-              <p data-i18n="faq.a2">Yes. Factory Mode runs strictly when you explicitly start it, enforces Sleep Safe 5-hour caps (default 65% Claude / 80% Neon), caps verification retries to prevent infinite loops, and never runs unattended 24/7 quota-reset loops — resuming after a 5h reset is always a manual 1-click button in your Morning Report.</p>
+              <p data-i18n="faq.a2">Yes. Factory Mode runs strictly when you explicitly start it, enforces Sleep Safe 5-hour caps (default 65% Claude / 80% Gemini), caps verification retries to prevent infinite loops, and never runs unattended 24/7 quota-reset loops — resuming after a 5h reset is always a manual 1-click button in your Morning Report.</p>
+            </details>
+            <details>
+              <summary data-i18n="faq.q5">Can non-developers (e.g. making Roblox games) use Tofu?</summary>
+              <p data-i18n="faq.a5">Yes! Open the built-in <strong>Guide</strong> inside Tofu (EN &amp; ES) for plain-language explanations of context windows, worktrees, diffs, checkpoints, and MCPs — plus a step-by-step Roblox game-dev squad recipe using Claude Code + Antigravity.</p>
             </details>
             <details>
               <summary data-i18n="faq.q3">How do I install Tofu on my phone — do I need an APK or ntfy?</summary>
-              <p data-i18n="faq.a3">No APK, no app store, and no ntfy needed! Tofu on mobile is 100% Full PWA: open your pairing link in Chrome (Android) or Safari (iOS) and Tofu automatically prompts you to install to your Home Screen, enable RFC 8292 encrypted VAPID Web Push straight from your PC, and protect your keys with an optional AES-256-GCM App PIN (auto-locks after 2 minutes in the background).</p>
+              <p data-i18n="faq.a3">No APK, no app store, and no ntfy needed! Tofu on mobile is 100% Full PWA: open your pairing link in Chrome (Android) or Safari (iOS) and Tofu automatically prompts you to install to your Home Screen, enable RFC 8292 encrypted VAPID Web Push straight from your PC, and protect your keys with an optional AES-256-GCM App PIN.</p>
             </details>
             <details>
               <summary data-i18n="faq.q4">Does Tofu work on Linux or macOS?</summary>
@@ -446,7 +520,7 @@
           </div>
           <div>
             <strong>tofu</strong>
-            <p class="muted small" data-i18n="foot.tag">A personal window onto your coding agents. Made with cream paper &amp; ink.</p>
+            <p class="muted small" data-i18n="foot.tag">The orchestrator for the people. Made with cream paper &amp; ink.</p>
           </div>
         </div>
         <div class="foot-links">

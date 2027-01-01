@@ -140,6 +140,10 @@ func (r *Registry) MergeWorktree(ctx context.Context, proj store.Project, wt str
 		}
 	}
 	r.mergeStep(ctx, proj.ID, j, MergeMerging)
+	if o.Remove {
+		// Release idle OpenCode ACP handles on Windows before removing the worktree folder.
+		r.releaseIdleACPDriver("opencode")
+	}
 	// Someone who stops waiting must not leave main half merged.
 	res, err := project.MergeWorktree(context.WithoutCancel(ctx), proj.Root, wt, o.Remove)
 	if err != nil {

@@ -3,6 +3,7 @@
   import { app } from './lib/state.svelte'
   import Automation from './lib/components/Automation.svelte'
   import Extensions from './lib/components/Extensions.svelte'
+  import Guide from './lib/components/Guide.svelte'
   import Home from './lib/components/Home.svelte'
   import Inbox from './lib/components/Inbox.svelte'
   import Lock from './lib/components/Lock.svelte'
@@ -125,6 +126,8 @@
           <UsageView />
         {:else if app.route.name === 'extensions'}
           <Extensions />
+        {:else if app.route.name === 'guide'}
+          <Guide />
         {:else}
           <Home />
         {/if}

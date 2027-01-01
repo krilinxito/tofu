@@ -281,7 +281,7 @@ export function roleBrief(team: Team, m: Member, hasGit = true): string {
   if (m.skills?.length) {
     meta.push(`skills: ${m.skills.map((s) => (s.startsWith('/') ? s : `/${s}`)).join(', ')}`)
   }
-  if (hasGit && m.worktree) meta.push('worktree: commit clean before ending turn')
+  if (hasGit && m.worktree) meta.push('worktree: commit clean on your tofu/* branch (pass git -C with your worktree path if shell opens in parent)')
   if (m.note?.trim()) meta.push(sentence(m.note))
   const lines = [`[${meta.join(' | ')}]`]
   if (m.context?.trim()) lines.push(m.context.trim())

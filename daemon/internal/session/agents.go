@@ -283,24 +283,30 @@ func (r *Registry) Resume(ctx context.Context, sessionRef, agentRef string) (sto
 // RemoveWorktree takes away a worktree no running agent works in.
 func (r *Registry) RemoveWorktree(ctx context.Context, projectID, name string, force bool) error {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	proj, err := r.d.Store.GetProject(ctx, projectID)
 	if err != nil {
+		r.mu.Unlock()
 		return err
 	}
 	live, err := r.d.Store.ListLiveAgents(ctx)
 	if err != nil {
+		r.mu.Unlock()
 		return err
 	}
 	for _, a := range live {
 		x, err := r.d.Store.GetSession(ctx, a.SessionID)
 		if err != nil {
+			r.mu.Unlock()
 			return err
 		}
 		if x.ProjectID == proj.ID && a.Worktree == name {
+			r.mu.Unlock()
 			return fmt.Errorf("%w: an agent is still working in this worktree", errs.Conflict)
 		}
 	}
+	r.mu.Unlock()
+	// Release idle OpenCode ACP directory handles on Windows before removing the folder.
+	r.releaseIdleACPDriver("opencode")
 	return project.RemoveWorktree(ctx, proj.Root, name, force)
 }
 
