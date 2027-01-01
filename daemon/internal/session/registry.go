@@ -698,6 +698,7 @@ func (r *Registry) Delete(ctx context.Context, ref string) error {
 	if x.EndedAt == 0 {
 		return fmt.Errorf("%w: session is live; end it first", errs.Conflict)
 	}
+	r.cleanupSessionCheckpoints(ctx, x)
 	if err := r.d.Store.DeleteSession(ctx, x.ID); err != nil {
 		return err
 	}

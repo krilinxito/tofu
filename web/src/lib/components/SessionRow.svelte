@@ -303,10 +303,15 @@
   .row-wrap.menu-open .quick {
     display: flex;
   }
+  .row-wrap.can-triage:hover .row,
+  .row-wrap.can-triage:focus-within .row,
+  .row-wrap.can-triage.menu-open .row {
+    padding-right: 88px;
+  }
   .row-wrap.can-triage:hover .right-meta,
   .row-wrap.can-triage:focus-within .right-meta,
   .row-wrap.can-triage.menu-open .right-meta {
-    visibility: hidden;
+    display: none;
   }
   .row.active + .quick {
     background: var(--bg-active);

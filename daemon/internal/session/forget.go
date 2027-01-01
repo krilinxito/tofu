@@ -41,6 +41,7 @@ func (r *Registry) forgetLocked(ctx context.Context, id string) (bool, error) {
 			return false, nil
 		}
 	}
+	r.cleanupSessionCheckpoints(ctx, x)
 	if err := r.d.Store.DeleteSession(ctx, id); err != nil {
 		return false, err
 	}

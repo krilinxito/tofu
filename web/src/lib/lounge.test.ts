@@ -191,4 +191,58 @@ describe('CatLounge hierarchy, communication edges & multi-session zones', () =>
       expect(c.bubble).toBe('')
     }
   })
+
+  it('gives 4 simultaneous Home team sessions wide enough canvas and safe right-edge clearance', () => {
+    const mkTeamSession = (id: string, deep: boolean): Session => ({
+      id,
+      project: id,
+      title: id,
+      created_at: 1,
+      updated_at: 10,
+      state: 'idle',
+      team: {
+        members: deep
+          ? [
+              { role: 'orchestrator', kind: 'claude' },
+              { role: 'lead', kind: 'agy', reports_to: 'orchestrator' },
+              { role: 'coder', kind: 'opencode', reports_to: 'lead' },
+            ]
+          : [
+              { role: 'orchestrator', kind: 'agy' },
+              { role: 'backend', kind: 'claude', reports_to: 'orchestrator' },
+              { role: 'frontend', kind: 'opencode', reports_to: 'orchestrator' },
+            ],
+      },
+      agents: deep
+        ? [
+            mkAgent({ id: `${id}-1`, role: 'orchestrator', kind: 'claude', attention: true }),
+            mkAgent({ id: `${id}-2`, role: 'lead', kind: 'agy', attention: true }),
+            mkAgent({ id: `${id}-3`, role: 'coder', kind: 'opencode', attention: true }),
+          ]
+        : [
+            mkAgent({ id: `${id}-1`, role: 'orchestrator', kind: 'agy', attention: true }),
+            mkAgent({ id: `${id}-2`, role: 'backend', kind: 'claude', attention: true }),
+            mkAgent({ id: `${id}-3`, role: 'frontend', kind: 'opencode', attention: true }),
+          ],
+    })
+
+    const scene = buildLoungeScene([
+      { device: 'd1', session: mkTeamSession('s1', true) },
+      { device: 'd1', session: mkTeamSession('s2', false) },
+      { device: 'd1', session: mkTeamSession('s3', false) },
+      { device: 'd1', session: mkTeamSession('s4', false) },
+    ])
+
+    expect(scene.zones).toHaveLength(4)
+    expect(scene.maxDepth).toBe(2)
+    // Canvas expands beyond a typical 900px Home container so 4 multi-cat zones never clip.
+    expect(loungeCanvasWidth(900, scene.maxRowCount)).toBeGreaterThan(900)
+    // Rightmost cat stays well inside the right edge.
+    const maxX = Math.max(...scene.cats.map((c) => c.x))
+    expect(maxX).toBeLessThanOrEqual(91)
+    // 3-level vertical gaps stay >= 26% apart so badges never overlap status text above.
+    const s1 = scene.cats.filter((c) => c.sessionId === 's1').sort((a, b) => a.depth - b.depth)
+    expect(s1[1].y - s1[0].y).toBeGreaterThanOrEqual(26)
+    expect(s1[2].y - s1[1].y).toBeGreaterThanOrEqual(26)
+  })
 })

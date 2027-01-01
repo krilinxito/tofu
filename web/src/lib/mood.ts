@@ -19,6 +19,12 @@ export type Mood =
   | 'conductor'
   | 'night'
   | 'secret'
+  | 'celebrate'
+  | 'detective'
+  | 'coffee'
+  | 'shield'
+  | 'gamer'
+  | 'teacher'
 
 export interface MoodInput {
   devices: { name: string; online: boolean | null }[]

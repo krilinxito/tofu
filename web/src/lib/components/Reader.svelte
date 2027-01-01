@@ -4,6 +4,7 @@
   import Loading from './Loading.svelte'
   import { onDestroy, tick, untrack } from 'svelte'
   import { ApiError, type Daemon } from '../api'
+  import { formatRestoreSummary, matchTurnCheckpoints } from '../checkpoints'
   import { clearAsk } from '../clear'
   import { commandsFor, copyToClipboard, GROUP_LABELS, matchSlashCommands, skillCommands, type AgentCommand } from '../commands'
   import { blocks, editedFiles, shots, stepTitle } from '../conversation'
@@ -37,7 +38,7 @@
   import { app } from '../state.svelte'
   import { ORCHESTRATOR } from '../team'
   import { filesText, roleLabel, talks as teamTalks, talkState, talkTitle, taskOf } from '../teamTalk'
-  import type { Agent, Answer, ExtItem, Handoff, PastConversation, Prompt, Subagent } from '../types'
+  import type { Agent, Answer, Checkpoint, CheckpointRestoreResult, ExtItem, Handoff, PastConversation, Prompt, Subagent } from '../types'
   import { turnTokensText } from '../usage'
   import AgentIcon from './AgentIcon.svelte'
   import Cat from './Cat.svelte'
@@ -46,6 +47,7 @@
   import Markdown from './Markdown.svelte'
   import Progress from './Progress.svelte'
   import Question from './Question.svelte'
+  import RewindDialog from './RewindDialog.svelte'
   import Shots from './Shots.svelte'
   import StepDetail from './StepDetail.svelte'
   import TeamLine from './TeamLine.svelte'
@@ -54,7 +56,7 @@
   // An agent's conversation as a chat (DESIGN §9.6). Mount it again for
   // another agent or subagent: these props pick what it follows once.
   let {
-    api, session, project = '', agent, sub, past, visible = true, away = '', peers = [], agentMentions = [], onterminal, onresume, onclose, onhandoff, onopenfile, onmentionroute, handoffs = [], onagent,
+    api, session, project = '', agent, sub, past, visible = true, away = '', peers = [], agentMentions = [], prefill = null, onterminal, onresume, onclose, onhandoff, onopenfile, onmentionroute, handoffs = [], onagent,
   }: {
     api: Daemon
     session: string
@@ -66,6 +68,7 @@
     away?: string // the name of its computer, when that doesn't answer
     peers?: { id: string; label: string; kind: string }[]
     agentMentions?: AgentMentionOption[]
+    prefill?: { text: string; nonce: number } | null
     onterminal?: () => void
     onresume?: () => void | Promise<void>
     onclose?: () => void
@@ -93,6 +96,71 @@
   const conv = $derived(convSlot.get(api, session, agentId, subId, pastId))
   const list = $derived(blocks(conv.feed.items))
   const teamLines = $derived(isSub ? new Map() as ReturnType<typeof teamTalks> : teamTalks(list, agentId, handoffs))
+
+  // Per-turn workspace git checkpoints (ADR 0055).
+  let checkpoints = $state<Checkpoint[]>([])
+  let cpSeq = 0
+  let rewindTarget = $state<{ cp: Checkpoint; messageText: string } | null>(null)
+  let undoNotice = $state<{ summary: string; backup?: Checkpoint } | null>(null)
+  let undoing = $state(false)
+
+  async function loadCheckpoints(currentApi: Daemon, currentSession: string, currentAgent: string) {
+    const seq = ++cpSeq
+    try {
+      const list = await currentApi.checkpoints(currentSession, currentAgent)
+      if (seq === cpSeq) checkpoints = list
+    } catch {
+      /* non-git or offline: keep empty */
+    }
+  }
+
+  $effect(() => {
+    const a = api
+    const s = session
+    const id = agentId
+    void conv.feed.conversation
+    void list.length
+    void phase
+    if (sub || !visible || away || app.hidden) return
+    untrack(() => loadCheckpoints(a, s, id))
+  })
+
+  const turnCheckpoints = $derived(
+    sub ? new Map<string, Checkpoint>() : matchTurnCheckpoints(list, checkpoints, pastId || conv.feed.conversation),
+  )
+
+  let lastPrefillNonce = 0
+  $effect(() => {
+    const p = prefill
+    if (!p || !p.text || p.nonce === lastPrefillNonce || !talks || agent.stopped) return
+    lastPrefillNonce = p.nonce
+    untrack(() => editMessage(p.text, false))
+  })
+
+  function onRewindDone(res: CheckpointRestoreResult, prefillText: string) {
+    rewindTarget = null
+    const summary = formatRestoreSummary(res)
+    undoNotice = { summary, backup: res.backup }
+    loadCheckpoints(api, session, agentId)
+    if (prefillText && talks && !agent.stopped) {
+      editMessage(prefillText, false)
+    }
+  }
+
+  async function undoLastRewind() {
+    if (!undoNotice?.backup || undoing || agent.state === 'working') return
+    undoing = true
+    error = ''
+    try {
+      const res = await api.restoreCheckpoint(session, agentId, undoNotice.backup.id, false)
+      undoNotice = { summary: `Undid rewind (${formatRestoreSummary(res).toLowerCase()})`, backup: res.backup }
+      loadCheckpoints(api, session, agentId)
+    } catch (e) {
+      error = message(e)
+    } finally {
+      undoing = false
+    }
+  }
   // An answer the user passed on with "Send to" (SessionView.handoffTo).
   function relayedBy(text: string) {
     const m = /^From ([^\n]{1,60}):\n\n([\s\S]+)$/.exec(text)
@@ -929,6 +997,7 @@
             {@const showGenericFile = !!b.item.files && chipAtts.length === 0}
             {@const hasBubble = !!(displayBody || chipAtts.length || showGenericFile || b.item.cut)}
             {@const isLastUser = b.key === lastUserKey}
+            {@const turnCp = turnCheckpoints.get(b.key)}
             {#if b.item.images}<div class="sent"><Shots {conv} shots={shots(b.item)} /></div>{/if}
             {#if task || relayed}
               <TeamLine
@@ -999,6 +1068,16 @@
                       >
                         <Icon name="pencil" size={13} />
                         {#if isLastUser && agent.state === 'working'}<span>Stop &amp; edit</span>{/if}
+                      </button>
+                    {/if}
+                    {#if turnCp && !away}
+                      <button
+                        class="act"
+                        title={agent.state === 'working' ? 'Wait for the agent to finish before restoring files' : 'Restore files to before this message'}
+                        disabled={agent.state === 'working'}
+                        onclick={() => (rewindTarget = { cp: turnCp, messageText: rawBody || msgText })}
+                      >
+                        <Icon name="rotate-ccw" size={13} />
                       </button>
                     {/if}
                   </div>
@@ -1102,6 +1181,20 @@
       {/if}
       {#if conv.status === 'offline'}<p class="hint">Reconnecting…</p>{/if}
       {#if error}<p class="hint err" role="alert">{error}</p>{/if}
+      {#if undoNotice}
+        <div class="undo-bar" role="status">
+          <Icon name="rotate-ccw" size={13} />
+          <span class="grow">{undoNotice.summary}</span>
+          {#if undoNotice.backup && !away}
+            <button type="button" class="btn compact" disabled={undoing || agent.state === 'working'} onclick={undoLastRewind}>
+              {undoing ? 'Undoing…' : 'Undo'}
+            </button>
+          {/if}
+          <button type="button" class="btn icon sm" title="Dismiss" onclick={() => (undoNotice = null)}>
+            <Icon name="x" size={13} />
+          </button>
+        </div>
+      {/if}
       {#if prompt}
         <Question {prompt} {busy} nextCount={nextInboxWaiting} onanswer={answer} onautotrust={trustAndEnableAutoTrust} />
       {:else if asking && misses > 3}
@@ -1365,6 +1458,18 @@
   {/if}
 </div>
 
+{#if rewindTarget}
+  <RewindDialog
+    {api}
+    {session}
+    {agent}
+    checkpoint={rewindTarget.cp}
+    messageText={rewindTarget.messageText}
+    onclose={() => (rewindTarget = null)}
+    onrestored={onRewindDone}
+  />
+{/if}
+
 <style>
   .reader {
     flex: 1;
@@ -1402,6 +1507,27 @@
   }
   .reader.hidden {
     display: none;
+  }
+  .undo-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 10px;
+    margin-bottom: 6px;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--bg-side);
+    font-size: 12.5px;
+    color: var(--fg);
+  }
+  .undo-bar .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .undo-bar .btn.compact {
+    height: 26px;
+    padding: 0 10px;
+    font-size: 12px;
   }
   .triage-hint {
     display: flex;

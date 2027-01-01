@@ -775,6 +775,10 @@
         <span class="mode-help muted">
           {factoryOn ? 'It works on its own, for example overnight, and stops at your limits.' : 'You guide it step by step and approve what it asks.'}
         </span>
+        <button type="button" class="guide-link" title="Open the Tofu Guide" onclick={() => (app.route = { name: 'guide' })}>
+          <Icon name="book-open" size={13} />
+          <span>Guide</span>
+        </button>
         {#if app.devices.length > 1}
           <select class="ctl dev-pick" title="Device" bind:value={deviceURL}>
             {#each app.devices as d (d.url)}
@@ -1213,6 +1217,24 @@
     flex: 1;
     min-width: 0;
     font-size: 13px;
+  }
+  .guide-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    height: 27px;
+    padding: 0 9px;
+    border-radius: 6px;
+    border: 1px solid var(--line);
+    background: var(--bg-raise);
+    color: var(--fg-soft);
+    font-size: 12px;
+    font-weight: 650;
+    flex: none;
+  }
+  .guide-link:hover {
+    color: var(--fg);
+    border-color: var(--ink);
   }
   .dev-pick {
     margin-left: auto;

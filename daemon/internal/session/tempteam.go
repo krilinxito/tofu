@@ -166,7 +166,7 @@ func buildRoleBrief(t store.Team, m store.Member, hasGit bool) string {
 		lines = append(lines, "", fmt.Sprintf("Your assigned paths: %s. Stay inside these paths unless your lead asks otherwise.", owns))
 	}
 	if hasGit && m.Worktree {
-		lines = append(lines, "", "You run in your own git worktree and branch so parallel work does not collide. Commit your changes on your branch (leaving the working tree clean) before ending your turn so your lead can diff and merge cleanly.")
+		lines = append(lines, "", "You run in your own git worktree and branch (tofu/*) so parallel work does not collide. Verify your branch before committing (pass git -C with your worktree path if your shell opens in the parent repo) and commit your changes on your branch (leaving the working tree clean) before ending your turn so your lead can diff and merge cleanly.")
 	}
 	if note := strings.TrimSpace(m.Note); note != "" {
 		if !strings.HasSuffix(note, ".") {

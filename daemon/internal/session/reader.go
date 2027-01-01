@@ -230,6 +230,7 @@ func (r *Registry) inputInternal(ctx context.Context, sessionRef, agentRef, text
 		}
 		r.mu.Unlock()
 	}
+	rawText := text
 	if submit && isClear(a, text) {
 		if isACP(a) {
 			return r.clearACP(ctx, a)
@@ -251,7 +252,7 @@ func (r *Registry) inputInternal(ctx context.Context, sessionRef, agentRef, text
 		}
 	}
 	if isACP(a) {
-		return r.inputACP(ctx, a, text, submit)
+		return r.inputACP(ctx, a, text, rawText, submit)
 	}
 	defer r.typingLock(a.ID)()
 	newline := "Enter"
@@ -261,6 +262,9 @@ func (r *Registry) inputInternal(ctx context.Context, sessionRef, agentRef, text
 			return err
 		} else if open {
 			return fmt.Errorf("%w: the agent is waiting for an answer", errs.Conflict)
+		}
+		if submit && !isClear(a, rawText) {
+			r.captureTurnCheckpoint(ctx, a, rawText)
 		}
 		// Enter right after "@file" would pick a suggestion instead.
 		if words := strings.Fields(text); submit && len(words) > 0 && strings.Contains(words[len(words)-1], "@") {

@@ -1203,6 +1203,9 @@ Each phase ends with its acceptance checks passing. Tests: Go unit tests with `m
 
 ## 27. Changelog
 
+- **v0.41.0 (unreleased):** Inline diff review comments and per-turn git checkpoints (ADR 0055), Orchestra/OpenCode Windows polish, a built-in
+  interactive EN/ES Guide (`#/guide`) with visual UI previews, click paths, and a Chat-vs-Buttons 0-token decision guide, six new cat expressions
+  (`celebrate`, `detective`, `coffee`, `shield`, `gamer`, `teacher`), a safe-zone maskable PWA icon, and an interactive marketing website.
 - **v0.40.0:** What agents did outlives their context (ADR 0054): the role is told again after any clear, a **Done** panel with each task, its answer
   and its conversation, `--continue`, finished apart from checked, a notice for agents that may be stuck, and a merge queue that checks each branch
   together with main.

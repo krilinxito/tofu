@@ -307,6 +307,24 @@ BEGIN
   VALUES (new.id, new.agent_session_id, new.transcript_path, CAST(strftime('%s', 'now') AS INTEGER))
   ON CONFLICT(agent_id, id) DO UPDATE SET transcript = excluded.transcript;
 END;
+`, `
+CREATE TABLE checkpoints (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
+  conversation TEXT NOT NULL DEFAULT '',
+  cwd TEXT NOT NULL,
+  worktree TEXT NOT NULL DEFAULT '',
+  ref TEXT NOT NULL,
+  commit_sha TEXT NOT NULL,
+  tree_sha TEXT NOT NULL,
+  head_sha TEXT NOT NULL DEFAULT '',
+  prompt TEXT NOT NULL DEFAULT '',
+  kind TEXT NOT NULL DEFAULT 'turn',
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX checkpoints_agent ON checkpoints(agent_id, created_at DESC);
+CREATE INDEX checkpoints_session ON checkpoints(session_id, created_at DESC);
 `}
 
 func (s *Store) migrate(ctx context.Context) error {

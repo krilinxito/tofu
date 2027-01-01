@@ -36,6 +36,11 @@ type pendingACPPerm struct {
 	ch     chan acp.PermissionOutcome
 }
 
+type queuedACPPrompt struct {
+	text string
+	raw  string
+}
+
 // acpSession tracks one live agent running on a shared multiplexed ACP driver.
 type acpSession struct {
 	reg       *Registry
@@ -58,7 +63,7 @@ type acpSession struct {
 	cost         *float64 // USD, of the whole conversation; nil until reported
 	turnCancel   context.CancelFunc
 	turnActive   bool
-	queued       []string
+	queued       []queuedACPPrompt
 	workFrom     time.Time     // since when the model works; zero while it waits for the user
 	worked       time.Duration // work not yet estimated
 	turnWork     time.Duration // work already estimated in this turn
@@ -212,7 +217,7 @@ func (r *Registry) spawnACPDriver(ctx context.Context, kind string) (acp.Driver,
 	case "agy":
 		return acp.StartProcess(ctx, binary, []string{"acp", "--stdio"}, "", nil, onExit)
 	case "opencode":
-		return acp.StartProcess(ctx, binary, []string{"acp"}, "", nil, onExit)
+		return acp.StartProcess(ctx, binary, []string{"acp"}, r.acpDriverDir(), nil, onExit)
 	case "codex":
 		if p, err := exec.LookPath("codex-acp"); err == nil && p != "" {
 			return acp.StartProcess(ctx, p, nil, "", nil, onExit)
@@ -512,6 +517,49 @@ func (r *Registry) killACPLocked(ctx context.Context, a store.Agent) {
 	_ = s.tw.Close()
 }
 
+// releaseIdleACPDriver closes the shared multiplexed ACP driver for kind when
+// zero live ACP sessions of that kind remain. On Windows, OpenCode's ACP
+// service keeps directory/watcher handles on worktrees even after session/close,
+// which causes git worktree remove to fail with Permission denied until the
+// idle process exits; the next session lazily starts a fresh driver.
+func (r *Registry) releaseIdleACPDriver(kind string) {
+	r.mu.Lock()
+	active := false
+	for _, s := range r.acpSessions {
+		if s.kind == kind {
+			active = true
+			break
+		}
+	}
+	var drv acp.Driver
+	if !active {
+		r.acpDriverMu.Lock()
+		drv = r.acpDrivers[kind]
+		if drv != nil {
+			delete(r.acpDrivers, kind)
+		}
+		r.acpDriverMu.Unlock()
+	}
+	r.mu.Unlock()
+	if drv == nil {
+		return
+	}
+	_ = drv.Close()
+	select {
+	case <-drv.Done():
+	case <-time.After(1500 * time.Millisecond):
+	}
+}
+
+func (r *Registry) acpDriverDir() string {
+	if r.d.DataDir != "" {
+		if fi, err := os.Stat(r.d.DataDir); err == nil && fi.IsDir() {
+			return r.d.DataDir
+		}
+	}
+	return os.TempDir()
+}
+
 // CloseACP shuts down all open ACP transcript writers and multiplexed drivers
 // (called on daemon shutdown or test cleanup; never touches psmux/tmux).
 func (r *Registry) CloseACP() {
@@ -537,7 +585,7 @@ func (r *Registry) CloseACP() {
 }
 
 // inputACP sends a user prompt to a live ACP agent asynchronously.
-func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, submit bool) error {
+func (r *Registry) inputACP(ctx context.Context, a store.Agent, text, rawText string, submit bool) error {
 	if !submit {
 		return nil // ACP has no interactive pre-submit line buffer
 	}
@@ -553,7 +601,7 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 		return fmt.Errorf("%w: the agent is waiting for an answer", errs.Conflict)
 	}
 	if s.turnActive {
-		s.queued = append(s.queued, text)
+		s.queued = append(s.queued, queuedACPPrompt{text: text, raw: rawText})
 		s.mu.Unlock()
 		return nil
 	}
@@ -568,6 +616,7 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 		r.requestAgyUsage()
 	}
 
+	r.captureTurnCheckpoint(ctx, a, rawText)
 	payload := buildACPPromptBlocks(a.Cwd, text, s.driver.Capabilities().AgentCapabilities)
 	_ = s.tw.WriteUser(text, payload.ImagePaths, payload.FileCount)
 
@@ -630,10 +679,10 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 				r.requestAgyUsage()
 			}
 
-			var nextText string
+			var next queuedACPPrompt
 			s.mu.Lock()
 			if err == nil && !cancelled && !stoppedOrEnded && len(s.queued) > 0 {
-				nextText = s.queued[0]
+				next = s.queued[0]
 				s.queued = s.queued[1:]
 				turnCancel()
 				turnCtx, turnCancel = context.WithCancel(context.Background())
@@ -650,9 +699,10 @@ func (r *Registry) inputACP(ctx context.Context, a store.Agent, text string, sub
 			}
 			s.mu.Unlock()
 
-			if nextText != "" {
-				payload = buildACPPromptBlocks(a.Cwd, nextText, s.driver.Capabilities().AgentCapabilities)
-				_ = s.tw.WriteUser(nextText, payload.ImagePaths, payload.FileCount)
+			if next.text != "" {
+				r.captureTurnCheckpoint(bg, cur, next.raw)
+				payload = buildACPPromptBlocks(a.Cwd, next.text, s.driver.Capabilities().AgentCapabilities)
+				_ = s.tw.WriteUser(next.text, payload.ImagePaths, payload.FileCount)
 				continue
 			}
 

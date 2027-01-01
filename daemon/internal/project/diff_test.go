@@ -238,3 +238,52 @@ func TestMergeWorktreeConflictAbortsCleanly(t *testing.T) {
 		t.Fatalf("worktree should remain after failed merge: %v", statErr)
 	}
 }
+
+func TestCleanMainAllowsTofuBoardEditsAndRefusesCodeEdits(t *testing.T) {
+	ctx := context.Background()
+	root, run := diffTestRepo(t)
+
+	// Commit a tracked .tofu/cards/t1.md (matching MANUAL §11).
+	card := filepath.Join(root, ".tofu", "cards", "t1.md")
+	if err := os.MkdirAll(filepath.Dir(card), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(card, []byte("---\nid: t1\nstatus: todo\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(root, "add", ".tofu/cards/t1.md")
+	run(root, "commit", "-q", "-m", "add board card")
+
+	// Create a worktree with a clean committed code change.
+	wt, err := AddWorktree(ctx, root, "wt-factory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt.Path, "feat.txt"), []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run(wt.Path, "add", "feat.txt")
+	run(wt.Path, "commit", "-q", "-m", "add feat")
+
+	// Simulate Factory task_claim updating tracked .tofu/cards/t1.md in main.
+	if err := os.WriteFile(card, []byte("---\nid: t1\nstatus: doing\n---\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanMain(ctx, root); err != nil {
+		t.Fatalf("CleanMain refused tracked .tofu/cards edit: %v", err)
+	}
+	if _, err := MergeWorktree(ctx, root, "wt-factory", true); err != nil {
+		t.Fatalf("MergeWorktree blocked by .tofu/cards edit: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "feat.txt")); err != nil {
+		t.Fatalf("feat.txt not merged: %v", err)
+	}
+
+	// Non-.tofu tracked edit must still be refused.
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("dirty code\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := CleanMain(ctx, root); !errors.Is(err, errs.Conflict) {
+		t.Fatalf("CleanMain allowed dirty code edit: got %v, want Conflict", err)
+	}
+}

@@ -12,6 +12,7 @@ export type Route =
   | { name: 'settings' }
   | { name: 'usage' }
   | { name: 'extensions' }
+  | { name: 'guide' }
 
 /** A project's page: its sessions (the default), its files, git diff or its board. */
 export type ProjectTab = 'files' | 'diff' | 'board'
@@ -36,6 +37,8 @@ export function toHash(r: Route): string {
       return '#/usage'
     case 'extensions':
       return '#/extensions'
+    case 'guide':
+      return '#/guide'
     default:
       return ''
   }
@@ -58,5 +61,6 @@ export function fromHash(hash: string): Route {
   if (d[0] === 'settings') return { name: 'settings' }
   if (d[0] === 'usage') return { name: 'usage' }
   if (d[0] === 'extensions') return { name: 'extensions' }
+  if (d[0] === 'guide') return { name: 'guide' }
   return { name: 'home' }
 }

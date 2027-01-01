@@ -138,7 +138,8 @@
     animation: blink 4.6s ease-in-out var(--beat) infinite;
   }
 
-  .happy .pop {
+  .happy .pop,
+  .celebrate .pop {
     animation:
       pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1),
       bounce 1.4s ease-in-out 0.5s infinite;
@@ -155,7 +156,8 @@
       huff 3.2s ease-in-out 0.6s infinite;
   }
   .sleepy .body,
-  .loaf .body {
+  .loaf .body,
+  .coffee .body {
     animation-duration: 5.5s;
   }
   .sleepy .zz text {
@@ -167,17 +169,21 @@
   .stretch .body {
     animation: stretch 2.6s ease-in-out infinite;
   }
-  .coding .body {
+  .coding .body,
+  .gamer .body {
     animation: type-bob 1.5s ease-in-out infinite;
   }
-  .thinking .body {
+  .thinking .body,
+  .detective .body {
     animation: ponder 3.4s ease-in-out infinite;
   }
   .reading .body,
-  .night .body {
+  .night .body,
+  .shield .body {
     animation-duration: 5.2s;
   }
-  .conductor .pop {
+  .conductor .pop,
+  .teacher .pop {
     animation:
       pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1),
       conduct 2.2s ease-in-out 0.5s infinite;

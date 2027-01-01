@@ -156,13 +156,28 @@ func Diff(ctx context.Context, root, worktree, relPath string) (DiffResult, erro
 	return res, nil
 }
 
-// CleanMain refuses a main checkout with uncommitted changes to tracked files.
+// CleanMain refuses a main checkout with uncommitted changes to tracked files
+// outside Tofu's own .tofu/ metadata folder (board cards, specs, roadmap), so
+// Factory's `task_claim` editing tracked .tofu/cards/ does not block merges.
 func CleanMain(ctx context.Context, root string) error {
-	out, err := gitRun(ctx, root, "status", "--porcelain", "--untracked-files=no")
+	raw, err := runGitBytes(ctx, root, "status", "--porcelain=v1", "--untracked-files=no", "-z")
 	if err != nil {
 		return fmt.Errorf("%w: %v", errs.Conflict, err)
 	}
-	if strings.TrimSpace(out) != "" {
+	parts := bytes.Split(raw, []byte{0})
+	for i := 0; i < len(parts); i++ {
+		rec := parts[i]
+		if len(rec) < 4 {
+			continue
+		}
+		x, y := rec[0], rec[1]
+		p := filepath.ToSlash(string(rec[3:]))
+		if x == 'R' || y == 'R' || x == 'C' || y == 'C' {
+			i++
+		}
+		if p == ".tofu" || strings.HasPrefix(p, ".tofu/") {
+			continue
+		}
 		return fmt.Errorf("%w: main checkout has uncommitted tracked changes; commit or stash them first", errs.Conflict)
 	}
 	return nil
