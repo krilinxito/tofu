@@ -23,7 +23,6 @@
     'hero.dlWin': 'Descargar para Windows',
     'hero.trySim': 'Probar escudo de cuotas',
     'hero.readGuide': 'Guía rápida (5 min) →',
-    'hero.moreCats': '¡Lanzar gatos!',
     'hero.dlNote':
       'Instalador firmado de Windows x64 (incluye daemon, auto-actualizador y Guía EN/ES integrada). En Android e iOS escanea tu QR desde Chrome o Safari para instalar la PWA a pantalla completa — sin APK ni ntfy.',
     'hero.allReleases': 'Notas de versión ↗',
@@ -171,248 +170,249 @@
   const nightBtn = document.getElementById('lounge-night-btn')
   const hudText = document.getElementById('hud-text')
   const stageCaption = document.getElementById('stage-caption')
-  const mainEl = document.getElementById('top')
   const streamLayer = document.getElementById('cat-stream-layer')
-  const burstTrigger = document.getElementById('burst-trigger')
 
   function t(key) {
     return (lang === 'es' ? ES[key] : EN[key]) || EN[key] || ES[key] || ''
   }
 
-  // --- Left-Origin Cat Explosion & Scroll-Dispersing Alternating Margin Trail ---
-  // Hero bursts densely from top-left; as you scroll down through alternating Right/Left bands,
-  // cats weave into each section's open opposite lane, spreading wider apart & receding gently.
-  const HERO_EXPLOSION = [
-    // Dense erupting cluster right at the top-left corner (spaced so chips never collide)
-    { cat: 'celebrate', fx: 0.04, fy: 0.02, sz: 78, rot: -14, alpha: 0.99, sx: -8, sy: 34 },
-    { cat: 'shield', fx: 0.34, fy: 0.01, sz: 74, rot: 11, alpha: 0.98, sx: 4, sy: 44 },
-    { cat: 'gamer', fx: 0.68, fy: 0.04, sz: 68, rot: -15, alpha: 0.96, sx: 8, sy: 58, chip: 0 },
-    { cat: 'detective', fx: 0.08, fy: 0.16, sz: 72, rot: 9, alpha: 0.96, sx: -6, sy: 74, chip: 1 },
-    { cat: 'conductor', fx: 0.42, fy: 0.17, sz: 68, rot: -10, alpha: 0.95, sx: 4, sy: 88 },
-    { cat: 'teacher', fx: 0.78, fy: 0.19, sz: 64, rot: 13, alpha: 0.93, sx: 6, sy: 98 },
-    { cat: 'coffee', fx: 0.05, fy: 0.31, sz: 66, rot: -11, alpha: 0.92, sx: -8, sy: 112 },
-    { cat: 'coding', fx: 0.36, fy: 0.32, sz: 64, rot: 8, alpha: 0.9, sx: 2, sy: 124 },
-    { cat: 'happy', fx: 0.72, fy: 0.35, sz: 60, rot: -16, alpha: 0.88, sx: 6, sy: 134 },
-    // Fanning downward & beginning to spread apart along the Cat Lounge
-    { cat: 'reading', fx: 0.14, fy: 0.47, sz: 62, rot: 10, alpha: 0.88, sx: -4, sy: 146, chip: 2 },
-    { cat: 'wink', fx: 0.56, fy: 0.49, sz: 58, rot: -12, alpha: 0.85, sx: 4, sy: 158 },
-    { cat: 'surprised', fx: 0.08, fy: 0.63, sz: 56, rot: -14, alpha: 0.83, sx: -6, sy: 168 },
-    { cat: 'night', fx: 0.46, fy: 0.66, sz: 56, rot: 12, alpha: 0.8, sx: 4, sy: 174 },
-    { cat: 'secret', fx: 0.78, fy: 0.64, sz: 52, rot: -9, alpha: 0.78, sx: 4, sy: 168 },
-    // Trailing edge stretching toward the next section
-    { cat: 'shield', fx: 0.2, fy: 0.81, sz: 54, rot: 11, alpha: 0.76, sx: -4, sy: 180 },
-    { cat: 'gamer', fx: 0.6, fy: 0.86, sz: 50, rot: -12, alpha: 0.72, sx: 4, sy: 186 },
+  // --- Bottom-Left Corner Cat Cluster -> Full-Viewport Wallpaper Texture on Scroll ---
+  // At scrollY = 0: 15 well-spaced Tofu cats sit cleanly in the bottom-left corner (opposite the right-pushed Hero).
+  // As you scroll from 0% to 100%, those cats — joined by 20 more emerging smoothly from the bottom-left —
+  // expand radially across the entire viewport until all 35 form a calm full-background wallpaper texture!
+  const CAT_POOL = [
+    'celebrate',
+    'shield',
+    'gamer',
+    'teacher',
+    'detective',
+    'coffee',
+    'conductor',
+    'coding',
+    'happy',
+    'wink',
+    'reading',
+    'night',
+    'surprised',
+    'secret',
+    'thinking',
+    'sleepy',
   ]
-
-  // Trail choreography per subsequent band (thinning out, shrinking & drifting further apart down the scroll)
-  const BAND_TRAILS = [
-    // Band 1: Principles (pushed LEFT -> cats on RIGHT)
-    [
-      { cat: 'shield', fx: 0.18, fy: 0.18, sz: 64, rot: 10, alpha: 0.9, depth: 0.95, chip: 3 },
-      { cat: 'coffee', fx: 0.64, fy: 0.38, sz: 58, rot: -12, alpha: 0.86, depth: 0.75 },
-      { cat: 'detective', fx: 0.28, fy: 0.64, sz: 56, rot: 8, alpha: 0.84, depth: 0.85 },
-      { cat: 'happy', fx: 0.68, fy: 0.82, sz: 52, rot: -14, alpha: 0.8, depth: 0.65 },
-    ],
-    // Band 2: Quota Shield (pushed RIGHT -> cats on LEFT)
-    [
-      { cat: 'shield', fx: 0.24, fy: 0.16, sz: 60, rot: -11, alpha: 0.86, depth: 0.9 },
-      { cat: 'night', fx: 0.64, fy: 0.42, sz: 54, rot: 13, alpha: 0.82, depth: 0.7, chip: 0 },
-      { cat: 'gamer', fx: 0.22, fy: 0.68, sz: 54, rot: -9, alpha: 0.78, depth: 0.82 },
-      { cat: 'wink', fx: 0.58, fy: 0.86, sz: 48, rot: 14, alpha: 0.74, depth: 0.6 },
-    ],
-    // Band 3: Showcase (pushed LEFT -> cats on RIGHT)
-    [
-      { cat: 'conductor', fx: 0.3, fy: 0.2, sz: 56, rot: 11, alpha: 0.8, depth: 0.85 },
-      { cat: 'coding', fx: 0.62, fy: 0.52, sz: 50, rot: -13, alpha: 0.74, depth: 0.68, chip: 4 },
-      { cat: 'detective', fx: 0.26, fy: 0.8, sz: 48, rot: 9, alpha: 0.7, depth: 0.78 },
-    ],
-    // Band 4: Cat Cast (pushed RIGHT -> cats on LEFT)
-    [
-      { cat: 'celebrate', fx: 0.28, fy: 0.2, sz: 54, rot: -12, alpha: 0.76, depth: 0.84 },
-      { cat: 'teacher', fx: 0.6, fy: 0.54, sz: 48, rot: 10, alpha: 0.7, depth: 0.64 },
-      { cat: 'surprised', fx: 0.24, fy: 0.82, sz: 46, rot: -15, alpha: 0.66, depth: 0.74 },
-    ],
-    // Band 5: Two Modes (pushed LEFT -> cats on RIGHT)
-    [
-      { cat: 'coffee', fx: 0.34, fy: 0.22, sz: 50, rot: 12, alpha: 0.7, depth: 0.76 },
-      { cat: 'night', fx: 0.64, fy: 0.56, sz: 46, rot: -10, alpha: 0.64, depth: 0.6 },
-      { cat: 'reading', fx: 0.28, fy: 0.84, sz: 44, rot: 14, alpha: 0.6, depth: 0.72 },
-    ],
-    // Band 6: 5-Min Setup Tutorial (pushed RIGHT -> cats on LEFT, wide sparse dispersion)
-    [
-      { cat: 'teacher', fx: 0.32, fy: 0.16, sz: 48, rot: -10, alpha: 0.66, depth: 0.74 },
-      { cat: 'coding', fx: 0.58, fy: 0.48, sz: 44, rot: 12, alpha: 0.6, depth: 0.58, chip: 5 },
-      { cat: 'celebrate', fx: 0.24, fy: 0.82, sz: 42, rot: -14, alpha: 0.56, depth: 0.68 },
-    ],
-    // Band 7: FAQ (pushed LEFT -> final distant stragglers on RIGHT fading toward sleepy footer)
-    [
-      { cat: 'thinking', fx: 0.42, fy: 0.26, sz: 44, rot: 9, alpha: 0.58, depth: 0.62 },
-      { cat: 'sleepy', fx: 0.62, fy: 0.74, sz: 42, rot: -8, alpha: 0.5, depth: 0.48 },
-    ],
-  ]
-
-  const FLY_CATS = ['celebrate', 'shield', 'gamer', 'teacher', 'detective', 'coffee', 'coding', 'conductor', 'happy', 'wink', 'surprised', 'secret']
-  const FLY_TAGS = {
-    en: ['5h cap safe!', '0 tokens!', 'worktree clean!', 'saved my $20 sub!', 'checkpoint ✓', 'diff reviewed!'],
-    es: ['¡cuota 5h segura!', '¡0 tokens!', '¡worktree limpio!', '¡cuidé tu plan $20!', 'checkpoint ✓', '¡diff revisado!'],
-  }
 
   let streamItems = []
   let scrollRaf = 0
 
-  function createStreamNode(spec, x, y, kind, laneSide, bounds) {
-    const btn = document.createElement('button')
-    btn.type = 'button'
-    btn.className = 'stream-cat'
-    btn.tabIndex = -1
-    btn.setAttribute('aria-hidden', 'true')
-    btn.style.setProperty('--sz', `${spec.sz}px`)
-    btn.style.setProperty('--bob-dur', `${(3.8 + (spec.fx * 2.2)).toFixed(2)}s`)
-    btn.style.setProperty('--bob-delay', `${(-(spec.fy * 3.5)).toFixed(2)}s`)
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v
+  }
 
-    const bob = document.createElement('span')
-    bob.className = 'stream-cat-bob'
+  function lerp(a, b, t) {
+    return a + (b - a) * t
+  }
 
-    const img = document.createElement('img')
-    img.src = `assets/cats/${spec.cat}.webp`
-    img.alt = ''
-    img.width = spec.sz
-    img.height = spec.sz
-    if (kind === 'trail') img.loading = 'lazy'
-    bob.appendChild(img)
+  function easeOutCubic(t) {
+    const u = 1 - t
+    return 1 - u * u * u
+  }
 
-    let chipEl = null
-    if (typeof spec.chip === 'number') {
-      chipEl = document.createElement('span')
-      chipEl.className = 'stream-chip'
-      chipEl.dataset.chipIdx = String(spec.chip)
-      const tags = FLY_TAGS[lang] || FLY_TAGS.en
-      chipEl.textContent = tags[spec.chip % tags.length]
-      bob.appendChild(chipEl)
-    }
-
-    btn.appendChild(bob)
-
-    btn.addEventListener('click', () => {
-      btn.classList.remove('poked')
-      void btn.offsetWidth
-      btn.classList.add('poked')
-      if (!chipEl) {
-        chipEl = document.createElement('span')
-        chipEl.className = 'stream-chip'
-        bob.appendChild(chipEl)
-      }
-      const tags = FLY_TAGS[lang] || FLY_TAGS.en
-      chipEl.textContent = tags[Math.floor(Math.random() * tags.length)]
-    })
-
-    streamLayer.appendChild(btn)
-    return {
-      el: btn,
-      baseX: x,
-      baseY: y,
-      rot: spec.rot,
-      alpha: spec.alpha,
-      kind,
-      laneSide,
-      sx: spec.sx || 0,
-      sy: spec.sy || 0,
-      depth: spec.depth || 0.7,
-      minX: bounds.minX,
-      maxX: bounds.maxX,
-      minY: bounds.minY,
-      maxY: bounds.maxY,
-    }
+  // Deterministic pseudo-random in [0, 1) so layout never jumps on rebuild
+  function hash01(n) {
+    const x = Math.sin(n * 127.1 + 311.7) * 43758.5453123
+    return x - Math.floor(x)
   }
 
   function buildCatStream() {
-    if (!streamLayer || !mainEl) return
+    if (!streamLayer) return
     streamLayer.innerHTML = ''
     streamItems = []
 
-    const mainRect = mainEl.getBoundingClientRect()
-    const W = mainEl.clientWidth
-    lastMainW = W
-    lastMainH = mainEl.scrollHeight
-    const bands = Array.from(mainEl.querySelectorAll('.band'))
-    if (!bands.length) return
+    const vw = window.innerWidth || 1280
+    const vh = window.innerHeight || 820
+    lastVW = vw
+    lastVH = vh
+    const isMobile = vw < 980
+    const navH = 68
+    const baseSz = isMobile ? 48 : 66
 
-    // On mobile/tablet (< 980px), keep a light non-overlapping peeking row along the top-right hero edge
-    if (W < 980) {
-      const mobileSpecs = [
-        { cat: 'celebrate', fx: 0.56, fy: 0.08, sz: 42, rot: -10, alpha: 0.78, sx: 10, sy: 16 },
-        { cat: 'shield', fx: 0.72, fy: 0.06, sz: 40, rot: 12, alpha: 0.72, sx: 14, sy: 22 },
-        { cat: 'gamer', fx: 0.86, fy: 0.09, sz: 38, rot: -8, alpha: 0.66, sx: 16, sy: 26 },
-      ]
-      mobileSpecs.forEach((s) => {
-        const x = Math.round(W * s.fx)
-        const y = Math.round(10 + s.fy * 60)
-        const bounds = { minX: 8, maxX: Math.max(8, W - s.sz - 8), minY: 6, maxY: 88 }
-        streamItems.push(createStreamNode(s, x, y, 'hero', 'left', bounds))
-      })
-      updateScrollPositions()
-      return
+    // 1. Generate an organic, hand-stamped wallpaper texture covering 100% of the viewport (end state at scroll = 100%)
+    // Uses jittered grid + relaxation passes so cats never look robotic AND never clump together.
+    const cols = isMobile ? 4 : 7
+    const rows = isMobile ? 5 : 6
+    const total = cols * rows // 42 on desktop, 20 on mobile
+    const cellW = (vw - baseSz - 24) / Math.max(1, cols - 0.5)
+    const usableH = Math.max(320, vh - navH - baseSz - 16)
+    const cellH = usableH / Math.max(1, rows - 1)
+    const targets = []
+
+    let idx = 0
+    for (let r = 0; r < rows; r++) {
+      const stagger = r % 2 === 1 ? cellW * 0.45 : 0
+      for (let c = 0; c < cols; c++) {
+        // Larger organic jitter so it reads like Japanese patterned wrapping paper, not a strict grid
+        const jx = (hash01(idx * 5 + 1) - 0.5) * cellW * 0.58
+        const jy = (hash01(idx * 5 + 2) - 0.5) * cellH * 0.56
+        const endX = clamp(14 + c * cellW + stagger + jx, 10, vw - baseSz - 10)
+        const endY = clamp(navH + 8 + r * cellH + jy, navH + 4, vh - baseSz - 8)
+        targets.push({ idx, endX, endY, dist: 0 })
+        idx++
+      }
     }
 
-    // Desktop (>= 980px): place cats strictly inside each band's open opposite margin
-    bands.forEach((band, bandIdx) => {
-      const box = band.querySelector('.band-box')
-      if (!box) return
-      const bandRect = band.getBoundingClientRect()
-      const boxRect = box.getBoundingClientRect()
-      const top = bandRect.top - mainRect.top
-      const height = bandRect.height
-      const side = band.dataset.side === 'left' ? 'left' : 'right'
-
-      // Open margin opposite the content box
-      const laneSide = side === 'right' ? 'left' : 'right'
-      const laneStart = laneSide === 'left' ? 14 : Math.round(boxRect.right - mainRect.left + 22)
-      const laneEnd = laneSide === 'left' ? Math.round(boxRect.left - mainRect.left - 24) : W - 16
-      const laneW = Math.max(80, laneEnd - laneStart)
-
-      if (bandIdx === 0) {
-        // Dense top-left Hero Cat Explosion starting just below the "Launch cats!" button
-        const usableTop = top + 64
-        const usableBottom = top + height - 20
-        const usableH = Math.max(420, usableBottom - usableTop)
-        HERO_EXPLOSION.forEach((spec) => {
-          const maxSpan = Math.max(0, laneW - spec.sz - 8)
-          const x = Math.round(laneStart + spec.fx * maxSpan)
-          const y = Math.round(usableTop + spec.fy * (usableH - spec.sz))
-          const bounds = {
-            minX: laneStart,
-            maxX: Math.max(laneStart, laneEnd - spec.sz),
-            minY: usableTop - 8,
-            maxY: Math.max(usableTop, usableBottom - spec.sz),
+    // 3 quick relaxation passes to keep pleasant organic breathing room across the full-screen texture
+    const minTexGap = isMobile ? baseSz * 1.15 : baseSz * 1.48
+    for (let pass = 0; pass < 3; pass++) {
+      for (let i = 0; i < targets.length; i++) {
+        for (let j = i + 1; j < targets.length; j++) {
+          const dx = targets[j].endX - targets[i].endX
+          const dy = targets[j].endY - targets[i].endY
+          const d = Math.hypot(dx, dy) || 1
+          if (d < minTexGap) {
+            const push = (minTexGap - d) * 0.45
+            const nx = (dx / d) * push
+            const ny = (dy / d) * push
+            targets[i].endX = clamp(targets[i].endX - nx, 10, vw - baseSz - 10)
+            targets[i].endY = clamp(targets[i].endY - ny, navH + 4, vh - baseSz - 8)
+            targets[j].endX = clamp(targets[j].endX + nx, 10, vw - baseSz - 10)
+            targets[j].endY = clamp(targets[j].endY + ny, navH + 4, vh - baseSz - 8)
           }
-          streamItems.push(createStreamNode(spec, x, y, 'hero', 'left', bounds))
-        })
-      } else {
-        const trailSpecs = BAND_TRAILS[bandIdx - 1]
-        if (!trailSpecs) return
-        const usableTop = top + 24
-        const usableBottom = top + height - 24
-        const usableH = Math.max(180, usableBottom - usableTop)
-        trailSpecs.forEach((spec) => {
-          const maxSpan = Math.max(0, laneW - spec.sz - 8)
-          const x = Math.round(laneStart + spec.fx * maxSpan)
-          const y = Math.round(usableTop + spec.fy * Math.max(40, usableH - spec.sz))
-          const bounds = {
-            minX: laneStart,
-            maxX: Math.max(laneStart, laneEnd - spec.sz),
-            minY: usableTop,
-            maxY: Math.max(usableTop, usableBottom - spec.sz),
-          }
-          streamItems.push(createStreamNode(spec, x, y, 'trail', laneSide, bounds))
-        })
+        }
       }
+    }
+
+    targets.forEach((t) => {
+      t.dist = Math.hypot(t.endX / vw, (vh - t.endY) / vh)
+    })
+    targets.sort((a, b) => a.dist - b.dist)
+
+    // 2. Build an organic, asymmetrical bottom-left splash at scroll = 0 that gently overlaps
+    // the left edge of the Hero & Cat Lounge (so the page feels like ONE layered world, not two rigid columns!)
+    const heroBox = document.querySelector('.hero-box')
+    const heroLeft = heroBox ? heroBox.getBoundingClientRect().left : vw * 0.34
+    const splashMaxX = isMobile ? Math.min(vw * 0.84, 320) : clamp(heroLeft + 88, 360, vw * 0.46)
+    const splashTopY = isMobile ? vh * 0.56 : navH + 46
+
+    // Curated organic splash coordinates in normalized corner space (ux: 0..1 rightward from left edge,
+    // uy: 0..1 upward from bottom edge), with organic radii, sizes, and soft overlap into the Hero edge!
+    const DESKTOP_SPLASH = [
+      // Deep bottom-left core (rich, playful, well-spaced — never rigid rows)
+      { ux: 0.03, uy: 0.04, sc: 1.12, al: 0.96 },
+      { ux: 0.22, uy: 0.02, sc: 1.04, al: 0.95 },
+      { ux: 0.43, uy: 0.07, sc: 1.08, al: 0.94 },
+      { ux: 0.65, uy: 0.03, sc: 0.98, al: 0.9 },
+      // Gently tucks right up to / slightly behind the bottom-left corner of the Cat Lounge!
+      { ux: 0.88, uy: 0.09, sc: 0.96, al: 0.84 },
+      { ux: 0.99, uy: 0.23, sc: 0.92, al: 0.72 },
+      // Mid-lower organic arc sweeping upward & right
+      { ux: 0.11, uy: 0.21, sc: 1.06, al: 0.95 },
+      { ux: 0.31, uy: 0.24, sc: 0.96, al: 0.93 },
+      { ux: 0.54, uy: 0.22, sc: 1.02, al: 0.9 },
+      { ux: 0.76, uy: 0.29, sc: 0.9, al: 0.82 },
+      // Mid splash with airy breathing space & one playful cat peeking near the CTA/lounge seam
+      { ux: 0.04, uy: 0.39, sc: 0.98, al: 0.92 },
+      { ux: 0.26, uy: 0.42, sc: 0.92, al: 0.89 },
+      { ux: 0.49, uy: 0.41, sc: 0.88, al: 0.84 },
+      { ux: 0.72, uy: 0.49, sc: 0.82, al: 0.66 },
+      // Upper-left organic vanguard drifting upward so there's no abrupt cutoff wall
+      { ux: 0.14, uy: 0.58, sc: 0.9, al: 0.86 },
+      { ux: 0.39, uy: 0.61, sc: 0.84, al: 0.78 },
+      { ux: 0.06, uy: 0.76, sc: 0.82, al: 0.76 },
+      { ux: 0.29, uy: 0.8, sc: 0.76, al: 0.66 },
+      { ux: 0.58, uy: 0.74, sc: 0.74, al: 0.48 },
+    ]
+
+    const MOBILE_SPLASH = [
+      { ux: 0.05, uy: 0.05, sc: 0.96, al: 0.56 },
+      { ux: 0.36, uy: 0.04, sc: 0.9, al: 0.52 },
+      { ux: 0.72, uy: 0.12, sc: 0.86, al: 0.44 },
+      { ux: 0.16, uy: 0.36, sc: 0.9, al: 0.48 },
+      { ux: 0.52, uy: 0.42, sc: 0.84, al: 0.38 },
+      { ux: 0.08, uy: 0.72, sc: 0.82, al: 0.34 },
+    ]
+
+    const splashSpec = isMobile ? MOBILE_SPLASH : DESKTOP_SPLASH
+    const splashH = Math.max(220, vh - baseSz - 16 - splashTopY)
+    const cornerSlots = splashSpec.map((s) => ({
+      x: clamp(14 + s.ux * Math.max(120, splashMaxX - 14), 10, vw - baseSz - 12),
+      y: clamp(vh - baseSz - 18 - s.uy * splashH, navH + 14, vh - baseSz - 10),
+      sc: s.sc,
+      al: s.al,
+    }))
+
+    // Sort corner slots closest-to-bottom-left first so expansion flows radially without crossing paths
+    cornerSlots.sort((a, b) => Math.hypot(a.x / vw, (vh - a.y) / vh) - Math.hypot(b.x / vw, (vh - b.y) / vh))
+
+    const visibleCount = cornerSlots.length
+    const isInitial = new Array(total).fill(false)
+    for (let k = 0; k < visibleCount; k++) {
+      const pick = Math.min(total - 1, Math.round((k * (total - 1)) / Math.max(1, visibleCount - 1)))
+      isInitial[pick] = true
+    }
+
+    let slotCursor = 0
+    let emergeCursor = 0
+    const emergeTotal = Math.max(1, total - visibleCount)
+
+    targets.forEach((tgt, order) => {
+      const catName = CAT_POOL[(order * 5 + 3) % CAT_POOL.length]
+      const initial = isInitial[order] && slotCursor < cornerSlots.length
+      let startX, startY, startScale, startAlpha, startDelay
+
+      if (initial) {
+        const slot = cornerSlots[slotCursor++]
+        startX = slot.x
+        startY = slot.y
+        startScale = slot.sc
+        startAlpha = slot.al
+        startDelay = (order / total) * 0.1
+      } else {
+        // Hidden just off the bottom-left corner; emerges smoothly as you scroll down
+        const ef = emergeCursor++ / emergeTotal
+        startX = -baseSz * 0.65 + hash01(order * 13 + 2) * (isMobile ? 90 : 180)
+        startY = vh + baseSz * 0.25 + hash01(order * 13 + 4) * 75
+        startScale = 0.56
+        startAlpha = 0
+        startDelay = 0.02 + ef * 0.34
+      }
+
+      const endScale = (isMobile ? 0.78 : 0.68) + (hash01(order * 19 + 5) - 0.5) * 0.14
+      const startRot = (hash01(order * 23 + 3) - 0.5) * 28
+      const endRot = (hash01(order * 29 + 7) - 0.5) * 26
+
+      const node = document.createElement('div')
+      node.className = 'stream-cat'
+      node.style.setProperty('--sz', `${baseSz}px`)
+      node.style.setProperty('--bob-dur', `${(4.0 + hash01(order * 31) * 2.6).toFixed(2)}s`)
+      node.style.setProperty('--bob-delay', `${(-hash01(order * 37) * 4.5).toFixed(2)}s`)
+
+      const bob = document.createElement('span')
+      bob.className = 'stream-cat-bob'
+
+      const img = document.createElement('img')
+      img.src = `assets/cats/${catName}.webp`
+      img.alt = ''
+      img.width = baseSz
+      img.height = baseSz
+      bob.appendChild(img)
+      node.appendChild(bob)
+      streamLayer.appendChild(node)
+
+      streamItems.push({
+        el: node,
+        initial,
+        startX,
+        startY,
+        endX: tgt.endX,
+        endY: tgt.endY,
+        startScale,
+        endScale,
+        startRot,
+        endRot,
+        startAlpha,
+        startDelay,
+      })
     })
 
     updateScrollPositions()
-  }
-
-  function clamp(v, lo, hi) {
-    return v < lo ? lo : v > hi ? hi : v
   }
 
   function updateScrollPositions() {
@@ -420,32 +420,39 @@
     if (!streamItems.length) return
     const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const scrollY = window.scrollY || window.pageYOffset || 0
-    const vh = window.innerHeight || 820
-    const heroProgress = reduced ? 0 : Math.min(1.4, Math.max(0, scrollY / 560))
+    const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight)
+    const globalP = reduced ? 1 : clamp(scrollY / maxScroll, 0, 1)
+
+    const rootStyle = getComputedStyle(document.documentElement)
+    const texAlpha = parseFloat(rootStyle.getPropertyValue('--cat-tex-alpha')) || 0.22
+    const mobileScale = (window.innerWidth || 1280) < 980 ? 0.78 : 1
+    const endAlpha = texAlpha * mobileScale
 
     for (let i = 0; i < streamItems.length; i++) {
       const it = streamItems[i]
-      if (it.kind === 'hero') {
-        // Hero corner explosion stretches & disperses within its open left lane as you scroll away!
-        const x = clamp(it.baseX + it.sx * heroProgress, it.minX, it.maxX)
-        const y = clamp(it.baseY + it.sy * heroProgress, it.minY, it.maxY)
-        const scale = 1 - heroProgress * 0.14
-        const rot = it.rot + heroProgress * (it.rot > 0 ? 10 : -10)
-        const alpha = Math.max(0.32, it.alpha - heroProgress * 0.2)
-        it.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(3)}) rotate(${rot.toFixed(1)}deg)`
-        it.el.style.opacity = alpha.toFixed(2)
+      // Reach full texture slightly before the very last pixel (~94% scroll) so footer feels completely settled
+      const span = Math.max(0.25, 0.94 - it.startDelay)
+      const rawP = clamp((globalP - it.startDelay) / span, 0, 1)
+      const p = easeOutCubic(rawP)
+
+      const x = lerp(it.startX, it.endX, p)
+      const y = lerp(it.startY, it.endY, p)
+      const scale = lerp(it.startScale, it.endScale, p)
+      const rot = lerp(it.startRot, it.endRot, p)
+
+      let alpha
+      if (it.initial) {
+        // Initial corner cats stay vivid at scroll=0 and smoothly soften into calm background wallpaper
+        alpha = lerp(it.startAlpha, endAlpha, Math.pow(p, 0.75))
       } else {
-        // Down-page trail cats drift & separate smoothly within their open lane with zero cross-band text overlap
-        const rel = reduced ? 0 : Math.max(-1.4, Math.min(1.4, (it.baseY - (scrollY + vh * 0.48)) / vh))
-        const outward = it.laneSide === 'left' ? -1 : 1
-        const x = clamp(it.baseX + outward * Math.abs(rel) * (14 + it.depth * 12), it.minX, it.maxX)
-        const y = clamp(it.baseY + rel * it.depth * 54, it.minY, it.maxY)
-        const scale = Math.max(0.76, 1 - Math.abs(rel) * 0.12)
-        const rot = it.rot + rel * 10 * outward
-        const alpha = Math.max(0.28, it.alpha - Math.abs(rel) * 0.12)
-        it.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(3)}) rotate(${rot.toFixed(1)}deg)`
-        it.el.style.opacity = alpha.toFixed(2)
+        // Emerging cats fade smoothly up to the texture opacity as they glide out of the bottom-left
+        const fadeIn = clamp(rawP * 3.2, 0, 1)
+        const midBoost = Math.sin(p * Math.PI) * 0.14
+        alpha = fadeIn * (endAlpha + midBoost * (1 - p))
       }
+
+      it.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(3)}) rotate(${rot.toFixed(1)}deg)`
+      it.el.style.opacity = alpha.toFixed(3)
     }
   }
 
@@ -456,70 +463,24 @@
   window.addEventListener('scroll', scheduleScrollUpdate, { passive: true })
 
   let resizeTimer = 0
-  let lastMainH = 0
-  let lastMainW = 0
+  let lastVW = 0
+  let lastVH = 0
   function scheduleRebuild() {
     clearTimeout(resizeTimer)
     resizeTimer = setTimeout(() => {
-      if (!mainEl) return
-      const w = mainEl.clientWidth
-      const h = mainEl.scrollHeight
-      if (w === lastMainW && h === lastMainH && streamItems.length) return
-      lastMainW = w
-      lastMainH = h
+      const vw = window.innerWidth || 1280
+      const vh = window.innerHeight || 820
+      if (vw === lastVW && vh === lastVH && streamItems.length) {
+        scheduleScrollUpdate()
+        return
+      }
+      lastVW = vw
+      lastVH = vh
       buildCatStream()
-    }, 80)
+    }, 90)
   }
 
   window.addEventListener('resize', scheduleRebuild)
-  if (typeof ResizeObserver !== 'undefined' && mainEl) {
-    const ro = new ResizeObserver(scheduleRebuild)
-    ro.observe(mainEl)
-  }
-
-  function launchExtraBurst() {
-    if (!streamLayer) return
-    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    if (reduced) return
-    const tags = FLY_TAGS[lang] || FLY_TAGS.en
-    const count = 14
-    for (let i = 0; i < count; i++) {
-      const cat = FLY_CATS[(i + Math.floor(Math.random() * FLY_CATS.length)) % FLY_CATS.length]
-      // Fan diagonally down-right from the top-left corner across the page!
-      const angle = 0.08 + (i / (count - 1)) * (Math.PI * 0.42) + (Math.random() - 0.5) * 0.07
-      const dist = 240 + Math.random() * 420
-      const dx = Math.round(Math.cos(angle) * dist)
-      const dy = Math.round(Math.sin(angle) * dist)
-      const rot = Math.round((Math.random() - 0.5) * 44)
-      const sz = 50 + Math.round(Math.random() * 24)
-      const delay = (i * 0.035).toFixed(2)
-
-      const node = document.createElement('div')
-      node.className = 'burst-fly-cat'
-      node.style.setProperty('--dx', `${dx}px`)
-      node.style.setProperty('--dy', `${dy}px`)
-      node.style.setProperty('--rot', `${rot}deg`)
-      node.style.setProperty('--sz', `${sz}px`)
-      node.style.setProperty('--delay', `${delay}s`)
-
-      if (i % 3 === 0) {
-        const chip = document.createElement('span')
-        chip.className = 'stream-chip'
-        chip.textContent = tags[(i + Math.floor(Math.random() * tags.length)) % tags.length]
-        node.appendChild(chip)
-      }
-      const img = document.createElement('img')
-      img.src = `assets/cats/${cat}.webp`
-      img.alt = ''
-      img.width = sz
-      img.height = sz
-      node.appendChild(img)
-      streamLayer.appendChild(node)
-      setTimeout(() => node.remove(), 2500)
-    }
-  }
-
-  burstTrigger?.addEventListener('click', launchExtraBurst)
 
   // --- Interactive Quota Shield Playground ---
   const SCENARIOS = {
@@ -841,17 +802,13 @@
     renderLoungeMode(loungeMode)
     renderProtector()
     renderCast()
-    const tags = FLY_TAGS[lang] || FLY_TAGS.en
-    document.querySelectorAll('.stream-chip[data-chip-idx]').forEach((el) => {
-      const idx = Number(el.dataset.chipIdx || 0)
-      el.textContent = tags[idx % tags.length]
-    })
-    requestAnimationFrame(buildCatStream)
+    requestAnimationFrame(updateScrollPositions)
   }
 
   function setTheme(next) {
     document.documentElement.setAttribute('data-theme', next)
     localStorage.setItem('tofu.site.theme', next)
+    requestAnimationFrame(updateScrollPositions)
   }
 
   const savedTheme =
@@ -931,12 +888,12 @@
       document.querySelectorAll('.shot-pane').forEach((p) => {
         p.classList.toggle('on', p.dataset.pane === key)
       })
-      requestAnimationFrame(buildCatStream)
+      requestAnimationFrame(updateScrollPositions)
     })
   })
 
   document.querySelectorAll('.faq-list details').forEach((d) => {
-    d.addEventListener('toggle', () => requestAnimationFrame(buildCatStream))
+    d.addEventListener('toggle', () => requestAnimationFrame(updateScrollPositions))
   })
 
   document.querySelectorAll('.copy-btn').forEach((btn) => {
@@ -979,6 +936,7 @@
   }
 
   applyLang()
+  buildCatStream()
   window.addEventListener('load', buildCatStream)
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(buildCatStream)
