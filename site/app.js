@@ -9,6 +9,13 @@
     'nav.tutorial': 'Tutorial',
     'nav.faq': 'Preguntas',
     'nav.download': 'Descargar',
+    'idx.pillars': '01 / PENSADO PARA PLANES REALES',
+    'idx.quota': '02 / ESCUDO DE CUOTAS INTERACTIVO',
+    'idx.studio': '03 / ESPACIO DE TRABAJO EN VIVO',
+    'idx.cats': '04 / EXPRESIONES DE ESTADO EN VIVO',
+    'idx.modes': '05 / MODOS DE DÍA Y NOCHE',
+    'idx.tutorial': '06 / PUESTA EN MARCHA EN 5 MIN',
+    'idx.faq': '07 / RESPUESTAS RÁPIDAS',
     'hero.eyebrow': 'Código abierto · Hecho para cuidar tus suscripciones de $20 y tus tokens',
     'hero.title': 'El orquestador de la gente.',
     'hero.lead':
@@ -164,29 +171,84 @@
   const nightBtn = document.getElementById('lounge-night-btn')
   const hudText = document.getElementById('hud-text')
   const stageCaption = document.getElementById('stage-caption')
-  const burstLayer = document.getElementById('cat-burst-layer')
+  const mainEl = document.getElementById('top')
+  const streamLayer = document.getElementById('cat-stream-layer')
   const burstTrigger = document.getElementById('burst-trigger')
 
   function t(key) {
     return (lang === 'es' ? ES[key] : EN[key]) || EN[key] || ES[key] || ''
   }
 
-  // --- Corner Cat Explosion (playful burst of Tofu cats from top-right corner, immediately visible above the fold) ---
-  const STATIC_BURST = [
-    { cat: 'celebrate', dx: -62, dy: 78, rot: -12, sz: 74, delay: 0.04, alpha: 0.96 },
-    { cat: 'shield', dx: -148, dy: 64, rot: -16, sz: 68, delay: 0.09, alpha: 0.94 },
-    { cat: 'gamer', dx: -52, dy: 168, rot: 11, sz: 70, delay: 0.14, alpha: 0.94 },
-    { cat: 'teacher', dx: -146, dy: 152, rot: -9, sz: 66, delay: 0.19, alpha: 0.91 },
-    { cat: 'detective', dx: -234, dy: 52, rot: -20, sz: 60, delay: 0.24, alpha: 0.85 },
-    { cat: 'coffee', dx: -44, dy: 262, rot: 14, sz: 64, delay: 0.28, alpha: 0.9 },
-    { cat: 'conductor', dx: -136, dy: 244, rot: -11, sz: 60, delay: 0.32, alpha: 0.84 },
-    { cat: 'coding', dx: -222, dy: 140, rot: 9, sz: 58, delay: 0.36, alpha: 0.78 },
-    { cat: 'happy', dx: -50, dy: 356, rot: -13, sz: 60, delay: 0.4, alpha: 0.86 },
-    { cat: 'wink', dx: -138, dy: 338, rot: 12, sz: 56, delay: 0.44, alpha: 0.78 },
-    { cat: 'night', dx: -48, dy: 448, rot: -10, sz: 56, delay: 0.48, alpha: 0.8 },
-    { cat: 'reading', dx: -124, dy: 432, rot: 14, sz: 54, delay: 0.52, alpha: 0.74 },
-    { cat: 'surprised', dx: -56, dy: 540, rot: -15, sz: 54, delay: 0.56, alpha: 0.72 },
-    { cat: 'secret', dx: -142, dy: 524, rot: 8, sz: 52, delay: 0.6, alpha: 0.68 },
+  // --- Left-Origin Cat Explosion & Scroll-Dispersing Alternating Margin Trail ---
+  // Hero bursts densely from top-left; as you scroll down through alternating Right/Left bands,
+  // cats weave into each section's open opposite lane, spreading wider apart & receding gently.
+  const HERO_EXPLOSION = [
+    // Dense erupting cluster right at the top-left corner (spaced so chips never collide)
+    { cat: 'celebrate', fx: 0.04, fy: 0.02, sz: 78, rot: -14, alpha: 0.99, sx: -8, sy: 34 },
+    { cat: 'shield', fx: 0.34, fy: 0.01, sz: 74, rot: 11, alpha: 0.98, sx: 4, sy: 44 },
+    { cat: 'gamer', fx: 0.68, fy: 0.04, sz: 68, rot: -15, alpha: 0.96, sx: 8, sy: 58, chip: 0 },
+    { cat: 'detective', fx: 0.08, fy: 0.16, sz: 72, rot: 9, alpha: 0.96, sx: -6, sy: 74, chip: 1 },
+    { cat: 'conductor', fx: 0.42, fy: 0.17, sz: 68, rot: -10, alpha: 0.95, sx: 4, sy: 88 },
+    { cat: 'teacher', fx: 0.78, fy: 0.19, sz: 64, rot: 13, alpha: 0.93, sx: 6, sy: 98 },
+    { cat: 'coffee', fx: 0.05, fy: 0.31, sz: 66, rot: -11, alpha: 0.92, sx: -8, sy: 112 },
+    { cat: 'coding', fx: 0.36, fy: 0.32, sz: 64, rot: 8, alpha: 0.9, sx: 2, sy: 124 },
+    { cat: 'happy', fx: 0.72, fy: 0.35, sz: 60, rot: -16, alpha: 0.88, sx: 6, sy: 134 },
+    // Fanning downward & beginning to spread apart along the Cat Lounge
+    { cat: 'reading', fx: 0.14, fy: 0.47, sz: 62, rot: 10, alpha: 0.88, sx: -4, sy: 146, chip: 2 },
+    { cat: 'wink', fx: 0.56, fy: 0.49, sz: 58, rot: -12, alpha: 0.85, sx: 4, sy: 158 },
+    { cat: 'surprised', fx: 0.08, fy: 0.63, sz: 56, rot: -14, alpha: 0.83, sx: -6, sy: 168 },
+    { cat: 'night', fx: 0.46, fy: 0.66, sz: 56, rot: 12, alpha: 0.8, sx: 4, sy: 174 },
+    { cat: 'secret', fx: 0.78, fy: 0.64, sz: 52, rot: -9, alpha: 0.78, sx: 4, sy: 168 },
+    // Trailing edge stretching toward the next section
+    { cat: 'shield', fx: 0.2, fy: 0.81, sz: 54, rot: 11, alpha: 0.76, sx: -4, sy: 180 },
+    { cat: 'gamer', fx: 0.6, fy: 0.86, sz: 50, rot: -12, alpha: 0.72, sx: 4, sy: 186 },
+  ]
+
+  // Trail choreography per subsequent band (thinning out, shrinking & drifting further apart down the scroll)
+  const BAND_TRAILS = [
+    // Band 1: Principles (pushed LEFT -> cats on RIGHT)
+    [
+      { cat: 'shield', fx: 0.18, fy: 0.18, sz: 64, rot: 10, alpha: 0.9, depth: 0.95, chip: 3 },
+      { cat: 'coffee', fx: 0.64, fy: 0.38, sz: 58, rot: -12, alpha: 0.86, depth: 0.75 },
+      { cat: 'detective', fx: 0.28, fy: 0.64, sz: 56, rot: 8, alpha: 0.84, depth: 0.85 },
+      { cat: 'happy', fx: 0.68, fy: 0.82, sz: 52, rot: -14, alpha: 0.8, depth: 0.65 },
+    ],
+    // Band 2: Quota Shield (pushed RIGHT -> cats on LEFT)
+    [
+      { cat: 'shield', fx: 0.24, fy: 0.16, sz: 60, rot: -11, alpha: 0.86, depth: 0.9 },
+      { cat: 'night', fx: 0.64, fy: 0.42, sz: 54, rot: 13, alpha: 0.82, depth: 0.7, chip: 0 },
+      { cat: 'gamer', fx: 0.22, fy: 0.68, sz: 54, rot: -9, alpha: 0.78, depth: 0.82 },
+      { cat: 'wink', fx: 0.58, fy: 0.86, sz: 48, rot: 14, alpha: 0.74, depth: 0.6 },
+    ],
+    // Band 3: Showcase (pushed LEFT -> cats on RIGHT)
+    [
+      { cat: 'conductor', fx: 0.3, fy: 0.2, sz: 56, rot: 11, alpha: 0.8, depth: 0.85 },
+      { cat: 'coding', fx: 0.62, fy: 0.52, sz: 50, rot: -13, alpha: 0.74, depth: 0.68, chip: 4 },
+      { cat: 'detective', fx: 0.26, fy: 0.8, sz: 48, rot: 9, alpha: 0.7, depth: 0.78 },
+    ],
+    // Band 4: Cat Cast (pushed RIGHT -> cats on LEFT)
+    [
+      { cat: 'celebrate', fx: 0.28, fy: 0.2, sz: 54, rot: -12, alpha: 0.76, depth: 0.84 },
+      { cat: 'teacher', fx: 0.6, fy: 0.54, sz: 48, rot: 10, alpha: 0.7, depth: 0.64 },
+      { cat: 'surprised', fx: 0.24, fy: 0.82, sz: 46, rot: -15, alpha: 0.66, depth: 0.74 },
+    ],
+    // Band 5: Two Modes (pushed LEFT -> cats on RIGHT)
+    [
+      { cat: 'coffee', fx: 0.34, fy: 0.22, sz: 50, rot: 12, alpha: 0.7, depth: 0.76 },
+      { cat: 'night', fx: 0.64, fy: 0.56, sz: 46, rot: -10, alpha: 0.64, depth: 0.6 },
+      { cat: 'reading', fx: 0.28, fy: 0.84, sz: 44, rot: 14, alpha: 0.6, depth: 0.72 },
+    ],
+    // Band 6: 5-Min Setup Tutorial (pushed RIGHT -> cats on LEFT, wide sparse dispersion)
+    [
+      { cat: 'teacher', fx: 0.32, fy: 0.16, sz: 48, rot: -10, alpha: 0.66, depth: 0.74 },
+      { cat: 'coding', fx: 0.58, fy: 0.48, sz: 44, rot: 12, alpha: 0.6, depth: 0.58, chip: 5 },
+      { cat: 'celebrate', fx: 0.24, fy: 0.82, sz: 42, rot: -14, alpha: 0.56, depth: 0.68 },
+    ],
+    // Band 7: FAQ (pushed LEFT -> final distant stragglers on RIGHT fading toward sleepy footer)
+    [
+      { cat: 'thinking', fx: 0.42, fy: 0.26, sz: 44, rot: 9, alpha: 0.58, depth: 0.62 },
+      { cat: 'sleepy', fx: 0.62, fy: 0.74, sz: 42, rot: -8, alpha: 0.5, depth: 0.48 },
+    ],
   ]
 
   const FLY_CATS = ['celebrate', 'shield', 'gamer', 'teacher', 'detective', 'coffee', 'coding', 'conductor', 'happy', 'wink', 'surprised', 'secret']
@@ -195,47 +257,245 @@
     es: ['¡cuota 5h segura!', '¡0 tokens!', '¡worktree limpio!', '¡cuidé tu plan $20!', 'checkpoint ✓', '¡diff revisado!'],
   }
 
-  function mountCornerExplosion() {
-    if (!burstLayer) return
-    burstLayer.innerHTML = ''
-    STATIC_BURST.forEach((b) => {
-      const node = document.createElement('div')
-      node.className = 'burst-cat'
-      node.style.setProperty('--dx', `${b.dx}px`)
-      node.style.setProperty('--dy', `${b.dy}px`)
-      node.style.setProperty('--rot', `${b.rot}deg`)
-      node.style.setProperty('--sz', `${b.sz}px`)
-      node.style.setProperty('--delay', `${b.delay}s`)
-      node.style.setProperty('--alpha', String(b.alpha))
-      const img = document.createElement('img')
-      img.src = `assets/cats/${b.cat}.webp`
-      img.alt = ''
-      img.width = b.sz
-      img.height = b.sz
-      node.appendChild(img)
-      burstLayer.appendChild(node)
+  let streamItems = []
+  let scrollRaf = 0
+
+  function createStreamNode(spec, x, y, kind, laneSide, bounds) {
+    const btn = document.createElement('button')
+    btn.type = 'button'
+    btn.className = 'stream-cat'
+    btn.tabIndex = -1
+    btn.setAttribute('aria-hidden', 'true')
+    btn.style.setProperty('--sz', `${spec.sz}px`)
+    btn.style.setProperty('--bob-dur', `${(3.8 + (spec.fx * 2.2)).toFixed(2)}s`)
+    btn.style.setProperty('--bob-delay', `${(-(spec.fy * 3.5)).toFixed(2)}s`)
+
+    const bob = document.createElement('span')
+    bob.className = 'stream-cat-bob'
+
+    const img = document.createElement('img')
+    img.src = `assets/cats/${spec.cat}.webp`
+    img.alt = ''
+    img.width = spec.sz
+    img.height = spec.sz
+    if (kind === 'trail') img.loading = 'lazy'
+    bob.appendChild(img)
+
+    let chipEl = null
+    if (typeof spec.chip === 'number') {
+      chipEl = document.createElement('span')
+      chipEl.className = 'stream-chip'
+      chipEl.dataset.chipIdx = String(spec.chip)
+      const tags = FLY_TAGS[lang] || FLY_TAGS.en
+      chipEl.textContent = tags[spec.chip % tags.length]
+      bob.appendChild(chipEl)
+    }
+
+    btn.appendChild(bob)
+
+    btn.addEventListener('click', () => {
+      btn.classList.remove('poked')
+      void btn.offsetWidth
+      btn.classList.add('poked')
+      if (!chipEl) {
+        chipEl = document.createElement('span')
+        chipEl.className = 'stream-chip'
+        bob.appendChild(chipEl)
+      }
+      const tags = FLY_TAGS[lang] || FLY_TAGS.en
+      chipEl.textContent = tags[Math.floor(Math.random() * tags.length)]
     })
+
+    streamLayer.appendChild(btn)
+    return {
+      el: btn,
+      baseX: x,
+      baseY: y,
+      rot: spec.rot,
+      alpha: spec.alpha,
+      kind,
+      laneSide,
+      sx: spec.sx || 0,
+      sy: spec.sy || 0,
+      depth: spec.depth || 0.7,
+      minX: bounds.minX,
+      maxX: bounds.maxX,
+      minY: bounds.minY,
+      maxY: bounds.maxY,
+    }
+  }
+
+  function buildCatStream() {
+    if (!streamLayer || !mainEl) return
+    streamLayer.innerHTML = ''
+    streamItems = []
+
+    const mainRect = mainEl.getBoundingClientRect()
+    const W = mainEl.clientWidth
+    lastMainW = W
+    lastMainH = mainEl.scrollHeight
+    const bands = Array.from(mainEl.querySelectorAll('.band'))
+    if (!bands.length) return
+
+    // On mobile/tablet (< 980px), keep a light non-overlapping peeking row along the top-right hero edge
+    if (W < 980) {
+      const mobileSpecs = [
+        { cat: 'celebrate', fx: 0.56, fy: 0.08, sz: 42, rot: -10, alpha: 0.78, sx: 10, sy: 16 },
+        { cat: 'shield', fx: 0.72, fy: 0.06, sz: 40, rot: 12, alpha: 0.72, sx: 14, sy: 22 },
+        { cat: 'gamer', fx: 0.86, fy: 0.09, sz: 38, rot: -8, alpha: 0.66, sx: 16, sy: 26 },
+      ]
+      mobileSpecs.forEach((s) => {
+        const x = Math.round(W * s.fx)
+        const y = Math.round(10 + s.fy * 60)
+        const bounds = { minX: 8, maxX: Math.max(8, W - s.sz - 8), minY: 6, maxY: 88 }
+        streamItems.push(createStreamNode(s, x, y, 'hero', 'left', bounds))
+      })
+      updateScrollPositions()
+      return
+    }
+
+    // Desktop (>= 980px): place cats strictly inside each band's open opposite margin
+    bands.forEach((band, bandIdx) => {
+      const box = band.querySelector('.band-box')
+      if (!box) return
+      const bandRect = band.getBoundingClientRect()
+      const boxRect = box.getBoundingClientRect()
+      const top = bandRect.top - mainRect.top
+      const height = bandRect.height
+      const side = band.dataset.side === 'left' ? 'left' : 'right'
+
+      // Open margin opposite the content box
+      const laneSide = side === 'right' ? 'left' : 'right'
+      const laneStart = laneSide === 'left' ? 14 : Math.round(boxRect.right - mainRect.left + 22)
+      const laneEnd = laneSide === 'left' ? Math.round(boxRect.left - mainRect.left - 24) : W - 16
+      const laneW = Math.max(80, laneEnd - laneStart)
+
+      if (bandIdx === 0) {
+        // Dense top-left Hero Cat Explosion starting just below the "Launch cats!" button
+        const usableTop = top + 64
+        const usableBottom = top + height - 20
+        const usableH = Math.max(420, usableBottom - usableTop)
+        HERO_EXPLOSION.forEach((spec) => {
+          const maxSpan = Math.max(0, laneW - spec.sz - 8)
+          const x = Math.round(laneStart + spec.fx * maxSpan)
+          const y = Math.round(usableTop + spec.fy * (usableH - spec.sz))
+          const bounds = {
+            minX: laneStart,
+            maxX: Math.max(laneStart, laneEnd - spec.sz),
+            minY: usableTop - 8,
+            maxY: Math.max(usableTop, usableBottom - spec.sz),
+          }
+          streamItems.push(createStreamNode(spec, x, y, 'hero', 'left', bounds))
+        })
+      } else {
+        const trailSpecs = BAND_TRAILS[bandIdx - 1]
+        if (!trailSpecs) return
+        const usableTop = top + 24
+        const usableBottom = top + height - 24
+        const usableH = Math.max(180, usableBottom - usableTop)
+        trailSpecs.forEach((spec) => {
+          const maxSpan = Math.max(0, laneW - spec.sz - 8)
+          const x = Math.round(laneStart + spec.fx * maxSpan)
+          const y = Math.round(usableTop + spec.fy * Math.max(40, usableH - spec.sz))
+          const bounds = {
+            minX: laneStart,
+            maxX: Math.max(laneStart, laneEnd - spec.sz),
+            minY: usableTop,
+            maxY: Math.max(usableTop, usableBottom - spec.sz),
+          }
+          streamItems.push(createStreamNode(spec, x, y, 'trail', laneSide, bounds))
+        })
+      }
+    })
+
+    updateScrollPositions()
+  }
+
+  function clamp(v, lo, hi) {
+    return v < lo ? lo : v > hi ? hi : v
+  }
+
+  function updateScrollPositions() {
+    scrollRaf = 0
+    if (!streamItems.length) return
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const scrollY = window.scrollY || window.pageYOffset || 0
+    const vh = window.innerHeight || 820
+    const heroProgress = reduced ? 0 : Math.min(1.4, Math.max(0, scrollY / 560))
+
+    for (let i = 0; i < streamItems.length; i++) {
+      const it = streamItems[i]
+      if (it.kind === 'hero') {
+        // Hero corner explosion stretches & disperses within its open left lane as you scroll away!
+        const x = clamp(it.baseX + it.sx * heroProgress, it.minX, it.maxX)
+        const y = clamp(it.baseY + it.sy * heroProgress, it.minY, it.maxY)
+        const scale = 1 - heroProgress * 0.14
+        const rot = it.rot + heroProgress * (it.rot > 0 ? 10 : -10)
+        const alpha = Math.max(0.32, it.alpha - heroProgress * 0.2)
+        it.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(3)}) rotate(${rot.toFixed(1)}deg)`
+        it.el.style.opacity = alpha.toFixed(2)
+      } else {
+        // Down-page trail cats drift & separate smoothly within their open lane with zero cross-band text overlap
+        const rel = reduced ? 0 : Math.max(-1.4, Math.min(1.4, (it.baseY - (scrollY + vh * 0.48)) / vh))
+        const outward = it.laneSide === 'left' ? -1 : 1
+        const x = clamp(it.baseX + outward * Math.abs(rel) * (14 + it.depth * 12), it.minX, it.maxX)
+        const y = clamp(it.baseY + rel * it.depth * 54, it.minY, it.maxY)
+        const scale = Math.max(0.76, 1 - Math.abs(rel) * 0.12)
+        const rot = it.rot + rel * 10 * outward
+        const alpha = Math.max(0.28, it.alpha - Math.abs(rel) * 0.12)
+        it.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(3)}) rotate(${rot.toFixed(1)}deg)`
+        it.el.style.opacity = alpha.toFixed(2)
+      }
+    }
+  }
+
+  function scheduleScrollUpdate() {
+    if (!scrollRaf) scrollRaf = requestAnimationFrame(updateScrollPositions)
+  }
+
+  window.addEventListener('scroll', scheduleScrollUpdate, { passive: true })
+
+  let resizeTimer = 0
+  let lastMainH = 0
+  let lastMainW = 0
+  function scheduleRebuild() {
+    clearTimeout(resizeTimer)
+    resizeTimer = setTimeout(() => {
+      if (!mainEl) return
+      const w = mainEl.clientWidth
+      const h = mainEl.scrollHeight
+      if (w === lastMainW && h === lastMainH && streamItems.length) return
+      lastMainW = w
+      lastMainH = h
+      buildCatStream()
+    }, 80)
+  }
+
+  window.addEventListener('resize', scheduleRebuild)
+  if (typeof ResizeObserver !== 'undefined' && mainEl) {
+    const ro = new ResizeObserver(scheduleRebuild)
+    ro.observe(mainEl)
   }
 
   function launchExtraBurst() {
-    if (!burstLayer) return
+    if (!streamLayer) return
     const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches
     if (reduced) return
     const tags = FLY_TAGS[lang] || FLY_TAGS.en
-    const count = 12
+    const count = 14
     for (let i = 0; i < count; i++) {
       const cat = FLY_CATS[(i + Math.floor(Math.random() * FLY_CATS.length)) % FLY_CATS.length]
-      // Fan diagonally down-left from the top-right corner across the hero!
-      const angle = (Math.PI * 0.58) + (i / (count - 1)) * (Math.PI * 0.4) + (Math.random() - 0.5) * 0.08
-      const dist = 220 + Math.random() * 340
+      // Fan diagonally down-right from the top-left corner across the page!
+      const angle = 0.08 + (i / (count - 1)) * (Math.PI * 0.42) + (Math.random() - 0.5) * 0.07
+      const dist = 240 + Math.random() * 420
       const dx = Math.round(Math.cos(angle) * dist)
       const dy = Math.round(Math.sin(angle) * dist)
       const rot = Math.round((Math.random() - 0.5) * 44)
       const sz = 50 + Math.round(Math.random() * 24)
-      const delay = (i * 0.04).toFixed(2)
+      const delay = (i * 0.035).toFixed(2)
 
       const node = document.createElement('div')
-      node.className = 'burst-cat flying'
+      node.className = 'burst-fly-cat'
       node.style.setProperty('--dx', `${dx}px`)
       node.style.setProperty('--dy', `${dy}px`)
       node.style.setProperty('--rot', `${rot}deg`)
@@ -244,7 +504,7 @@
 
       if (i % 3 === 0) {
         const chip = document.createElement('span')
-        chip.className = 'burst-chip'
+        chip.className = 'stream-chip'
         chip.textContent = tags[(i + Math.floor(Math.random() * tags.length)) % tags.length]
         node.appendChild(chip)
       }
@@ -254,8 +514,8 @@
       img.width = sz
       img.height = sz
       node.appendChild(img)
-      burstLayer.appendChild(node)
-      setTimeout(() => node.remove(), 2400)
+      streamLayer.appendChild(node)
+      setTimeout(() => node.remove(), 2500)
     }
   }
 
@@ -581,6 +841,12 @@
     renderLoungeMode(loungeMode)
     renderProtector()
     renderCast()
+    const tags = FLY_TAGS[lang] || FLY_TAGS.en
+    document.querySelectorAll('.stream-chip[data-chip-idx]').forEach((el) => {
+      const idx = Number(el.dataset.chipIdx || 0)
+      el.textContent = tags[idx % tags.length]
+    })
+    requestAnimationFrame(buildCatStream)
   }
 
   function setTheme(next) {
@@ -665,7 +931,12 @@
       document.querySelectorAll('.shot-pane').forEach((p) => {
         p.classList.toggle('on', p.dataset.pane === key)
       })
+      requestAnimationFrame(buildCatStream)
     })
+  })
+
+  document.querySelectorAll('.faq-list details').forEach((d) => {
+    d.addEventListener('toggle', () => requestAnimationFrame(buildCatStream))
   })
 
   document.querySelectorAll('.copy-btn').forEach((btn) => {
@@ -707,7 +978,10 @@
     }
   }
 
-  mountCornerExplosion()
   applyLang()
+  window.addEventListener('load', buildCatStream)
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(buildCatStream)
+  }
   syncLatestRelease()
 })()
